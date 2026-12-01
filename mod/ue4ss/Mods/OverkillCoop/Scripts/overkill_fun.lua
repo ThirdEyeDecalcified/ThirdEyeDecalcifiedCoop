@@ -671,3 +671,46 @@ OK.addTickJob("funBrains", 0.3, function()
 end)
 
 log("Update 3 trainer options loaded (Combat & Powers, Fun, World, Players)")
+
+------------------------------------------------------------------------------------------
+-- Skin research (for inverted skins): each player's Crypto's picture slots and the
+-- pictures in them, written to the log once per body (so the right ones get exported)
+------------------------------------------------------------------------------------------
+local skinLogged = {}
+OK.onWorldChange(function() skinLogged = {} end)
+OK.addTickJob("skinTextureReport", 3.0, function()
+    for slot, pc in ipairs(controllers()) do
+        local pw = valid(pc) and getPawn(pc)
+        local mesh = valid(pw) and subObj(pw, "Mesh")
+        local key = mesh and (OK.keyOf(pw) .. OK.shortName(mesh.SkeletalMesh or mesh))
+        if mesh and not skinLogged[key] and not OK.nameOf(pw):find("UFO") then
+            skinLogged[key] = true
+            local nmat = 0
+            pcall(function() nmat = mesh:GetNumMaterials() end)
+            log("Skin report P%d: %s, %d material(s)", slot, OK.shortName(mesh.SkeletalMesh) or "?", nmat)
+            for k = 0, nmat - 1 do
+                local okM, mat = pcall(function() return mesh:GetMaterial(k) end)
+                if okM and valid(mat) then
+                    local parts = {}
+                    -- the material and the one it's made from, back to the base
+                    local m, depth = mat, 0
+                    while valid(m) and depth < 4 do
+                        pcall(function()
+                            m.TextureParameterValues:ForEach(function(_, e)
+                                local v = e:get()
+                                local n, t = "?", "?"
+                                pcall(function() n = v.ParameterInfo.Name:ToString() end)
+                                pcall(function() t = OK.nameOf(v.ParameterValue):match("%s(/%S+)$") or OK.nameOf(v.ParameterValue) end)
+                                parts[#parts + 1] = n .. " = " .. t
+                            end)
+                        end)
+                        local okP, par = pcall(function() return m.Parent end)
+                        m = okP and par or nil
+                        depth = depth + 1
+                    end
+                    log("  material %d %s: %s", k, OK.shortName(mat) or "?", #parts > 0 and table.concat(parts, " | ") or "(no picture slots listed)")
+                end
+            end
+        end
+    end
+end)
