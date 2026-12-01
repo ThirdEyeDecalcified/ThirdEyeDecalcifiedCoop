@@ -9410,7 +9410,7 @@ log("Keys: Ctrl+Y add Player 2 | Ctrl+I remove Player 2 | Ctrl+T bring P2 to P1 
         state.trCursorOf[menu.page] = menu.cursor
         for i, key in ipairs(menu.order) do
             local t = menu.labels[key]
-            local on = menu.pad and i == menu.cursor
+            local on = (menu.pad or menu.kb) and i == menu.cursor
             local kept = state.trIsSaved and state.trIsSaved(key)
             pcall(function() t:SetText(FText(menu.titles[key] .. (kept and "   (saved)" or ""))) end)
             local tc = on and { R = 1, G = 1, B = 1, A = 1 } or (kept and { R = 0.45, G = 1, B = 0.45, A = 1 } or { R = 0.36, G = 0.92, B = 1, A = 1 })
@@ -9428,7 +9428,7 @@ log("Keys: Ctrl+Y add Player 2 | Ctrl+I remove Player 2 | Ctrl+T bring P2 to P1 
             end
         end
         -- keep the picked row on screen
-        local ck = menu.pad and menu.order[menu.cursor]
+        local ck = (menu.pad or menu.kb) and menu.order[menu.cursor]
         local cb = ck and menu.bars and menu.bars[ck]
         if cb and menu.scroll and valid(menu.scroll) and menu.cursor == 1 then
             pcall(function() menu.scroll:ScrollToStart() end)   -- back at the top: the page's text shows again
@@ -10085,6 +10085,45 @@ log("Keys: Ctrl+Y add Player 2 | Ctrl+I remove Player 2 | Ctrl+T bring P2 to P1 
         pcall(function() bar:SetBrushColor({ R = 0.15, G = 0.85, B = 0.3, A = 0.8 }) end)
         later(0.35, "trainerFlash", function() if menu then highlight() end end)
     end
+    -- the keyboard works the menu too: each pad button has keys that do the same
+    local KEYS_FOR = {
+        Gamepad_DPad_Up = { "Up", "W" }, Gamepad_DPad_Down = { "Down", "S" },
+        Gamepad_DPad_Left = { "Left", "A" }, Gamepad_DPad_Right = { "Right", "D" },
+        Gamepad_FaceButton_Bottom = { "Enter", "SpaceBar" }, Gamepad_FaceButton_Right = { "Escape", "BackSpace" },
+        Gamepad_FaceButton_Top = { "R", "Delete" }, Gamepad_FaceButton_Left = { "F" },
+        Gamepad_LeftShoulder = { "Q", "PageUp" }, Gamepad_RightShoulder = { "E", "PageDown" },
+    }
+    local padDown = kbDown
+    -- keys pressed while the menu has the mouse (UI-only input) don't reach the game,
+    -- so UE4SS key binds stand in: each press counts as a short tap of its pad button
+    local virt = {}
+    if CFG.TRAINER_KEYBOARD ~= false then
+        local BINDS = {
+            UP_ARROW = "Gamepad_DPad_Up", W = "Gamepad_DPad_Up",
+            DOWN_ARROW = "Gamepad_DPad_Down", S = "Gamepad_DPad_Down",
+            LEFT_ARROW = "Gamepad_DPad_Left", A = "Gamepad_DPad_Left",
+            RIGHT_ARROW = "Gamepad_DPad_Right", D = "Gamepad_DPad_Right",
+            RETURN = "Gamepad_FaceButton_Bottom", SPACE = "Gamepad_FaceButton_Bottom",
+            BACKSPACE = "Gamepad_FaceButton_Right", F = "Gamepad_FaceButton_Left",
+            R = "Gamepad_FaceButton_Top", DEL = "Gamepad_FaceButton_Top",
+            Q = "Gamepad_LeftShoulder", PAGE_UP = "Gamepad_LeftShoulder",
+            E = "Gamepad_RightShoulder", PAGE_DOWN = "Gamepad_RightShoulder",
+        }
+        for kname, padKey in pairs(BINDS) do
+            if Key[kname] then
+                pcall(RegisterKeyBind, Key[kname], function()
+                    if menu and not menu.pad then virt[padKey] = os.clock(); menu.kb = true end
+                end)
+            end
+        end
+    end
+    local function kbDown(pc, k)
+        if virt[k] and os.clock() - virt[k] < 0.06 then return true end
+        if padDown(pc, k) then return true end
+        if not (menu and CFG.TRAINER_KEYBOARD ~= false) then return false end
+        for _, kk in ipairs(KEYS_FOR[k] or {}) do if padDown(pc, kk) then return true end end
+        return false
+    end
     local function edge(pc, k)
         local d = kbDown(pc, k)
         local was = held[k]
@@ -10103,7 +10142,7 @@ log("Keys: Ctrl+Y add Player 2 | Ctrl+I remove Player 2 | Ctrl+T bring P2 to P1 
             return
         end
         if not both then held.combo = false end
-        if not (menu and menu.pad) then
+        if not menu then
             for _, k in ipairs({ "Gamepad_DPad_Up", "Gamepad_DPad_Down", "Gamepad_DPad_Left", "Gamepad_DPad_Right",
                                  "Gamepad_FaceButton_Bottom", "Gamepad_FaceButton_Right", "Gamepad_FaceButton_Left", "Gamepad_FaceButton_Top",
                                  "Gamepad_LeftShoulder", "Gamepad_RightShoulder" }) do held[k] = kbDown(pc, k) end

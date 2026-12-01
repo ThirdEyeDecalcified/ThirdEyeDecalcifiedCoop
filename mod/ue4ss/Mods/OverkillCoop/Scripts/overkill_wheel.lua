@@ -29,7 +29,7 @@ default("BLACK_HOLE_PULL", 2200)      -- pull speed
 default("FREE_LOVE_PER_LEVEL", 3)     -- dancers needed per wanted level to clear it
 default("FROZEN_OUTLINE", 2)          -- outline colour index on frozen people
 default("BLACK_HOLE_SECONDS", 3.5)   -- how long Black Hole PK pulls before it blows
-default("PYRO_SECONDS", 7)            -- how long a person burns
+default("PYRO_SECONDS", 11)           -- how long a person burns (they turn to ash at 10 s)
 default("PYRO_DPS", 14)               -- fire damage per second
 default("PYRO_SPREAD", 170)           -- how close someone has to be to catch fire (touching)
 default("PYRO_MAX", 6)                -- most people on fire at once
@@ -214,14 +214,32 @@ local function newHost(pc)
     local cls = nil
     if template then cls = template:GetClass(); state.hostWidgetClass = cls
     elseif state.hostWidgetClass and valid(state.hostWidgetClass) then cls = state.hostWidgetClass end
-    if not (valid(wbl) and cls) then
+    -- (nothing to borrow, e.g. started in the saucer: a blank widget of the plain UserWidget
+    -- class, given a widget tree of its own)
+    local function blank()
+        local okW, w0 = pcall(function() return wbl:Create(OK.getWorld(), StaticFindObject("/Script/UMG.UserWidget"), pc) end)
+        if not (okW and valid(w0)) then return nil end
+        local tr = subObj(w0, "WidgetTree")
+        if not tr then
+            pcall(function()
+                tr = StaticConstructObject(StaticFindObject("/Script/UMG.WidgetTree"), w0, FName("WidgetTree"))
+                w0.WidgetTree = tr
+            end)
+        end
+        if tr and valid(tr) then return w0, tr end
+        return nil
+    end
+    if not valid(wbl) then return nil end
+    if not cls then
+        local w0, tr = blank()
+        if w0 then return w0, tr end
         if not state.hostMissLogged then state.hostMissLogged = true; wlog("Wheel: no widget to build on yet (seen on foot first)") end
         return nil
     end
     local okC, w = pcall(function() return wbl:Create(OK.getWorld(), cls, pc) end)
-    if not (okC and valid(w)) then return nil end
+    if not (okC and valid(w)) then return blank() end
     local tree = subObj(w, "WidgetTree")
-    if not tree then return nil end
+    if not tree then return blank() end
     return w, tree
 end
 
@@ -1583,6 +1601,8 @@ if state.bankAdd then
     state.bankAdd("/Game/VFX/Materials/Meshes/M_Hologram_01.M_Hologram_01")
     state.bankAdd("/Game/VFX/PFX/Gameplay/Jetpack/PFX_Dash_ShockWave_LVL1.PFX_Dash_ShockWave_LVL1")
     state.bankAdd("/Game/VFX/PFX/Gameplay/MentalAbilities/BrainExtract/PFX_BrainExtract_ripple_chargeUp.PFX_BrainExtract_ripple_chargeUp")
+    state.bankAdd("/Game/VFX/PFX/Gameplay/MentalAbilities/Holobob/PFX_HolobobSwirl_start.PFX_HolobobSwirl_start")
+    state.bankAdd("/Game/VFX/PFX/Gameplay/MentalAbilities/Holobob/PFX_HolobobSwirl_end.PFX_HolobobSwirl_end")
 end
 local function spawnMeshActor(at, mesh)
     local ok, a = pcall(function()
@@ -2145,7 +2165,8 @@ CAST.pyro = function(i, p, pc, pawn, pressed)
                 end)
             end
         end
-        if CFG.PYRO_FLAMES then ignite(n, pawn) end
+        -- the flames you can see on them while they run (a slow burn: the ash comes later)
+        if CFG.PYRO_FLAMES ~= false then ignite(n, pawn) end
         after(CFG.PYRO_ASH_SECONDS or 10, function()
             if valid(n) and not (state.deadChar and state.deadChar(n)) then shot(); after(0.15, shot) end
         end)
@@ -2162,7 +2183,7 @@ local function fireTick(f, dt)
     -- the burn itself: a share of health every second (the game's fire alone barely hurt them)
     if now >= (f.burnAt or 0) then
         f.burnAt = now + 1.0
-        sliceHurt(f.n, CFG.PYRO_BURN_SLICE or 0.15, f.by)
+        sliceHurt(f.n, CFG.PYRO_BURN_SLICE or 0.04, f.by)
     end
     if now >= f.spreadAt then
         f.spreadAt = now + 1.0   -- once a second (every 0.3 s per burning person was too heavy in crowds)
@@ -2201,7 +2222,7 @@ CAST.kinetic = function(i, p, pc, pawn, pressed, held, dt)
     if held then
         k.t = k.t + dt
         if k.t > 0.3 then
-            local size = math.min(CFG.BALL_SIZE, 0.6 + (k.t - 0.3) * 1.8)
+            local size = math.min(CFG.BALL_SIZE * (CFG.KINETIC_BIG or 1.6), 0.8 + (k.t - 0.3) * 2.4)
             k.size = size
             local at = { X = me.X + fx0 * (120 + 50 * size), Y = me.Y + fy0 * (120 + 50 * size), Z = me.Z - 40 + 50 * size }
             if not valid(k.ball) then
@@ -2216,6 +2237,11 @@ CAST.kinetic = function(i, p, pc, pawn, pressed, held, dt)
     end
     -- let go
     p.kin, p.powerLabel = nil, nil
+    if k.t <= 0.3 and CFG.KINETIC_TAP_CURSE ~= true then
+        -- (charge only now: hold LT to grow the ball, let go to roll it)
+        if valid(k.ball) then destroy(k.ball) end
+        return
+    end
     if k.t <= 0.3 then
         -- tap: bouncy curse
         local n = aimedNPC(pc, pawn, 1800)
@@ -2246,7 +2272,9 @@ CAST.kinetic = function(i, p, pc, pawn, pressed, held, dt)
     if not spend(p, 3) then destroy(k.ball); wlog("P%d: not enough concentration", i) return end
     local size = k.size or 1
     local pos = { X = me.X + fx0 * (120 + 50 * size), Y = me.Y + fy0 * (120 + 50 * size), Z = me.Z - 40 + 50 * size }
-    local ball = valid(k.ball) and k.ball or spawnSphere(pos, size, PURPLE)
+    local ball = valid(k.ball) and k.ball or spawnSphere(pos, size, PURPLE, true)
+    -- a purple energy ball: the psi mutants' purple charge glow riding on it
+    if valid(ball) then pcall(playFx, CFG.KINETIC_BALL_FX or "mutantCharge", nil, size * (CFG.KINETIC_FX_SCALE or 1.2), ball:K2_GetRootComponent()) end
     local hitAt, spin, t0, n, arcsAt = {}, 0, os.clock(), 0, 0
     local skip = playerKeys()
     local speed = CFG.BALL_SPEED * (0.8 + size / CFG.BALL_SIZE * 0.5)
@@ -2270,22 +2298,25 @@ CAST.kinetic = function(i, p, pc, pawn, pressed, held, dt)
             hitAt[key] = true
             n = n + 1
             local side = (dx * -fy0 + dy * fx0) >= 0 and 1 or -1
+            -- everything in its path dies: people are thrown dead, cars wrecked and flung
             if car then
-                fling(a, { X = fx0 * 900 - fy0 * side * 500, Y = fy0 * 900 + fx0 * side * 500, Z = 350 }, true)
+                fling(a, { X = fx0 * 1300 - fy0 * side * 600, Y = fy0 * 1300 + fx0 * side * 600, Z = 600 }, true)
+                pcall(function() hurt(a, CFG.BALL_CAR_DAMAGE or 5000, pawn) end)
+                pcall(gameExplosion, l, pawn)
             else
-                -- knocked over like a pin: limp, tipped forward and to the side, not launched
+                pcall(function() OK.setRatio(OK.stat(a, "m_pHealthStat"), 0.0) end)
+                hurt(a, CFG.BALL_DAMAGE_KILL or 9999, pawn)
                 goLimp(a)
                 after(0.08, function()
-                    if valid(a) then fling(a, { X = fx0 * 500 - fy0 * side * 350, Y = fy0 * 500 + fx0 * side * 350, Z = 220 }, false) end
+                    if valid(a) then fling(a, { X = fx0 * 900 - fy0 * side * 500, Y = fy0 * 900 + fx0 * side * 500, Z = 450 }, false) end
                 end)
-                hurt(a, CFG.BALL_DAMAGE, pawn)
             end
             if valid(ball) and now >= arcsAt then arcsAt = now + 0.15; arcTo(ball, a, 0.25) end
         end
         for _, a in ipairs(npcList()) do if valid(a) then strike(a, false) end end
         for _, v in ipairs(carList()) do if valid(v) then strike(v, true) end end
         if now - t0 < CFG.BALL_SECONDS then return true end
-        wlog("Kinetic Overload: %s %d knocked down", n >= 6 and "STRIKE!" or "", n)
+        wlog("Kinetic Overload: %d in its path", n)
         return false
     end, function() destroy(ball) end)
 end
@@ -3157,11 +3188,13 @@ state.overloadOn = function(i, pawn, n, gen)
             -- (the last moments: the same green marker, bigger and brighter, not a second picture)
             -- the power's own icon (from the wheel) over their head; the prototype marker only
             -- if that can't be had
-            local icon = (not CFG.OVERLOAD_MARKER) and powerTexture("Overload Mutation") or nil
-            local pic = icon or (late and (CFG.OVERLOAD_MARKER_LATE or CFG.OVERLOAD_MARKER or "PSI_Marker") or (CFG.OVERLOAD_MARKER or "PSI_Marker"))
+            -- (prototype crosshairs 11 and 19 in the NumPad - viewer: 11 while overloaded, 19 in
+            -- the last moments before it goes off)
+            local icon = CFG.OVERLOAD_ICON_MARKER and powerTexture("Overload Mutation") or nil
+            local pic = icon or (late and (CFG.OVERLOAD_MARKER_LATE or "Tex2D_sucess_flare_DUMMY") or (CFG.OVERLOAD_MARKER or "PLACEHOLDER_Crosshair_AnalProbe"))
             local tag = late and "!" or "?"
             local tintM = nil
-            if not icon then tintM = late and { R = 0.6, G = 1, B = 0.1, A = 1 } or { R = 0.25, G = 1, B = 0.15, A = 1 } end
+            if not icon and not late then tintM = { R = 0.25, G = 1, B = 0.15, A = 1 } end
             for vi, vpc in ipairs(controllers()) do
                 local id = "overload" .. key .. "_" .. vi
                 if late and not lateShown then pcall(state.texMarkerHide, id .. "?") end
@@ -3380,12 +3413,24 @@ CAST.cloak = function(i, p, pc, pawn, pressed, held, dt)
                 -- a dome you can see: a see-through blue sphere around Crypto (the shield
                 -- effects and the borrowed bubble didn't show)
                 if CFG.DEFLECT_SPHERE ~= false then
-                    local sph = spawnSphere(locOf(pawn), CFG.DEFLECT_SPHERE_SIZE or 2.6, { R = 0.25, G = 0.75, B = 1.0, A = 1 }, true)
+                    local sph = spawnSphere(locOf(pawn), CFG.DEFLECT_SPHERE_SIZE or 2.6, { R = 0.25, G = 0.75, B = 1.0, A = 1 }, CFG.DEFLECT_SHOW_SPHERE == true)
                     if sph then
                         pcall(function() sph:SetActorEnableCollision(false) end)
                         pcall(function() sph:K2_AttachToActor(pawn, FName("None"), 2, 2, 1, false) end)
                         dome.sphere = sph
                     end
+                end
+                -- the Holobob look on Crypto while the dome is up (the game's own effect 61,
+                -- MentalAbility_Holobob), with its swirl when it goes up
+                if CFG.DEFLECT_HOLOBOB ~= false then
+                    pcall(function()
+                        local ec = subObj(pawn, "m_pEffectComponent") or subObj(pawn, "m_pEffectsComponent")
+                        if ec then
+                            ec:ActivateEffectAttachToActor(CFG.DEFLECT_EFFECT_ID or 61, pawn, FName("None"), 2, 2, 2, pc, { X = 0, Y = 0, Z = 0 }, { Pitch = 0, Yaw = 0, Roll = 0 }, false, false)
+                            dome.holobobFx = ec
+                        end
+                    end)
+                    pcall(playFx, "/Game/VFX/PFX/Gameplay/MentalAbilities/Holobob/PFX_HolobobSwirl_start.PFX_HolobobSwirl_start", locOf(pawn), 1.5)
                 end
                 -- the psi mutant boss's protective bubble, worn by Crypto while the dome is up
                 local bubble = nil
@@ -3423,6 +3468,10 @@ CAST.cloak = function(i, p, pc, pawn, pressed, held, dt)
                     for _, c in ipairs(fxList) do pcall(function() c:Deactivate() end) end
                     if valid(bubble) then pcall(function() bubble:K2_DestroyActor() end) end
                     if dome.sphere and valid(dome.sphere) then pcall(function() dome.sphere:K2_DestroyActor() end) end
+                    if dome.holobobFx and valid(dome.holobobFx) then
+                        pcall(function() dome.holobobFx:DeactivateEffect(CFG.DEFLECT_EFFECT_ID or 61, true) end)
+                        pcall(playFx, "/Game/VFX/PFX/Gameplay/MentalAbilities/Holobob/PFX_HolobobSwirl_end.PFX_HolobobSwirl_end", locOf(pawn), 1.5)
+                    end
                     if valid(glow) then pcall(function() glow:K2_DestroyActor() end) end
                     for _, e in ipairs(dome.fx or {}) do
                         if valid(e) then pcall(function() e:DeactivateSystem() end); pcall(function() e:K2_DestroyComponent(e) end) end
@@ -3702,25 +3751,26 @@ CAST.psibarrage = function(i, p, pc, pawn, pressed)
             if CFG.PSI_BARRAGE_SEEN_GRENADE then
                 pr = fireProjectile(cls, from, { X = l.X, Y = l.Y, Z = l.Z + 40 }, pawn)
             else
-                -- only what comes after: the grenade is made right on them, unseen (its red
-                -- warning ring with it), and goes off at once
+                -- the grenade lands right on them and does its own thing (its red field and what
+                -- follows); only the grenade itself isn't seen
                 local at = { X = l.X, Y = l.Y, Z = l.Z + 30 }
-                pr = fireProjectile(cls, { X = at.X, Y = at.Y, Z = at.Z + 60 }, at, pawn, 50, 0)
+                pr = fireProjectile(cls, { X = at.X, Y = at.Y, Z = at.Z + 80 }, at, pawn, 300, 0)
                 if pr then
-                    pcall(function() pr:SetActorHiddenInGame(true) end)
-                    pcall(function() pr:SetActorEnableCollision(false) end)
-                    pcall(function() local pm = pr.m_pMovementComponent; pm.Velocity = { X = 0, Y = 0, Z = 0 } end)
-                    after(0.03, function()
-                        if valid(pr) then
-                            local okI = pcall(function() pr:OnImpact(at, { X = 0, Y = 0, Z = -1 }, { X = 0, Y = 0, Z = 1 }, nil) end)
-                            if not okI then pcall(gameExplosion, at, pawn) end
-                            -- (and gone straight after: what's left of it drew a red ring)
-                            after(0.05, function() if valid(pr) then destroy(pr) end end)
-                        end
-                    end)
+                    local function hideBody()
+                        pcall(function()
+                            for _, cn in ipairs({ "StaticMeshComponent", "SkeletalMeshComponent" }) do
+                                for _, c in ipairs(pr:K2_GetComponentsByClass(StaticFindObject("/Script/Engine." .. cn)) or {}) do
+                                    local cc = c
+                                    if type(c) == "userdata" and not valid(c) then pcall(function() cc = c:get() end) end
+                                    if valid(cc) then pcall(function() cc:SetVisibility(false, false) end) end
+                                end
+                            end
+                        end)
+                    end
+                    hideBody()
+                    after(0.05, hideBody)
                 end
             end
-            -- the hit, when it would land (the grenade's own damage may not count for the player)
             local tt = CFG.PSI_BARRAGE_SEEN_GRENADE and math.min(2.0, dist(me, l) / (CFG.PSI_SHOT_SPEED or 2200)) or 0.05
             after(tt, function() if valid(n) then sliceHurt(n, CFG.PSI_BARRAGE_SLICE or 0.4, pawn) end end)
             if not state.psiLogged then state.psiLogged = true; wlog("Psi-Barrage: grenade %s", pr and "thrown" or "couldn't be made") end
@@ -3830,7 +3880,25 @@ CAST.tether = function(i, p, pc, pawn, pressed)
             return { X = l.X + dir.X * 160, Y = l.Y + dir.Y * 160, Z = l.Z + 40 }
         end
         pcall(arcTo, pawn, caught, 0.9)
-        pullTo(caught, hand, CFG.TETHER_YANK_SECONDS or 2.5, nil, CFG.TETHER_YANK_SPEED or 6000)
+        -- (the ragdoll pull only moved them for a moment, then they dropped: now they're flown
+        -- on their feet, launched toward Crypto every frame, and go limp when they get there)
+        local t0 = os.clock()
+        local spd = CFG.TETHER_YANK_SPEED or 4500
+        addJob("tetherYank", function()
+            if not valid(caught) or (state.deadChar and state.deadChar(caught)) then return false end
+            local l, h = locOf(caught), hand()
+            if not (l and h) then return false end
+            local dx, dy, dz = h.X - l.X, h.Y - l.Y, h.Z - l.Z
+            local d = math.sqrt(dx * dx + dy * dy + dz * dz)
+            if d < 170 or os.clock() - t0 > (CFG.TETHER_YANK_SECONDS or 4) then
+                pcall(function() caught:LaunchCharacter({ X = 0, Y = 0, Z = 0 }, true, true) end)
+                pcall(goLimp, caught)
+                return false
+            end
+            local sp = math.min(spd, 400 + d * 6)
+            pcall(function() caught:LaunchCharacter({ X = dx / d * sp, Y = dy / d * sp, Z = dz / d * sp + 260 }, true, true) end)
+            return true
+        end)
         mark(caught, "Psychic Tether", 1.2)
         wlog("P%d Psychic Tether: yanked %s from %.0f m", i, OK.nameOf(caught), (locOf(pawn) and dist(locOf(pawn), at) or 0) / 100)
         return
@@ -4494,6 +4562,21 @@ local function lockOnFor(p, pawn, pc)
     if off then
         -- drop any lock the game already picked up this press
         pcall(function() if fm.m_pCurrentAutoLockTarget ~= nil and valid(fm.m_pCurrentAutoLockTarget) then fm.m_pCurrentAutoLockTarget = nil end end)
+        -- and the game's Focus Mode itself (LT's zoom and snap to a target, the "lock-on" that
+        -- stayed): switched off while another power is picked
+        if CFG.POWERS_NO_FOCUS ~= false then
+            pcall(function() if fm.m_pSnapToTarget ~= nil then fm.m_pSnapToTarget = nil end end)
+            if not p.focusOff then
+                p.focusOff = fm
+                pcall(function() fm:Deactivate() end)
+                pcall(function() fm:SetComponentTickEnabled(false) end)
+            end
+        end
+    end
+    if not off and p.focusOff then
+        local f0 = p.focusOff
+        p.focusOff = nil
+        if valid(f0) then pcall(function() f0:SetComponentTickEnabled(true) end); pcall(function() f0:Activate(true) end) end
     end
     if off then
     elseif (not off or p.lockSaved and p.lockSaved.fm ~= fm) and p.lockSaved then
@@ -5283,12 +5366,18 @@ end
                 local lbRaw = valid(pc) and kbDown(pc, "Gamepad_LeftShoulder")
                 if lbRaw then p.ufoLbRawAt = os.clock() end
                 local lb = lbRaw or (p.ufoLbRawAt ~= nil and os.clock() - p.ufoLbRawAt < (CFG.LB_DEBOUNCE or 0.09))
-                local tapT = CFG.LB_TAP_TIME or 0.25
+                -- (a longer tap window in the saucer: quick-cycling was hard to hit)
+                local tapT = CFG.UFO_LB_TAP_TIME or 0.35
                 pcall(closeGameWheel, pawn)          -- in case the game's own wheel still opens
                 if lb then
                     p.ufoLbAt = p.ufoLbAt or os.clock()
                     if not p.ufoOverlay and os.clock() - p.ufoLbAt >= tapT then
-                        p.ufoOverlay = buildUfoOverlay(i, pc)
+                        local okB, ov = pcall(buildUfoOverlay, i, pc)
+                        p.ufoOverlay = okB and ov or nil
+                        if not p.ufoOverlay and not p.ufoFailLogged then
+                            p.ufoFailLogged = true
+                            wlog("P%d saucer wheel: couldn't be built (%s)", i, okB and "no widget" or tostring(ov))
+                        end
                         p.ufoPending = nil
                         p.down = p.down or {}
                         for _, e in ipairs(UFO_WEAPONS) do p.down[e.key] = kbDown(pc, e.key) end
@@ -5752,6 +5841,35 @@ end)()
         if not c then c = subObj(a, "m_pEffectsComponent") end
         return c
     end
+    -- what names the game itself puts on Crypto's effect blackboard (use the game's own Forget
+    -- or Holobob once and the log lists them: that's what the chain needs to be told)
+    local bbLast = nil
+    OK.addTickJob("effectBlackboardProbe", 1.0, function()
+        if CFG.BB_PROBE == false then return end
+        local pawn = getPawn(OK.player1Controller())
+        local comp = valid(pawn) and effectComp(pawn)
+        if not comp then return end
+        local parts = {}
+        pcall(function()
+            local bb = comp.m_pBlackboard
+            if not (bb and valid(bb)) then return end
+            for _, f in ipairs({ "m_aActorValues", "m_aVectorValues", "m_aObjectValues", "m_aActorComponentValues", "m_aFloatValues", "m_aColorValues" }) do
+                local names = {}
+                pcall(function()
+                    bb[f]:ForEach(function(k, v)
+                        local okK, nm = pcall(function() return k:get():ToString() end)
+                        if okK and nm then names[#names + 1] = nm end
+                    end)
+                end)
+                if #names > 0 then table.sort(names); parts[#parts + 1] = f:gsub("^m_a", ""):gsub("Values$", "") .. ": " .. table.concat(names, ", ") end
+            end
+        end)
+        local line = table.concat(parts, " | ")
+        if line ~= "" and line ~= bbLast then
+            bbLast = line
+            wlog("Effect blackboard (Crypto): %s", line)
+        end
+    end)
     local function linkLook(ctx, n, power)
         if CFG.MIND_LINK_LOOK == false then return end
         local pawn, pc = ctx.pawn, ctx.pc

@@ -573,9 +573,39 @@ local function applySkateSpeed()
             end
         end
     end)
-    log("Trainer: boost / skate speed %s (%d jetpack setting(s))", skateFast.pick, n)
+    -- the dodge (dash) too: each of its phases' top speed and acceleration
+    local nd = 0
+    pcall(function()
+        for _, a in ipairs(FindAllOf("BFGDataAsset_DashParams") or {}) do
+            if valid(a) then
+                local k = "dash" .. tostring(OK.keyOf(a))
+                local b = skateFast.base[k]
+                if not b then
+                    b = {}
+                    pcall(function()
+                        local arr = a.m_aDashPhases
+                        for ix = 1, arr:GetArrayNum() do
+                            local ph = arr[ix]
+                            b[ix] = { s = ph.m_fMaxSpeed, a = ph.m_fMaxAcceleration }
+                        end
+                    end)
+                    skateFast.base[k] = b
+                end
+                pcall(function()
+                    local arr = a.m_aDashPhases
+                    for ix, v in pairs(b) do
+                        local ph = arr[ix]
+                        if type(v.s) == "number" then ph.m_fMaxSpeed = v.s * mult end
+                        if type(v.a) == "number" then ph.m_fMaxAcceleration = v.a * mult end
+                    end
+                end)
+                nd = nd + 1
+            end
+        end
+    end)
+    log("Trainer: boost / skate / dodge speed %s (%d jetpack, %d dodge setting(s))", skateFast.pick, n, nd)
 end
-add({ key = "x_skatespeed", page = 3, label = "Boost / skate speed", options = { "Normal", "x1.5", "x2", "x3", "x5" },
+add({ key = "x_skatespeed", page = 3, label = "Boost / skate / jetpack / dodge speed", options = { "Normal", "x1.5", "x2", "x3", "x5" },
     get = function() return skateFast.pick end,
     set = function(v) skateFast.pick = v; applySkateSpeed() end,
     reset = function() skateFast.pick = "Normal"; applySkateSpeed() end })

@@ -216,7 +216,8 @@ local RETICLES = {
 -- the prototype crosshairs are loaded in the main menu (nothing loads from disk in a map)
 if state.bankAdd then
     for _, n in ipairs(RETICLES) do
-        if not n:find("^Tex2D_") then state.bankAdd("/Game/UI/PLACEHOLDERS/" .. n .. "." .. n) end
+        if not n:find("^Tex2D_") then state.bankAdd("/Game/UI/PLACEHOLDERS/" .. n .. "." .. n)
+        else state.bankAdd("/Game/UI/Textures/basic/Frames/" .. n .. "." .. n) end
     end
 end
 local retIdx = 0
@@ -564,11 +565,31 @@ local function buildLoadScreen()
     local pc = OK.player1Controller()
     local wbl = StaticFindObject("/Script/UMG.Default__WidgetBlueprintLibrary")
     local template = state.toastTemplate
-    if not (valid(wbl) and template and valid(template)) then return false end
-    local okW, w = pcall(function() return wbl:Create(OK.getWorld(), template:GetClass(), pc) end)
-    if not (okW and valid(w)) then return false end
-    local tree = OK.subObj(w, "WidgetTree")
-    if not tree then return false end
+    if not valid(wbl) then return false end
+    -- (the main menu has no HUD to borrow from, and the borrowed text widget wasn't always
+    -- found: then a blank widget of the plain UserWidget class, given a widget tree of its own)
+    local w, tree = nil, nil
+    if template and valid(template) then
+        local okW, w0 = pcall(function() return wbl:Create(OK.getWorld(), template:GetClass(), pc) end)
+        if okW and valid(w0) then w = w0; tree = OK.subObj(w, "WidgetTree") end
+    end
+    if not (w and tree) then
+        local okW, w0 = pcall(function() return wbl:Create(OK.getWorld(), StaticFindObject("/Script/UMG.UserWidget"), pc) end)
+        if okW and valid(w0) then
+            w = w0
+            tree = OK.subObj(w, "WidgetTree")
+            if not tree then
+                pcall(function()
+                    tree = StaticConstructObject(StaticFindObject("/Script/UMG.WidgetTree"), w, FName("WidgetTree"))
+                    w.WidgetTree = tree
+                end)
+            end
+        end
+    end
+    if not (w and tree and valid(tree)) then
+        if not state.loadScreenFailLogged then state.loadScreenFailLogged = true; log("Loading screen: no widget could be made (%s)", tostring(template)) end
+        return false
+    end
     local function make(cls, name) return StaticConstructObject(StaticFindObject("/Script/UMG." .. cls), tree, FName(name)) end
     local border = make("Border", "OK_LoadBack")
     local box = make("VerticalBox", "OK_LoadBox")
