@@ -678,11 +678,20 @@ log("Update 3 trainer options loaded (Combat & Powers, Fun, World, Players)")
 ------------------------------------------------------------------------------------------
 local skinLogged = {}
 OK.onWorldChange(function() skinLogged = {} end)
-OK.addTickJob("skinTextureReport", 3.0, function()
+OK.addTickJob("skinTextureReport", 1.5, function()
     for slot, pc in ipairs(controllers()) do
         local pw = valid(pc) and getPawn(pc)
         local mesh = valid(pw) and subObj(pw, "Mesh")
-        local key = mesh and (OK.keyOf(pw) .. OK.shortName(mesh.SkeletalMesh or mesh))
+        -- a new report whenever the body or any of its materials change (skins that share
+        -- Crypto's body only swap materials)
+        local key = nil
+        if mesh then
+            local sig = { OK.keyOf(pw), OK.shortName(mesh.SkeletalMesh) or "?" }
+            local nm0 = 0
+            pcall(function() nm0 = mesh:GetNumMaterials() end)
+            for k = 0, nm0 - 1 do pcall(function() sig[#sig + 1] = OK.shortName(mesh:GetMaterial(k)) or "?" end) end
+            key = table.concat(sig, "|")
+        end
         if mesh and not skinLogged[key] and not OK.nameOf(pw):find("UFO") then
             skinLogged[key] = true
             local nmat = 0
