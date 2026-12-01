@@ -201,17 +201,8 @@ end
 -- Trainer: every HUD off (the game's and the mod's), without the free camera
 fc.hudOff = false
 state.trainerExtras = state.trainerExtras or {}
-state.trainerExtras[#state.trainerExtras + 1] = {
-    key = "x_hideall", page = 3, label = "TEST  Hide every HUD (game's and mod's; for filming)", options = { "Off", "On" },
-    get = function() return fc.hudOff and "On" or "Off" end,
-    set = function(v)
-        fc.hudOff = v == "On"
-        state.hudAllHidden = fc.hudOff
-        if fc.hudOff then hideAll() elseif not fc.on then showAll() end
-        log("Trainer: every HUD %s", fc.hudOff and "hidden" or "back")
-    end,
-    reset = function() state.hudAllHidden = false; if fc.hudOff then fc.hudOff = false; if not fc.on then showAll() end end end,
-}
+-- (the "hide every HUD for filming" row is gone: the free camera does that, and Trainer >
+-- Hide the HUD now takes the mod's bars too)
 
 -- Reticle viewer: NumPad - steps through the game's unused placeholder crosshairs, shown in
 -- the middle of Player 1's screen with their name (to pick ones for powers and auras)

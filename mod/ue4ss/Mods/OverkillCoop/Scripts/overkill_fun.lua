@@ -92,8 +92,6 @@ add({ key = "c_pkdrag", page = P_COMBAT, label = "PK: air drag (what you hold an
     get = function() return pkFeel.drag end, set = function(v) pkFeel.drag = v end })
 add({ key = "c_pkheavy", page = P_COMBAT, label = "PK: vehicles feel heavier", options = { "Off", "On" },
     get = function() return pkFeel.heavy end, set = function(v) pkFeel.heavy = v end })
-add({ key = "c_pkflail", page = P_COMBAT, label = "TEST  PK: people you hold flail (go limp)", options = { "Off", "On" },
-    get = function() return pkFeel.flail end, set = function(v) pkFeel.flail = v end })
 local function setDamping(a, k)
     pcall(function() a:K2_GetRootComponent():SetLinearDamping(k) end)
     pcall(function() a.Mesh:SetLinearDamping(k) end)

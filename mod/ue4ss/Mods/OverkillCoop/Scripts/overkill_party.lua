@@ -152,6 +152,8 @@ state.partyBringTo = function(toPc)
     end
 end
 state.removeExtraPlayers = function() removePlayer(3) end
+state.partyAdd = function(slot) return addPlayer(slot) end
+state.partyRemove = function(slot) return removePlayer(slot) end
 
 -- the tags turn to face Player 1's camera (they read backwards otherwise)
 OK.addTickJob("partyTags", 0.1, function()
@@ -216,7 +218,7 @@ end
 
 state.trainerExtras = state.trainerExtras or {}
 state.trainerExtras[#state.trainerExtras + 1] = {
-    key = "x_party", page = 3, label = "TEST  Players 3 and 4 (groundwork: no pad control yet)",
+    key = "x_party", page = 12, label = "Players 3 and 4 (Ctrl+Y adds the next player, Ctrl+I takes the last one out)",
     options = { "Off", "Player 3", "Players 3 + 4" },
     get = function()
         if valid(state.extraPlayers[4]) then return "Players 3 + 4" end

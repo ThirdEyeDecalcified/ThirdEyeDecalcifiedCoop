@@ -927,8 +927,17 @@ end
 ------------------------------------------------------------------------------------------
 -- Keybinds
 ------------------------------------------------------------------------------------------
+-- Ctrl+Y: the next player (2, then 3, then 4); Ctrl+I: the last one goes (4, then 3, then 2)
 RegisterKeyBind(Key.Y, { ModifierKey.CONTROL }, function()
-    runGame("spawnPlayer2", spawnPlayer2)
+    runGame("spawnPlayer2", function()
+        if valid(state.p2) and state.partyAdd then
+            local ex = state.extraPlayers or {}
+            if not valid(ex[3]) then state.partyAdd(3) elseif not valid(ex[4]) then state.partyAdd(4)
+            else log("Players: all four are in already") end
+            return
+        end
+        spawnPlayer2()
+    end)
 end)
 
 RegisterKeyBind(Key.T, { ModifierKey.CONTROL }, function()
@@ -940,7 +949,12 @@ RegisterKeyBind(Key.T, { ModifierKey.CONTROL, ModifierKey.SHIFT }, function()
 end)
 
 RegisterKeyBind(Key.I, { ModifierKey.CONTROL }, function()
-    runGame("removePlayer2", removePlayer2)
+    runGame("removePlayer2", function()
+        local ex = state.extraPlayers or {}
+        if state.partyRemove and valid(ex[4]) then state.partyRemove(4) return end
+        if state.partyRemove and valid(ex[3]) then state.partyRemove(3) return end
+        removePlayer2()
+    end)
 end)
 
 ------------------------------------------------------------------------------------------
@@ -4711,6 +4725,15 @@ local function barsTick()
                 barsLogged = true
                 log("Player bars: %s", b and "on" or ("not available: " .. tostring(made)))
             end
+        end
+        -- Trainer > Hide the HUD: the mod's own bars go too (they stayed on screen)
+        local hideMine = state.hudHiddenByTrainer and state.hudHiddenByTrainer(slot)
+        if b and hideMine then
+            if not b.hiddenByTrainer then b.hiddenByTrainer = true; pcall(function() b.widget:SetVisibility(2) end) end
+            b = nil
+        elseif b and b.hiddenByTrainer then
+            b.hiddenByTrainer = nil
+            pcall(function() b.widget:SetVisibility(4) end)
         end
         if b then
             local pawn = getPawn(pc)
@@ -8525,7 +8548,7 @@ log("Keys: Ctrl+Y add Player 2 | Ctrl+I remove Player 2 | Ctrl+T bring P2 to P1 
             get = function() return state.trWreck or "Off" end,
             set = function(v) state.trWreck = v; log("Trainer: buildings wreckable on foot: %s", v) end }
         state.trainerExtras[#state.trainerExtras + 1] = { key = "x_ff", page = 4,
-            label = "TEST  Enemies' friendly fire (their shots hurt each other)",
+            label = "Enemies' friendly fire (their shots hurt each other)",
             options = { "Off", "On" },
             get = function() return state.trFF or "Off" end,
             set = function(v) state.trFF = v; log("Trainer: enemy friendly fire %s", v) end }
@@ -9393,7 +9416,7 @@ log("Keys: Ctrl+Y add Player 2 | Ctrl+I remove Player 2 | Ctrl+T bring P2 to P1 
     local PAGES = { "Welcome", "Controls", "Players", "World", "Spawn & travel", "Active", "Known issues", "Projectiles", "Upgrades",
         "Combat & Powers", "Fun", "Co-op", "Skins" }
     -- the order the tabs are shown and stepped through (page numbers stay as they are)
-    local TAB_ORDER = { 1, 6, 3, 13, 10, 8, 9, 4, 11, 12, 2, 7 }   -- (Spawn & travel's rows went to World and Fun)
+    local TAB_ORDER = { 1, 6, 3, 13, 10, 4, 11, 12, 8, 9, 2, 7 }   -- (Spawn & travel's rows went to World and Fun)
     local function tabStep(page, dir)
         local at = 1
         for k, pg in ipairs(TAB_ORDER) do if pg == page then at = k end end
@@ -9741,7 +9764,6 @@ log("Keys: Ctrl+Y add Player 2 | Ctrl+I remove Player 2 | Ctrl+T bring P2 to P1 
         row("wanted", "Wanted level", wantedOptions(), state.trWanted or "Game decides", applyWanted)
         row("bounds", "Map limits / Pox's 'turn around' (until the map reloads)", { "Normal", "No out-of-bounds death",
             "No limits, no edge walls (can fall off the map)" }, state.trBounds or "Normal", applyBounds)
-        row("holo", "Holobob never runs out or gets compromised", { "Off", "On" }, state.trHolo or "Off", applyHolobob)
         local who = valid(state.p2) and WHO or { "Off", "On" }
         row("ammo", "Infinite ammo", who, state.trAmmo or "Off", applyAmmo)
         row("god", "God mode (shield and health stay full)", who, state.trGod or "Off", applyGod)

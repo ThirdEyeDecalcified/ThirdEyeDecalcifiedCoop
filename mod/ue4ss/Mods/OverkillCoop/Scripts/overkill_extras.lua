@@ -142,7 +142,7 @@ local function applyFov()
     end
 end
 OK.onWorldChange(function() fovBase = {} end)
-add({ key = "x_fov", page = 4, label = "TEST  Camera field of view (both players)", options = { "Game default", "80", "100", "120" },
+add({ key = "x_fov", page = 4, label = "Camera field of view (both players)", options = { "Game default", "80", "100", "120" },
     get = function() return state.trFov or "Game default" end,
     set = function(v) state.trFov = v; fovWanted = FOVS[v]; applyFov(); log("Trainer: field of view %s", v) end,
     reset = function() if fovWanted then fovWanted = nil; applyFov() end; state.trFov = nil end })
@@ -187,7 +187,7 @@ OK.onWorldChange(function() npcScale, npcTouched = 1.0, {}; state.trNpcSize = ni
 -- TEST NPCs can't die
 ------------------------------------------------------------------------------------------
 local noDeath = false
-add({ key = "x_nodeath", page = 4, label = "TEST  People can't die (they heal back up)", options = { "Off", "On" },
+add({ key = "x_nodeath", page = 4, label = "People can't die (they heal back up)", options = { "Off", "On" },
     get = function() return state.trNoDeath or "Off" end,
     set = function(v) state.trNoDeath = v; noDeath = v == "On"; log("Trainer: NPCs can't die %s", v) end,
     reset = function() noDeath = false; state.trNoDeath = nil end })
@@ -229,7 +229,7 @@ local function setHud(i, hidden)
 end
 OK.onWorldChange(function() hudWas = {} end)
 state.setHudHidden = function(i, hidden) setHud(i, hidden or hudHidden[i]) end   -- (the wheel uses this too)
-add({ key = "x_hud", page = 3, label = "TEST  Hide the HUD", options = { "Off", "Player 1", "Player 2", "Both" },
+add({ key = "x_hud", page = 3, label = "Hide the HUD (the game's and the mod's)", options = { "Off", "Player 1", "Player 2", "Both" },
     get = function() return state.trHud or "Off" end,
     set = function(v)
         state.trHud = v
@@ -588,7 +588,7 @@ end)
 ------------------------------------------------------------------------------------------
 -- TEST Endless concentration (the mind-power meter never runs out)
 ------------------------------------------------------------------------------------------
-add({ key = "x_conc", page = 3, label = "TEST  Endless concentration (mind powers)", options = { "Off", "On" },
+add({ key = "x_conc", page = 3, label = "Endless concentration (mind powers)", options = { "Off", "On" },
     get = function() return state.endlessConc and "On" or "Off" end,
     set = function(v) state.endlessConc = v == "On"; log("Trainer: endless concentration %s", v) end,
     reset = function() state.endlessConc = false end })
@@ -643,7 +643,7 @@ OK.onWorldChange(function() slow.mode, slow.touched = "Off", {} end)
 -- TEST Bouncing traffic: cars near you hop into the air now and then
 ------------------------------------------------------------------------------------------
 local bounce = { mode = "Off" }
-add({ key = "x_bounce", page = 4, label = "TEST  Bouncing traffic", options = { "Off", "Hops", "Moon launch" },
+add({ key = "x_bounce", page = 4, label = "Bouncing traffic", options = { "Off", "Hops", "Moon launch" },
     get = function() return bounce.mode end,
     set = function(v) bounce.mode = v; log("Trainer: bouncing traffic %s", v) end,
     reset = function() bounce.mode = "Off" end })

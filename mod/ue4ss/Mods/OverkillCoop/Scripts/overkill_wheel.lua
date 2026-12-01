@@ -3516,7 +3516,7 @@ psiClass = function(key)
     local c = StaticFindObject(path)
     return valid(c) and c or nil
 end
-fireProjectile = function(cls, from, to, pawn, speed, lob)
+fireProjectile = function(cls, from, to, pawn, speed, lob, opts)
     local dx, dy, dz = to.X - from.X, to.Y - from.Y, to.Z - from.Z
     local yaw = math.deg(math.atan(dy, dx))
     local pitch = math.deg(math.atan(dz, math.sqrt(dx * dx + dy * dy)))
@@ -3524,12 +3524,37 @@ fireProjectile = function(cls, from, to, pawn, speed, lob)
     if not (ok and valid(pr)) then return nil end
     pcall(function() pr:SetOwner(pawn) end)
     pcall(function() pr.Instigator = pawn end)
+    -- the game's own launch (from the header dump: ABFGProjectile_Object:FireProjectile):
+    -- whose shot it is, which side, who it can't hit, then off it goes the way its gun sends it
+    pcall(function() pr.m_pHolder = pawn end)
+    pcall(function() pr.m_eFaction = pawn.m_faction end)
+    if opts and valid(opts.weapon) then pcall(function() pr:SetWeapon(opts.weapon) end) end
+    pcall(function()
+        local arr = pr.m_aIgnoreHitActors
+        arr[arr:GetArrayNum() + 1] = pawn
+        if opts and valid(opts.ignore) then arr[arr:GetArrayNum() + 1] = opts.ignore end
+    end)
+    do
+        local dd = math.max(1, math.sqrt(dx * dx + dy * dy + dz * dz))
+        local dirU = { X = dx / dd, Y = dy / dd, Z = dz / dd }
+        local homing = nil
+        if opts and valid(opts.homingTarget) then pcall(function() homing = opts.homingTarget:K2_GetRootComponent() end) end
+        local okF, errF = pcall(function() pr:FireProjectile((opts and opts.maxDist) or CFG.GUN_MAX_DISTANCE or 30000, homing, dirU) end)
+        if not state.fireProjLogged then
+            state.fireProjLogged = true
+            wlog("Projectiles: the game's own launch %s", okF and "called" or ("failed: " .. tostring(errF)))
+        end
+        if okF then
+            pcall(function() pr:Activate() end)
+            return pr
+        end
+    end
     -- give it its flight (it hung in the air): the projectile part's speed toward the target
     local d = math.max(1, math.sqrt(dx * dx + dy * dy + dz * dz))
     local spd = speed or CFG.PSI_SHOT_SPEED or 2200
     local v = { X = dx / d * spd, Y = dy / d * spd, Z = dz / d * spd + (lob or CFG.PSI_SHOT_LOB or 250) }
     local pm = nil
-    for _, nm in ipairs({ "ProjectileMovement", "m_pProjectileMovement", "ProjectileMovementComponent", "MovementComponent" }) do
+    for _, nm in ipairs({ "m_pMovementComponent", "ProjectileMovement", "m_pProjectileMovement", "ProjectileMovementComponent", "MovementComponent" }) do
         pm = subObj(pr, nm)
         if pm then break end
     end
@@ -4113,11 +4138,14 @@ CAST.sentry = function(i, p, pc, pawn, pressed, held, dt)
                 local d = nl and dist(nl, pos)
                 if d and d < bd and (CFG.SENTRY_ENEMIES_ONLY and isEnemy(n) or not CFG.SENTRY_ENEMIES_ONLY) and not isPlayerPawn(n)
                     and not (state.deadChar and state.deadChar(n)) then
-                    best, bd = n, d
+                    -- never someone hidden (the game's spare crowd, a snatched or blown-up body):
+                    -- the drone kept killing invisible people
+                    local okH, hid = pcall(function() return n.bHidden end)
+                    if not (okH and hid == true) then best, bd = n, d end
                 end
             end
             -- keep zapping the same person while they're alive and in range
-            if valid(s.target) and not (state.deadChar and state.deadChar(s.target)) then
+            if valid(s.target) and not (state.deadChar and state.deadChar(s.target)) and not (pcall(function() return s.target.bHidden end) and s.target.bHidden == true) then
                 local tl = locOf(s.target)
                 if tl and dist(tl, pos) < CFG.SENTRY_RANGE * 1.15 then best = s.target end
             end
@@ -5722,7 +5750,7 @@ end)()
         local spd = nil
         pcall(function()
             local cdo = cls:GetCDO()
-            for _, nm in ipairs({ "ProjectileMovement", "m_pProjectileMovement", "ProjectileMovementComponent" }) do
+            for _, nm in ipairs({ "m_pMovementComponent", "ProjectileMovement", "m_pProjectileMovement", "ProjectileMovementComponent" }) do
                 local pm = subObj(cdo, nm)
                 if pm then
                     local v = pm.InitialSpeed
@@ -5749,7 +5777,8 @@ end)()
     local function impact(at, pawn, n, target, pellets)
         if isExplosive(n) then
             pcall(blast, at, pawn, CFG.GUN_BLAST_RADIUS or 420)
-            pcall(playFx, CFG.GUN_BLAST_FX or "/Game/VFX/PFX/Gameplay/Misc/Cows/PFX_CowExplosion.PFX_CowExplosion", at, 0.7)
+            -- (the game's own explosion: the radioactive cow's green one made every shot look alike)
+            if CFG.GUN_BLAST_FX then pcall(playFx, CFG.GUN_BLAST_FX, at, 0.7) else pcall(gameExplosion, at, pawn) end
             pcall(playSound, "/Game/Audio/Cues/Weapon/NPC/s_weap_explosion_cue.s_weap_explosion_cue", at, 0.8)
             return
         end
@@ -5804,6 +5833,18 @@ end)()
         local t0, checked, manual, stuck = os.clock(), false, false, 0
         local label = n and niceName(n) or "shot"
         local function standIn(at)
+            -- the projectile's own hit first (native OnImpact: its damage, its blast, its effects)
+            if valid(pr) and CFG.GUN_NATIVE_IMPACT ~= false then
+                local dx, dy, dz = land.X - start.X, land.Y - start.Y, land.Z - start.Z
+                local dl = math.max(1, math.sqrt(dx * dx + dy * dy + dz * dz))
+                local okI = pcall(function() pr:OnImpact(at, { X = dx / dl, Y = dy / dl, Z = dz / dl }, { X = -dx / dl, Y = -dy / dl, Z = -dz / dl }, nil) end)
+                if okI then
+                    if not flightLogged[label .. "imp"] then flightLogged[label .. "imp"] = true; wlog("Gun power %s: its own impact called", label) end
+                    -- (its own hit doesn't always reach the person: a little mod damage on top for them)
+                    if valid(target) and not onLand then pcall(hurt, target, (CFG.GUN_POWER_DAMAGE or 40) * 0.5, pawn) end
+                    return
+                end
+            end
             if onLand then pcall(onLand, at, target) else impact(at, pawn, n, target, pellets) end
         end
         addJob("gunShot", function()
@@ -5887,7 +5928,8 @@ end)()
         local fired = 0
         for _ = 1, pellets do
             local aimAt = spreadTo(start, to, spread)
-            local ok, pr = pcall(fireProjectile, W.cls, start, aimAt, owner, spd, lob)
+            local ok, pr = pcall(fireProjectile, W.cls, start, aimAt, owner, spd, lob,
+                { weapon = opt and opt.weaponActor, ignore = opt and opt.aimPawn })
             if ok and pr then fired = fired + 1; flyShot(pr, start, aimAt, spd, owner, n, pellets) end
         end
         state.gunSkipKey = nil
