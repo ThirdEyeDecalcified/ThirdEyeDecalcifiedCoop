@@ -216,7 +216,7 @@ local RETICLES = {
 -- the prototype crosshairs are loaded in the main menu (nothing loads from disk in a map)
 if state.bankAdd then
     for _, n in ipairs(RETICLES) do
-        state.bankAdd("/Game/UI/PLACEHOLDERS/" .. n .. "." .. n)   -- (the flare lives here too)
+        state.bankAdd("/Game/UI/PLACEHOLDERS/" .. n .. "." .. n)
     end
 end
 local retIdx = 0

@@ -3188,13 +3188,11 @@ state.overloadOn = function(i, pawn, n, gen)
             -- (the last moments: the same green marker, bigger and brighter, not a second picture)
             -- the power's own icon (from the wheel) over their head; the prototype marker only
             -- if that can't be had
-            -- (prototype crosshairs 11 and 19 in the NumPad - viewer: 11 while overloaded, 19 in
-            -- the last moments before it goes off)
+            -- (prototype crosshair 11 in the NumPad - viewer, in its own colours, the whole time)
             local icon = CFG.OVERLOAD_ICON_MARKER and powerTexture("Overload Mutation") or nil
-            local pic = icon or (late and (CFG.OVERLOAD_MARKER_LATE or "Tex2D_sucess_flare_DUMMY") or (CFG.OVERLOAD_MARKER or "PLACEHOLDER_Crosshair_AnalProbe"))
+            local pic = icon or (CFG.OVERLOAD_MARKER or "PLACEHOLDER_Crosshair_AnalProbe")
             local tag = late and "!" or "?"
             local tintM = nil
-            if not icon and not late then tintM = { R = 0.25, G = 1, B = 0.15, A = 1 } end
             for vi, vpc in ipairs(controllers()) do
                 local id = "overload" .. key .. "_" .. vi
                 if late and not lateShown then pcall(state.texMarkerHide, id .. "?") end
