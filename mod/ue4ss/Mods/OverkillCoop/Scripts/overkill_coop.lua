@@ -11010,6 +11010,66 @@ end)()
           options = lookOpts, show = function() return true end,
           get = function() return look.pick end,
           set = function(v) look.pick = v or GAME_LOOK; pcall(applyLook, true) end })
+    -- ---------- Skin scan: one press steps Player 2 through every skin ----------
+    -- Each skin's 3D parts (the body model and anything attached: hair, jetpack...) with their
+    -- materials go to the log, then Player 2 gets their own skin back. Tells which heads, bodies
+    -- and jetpacks can be mixed between skins.
+    local function partsOf(pw)
+        local out, seen = {}, {}
+        local function addComp(c)
+            if not valid(c) then return end
+            local k = keyOf(c)
+            if seen[k] then return end
+            seen[k] = true
+            local model
+            pcall(function() model = c.SkeletalMesh end)
+            if not valid(model) then pcall(function() model = c.StaticMesh end) end
+            if not valid(model) then return end
+            local mats, n = {}, 0
+            pcall(function() n = c:GetNumMaterials() end)
+            for m = 0, n - 1 do pcall(function() mats[#mats + 1] = shortName(c:GetMaterial(m)) end) end
+            local vis = true
+            pcall(function() vis = c:IsVisible() end)
+            out[#out + 1] = string.format("%s [%s] model %s%s | %s", shortName(c), (nameOf(c):match("^(%S+)") or "?"),
+                nameOf(model):match("%s(/%S+)$") or shortName(model), vis and "" or " (hidden)", table.concat(mats, ", "))
+        end
+        addComp(subObj(pw, "Mesh"))
+        for _, field in ipairs({ "BlueprintCreatedComponents", "InstanceComponents" }) do
+            pcall(function() pw[field]:ForEach(function(_, e) pcall(addComp, e:get()) end) end)
+        end
+        return out
+    end
+    local function setSkinOf(pc, name)
+        local ps = subObj(pc, "PlayerState")
+        local tag = { TagName = FName(name) }
+        if ps then pcall(function() ps:SetSelectedSkin(tag, false, CFG.SKIN_MARK_USER_CHANGED) end) end
+        local pw = getPawn(pc)
+        if valid(pw) then pcall(function() pw:OnSkinChanged(tag) end) end
+    end
+    add({ key = "act_skinscanall", page = 13, label = "Scan every skin (Player 2 tries each one for ~40 s; results in the log)",
+          options = { "(choose)", "Scan" }, show = function() return valid(state.p2) end,
+          get = function() return "(choose)" end,
+          set = function(v)
+              if v ~= "Scan" or not valid(state.p2) then return end
+              local list = loadSkinList()
+              local ps = subObj(state.p2, "PlayerState")
+              local orig = ps and tagNameOf(ps, "m_oSelectedSkinTag")
+              log("Skin scan: %d skins, %.1f s each (Player 2 goes back to %s after)", #list, 2.5, tostring(orig))
+              for i, name in ipairs(list) do
+                  later((i - 1) * 2.5, "skinScanSet", function() if valid(state.p2) then setSkinOf(state.p2, name) end end)
+                  later((i - 1) * 2.5 + 2.0, "skinScanRead", function()
+                      local pw = valid(state.p2) and getPawn(state.p2)
+                      if not valid(pw) then return end
+                      local parts = partsOf(pw)
+                      log("Skin scan %d/%d %s: %d part(s)", i, #list, name, #parts)
+                      for _, line in ipairs(parts) do log("    %s", line) end
+                  end)
+              end
+              later(#list * 2.5 + 0.5, "skinScanDone", function()
+                  if valid(state.p2) and orig then setSkinOf(state.p2, orig) end
+                  log("Skin scan: done")
+              end)
+          end })
     addTickJob("p1Look", 1.0, function()
         if look.pick ~= GAME_LOOK and os.clock() > (state.mapQuietUntil or 0) + 2 then pcall(applyLook, false) end
     end)
