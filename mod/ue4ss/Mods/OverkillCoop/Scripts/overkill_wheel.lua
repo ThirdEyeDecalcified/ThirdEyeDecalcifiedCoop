@@ -3986,7 +3986,9 @@ OK.addTickJob("mindPowerFx", 0.0, function()
     local k = 1
     while k <= #fx.jobs do
         local j = fx.jobs[k]
+        state.curSub = j.name
         local ok, keep = pcall(j.fn, dt)
+        state.curSub = nil
         if not ok then wlog("%s failed: %s", j.name, tostring(keep)) end
         if ok and keep then
             k = k + 1

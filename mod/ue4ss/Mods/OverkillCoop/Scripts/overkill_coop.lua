@@ -343,15 +343,30 @@ end
 -- second call in the same frame (under 4 ms later) is skipped. A job that keeps failing
 -- writes its error once every 10 seconds, not every frame (a log write each frame stutters).
 state.QUIET_OK = { worldChangeGuard = true }
+-- Testing aid: job names listed one per line in skip_jobs.txt (next to this file) never run
+state.SKIP_JOBS = {}
+;(function()
+    local here = (debug.getinfo(1, "S").source or ""):gsub("^@", ""):match("^(.*[/\\])") or ""
+    local f = io.open(here .. "skip_jobs.txt", "r")
+    if f then
+        for line in f:lines() do
+            local n = line:match("^%s*([%w_]+)%s*$")
+            if n then state.SKIP_JOBS[n] = true end
+        end
+        f:close()
+    end
+end)()
 local function runTickJobs(now)
     if now - (state.lastJobsAt or -1) < 0.004 then return end
     state.lastJobsAt = now
+    state.lastTickAt = now
     -- around a map change (from the moment the game starts loading until a few seconds after
     -- the new map is there) only the map-change watcher runs: the rest touched things that
     -- were being torn down (crashes going to the mothership right after loading in)
     local quiet = state.mapQuietUntil and (state.mapQuietUntil == math.huge or now < state.mapQuietUntil)
     for _, j in ipairs(tickJobs) do
         if quiet and not state.QUIET_OK[j.name] then goto skip end
+        if state.SKIP_JOBS[j.name] then goto skip end
         if now - j.last >= j.interval then
             -- after a map change, each job's first run is written down (so if the game goes
             -- down while a map starts, the log shows what was running last)
@@ -360,7 +375,11 @@ local function runTickJobs(now)
                 log("start-up: %s", j.name)
             end
             j.last = now
+            state.curJob = j.name
             local ok, err = pcall(j.fn)
+            state.curJob = nil
+            local took = os.clock() - now
+            if took > 0.25 then log("slow job: %s took %.2f s", j.name, took) end
             if not ok then
                 j.errors = (j.errors or 0) + 1
                 if now - (j.errAt or -100) >= 10 then
@@ -387,7 +406,9 @@ addTickJob("later", 0, function()
     end
     laterQueue = keep
     for _, e in ipairs(due) do
+        state.curJob = "later: " .. tostring(e.label)
         local ok, err = pcall(e.fn)
+        state.curJob = "later"
         if not ok then log("%s: LUA ERROR: %s", e.label, tostring(err)) end
     end
 end)
@@ -7100,6 +7121,35 @@ LoopAsync(250, function()
     end)
     return false
 end)
+
+-- Freeze finder (testing): a second timer that only reads two values. If the game stops
+-- running the jobs for 4 s it writes down which job (if any) was in the middle of running,
+-- so a frozen game still leaves a clue. Loading screens show up here too, that's normal.
+;(function()
+    if CFG.WATCHDOG == false then return end
+    local stalled = false
+    LoopAsync(1000, function()
+        local at = state.lastTickAt
+        if not at then return false end
+        local gap = os.clock() - at
+        if gap > 4 and not stalled then
+            stalled = true
+            log("WATCHDOG: no game tick for %.0f s. Running: %s%s", gap,
+                tostring(state.curJob or "no job of ours (the game itself, or a hook)"),
+                state.curSub and (" / " .. tostring(state.curSub)) or "")
+        elseif gap < 2 and stalled then
+            stalled = false
+            log("WATCHDOG: game ticking again")
+        end
+        return false
+    end)
+end)()
+
+;(function()
+    local skipped = {}
+    for n in pairs(state.SKIP_JOBS) do skipped[#skipped + 1] = n end
+    if #skipped > 0 then log("skip_jobs.txt: not running %s", table.concat(skipped, ", ")) end
+end)()
 
 pcall(state.applySplit)
 log("Loaded. Pads: Start on pad 2 = join | Select + L3 = bring the other player to you")
