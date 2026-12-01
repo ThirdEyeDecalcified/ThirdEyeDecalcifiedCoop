@@ -7322,6 +7322,7 @@ end)
     local total = 0
     addTickJob("assetBank", 0, function()
         if state.inLiveMap or not state.mapQuietUntil or state.mapQuietUntil == math.huge then return end
+        if os.clock() < state.mapQuietUntil + 2 then return end   -- (the menu settles first)
         if not state.bankFilled then
             state.bankFilled = true; refill(); total = #queue
             -- something to draw the progress line with in the main menu (no HUD there)
@@ -7332,8 +7333,12 @@ end)
                 end
             end
         end
-        if #queue == 0 then return end
-        -- as much as a quarter of a second each time (the menu is still; a short stutter there is fine)
+        if #queue == 0 or state.bankPending then return end
+        -- the loading itself runs from UE4SS's game-thread queue, not inside the per-frame update
+        -- that runs this job (loading from disk inside the game state's update locked the game up)
+        state.bankPending = true
+        ExecuteInGameThread(function()
+          local okB, errB = pcall(function()
         local t0 = os.clock()
         local done = 0
         while #queue > 0 and os.clock() - t0 < 0.1 do
@@ -7369,6 +7374,10 @@ end)
                 if valid(snd) then StaticFindObject("/Script/Engine.Default__GameplayStatics"):PlaySound2D(getWorld(), snd, 0.6, 1, 0, nil, nil) end
             end) end
         end
+          end)
+          state.bankPending = false
+          if not okB then log("Asset bank: %s", tostring(errB)) end
+        end)
     end)
     onWorldChange(function() state.bankFilled = false; reported = false end)
 end)()
