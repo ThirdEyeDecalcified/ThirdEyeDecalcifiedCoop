@@ -414,6 +414,57 @@ OK.addTickJob("funUfoSize", 1.0, function() if ufoPick ~= "Normal" then applyUfo
     end)
 end)()
 
+-- Skin scan (to see which skins can swap heads / bodies / jetpacks): every 3D part on a
+-- player's Crypto, its model and its materials, written to the log once per look. Runs by
+-- itself 1.5 s after a skin change made through the mod; "Scan skins now" for any other time.
+;(function()
+    local seen = {}
+    local function scan(pc, why)
+        local pw = valid(pc) and getPawn(pc)
+        if not valid(pw) or OK.nameOf(pw):find("UFO") then return end
+        local parts = {}
+        local okC, comps = pcall(function() return pw:K2_GetComponentsByClass(StaticFindObject("/Script/Engine.MeshComponent")) end)
+        if not (okC and comps) then
+            okC, comps = pcall(function() return pw:GetComponentsByClass(StaticFindObject("/Script/Engine.MeshComponent")) end)
+        end
+        local list = {}
+        if okC and comps then pcall(function() comps:ForEach(function(_, e) list[#list + 1] = e:get() end) end) end
+        for _, c in ipairs(list) do
+            if valid(c) then
+                local model = "?"
+                pcall(function() model = OK.shortName(c.SkeletalMesh) end)
+                if model == "?" or model == "<invalid>" then pcall(function() model = OK.shortName(c.StaticMesh) end) end
+                local mats = {}
+                local n = 0
+                pcall(function() n = c:GetNumMaterials() end)
+                for k = 0, n - 1 do pcall(function() mats[#mats + 1] = OK.shortName(c:GetMaterial(k)) end) end
+                local kind = (OK.nameOf(c):match("^(%S+)") or "?"):gsub("Component$", "")
+                local visible = true
+                pcall(function() visible = c:IsVisible() end)
+                parts[#parts + 1] = string.format("%s [%s] model %s%s | materials: %s", OK.shortName(c), kind, model,
+                    visible and "" or " (hidden)", #mats > 0 and table.concat(mats, ", ") or "-")
+            end
+        end
+        local tag = "?"
+        pcall(function() tag = OK.tagNameOf and OK.tagNameOf(OK.subObj(pc, "PlayerState"), "m_oSelectedSkinTag") or tag end)
+        local key = table.concat(parts, ";")
+        if seen[key] then flog("Skin scan (%s): same parts as already logged", why); return end
+        seen[key] = true
+        log("Skin scan (%s, save says %s): %d 3D part(s)", why, tostring(tag), #parts)
+        for _, line in ipairs(parts) do log("    %s", line) end
+    end
+    state.skinScanLater = function(pc, why)
+        if OK.later then OK.later(1.5, "skinScan", function() pcall(scan, pc, why) end) end
+    end
+    add({ key = "act_skinscan", page = P_PLAYERS, label = "Scan skins now (writes both players' 3D parts to the log)",
+        options = { "(choose)", "Scan" },
+        get = function() return "(choose)" end,
+        set = function(v)
+            if v ~= "Scan" then return end
+            for slot, pc in ipairs(controllers()) do pcall(scan, pc, "P" .. slot .. " trainer") end
+        end })
+end)()
+
 ------------------------------------------------------------------------------------------
 -- WORLD
 ------------------------------------------------------------------------------------------

@@ -3068,6 +3068,7 @@ local function cycleSkin(pc, dir, label)
             okE, errE = pcall(function() pawn:OnSkinChanged(tag) end)
             if not okE then okE, errE = pcall(function() pawn:OnSkinChanged() end) end
             log("  pawn OnSkinChanged: %s", okE and "called" or ("failed: " .. tostring(errE)))
+            if state.skinScanLater then pcall(state.skinScanLater, pc, label) end
         end
         if (not okE) or label ~= "P1" then   -- P2, P3 and P4 need the variation pushed too
             local vc = subObj(pawn, "m_pVariationComponent")
@@ -9841,7 +9842,7 @@ OverkillCoop = {
     state = state, CFG = CFG, log = log, valid = valid, nameOf = nameOf, shortName = shortName,
     subObj = subObj, getPawn = getPawn, kbDown = kbDown, player1Controller = player1Controller,
     hudWidgetsOf = hudWidgetsOf, addTickJob = addTickJob, onWorldChange = onWorldChange,
-    getWorld = getWorld, getStatics = getStatics, arrayToList = arrayToList, keyOf = keyOf,
+    getWorld = getWorld, getStatics = getStatics, arrayToList = arrayToList, keyOf = keyOf, tagNameOf = tagNameOf,
     runGame = runGame, later = later, stat = stat, setRatio = setRatio, healthRatio = healthRatio,
 }
 
@@ -10998,6 +10999,7 @@ end)()
         look.doneFor, look.done = key, look.pick
         state.skinGen = (state.skinGen or 0) + 1
         log("Player 1 look: %s (%s) %s", look.pick, tagName, ok and "shown" or ("failed: " .. tostring(err)))
+        if state.skinScanLater then pcall(state.skinScanLater, pc, "P1 look") end
     end
     add({ key = "p1look", page = PAGE_PLAYERS, label = "Player 1 look (doesn't change your save)",
           options = lookOpts, show = function() return true end,
