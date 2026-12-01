@@ -7473,7 +7473,7 @@ end)
         return p0:find("/Game/", 1, true) and not p0:find("PersistentLevel", 1, true) and not p0:find("/Transient", 1, true)
     end
     local function gather(root, out, seen, depth)
-        if depth > 2 or not valid(root) then return end
+        if depth > 3 or not valid(root) then return end
         local cls = nil
         pcall(function() cls = root:GetClass() end)
         local guard = 0
@@ -7491,7 +7491,7 @@ end)
                             if not seen[key] then
                                 seen[key] = true
                                 if isAsset(vv) then out[#out + 1] = vv; gather(vv, out, seen, depth + 1)
-                                elseif depth < 2 then gather(vv, out, seen, depth + 1) end   -- (its parts: components, weapons)
+                                elseif depth < 3 then gather(vv, out, seen, depth + 1) end   -- (its parts: components, weapons and theirs)
                             end
                         end
                     end
@@ -7531,6 +7531,23 @@ end)
                 for _, m in ipairs(made) do
                     local out, seen = {}, {}
                     pcall(gather, m.a, out, seen, 0)
+                    -- every part of it too (meshes, animation, effects on its components)
+                    pcall(function()
+                        for _, c in ipairs(m.a:K2_GetComponentsByClass(StaticFindObject("/Script/Engine.ActorComponent")) or {}) do
+                            local cc = c
+                            if type(c) == "userdata" and not valid(c) then pcall(function() cc = c:get() end) end
+                            if valid(cc) then pcall(gather, cc, out, seen, 1) end
+                        end
+                    end)
+                    pcall(function()
+                        local att = {}
+                        m.a:GetAttachedActors(att)
+                        for _, x in ipairs(att) do
+                            local xx = x
+                            if type(x) == "userdata" and not valid(x) then pcall(function() xx = x:get() end) end
+                            if valid(xx) then pcall(gather, xx, out, seen, 1) end
+                        end
+                    end)
                     pcall(function()
                         local c = m.a:GetController()
                         if valid(c) then gather(c, out, seen, 0) end
@@ -7970,6 +7987,10 @@ log("Keys: Ctrl+Y add Player 2 | Ctrl+I remove Player 2 | Ctrl+T bring P2 to P1 
         local n = tonumber(state.trSpawnCount or "3") or 3
         local statics, world = getStatics(), getWorld()
         local made = 0
+        log("Trainer: spawning %d x %s ...", n, label)   -- (if the game freezes, this is the last line)
+        -- made from the game-thread queue, not inside the menu's per-frame update (loading from
+        -- disk inside that update is what locked the game up; the main-menu loading uses the queue)
+        local function doSpawn()
         for i = 1, n do
             local side = (i - (n + 1) / 2) * 150
             local pos = { X = loc.X + fwd.X * 600 - fwd.Y * side, Y = loc.Y + fwd.Y * 600 + fwd.X * side, Z = loc.Z + 100 }
@@ -7989,6 +8010,12 @@ log("Keys: Ctrl+Y add Player 2 | Ctrl+I remove Player 2 | Ctrl+T bring P2 to P1 
             end
         end
         log("Trainer: spawned %d x %s", made, label)
+        end
+        if CFG.SPAWN_IN_QUEUE ~= false and type(ExecuteInGameThread) == "function" then
+            ExecuteInGameThread(function() local ok, err = pcall(doSpawn); if not ok then log("Trainer: spawn error %s", tostring(err)) end end)
+        else
+            doSpawn()
+        end
     end
     -- for other parts of the mod (raining people): spawn one of this map's NPC types at a spot
     local function npcClassFor(byName, label)

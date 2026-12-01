@@ -6042,7 +6042,7 @@ end)()
     -- or Holobob once and the log lists them: that's what the chain needs to be told)
     local bbLast = nil
     OK.addTickJob("effectBlackboardProbe", 1.0, function()
-        if CFG.BB_PROBE == false then return end
+        if CFG.BB_PROBE ~= true then return end   -- (replaced by effectChainProbe)
         local pawn = getPawn(OK.player1Controller())
         local comp = valid(pawn) and effectComp(pawn)
         if not comp then return end
@@ -6066,6 +6066,71 @@ end)()
             bbLast = line
             wlog("Effect blackboard (Crypto): %s", line)
         end
+    end)
+    -- the chain's own parts: each running effect on Crypto and the people near him (its id,
+    -- the actor it made, its particle effects and its own blackboard's names), written down
+    -- once per kind. Use the game's own Forget / Distract / Holobob and the log shows what the
+    -- chain is made of, on both ends.
+    local seenFx = {}
+    local function bbNames(bb)
+        local parts = {}
+        if not (bb and valid(bb)) then return "" end
+        for _, f in ipairs({ "m_aActorValues", "m_aVectorValues", "m_aObjectValues", "m_aActorComponentValues", "m_aFloatValues", "m_aColorValues", "m_aNameValues", "m_aIntValues", "m_aBoolValues" }) do
+            local names = {}
+            pcall(function()
+                bb[f]:ForEach(function(k, v)
+                    local okK, nm = pcall(function() return k:get():ToString() end)
+                    if okK and nm then names[#names + 1] = nm end
+                end)
+            end)
+            if #names > 0 then table.sort(names); parts[#parts + 1] = f:gsub("^m_a", ""):gsub("Values$", "") .. ": " .. table.concat(names, ", ") end
+        end
+        return table.concat(parts, " | ")
+    end
+    local function probeActor(a, who)
+        local comp = effectComp(a)
+        if not comp then return end
+        for _, arrName in ipairs({ "m_apPersistentContainers", "m_apNonPersistentContainers" }) do
+            pcall(function()
+                comp[arrName]:ForEach(function(_, e)
+                    local okC, c = pcall(function() return e:get() end)
+                    if not (okC and valid(c)) then return end
+                    local id = "?"
+                    pcall(function() id = tostring(c.m_eIdentifier) end)
+                    local bits = {}
+                    pcall(function() local sa = c.m_pSpawnedActor; if valid(sa) then bits[#bits + 1] = "actor " .. OK.shortName(sa:GetClass()) end end)
+                    for _, pf in ipairs({ "m_pParticleComponent", "m_pSustainParticleComponent", "m_pReleaseParticleComponent" }) do
+                        pcall(function() local pc0 = c[pf]; if valid(pc0) and valid(pc0.Template) then bits[#bits + 1] = pf:gsub("^m_p", ""):gsub("Component$", "") .. " " .. OK.shortName(pc0.Template) end end)
+                    end
+                    pcall(function() local at = c.m_pAttachToComponent; if valid(at) then bits[#bits + 1] = "on " .. OK.shortName(at) end end)
+                    local bb = ""
+                    pcall(function() bb = bbNames(c.m_pBlackboard) end)
+                    local sig = who .. "|" .. id .. "|" .. table.concat(bits, ",") .. "|" .. bb
+                    if not seenFx[sig] then
+                        seenFx[sig] = true
+                        wlog("Effect on %s: id %s %s%s", who, id, table.concat(bits, "; "), bb ~= "" and (" | blackboard " .. bb) or "")
+                    end
+                end)
+            end)
+        end
+    end
+    OK.addTickJob("effectChainProbe", 0.5, function()
+        if CFG.CHAIN_PROBE == false then return end
+        local pawn = getPawn(OK.player1Controller())
+        if not valid(pawn) then return end
+        probeActor(pawn, "Crypto")
+        local me = locOf(pawn)
+        if not me then return end
+        local near = {}
+        for _, n in ipairs(npcList()) do
+            local l = valid(n) and locOf(n)
+            if l then
+                local d = dist(l, me)
+                if d < 2500 then near[#near + 1] = { n = n, d = d } end
+            end
+        end
+        table.sort(near, function(a, b) return a.d < b.d end)
+        for k = 1, math.min(6, #near) do probeActor(near[k].n, OK.shortName(near[k].n:GetClass()):gsub("^BP_Character_", "")) end
     end)
     local function linkLook(ctx, n, power)
         if CFG.MIND_LINK_LOOK == false then return end
