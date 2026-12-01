@@ -5854,6 +5854,7 @@ do
         if lastWorld and name ~= lastWorld then
             log("World changed: %s", name)
             pcall(state.dropP1Cache)
+            if state.startGameThreadTicks then pcall(state.startGameThreadTicks) end
             state.inLiveMap = not name:find("/Menus/", 1, true)
             state.mapQuietUntil = os.clock() + (CFG.MAP_QUIET_SECONDS or 3)
             state.crumbUntil = state.mapQuietUntil + 25
@@ -7231,13 +7232,40 @@ end
 
 addTickJob("teleportCombo", 0.05, teleportTick)
 
--- The one LoopAsync: only does anything while no character tick is running the jobs.
+-- More per-frame drivers on the game thread, for when there's no character: the game state
+-- and the music system tick in the main menu too, and the saucer while you fly it. With one of
+-- these the timer thread below can stop: Lua running on that thread at the same moment as the
+-- game thread corrupted UE4SS (the same crash, UE4SS.dll+0xC7F600, in the main menu twice).
+state.gtHooked = state.gtHooked or {}
+state.startGameThreadTicks = function()
+    for _, fnPath in ipairs({
+        "/Game/Blueprints/GameState/BP_GameState.BP_GameState_C:ReceiveTick",
+        "/Game/Blueprints/Audio/BP_MusicSystem.BP_MusicSystem_C:ReceiveTick",
+        "/Game/Blueprints/Character/UFO/BP_PlayerUFO.BP_PlayerUFO_C:ReceiveTick",
+    }) do
+        if not state.gtHooked[fnPath] and valid(StaticFindObject(fnPath)) then
+            local ok = pcall(function()
+                RegisterHook(fnPath, function()
+                    pcall(function()
+                        local now = os.clock()
+                        state.gtTickAt = now
+                        runTickJobs(now)
+                    end)
+                end)
+            end)
+            state.gtHooked[fnPath] = ok
+            if ok then log("Per-frame jobs also driven by %s", fnPath:match("%.([%w_]+):") or fnPath) end
+        end
+    end
+end
+
+-- The one LoopAsync: only until something on the game thread runs the jobs every frame.
 LoopAsync(250, function()
-    -- Once the character tick runs the jobs, this timer thread stops for good: any Lua running
-    -- here at the same moment as the game thread is what corrupts UE4SS ("Ref was not function").
-    if state.tickHooked then return true end
+    -- once a game-thread driver has run, this timer thread stops for good
+    if state.tickHooked or state.gtTickAt then return true end
     runGame("tickJobs", function()
         pcall(startCrosshairFix)            -- start the per-frame hook as soon as a player exists
+        pcall(state.startGameThreadTicks)
         runTickJobs(os.clock())
     end)
     return false
@@ -7308,7 +7336,7 @@ end)
         -- as much as a quarter of a second each time (the menu is still; a short stutter there is fine)
         local t0 = os.clock()
         local done = 0
-        while #queue > 0 and os.clock() - t0 < 0.25 do
+        while #queue > 0 and os.clock() - t0 < 0.1 do
             local pth = table.remove(queue, 1)
             if not banked[pth] then
                 local obj = StaticFindObject(pth)
