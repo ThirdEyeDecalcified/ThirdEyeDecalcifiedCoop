@@ -304,6 +304,125 @@ OK.addTickJob("funTint", 1.0, function()
     for slot = 1, 2 do if tint[slot].pick and tint[slot].pick ~= "Normal" then pcall(applyTint, slot) end end
 end)
 
+-- each player's skin colours: the skin's colour pictures swapped for recoloured copies
+-- (Mods/OverkillCoop/Skins/<style>/<picture name>.jpg), loaded from disk while playing.
+-- Only skins that have pictures in that folder change; the log says which ones were found.
+;(function()
+    local STYLES = { "Normal", "Inverted", "Hue120", "Hue240", "NoRed", "NoGreen", "NoBlue", "Grey", "SwapRB" }
+    local LABEL = { Normal = "Normal", Inverted = "Inverted", Hue120 = "Hue shift +120", Hue240 = "Hue shift +240",
+        NoRed = "No red", NoGreen = "No green", NoBlue = "No blue", Grey = "Greyscale", SwapRB = "Red/blue swapped" }
+    local OPTS, BYLABEL = {}, {}
+    for _, v in ipairs(STYLES) do OPTS[#OPTS + 1] = LABEL[v]; BYLABEL[LABEL[v]] = v end
+    local here = (debug.getinfo(1, "S").source or ""):gsub("^@", ""):gsub("/", "\\")
+    local dir = (here:match("^(.*\\)Scripts\\[^\\]*$") or "") .. "Skins\\"
+    local skin = { { pick = "Normal", applied = "Normal" }, { pick = "Normal", applied = "Normal" } }  -- [slot] = { pick, pawnKey, mats = { [k] = { mid, orig = { [param] = texture } } } }
+    local texCache = {}
+    local function fileExists(p) local f = io.open(p, "rb"); if f then f:close(); return true end return false end
+    local function loadPicture(path)
+        if valid(texCache[path]) then return texCache[path] end
+        local krl = StaticFindObject("/Script/Engine.Default__KismetRenderingLibrary")
+        local ok, t = pcall(function() return krl:ImportFileAsTexture2D(OK.getWorld(), path) end)
+        if ok and valid(t) then texCache[path] = t; return t end
+        logOnce("skinload" .. path, "skin picture would not load: %s (%s)", path, tostring(t))
+        return nil
+    end
+    -- the picture slots of a material, nearest first (an instance overrides what it's made from)
+    local function textureParams(mat)
+        local out, order = {}, {}
+        local m, depth = mat, 0
+        while valid(m) and depth < 5 do
+            pcall(function()
+                m.TextureParameterValues:ForEach(function(_, e)
+                    local v = e:get()
+                    local okN, n = pcall(function() return v.ParameterInfo.Name:ToString() end)
+                    local okT, t = pcall(function() return v.ParameterValue end)
+                    if okN and n and okT and valid(t) and out[n] == nil then out[n] = t; order[#order + 1] = n end
+                end)
+            end)
+            local okP, par = pcall(function() return m.Parent end)
+            m = okP and par or nil
+            depth = depth + 1
+        end
+        return out, order
+    end
+    local function applySkin(slot)
+        local sk = skin[slot]
+        if os.clock() < (state.mapQuietUntil or 0) + 5 then return end
+        local pc = (slot == 1) and OK.player1Controller() or state.p2
+        local pw = valid(pc) and getPawn(pc)
+        local mesh = valid(pw) and subObj(pw, "Mesh")
+        if not mesh or OK.nameOf(pw):find("UFO") then return end
+        local key = OK.keyOf(pw)
+        if sk.pawnKey ~= key then sk.pawnKey, sk.mats = key, {}; sk.applied = (sk.pick == "Normal") and "Normal" or nil end
+        local nmat = 0
+        pcall(function() nmat = mesh:GetNumMaterials() end)
+        -- the game put a different material on (skin changed): start that slot again
+        for k = 0, nmat - 1 do
+            local okM, mat = pcall(function() return mesh:GetMaterial(k) end)
+            local e = sk.mats[k]
+            if e and not (okM and valid(mat) and valid(e.mid) and OK.keyOf(mat) == OK.keyOf(e.mid)) then
+                sk.mats[k] = nil; sk.applied = nil
+            end
+        end
+        if sk.applied == sk.pick then return end
+        local swapped, missing = 0, {}
+        for k = 0, nmat - 1 do
+            local okM, mat = pcall(function() return mesh:GetMaterial(k) end)
+            if okM and valid(mat) then
+                local e = sk.mats[k]
+                if not e then
+                    -- first look at this material: remember its own colour pictures
+                    local params, order = textureParams(mat)
+                    local orig = {}
+                    for _, n in ipairs(order) do
+                        local tn = OK.shortName(params[n]) or ""
+                        if tn:sub(-2) == "_c" then orig[n] = params[n] end
+                    end
+                    if next(orig) then e = { orig = orig }; sk.mats[k] = e end
+                end
+                if e then
+                    for n, origTex in pairs(e.orig) do
+                        local want = origTex
+                        if sk.pick ~= "Normal" then
+                            local path = dir .. sk.pick .. "\\" .. (OK.shortName(origTex) or "?") .. ".jpg"
+                            if fileExists(path) then want = loadPicture(path) or origTex
+                            else missing[#missing + 1] = OK.shortName(origTex) or "?" end
+                        end
+                        if want ~= origTex or valid(e.mid) then
+                            if not valid(e.mid) then
+                                if OK.nameOf(mat):find("MaterialInstanceDynamic") then e.mid = mat
+                                else
+                                    local okD, m2 = pcall(function() return mesh:CreateDynamicMaterialInstance(k, mat, FName("None")) end)
+                                    if okD and valid(m2) then e.mid = m2 end
+                                end
+                            end
+                            if valid(e.mid) then
+                                local okS = pcall(function() e.mid:SetTextureParameterValue(FName(n), want) end)
+                                if okS and want ~= origTex then swapped = swapped + 1 end
+                            end
+                        end
+                    end
+                end
+            end
+        end
+        sk.applied = sk.pick
+        flog("Player %d skin colours %s: %d picture(s) swapped%s", slot, LABEL[sk.pick] or sk.pick, swapped,
+            #missing > 0 and (" | no recoloured copy yet for: " .. table.concat(missing, ", ")) or "")
+    end
+    for slot = 1, 2 do
+        add({ key = "p_skinstyle" .. slot, page = P_PLAYERS, label = "Player " .. slot .. " skin colours (recoloured copies of the skin)", options = OPTS,
+            p2only = slot == 2 or nil,
+            get = function() return LABEL[skin[slot].pick] or "Normal" end,
+            set = function(v) skin[slot].pick = BYLABEL[v] or "Normal"; skin[slot].applied = nil; pcall(applySkin, slot) end })
+    end
+    OK.onWorldChange(function() texCache = {}; for s2 = 1, 2 do skin[s2].pawnKey = nil end end)
+    OK.addTickJob("funSkinStyle", 1.0, function()
+        for slot = 1, 2 do
+            if skin[slot].pick ~= "Normal" or skin[slot].applied ~= "Normal" then pcall(applySkin, slot) end
+        end
+    end)
+end)()
+
 ------------------------------------------------------------------------------------------
 -- WORLD
 ------------------------------------------------------------------------------------------
