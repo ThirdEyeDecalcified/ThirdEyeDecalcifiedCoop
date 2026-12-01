@@ -3783,6 +3783,14 @@ state.sentryMarkName = function()
     if valid(StaticFindObject("/Game/UI/PLACEHOLDERS/" .. want .. "." .. want)) then return want end
     return nil   -- (the "!" sprite drew as a white square)
 end
+-- everything the powers borrow goes in the asset bank (loaded in the main menu, kept for the session)
+if state.bankAdd then
+    for _, pth in ipairs({ DRONE_MESH, DRONE_FX, DRONE_SHOT, SPHERE, SHAPE_MAT, CYLINDER, DISTRACT, HOLOBOB,
+        "/Game/VFX/Materials/Meshes/M_Hologram_01.M_Hologram_01",
+        "/Game/UI/PLACEHOLDERS/PLACEHOLDER_Crosshair_ZapOMatic.PLACEHOLDER_Crosshair_ZapOMatic" }) do state.bankAdd(pth) end
+    for _, pth in ipairs(OVERLOAD_BOOMS or {}) do state.bankAdd(pth) end
+    if CFG.CLOAK_MATERIAL and CFG.CLOAK_MATERIAL ~= "" then state.bankAdd(CFG.CLOAK_MATERIAL) end
+end
 -- Furon Sentry Probe: a little drone over your shoulder that zaps enemies near you
 default("SENTRY_MARK_SECONDS", 8)      -- Gastro mark: how long the drone goes after who you marked
 default("SENTRY_MARK_RANGE", 4000)

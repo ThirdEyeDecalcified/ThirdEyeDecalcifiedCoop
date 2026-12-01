@@ -363,10 +363,21 @@ if type(LoadAsset) == "function" and not state.loadAssetWrapped then
     -- a path that didn't load isn't tried again for 30 s (some jobs asked every frame)
     state.loadFails = {}
     onWorldChange(function() state.loadFails = {} end)
+    state.bankWant = state.bankWant or {}
     LoadAsset = function(...)
         local path = tostring((...))
         local failAt = state.loadFails[path]
         if failAt and os.clock() - failAt < 30 then return nil end
+        -- inside a live map nothing is loaded from disk (the big maps keep streaming in, and a
+        -- load then locked the game up for good: the drone, a pistol bullet, a crosshair). It's
+        -- noted and loaded the next time you're in the main menu, then kept for the session.
+        if state.inLiveMap and not CFG.LOAD_IN_MAP then
+            if not state.bankWant[path] then
+                state.bankWant[path] = true
+                log("Not loaded inside a map (it will be after the next visit to the main menu): %s", path)
+            end
+            return nil
+        end
         local prev = state.curSub
         state.curSub = "loading " .. tostring((...))
         local res = table.pack(pcall(rawLoad, ...))
@@ -5810,6 +5821,7 @@ do
         local okH, errH = pcall(function()
             RegisterLoadMapPreHook(function()
                 state.mapQuietUntil = math.huge
+    state.inLiveMap = true   -- (while a map loads: no loading of our own either)
     if state.dropP1Cache then pcall(state.dropP1Cache) end      -- jobs wait until the new map is in
                 -- only when leaving a playable map (not again from the mothership / menus,
                 -- where there's nothing to undo and touching game objects isn't safe)
@@ -5838,6 +5850,7 @@ do
         if lastWorld and name ~= lastWorld then
             log("World changed: %s", name)
             pcall(state.dropP1Cache)
+            state.inLiveMap = not name:find("/Menus/", 1, true)
             state.mapQuietUntil = os.clock() + (CFG.MAP_QUIET_SECONDS or 3)
             state.crumbUntil = state.mapQuietUntil + 25
             state.crumbGen = (state.crumbGen or 0) + 1
@@ -7225,6 +7238,85 @@ LoopAsync(250, function()
     end)
     return false
 end)
+
+-- Asset bank: in the main menu (the one safe time to load from disk) everything the mod may
+-- need is loaded and put on the game session's keep-alive list (GameInstance.ReferencedObjects),
+-- so it stays in memory on every map for the rest of the session: every saved projectile and
+-- NPC/animal kind, the skins' body models, the powers' models and effects.
+;(function()
+    local queue, queued, banked = {}, {}, {}
+    state.bankAdd = function(path)
+        if type(path) ~= "string" or path == "" or queued[path] then return end
+        queued[path] = true
+        queue[#queue + 1] = path
+    end
+    local function fromFile(file, field)
+        local f = io.open(file, "r")
+        if not f then return end
+        for line in f:lines() do
+            local parts = {}
+            for w in line:gmatch("%S+") do parts[#parts + 1] = w end
+            local pth = parts[field]
+            if pth and pth:sub(1, 1) == "/" and line:sub(1, 1) ~= "#" then state.bankAdd(pth) end
+        end
+        f:close()
+    end
+    local function refill()
+        fromFile("ue4ss/Mods/OverkillCoop/projectiles.txt", 2)
+        fromFile("ue4ss/Mods/OverkillCoop/npcs.txt", 2)
+        fromFile("ue4ss/Mods/OverkillCoop/npc_guns.txt", 2)
+        for pth in pairs(state.bankWant or {}) do state.bankAdd(pth) end
+    end
+    local keepArr = nil
+    local function keep(obj)
+        if not keepArr then
+            local gi = FindFirstOf("GameInstance")
+            local okA, arr = pcall(function() return gi.ReferencedObjects end)
+            if okA and arr then keepArr = arr end
+        end
+        if not keepArr then return false end
+        local okN, n = pcall(function() return keepArr:GetArrayNum() end)
+        if not okN then return false end
+        local okS, err = pcall(function() keepArr[n + 1] = obj end)
+        local okN2, n2 = pcall(function() return keepArr:GetArrayNum() end)
+        local grew = okS and okN2 and n2 == n + 1
+        if not grew and not state.bankKeepWarned then
+            state.bankKeepWarned = true
+            log("Asset bank: couldn't add to the keep-alive list (%s); things load but may not stay", tostring(err))
+        end
+        return grew
+    end
+    local reported = false
+    addTickJob("assetBank", 0.1, function()
+        if state.inLiveMap or not state.mapQuietUntil or state.mapQuietUntil == math.huge then return end
+        if os.clock() < state.mapQuietUntil + 1 then return end
+        if not state.bankFilled then state.bankFilled = true; refill() end
+        local done = 0
+        while #queue > 0 and done < 4 do
+            local pth = table.remove(queue, 1)
+            if not banked[pth] then
+                local obj = StaticFindObject(pth)
+                if not valid(obj) then
+                    state.curSub = "bank " .. pth
+                    pcall(function() LoadAsset((pth:gsub("_C$", ""))) end)
+                    obj = StaticFindObject(pth)
+                    if not valid(obj) then pcall(function() LoadAsset(pth) end); obj = StaticFindObject(pth) end
+                    state.curSub = nil
+                end
+                if valid(obj) and keep(obj) then banked[pth] = true; state.bankWant[pth] = nil
+                else queued[pth] = nil end   -- (tried again next time)
+                done = done + 1
+            end
+        end
+        if #queue == 0 and done > 0 and not reported then
+            reported = true
+            local n = 0
+            for _ in pairs(banked) do n = n + 1 end
+            log("Asset bank: %d things loaded in the main menu and kept for every map", n)
+        end
+    end)
+    onWorldChange(function() state.bankFilled = false; reported = false end)
+end)()
 
 -- Freeze finder (testing): a second timer that only reads two values. If the game stops
 -- running the jobs for 4 s it writes down which job (if any) was in the middle of running,
@@ -11042,8 +11134,26 @@ end)()
     -- Only Player 1's body is redrawn with another skin; the save keeps the skin picked at the
     -- Mothership. "Game's skin" goes back to that. Saving this row (X) brings the look back
     -- after every map change and restart; unsaved, the game's skin comes back on the next load.
-    local LOOKS = { "Default", "Damaged", "OG137", "Pulp", "Cowboy", "Clown", "ClownDark", "Darksiders", "Elvis",
-        "Xenowolf", "Krampus", "Camouflage1", "Camouflage2", "Frozen", "24kt" }
+    -- each look is its own body model (the skin scan); swapping the model redraws Player 1
+    -- without the game's skin call, so the save is never touched. The models are loaded in
+    -- the main menu (asset bank). Damaged, Clown Dark and Camouflage 2 share a model with
+    -- another skin, only their colours differ, so they're not in the list.
+    local LOOK_MESH = {
+        Default = "/Game/Meshes/Characters/crypto.Crypto",
+        Pulp = "/Game/Meshes/Characters/crypto_retro_pulp.Crypto_Retro_Pulp",
+        Clown = "/Game/Meshes/Characters/crypto_clown.crypto_clown",
+        OG137 = "/Game/Meshes/Characters/crypto_OG137.crypto_OG137",
+        Elvis = "/Game/Meshes/Characters/crypto_elvis_skin.crypto_elvis_skin",
+        Cowboy = "/Game/Meshes/Characters/crypto_cowboy_skin.crypto_cowboy_skin",
+        Darksiders = "/Game/Meshes/Characters/crypto_darksiders_skeletal_mesh.crypto_darksiders_skeletal_mesh",
+        Xenowolf = "/Game/Meshes/Characters/crypto_xenowolf_skin.crypto_xenowolf_skin",
+        Krampus = "/Game/Meshes/Characters/crypto_krampus.crypto_krampus",
+        Frozen = "/Game/Meshes/Characters/crypto_frost.crypto_frost",
+        ["24kt"] = "/Game/Meshes/Characters/crypto_24K_skeletal_mesh.crypto_24K_skeletal_mesh",
+        Camouflage = "/Game/Meshes/Characters/crypto_camouflage.crypto_camouflage",
+    }
+    local LOOKS = { "Default", "Pulp", "Clown", "OG137", "Elvis", "Cowboy", "Darksiders", "Xenowolf", "Krampus", "Frozen", "24kt", "Camouflage" }
+    for _, n in ipairs(LOOKS) do if state.bankAdd then state.bankAdd(LOOK_MESH[n]) end end
     local GAME_LOOK = "Game's skin (from your save)"
     local lookOpts = { GAME_LOOK }
     for _, n in ipairs(LOOKS) do lookOpts[#lookOpts + 1] = n end
@@ -11054,20 +11164,33 @@ end)()
         if not valid(pw) or nameOf(pw):find("UFO") then return end
         local key = keyOf(pw)
         if not force and look.doneFor == key and look.done == look.pick then return end
-        local tagName
+        local body = subObj(pw, "Mesh")
+        if not body then return end
         if look.pick == GAME_LOOK then
             if look.done == nil or look.done == GAME_LOOK then look.doneFor, look.done = key, GAME_LOOK; return end
+            -- back to the save's skin: the game redraws its own pick
             local ps = subObj(pc, "PlayerState")
-            tagName = ps and (tagNameOf(ps, "m_oSelectedSkinTag") or tagNameOf(ps, "m_oDefaultSkinTag"))
-        else
-            tagName = "Skin.Crypto." .. look.pick
+            local tagName = ps and (tagNameOf(ps, "m_oSelectedSkinTag") or tagNameOf(ps, "m_oDefaultSkinTag"))
+            if tagName then pcall(function() pw:OnSkinChanged({ TagName = FName(tagName) }) end) end
+            if look.origMesh and valid(look.origMesh) then pcall(function() body:SetSkeletalMesh(look.origMesh, false) end) end
+            pcall(function() body:EmptyOverrideMaterials() end)
+            look.doneFor, look.done = key, GAME_LOOK
+            log("Player 1 look: back to the save's skin")
+            return
         end
-        if not tagName or tagName == "" or tagName == "None" then return end
-        local tag = { TagName = FName(tagName) }
-        local ok, err = pcall(function() pw:OnSkinChanged(tag) end)
+        local path = LOOK_MESH[look.pick]
+        local m = path and StaticFindObject(path)
+        if not valid(m) then
+            look.doneFor, look.done = key, look.pick
+            log("Player 1 look: %s isn't in memory yet (it's loaded in the main menu)", look.pick)
+            return
+        end
+        if look.doneFor ~= key or not look.origMesh then pcall(function() look.origMesh = body.SkeletalMesh end) end
+        local okS, err = pcall(function() body:SetSkeletalMesh(m, false) end)
+        -- the old skin's materials sat on top of the new model: the model's own come back
+        pcall(function() body:EmptyOverrideMaterials() end)
         look.doneFor, look.done = key, look.pick
-        state.skinGen = (state.skinGen or 0) + 1
-        log("Player 1 look: %s (%s) %s", look.pick, tagName, ok and "shown" or ("failed: " .. tostring(err)))
+        log("Player 1 look: %s %s", look.pick, okS and "on (body model swapped)" or ("failed: " .. tostring(err)))
     end
     add({ key = "p1look", page = PAGE_PLAYERS, label = "Player 1 look (doesn't change your save)",
           options = lookOpts, show = function() return true end,
