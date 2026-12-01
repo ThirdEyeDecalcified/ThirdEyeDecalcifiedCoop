@@ -3738,6 +3738,13 @@ OK.onWorldChange(function() keeper = nil end)
 OK.onWorldChange(function() if OK.later then OK.later(12, "powerAssets", preloadPowerAssets) end end)
 if OK.later then OK.later(12, "powerAssets", preloadPowerAssets) end
 
+-- the drone's mark picture: the Zap-O-Matic crosshair if the game has it in memory, else the
+-- game's own red "!" over people's heads (never loaded from disk in a live map)
+state.sentryMarkName = function()
+    local want = CFG.SENTRY_MARKER or "PLACEHOLDER_Crosshair_ZapOMatic"
+    if valid(StaticFindObject("/Game/UI/PLACEHOLDERS/" .. want .. "." .. want)) then return want end
+    return "Tex2D_Icon_Overhead_Alert03_png"
+end
 -- Furon Sentry Probe: a little drone over your shoulder that zaps enemies near you
 default("SENTRY_MARK_SECONDS", 8)      -- Gastro mark: how long the drone goes after who you marked
 default("SENTRY_MARK_RANGE", 4000)
@@ -3908,7 +3915,7 @@ CAST.sentry = function(i, p, pc, pawn, pressed, held, dt)
         -- the Zap-O-Matic crosshair over whoever the drone is zapping (on its owner's screen)
         if state.texMarkerAt then
             local tl = valid(s.markOn) and locOf(s.markOn)
-            if tl then pcall(state.texMarkerAt, "drone" .. i, pc, CFG.SENTRY_MARKER or "PLACEHOLDER_Crosshair_ZapOMatic", { X = tl.X, Y = tl.Y, Z = tl.Z + 60 }, CFG.SENTRY_MARKER_SIZE or 56)
+            if tl then pcall(state.texMarkerAt, "drone" .. i, pc, state.sentryMarkName(), { X = tl.X, Y = tl.Y, Z = tl.Z + 60 }, CFG.SENTRY_MARKER_SIZE or 56)
             elseif state.texMarkerHide then pcall(state.texMarkerHide, "drone" .. i) end
         end
         if t >= s.zapAt then

@@ -230,92 +230,33 @@ add({ key = "p_ufosize", page = P_PLAYERS, label = "Saucer size", options = { "N
     get = function() return ufoPick end, set = function(v) ufoPick = v; applyUfoSize() end })
 OK.addTickJob("funUfoSize", 1.0, function() if ufoPick ~= "Normal" then applyUfoSize() end end)
 
--- each player's colour: Crypto's materials get a tint (whatever skin is on)
-local TINTS = { "Normal", "Red", "Green", "Blue", "Purple", "Gold", "Pink", "Cyan", "White", "Black" }
-local tint = { {}, {} }       -- [slot] = { pick, pawnKey, orig = { [k] = material } }
-local function colourParamNames(mat)
-    local names = {}
-    pcall(function()
-        mat.VectorParameterValues:ForEach(function(_, e)
-            local okN, n = pcall(function() return e:get().ParameterInfo.Name:ToString() end)
-            if okN and n then names[#names + 1] = n end
-        end)
-    end)
-    return names
-end
-local function applyTint(slot)
-    local t = tint[slot]
-    local pc = (slot == 1) and OK.player1Controller() or state.p2
-    local pw = valid(pc) and getPawn(pc)
-    local mesh = valid(pw) and subObj(pw, "Mesh")
-    if not mesh then return end
-    local pick = t.pick or "Normal"
-    local key = OK.keyOf(pw)
-    if t.pawnKey ~= key then t.pawnKey, t.orig, t.applied = key, {}, nil end
-    if t.applied == pick then return end
-    local nmat = 0
-    pcall(function() nmat = mesh:GetNumMaterials() end)
-    local done = 0
-    for k = 0, nmat - 1 do
-        local okM, mat = pcall(function() return mesh:GetMaterial(k) end)
-        if okM and valid(mat) then
-            local names = colourParamNames(mat)
-            local want = {}
-            for _, n in ipairs(names) do
-                local l = n:lower()
-                if l:find("glow") or l:find("eye") or l:find("colo") then want[#want + 1] = n end
-            end
-            if #want > 0 then
-                -- the first time: keep the original values to put back
-                t.orig[k] = t.orig[k] or {}
-                local isDyn = OK.nameOf(mat):find("MaterialInstanceDynamic") ~= nil
-                local mid = mat
-                if not isDyn then
-                    local okD, m2 = pcall(function() return mesh:CreateDynamicMaterialInstance(k, mat) end)
-                    mid = (okD and valid(m2)) and m2 or nil
-                end
-                if mid then
-                    for _, n in ipairs(want) do
-                        if t.orig[k][n] == nil then
-                            pcall(function() local v = mid:K2_GetVectorParameterValue(FName(n)); t.orig[k][n] = { R = v.R, G = v.G, B = v.B, A = v.A } end)
-                        end
-                        local col = (pick == "Normal") and t.orig[k][n] or lin(COLOURS[pick])
-                        if col then
-                            -- glow colours read better brighter
-                            if pick ~= "Normal" and n:lower():find("glow") then col = { R = col.R * 4, G = col.G * 4, B = col.B * 4, A = 1 } end
-                            pcall(function() mid:SetVectorParameterValue(FName(n), col) end)
-                        end
-                    end
-                    done = done + 1
-                end
-            end
-        end
-    end
-    t.applied = pick
-    flog("Player %d glow & eye colour %s (%d material(s) changed)", slot, pick, done)
-end
-for slot = 1, 2 do
-    add({ key = "p_tint" .. slot, page = P_PLAYERS, label = "Player " .. slot .. " glow & eye colour (any skin; Crypto has no body-colour setting)", options = TINTS,
-        p2only = slot == 2 or nil,
-        get = function() return tint[slot].pick or "Normal" end,
-        set = function(v) tint[slot].pick = v; tint[slot].applied = nil; applyTint(slot) end })
-end
-OK.addTickJob("funTint", 1.0, function()
-    for slot = 1, 2 do if tint[slot].pick and tint[slot].pick ~= "Normal" then pcall(applyTint, slot) end end
-end)
-
 -- each player's skin colours: the skin's colour pictures swapped for recoloured copies
 -- (Mods/OverkillCoop/Skins/<style>/<picture name>.jpg), loaded from disk while playing.
 -- Only skins that have pictures in that folder change; the log says which ones were found.
 ;(function()
-    local STYLES = { "Normal", "Inverted", "Hue120", "Hue240", "NoRed", "NoGreen", "NoBlue", "Grey", "SwapRB" }
-    local LABEL = { Normal = "Normal", Inverted = "Inverted", Hue120 = "Hue shift +120", Hue240 = "Hue shift +240",
-        NoRed = "No red", NoGreen = "No green", NoBlue = "No blue", Grey = "Greyscale", SwapRB = "Red/blue swapped" }
+    local STYLES = { "Normal", "Inverted", "Hue60", "Hue120", "Hue180", "Hue240", "Hue300", "NoRed", "NoGreen", "NoBlue",
+        "SwapRB", "SwapRG", "SwapGB", "Grey", "XRay", "Sepia", "Neon", "Pastel", "Dark" }
+    local LABEL = { Normal = "Normal", Inverted = "Inverted", Hue60 = "Hue shift +60", Hue120 = "Hue shift +120",
+        Hue180 = "Hue shift +180", Hue240 = "Hue shift +240", Hue300 = "Hue shift +300",
+        NoRed = "No red", NoGreen = "No green", NoBlue = "No blue", SwapRB = "Red/blue swapped",
+        SwapRG = "Red/green swapped", SwapGB = "Green/blue swapped", Grey = "Greyscale", XRay = "X-ray (inverted grey)",
+        Sepia = "Sepia (old photo)", Neon = "Neon (extra vivid)", Pastel = "Pastel (washed out)", Dark = "Shadow (darker)" }
+    -- which part of Crypto a picture belongs to (by its name)
+    local function partOf(texName)
+        local l = (texName or ""):lower()
+        if l:find("jet") or l:find("pack") then return "jetpack" end
+        if l:find("head") or l:find("hair") or l:find("eye") then return "head" end
+        return "body"
+    end
+    local PARTS = { "body", "head", "jetpack" }
+    local function sigOf(sk) return sk.parts.body .. "|" .. sk.parts.head .. "|" .. sk.parts.jetpack end
+    local NORMAL_SIG = "Normal|Normal|Normal"
     local OPTS, BYLABEL = {}, {}
     for _, v in ipairs(STYLES) do OPTS[#OPTS + 1] = LABEL[v]; BYLABEL[LABEL[v]] = v end
     local here = (debug.getinfo(1, "S").source or ""):gsub("^@", ""):gsub("/", "\\")
     local dir = (here:match("^(.*\\)Scripts\\[^\\]*$") or "") .. "Skins\\"
-    local skin = { { pick = "Normal", applied = "Normal" }, { pick = "Normal", applied = "Normal" } }  -- [slot] = { pick, pawnKey, mats = { [k] = { mid, orig = { [param] = texture } } } }
+    local skin = {}
+    for s2 = 1, 2 do skin[s2] = { parts = { body = "Normal", head = "Normal", jetpack = "Normal" }, applied = NORMAL_SIG } end  -- [slot] = { pick, pawnKey, mats = { [k] = { mid, orig = { [param] = texture } } } }
     local texCache = {}
     local function fileExists(p) local f = io.open(p, "rb"); if f then f:close(); return true end return false end
     -- each style ships as one file, Skins/<style>.pack; a picture is taken out of it (next to
@@ -393,7 +334,7 @@ end)
         local mesh = valid(pw) and subObj(pw, "Mesh")
         if not mesh or OK.nameOf(pw):find("UFO") then return end
         local key = OK.keyOf(pw)
-        if sk.pawnKey ~= key then sk.pawnKey, sk.mats = key, {}; sk.applied = (sk.pick == "Normal") and "Normal" or nil end
+        if sk.pawnKey ~= key then sk.pawnKey, sk.mats = key, {}; sk.applied = (sigOf(sk) == NORMAL_SIG) and NORMAL_SIG or nil end
         local nmat = 0
         pcall(function() nmat = mesh:GetNumMaterials() end)
         -- the game put a different material on (skin changed): start that slot again
@@ -405,7 +346,8 @@ end)
                 sk.mats[k] = nil; sk.applied = nil
             end
         end
-        if sk.applied == sk.pick then return end
+        local sig = sigOf(sk)
+        if sk.applied == sig then return end
         local swapped, missing = 0, {}
         for k = 0, nmat - 1 do
             local okM, mat = pcall(function() return mesh:GetMaterial(k) end)
@@ -424,8 +366,9 @@ end)
                 if e then
                     for n, origTex in pairs(e.orig) do
                         local want = origTex
-                        if sk.pick ~= "Normal" then
-                            local path = picturePath(sk.pick, OK.shortName(origTex) or "?")
+                        local style = sk.parts[partOf(OK.shortName(origTex))] or "Normal"
+                        if style ~= "Normal" then
+                            local path = picturePath(style, OK.shortName(origTex) or "?")
                             if path then want = loadPicture(path) or origTex
                             else missing[#missing + 1] = OK.shortName(origTex) or "?" end
                         end
@@ -446,20 +389,27 @@ end)
                 end
             end
         end
-        sk.applied = sk.pick
-        flog("Player %d skin colours %s: %d picture(s) swapped%s", slot, LABEL[sk.pick] or sk.pick, swapped,
+        sk.applied = sig
+        flog("Player %d skin colours (body|head|jetpack) %s: %d picture(s) swapped%s", slot, sig, swapped,
             #missing > 0 and (" | no recoloured copy yet for: " .. table.concat(missing, ", ")) or "")
     end
     for slot = 1, 2 do
-        add({ key = "p_skinstyle" .. slot, page = P_PLAYERS, label = "Player " .. slot .. " skin colours (recoloured copies of the skin)", options = OPTS,
+        local function changed() skin[slot].applied = nil; pcall(applySkin, slot) end
+        add({ key = "p_skinstyle" .. slot, page = P_PLAYERS, label = "Player " .. slot .. " skin colours (whole skin)", options = OPTS,
             p2only = slot == 2 or nil,
-            get = function() return LABEL[skin[slot].pick] or "Normal" end,
-            set = function(v) skin[slot].pick = BYLABEL[v] or "Normal"; skin[slot].applied = nil; pcall(applySkin, slot) end })
+            get = function() return LABEL[skin[slot].parts.body] or "Normal" end,
+            set = function(v) local st = BYLABEL[v] or "Normal"; for _, part in ipairs(PARTS) do skin[slot].parts[part] = st end; changed() end })
+        for _, part in ipairs(PARTS) do
+            add({ key = "p_skin" .. part .. slot, page = P_PLAYERS, label = "Player " .. slot .. " " .. part .. " colours only", options = OPTS,
+                p2only = slot == 2 or nil,
+                get = function() return LABEL[skin[slot].parts[part]] or "Normal" end,
+                set = function(v) skin[slot].parts[part] = BYLABEL[v] or "Normal"; changed() end })
+        end
     end
     OK.onWorldChange(function() texCache = {}; for s2 = 1, 2 do skin[s2].pawnKey = nil end end)
     OK.addTickJob("funSkinStyle", 1.0, function()
         for slot = 1, 2 do
-            if skin[slot].pick ~= "Normal" or skin[slot].applied ~= "Normal" then pcall(applySkin, slot) end
+            if sigOf(skin[slot]) ~= NORMAL_SIG or skin[slot].applied ~= NORMAL_SIG then pcall(applySkin, slot) end
         end
     end)
 end)()

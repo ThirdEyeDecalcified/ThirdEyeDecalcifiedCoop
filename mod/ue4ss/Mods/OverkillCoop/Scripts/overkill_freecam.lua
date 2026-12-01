@@ -175,19 +175,27 @@ local RETICLES = {
 local retIdx = 0
 local retImg, retText = nil, nil
 local SPRITE_DIR = "/Game/UI/Textures/basic/Frames/"
+-- In a live map a load from disk can lock the game up, so pictures are only looked up among
+-- what the game already has in memory; each name that isn't there is only looked for once a
+-- second at most (this used to try loading the drone's mark picture every frame)
+local texMissAt = {}
 local function reticleTexture(name)
+    if texMissAt[name] and os.clock() - texMissAt[name] < 1 then return nil end
+    local inMenu = false
+    pcall(function() inMenu = OK.nameOf(OK.getWorld()):find("/Menus/", 1, true) ~= nil end)
     -- the game's HUD pictures (paper sprites, like the "!" and "?" over people's heads) by
     -- their name; the placeholder textures otherwise
     if name:find("^Tex2D_") then
         local sp = SPRITE_DIR .. name .. "." .. name
         local t = StaticFindObject(sp)
-        if not valid(t) then pcall(function() t = LoadAsset(sp) end) end
+        if not valid(t) and inMenu then pcall(function() t = LoadAsset(sp) end) end
         if valid(t) then return t, true end
     end
     local path = "/Game/UI/PLACEHOLDERS/" .. name .. "." .. name
     local t = StaticFindObject(path)
-    if not valid(t) then pcall(function() t = LoadAsset(path) end) end
-    return valid(t) and t or nil
+    if not valid(t) and inMenu then pcall(function() t = LoadAsset(path) end) end
+    if not valid(t) then texMissAt[name] = os.clock(); return nil end
+    return t
 end
 local function showReticle()
     -- the next one that exists (some names may be cut short in the list)

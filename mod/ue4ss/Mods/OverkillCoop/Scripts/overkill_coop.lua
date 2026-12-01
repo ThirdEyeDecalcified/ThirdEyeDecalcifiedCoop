@@ -347,11 +347,19 @@ state.QUIET_OK = { worldChangeGuard = true }
 if type(LoadAsset) == "function" and not state.loadAssetWrapped then
     state.loadAssetWrapped = true
     local rawLoad = LoadAsset
+    -- a path that didn't load isn't tried again for 30 s (some jobs asked every frame)
+    state.loadFails = {}
+    onWorldChange(function() state.loadFails = {} end)
     LoadAsset = function(...)
+        local path = tostring((...))
+        local failAt = state.loadFails[path]
+        if failAt and os.clock() - failAt < 30 then return nil end
         local prev = state.curSub
         state.curSub = "loading " .. tostring((...))
         local res = table.pack(pcall(rawLoad, ...))
         state.curSub = prev
+        local okF, found = pcall(StaticFindObject, path)
+        if not (okF and found and found:IsValid()) and not (res[1] and res[2]) then state.loadFails[path] = os.clock() end
         if not res[1] then error(res[2], 0) end
         return table.unpack(res, 2, res.n)
     end
@@ -9024,11 +9032,25 @@ log("Keys: Ctrl+Y add Player 2 | Ctrl+I remove Player 2 | Ctrl+T bring P2 to P1 
         local wbl = StaticFindObject("/Script/UMG.Default__WidgetBlueprintLibrary")
         pcall(function() wbl:SetInputMode_GameOnly(pc) end)
         pcall(function() pc.bShowMouseCursor = false end)
-        if menu.pad then local pw = getPawn(pc); if valid(pw) then pcall(function() pw:EnableInput(pc) end) end end
+        -- the button that closed the menu (B) would also boost: hand the controls back only
+        -- once it's let go
+        if menu.pad then state.trGiveBack = { pc = pc, at = os.clock() } end
         menu = nil
         log("Trainer menu closed")
     end
     state.trainerCloseMenu = closeMenu
+    addTickJob("trainerGiveBack", 0, function()
+        local g = state.trGiveBack
+        if not g then return end
+        local held = false
+        for _, k in ipairs({ "Gamepad_FaceButton_Bottom", "Gamepad_FaceButton_Right", "Gamepad_FaceButton_Left", "Gamepad_FaceButton_Top" }) do
+            if kbDown(g.pc, k) then held = true end
+        end
+        if held and os.clock() - g.at < 3 then return end
+        state.trGiveBack = nil
+        local pw = valid(g.pc) and getPawn(g.pc)
+        if valid(pw) and not state.trainerOpen then pcall(function() pw:EnableInput(g.pc) end) end
+    end)
 
     local function highlight()
         if not menu then return end
