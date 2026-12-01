@@ -1797,7 +1797,7 @@ local POWER_COLOR = {
     ["Pyrokinesis"] = { R = 1.0, G = 0.5, B = 0.05 },     ["Free Love"] = { R = 1.0, G = 0.4, B = 0.8 },
     ["Free Fear"] = { R = 1.0, G = 0.9, B = 0.1 },        ["Zero-G Cone"] = { R = 0.9, G = 0.9, B = 1.0 },
     ["Psychic Tether"] = { R = 1.0, G = 0.75, B = 0.2 },  ["Body Snatch"] = { R = 0.2, G = 1.0, B = 0.6 },
-    ["Smitten"] = { R = 1.0, G = 0.6, B = 0.85 },         ["Mind Flash"] = { R = 1.0, G = 1.0, B = 0.6 }, ["Psychic Shove"] = { R = 0.7, G = 0.6, B = 1.0 },
+    ["Smitten"] = { R = 1.0, G = 0.6, B = 0.85 },         ["Mind Flash"] = { R = 1.0, G = 1.0, B = 0.6 }, ["Psychic Shove"] = { R = 0.7, G = 0.6, B = 1.0 }, ["Puppet"] = { R = 1.0, G = 0.45, B = 0.9 },
     ["Super Baller Disc"] = { R = 0.6, G = 0.2, B = 1.0 }, ["Furon Sentry Probe"] = { R = 0.3, G = 0.9, B = 1.0 },
 }
 local function tintArc(a, c)
@@ -1832,7 +1832,7 @@ local MARK_TEXT = {
     ["Riot Hysteria"] = "BERSERK", ["Overload Mutation"] = "OVERLOAD", ["Kinetic Overload"] = "BOUNCY",
     ["Pyrokinesis"] = "BURNING", ["Free Fear"] = "SCARED", ["Free Love"] = "GROOVY", ["Cryokinesis"] = "FROZEN",
     ["Zero-G Cone"] = "FLOATING", ["Psychic Tether"] = "TETHERED", ["Psychic Ragdoll"] = "LIMP",
-    ["Smitten"] = "SMITTEN", ["Mind Flash"] = "STUNNED", ["Psychic Shove"] = "SHOVED", ["Super Baller Disc"] = "DISLOCATED", ["Furon Sentry Probe"] = "MARKED",
+    ["Smitten"] = "SMITTEN", ["Mind Flash"] = "STUNNED", ["Psychic Shove"] = "SHOVED", ["Puppet"] = "PUPPET", ["Super Baller Disc"] = "DISLOCATED", ["Furon Sentry Probe"] = "MARKED",
 }
 local marks = {}       -- npc key -> { n, power, untilT, labels = { [slot] = textActor } }
 local textClass = nil
@@ -5699,11 +5699,12 @@ end)()
     state.rebuildGunPowers = rebuildGunPowers
 
     -- the shot itself
-    local function aimLine(pc, pawn)
+    local function aimLine(pc, pawn, origin, clear)
         local at, dir = state.aimHit(pc, pawn, 20000)
-        local me = locOf(pawn)
+        local me = locOf(valid(origin) and origin or pawn)
         if not (me and dir) then return nil end
-        local start = { X = me.X + dir.X * 120, Y = me.Y + dir.Y * 120, Z = me.Z + 60 }
+        local c = clear or 120
+        local start = { X = me.X + dir.X * c, Y = me.Y + dir.Y * c, Z = me.Z + (valid(origin) and 0 or 60) }
         local to = at or { X = start.X + dir.X * 8000, Y = start.Y + dir.Y * 8000, Z = start.Z + dir.Z * 8000 }
         return start, to
     end
@@ -5766,8 +5767,9 @@ end)()
         local ux, uy, uz = dx / len, dy / len, dz / len
         local best, bestT = nil, len
         local mine = OK.keyOf(pawn)
+        local also = state.gunSkipKey
         for _, a in ipairs(npcList()) do
-            if valid(a) and OK.keyOf(a) ~= mine then
+            if valid(a) and OK.keyOf(a) ~= mine and OK.keyOf(a) ~= also then
                 local l = locOf(a)
                 if l then
                     local t = (l.X - start.X) * ux + (l.Y - start.Y) * uy + (l.Z - start.Z) * uz
@@ -5837,8 +5839,11 @@ end)()
         end)
     end
     state.flyShot = flyShot
+    state.gunNice = function(n) return niceName(n) end
     state.gunProjSpeed = function(cls, path) return projSpeed(cls, path) end
-    local function fireGun(n, i, p, pc, pawn, pressed, held)
+    -- opt (another body firing, Puppet): { aimPawn = the body (aim ignores it), origin = the
+    -- gun actor or the body, clear = how far out the shot starts, owner = who gets the credit }
+    local function fireGun(n, i, p, pc, pawn, pressed, held, opt)
         local g = guns[n]
         if not g then return end
         local now = os.clock()
@@ -5869,8 +5874,10 @@ end)()
                 return
             end
         end
-        local start, to = aimLine(pc, pawn)
+        local start, to = aimLine(pc, opt and opt.aimPawn or pawn, opt and opt.origin, opt and opt.clear)
         if not start then return end
+        local owner = opt and opt.owner or pawn
+        state.gunSkipKey = opt and opt.aimPawn and OK.keyOf(opt.aimPawn) or nil
         -- (a shotgun whose burst is near-instant already fires its pellets that way)
         local burstIsPellets = g.salvoMin >= 3 and g.gap <= 0.05
         local pellets = g.pellets and g.pellets > 1 and g.pellets or ((isShotgun(n) and not burstIsPellets) and (CFG.SHOTGUN_PELLETS or 6) or 1)
@@ -5880,9 +5887,10 @@ end)()
         local fired = 0
         for _ = 1, pellets do
             local aimAt = spreadTo(start, to, spread)
-            local ok, pr = pcall(fireProjectile, W.cls, start, aimAt, pawn, spd, lob)
-            if ok and pr then fired = fired + 1; flyShot(pr, start, aimAt, spd, pawn, n, pellets) end
+            local ok, pr = pcall(fireProjectile, W.cls, start, aimAt, owner, spd, lob)
+            if ok and pr then fired = fired + 1; flyShot(pr, start, aimAt, spd, owner, n, pellets) end
         end
+        state.gunSkipKey = nil
         if g.sound then pcall(playSound, g.sound, start, 0.9) end
         if not W.logged then W.logged = true; wlog("P%d %s: %d of %d shot(s) out (speed %.0f)", i, label, fired, pellets, spd) end
         W.shots = W.shots + 1
@@ -5890,6 +5898,7 @@ end)()
         -- between bursts a short pause, like the enemy's own rhythm
         W.nextAt = now + ((W.burstLeft > 0) and g.gap or math.max(g.gap * 3, 0.35))
     end
+    state.gunFire = fireGun
     setmetatable(CAST, { __index = function(_, k)
         local n = type(k) == "string" and k:match("^gun_(.+)$")
         if n and guns[n] then
@@ -6055,9 +6064,21 @@ end)()
                 if keep(n, { proj = psiClasses[key], salvoMin = 1, salvoMax = 1, gap = 0.8, reload = 2.5, clip = 3, spread = 0 }, "psi mutants") then added = added + 1 end
             end
         end
-        if added > 0 then save(); rebuildGunPowers() end
+        if added > 0 then
+            save(); rebuildGunPowers()
+            -- a new gun usually means someone new (a boss): the NPC list gets them too, so they
+            -- load in the main menu and can be spawned (and driven with Puppet) anywhere
+            if state.npcTypes then pcall(state.npcTypes) end
+        end
     end)
     rebuildGunPowers()
+    -- for the other parts of the mod (overkill_puppet.lua adds its power through these)
+    state.wheelCAST, state.wheelPOWERS, state.wheelP = CAST, POWERS, P
+    state.wheelSpend = function(p, dots) return spend(p, dots) end
+    state.wheelArc = function(a, b, sec) return arcTo(a, b, sec) end
+    state.wheelMark = function(n, power, sec) return mark(n, power, sec) end
+    state.wheelNpcs = function() return npcList() end
+    state.wheelAimedNPC = function(pc, pawn, range) return aimedNPC(pc, pawn, range) end
 
     -- Trainer > Combat & Powers: which gun powers are on the wheel
     state.trainerExtras = state.trainerExtras or {}

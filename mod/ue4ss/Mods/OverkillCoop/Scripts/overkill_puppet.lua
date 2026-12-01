@@ -1,0 +1,287 @@
+--[[
+    Third Eye Decalcified Co-op - Puppet (a power on the wheel)
+    LT on someone, or on a boss (Robo-Prez, Robo-Armiquist, Silhouette): you take over their body.
+    Their own mind stops, Crypto hides inside them, and a camera follows behind (further back
+    for big bodies). While you drive:
+      left stick   walk (they walk the way they always do)
+      right stick  turn the camera
+      A            jump
+      RT           fire the body's own weapons (each fires like that gun: its projectile, rate,
+                   clip, reload); X switches between them when it has more than one
+      B (or LT)    let go: Crypto steps out beside them, and their mind comes back
+    Bosses outside their own fights need to be in memory: they're loaded in the main menu once
+    the mod has seen them (npcs.txt), and spawned from Trainer > Spawn.
+]]
+
+local OK = OverkillCoop
+if not OK then return end
+local state, log, valid = OK.state, OK.log, OK.valid
+local CFG = OK.CFG or {}
+local function plog(fmt, ...) log("Puppet: " .. fmt, ...) end
+
+local CAST, POWERS = state.wheelCAST, state.wheelPOWERS
+if not (CAST and POWERS) then plog("the wheel isn't loaded, so Puppet isn't on it") return end
+
+local function locOf(a)
+    local ok, l = pcall(function() return a:K2_GetActorLocation() end)
+    return (ok and l and type(l.X) == "number") and { X = l.X, Y = l.Y, Z = l.Z } or nil
+end
+local function dist(a, b) return math.sqrt((a.X - b.X) ^ 2 + (a.Y - b.Y) ^ 2 + (a.Z - b.Z) ^ 2) end
+local function axis(pc, name)
+    local ok, v = pcall(function() return pc:GetInputAnalogKeyState({ KeyName = FName(name) }) end)
+    return (ok and type(v) == "number") and v or 0
+end
+local function down(pc, name) return OK.kbDown(pc, name) end
+local function short(o) return ((OK.shortName(o) or ""):gsub("_C$", "")) end
+
+local active = {}   -- [player slot] = puppet state
+
+-- the body's own guns: weapons held by it (holder, owner or attached), known to the gun powers
+local BOSS_GUNS = {
+    { "roboprez", { "roboprez", "boss_seeking" } },
+    { "armquist", { "bossprojectile", "bossaoe_left", "bossaoe_right", "bossaoe_airforce", "bossaoe_navy" } },
+    { "silhouette", { "atomizer", "particleexploder" } },
+}
+local function gunsOf(n)
+    local out, seen = {}, {}
+    local guns = state.npcGuns or {}
+    local nk = OK.keyOf(n)
+    pcall(function()
+        local base = StaticFindObject("/Script/BFGCore.BFGWeapon_BaseProjectile")
+        local arr = {}
+        OK.getStatics():GetAllActorsOfClass(OK.getWorld(), base, arr)
+        for _, a in ipairs(arr) do
+            local w = a
+            if type(a) == "userdata" and not valid(a) then pcall(function() w = a:get() end) end
+            if valid(w) then
+                local gname = short(w:GetClass())
+                if guns[gname] and not seen[gname] then
+                    local mine = false
+                    pcall(function() if valid(w.m_pHolder) and OK.keyOf(w.m_pHolder) == nk then mine = true end end)
+                    pcall(function() local o = w:GetOwner(); if valid(o) and OK.keyOf(o) == nk then mine = true end end)
+                    pcall(function() local par = w:GetAttachParentActor(); if valid(par) and OK.keyOf(par) == nk then mine = true end end)
+                    if mine then seen[gname] = true; out[#out + 1] = { name = gname, actor = w } end
+                end
+            end
+        end
+    end)
+    -- a boss whose guns aren't held as weapons: its family's, by name
+    if #out == 0 then
+        local nn = OK.nameOf(n):lower()
+        for _, fam in ipairs(BOSS_GUNS) do
+            if nn:find(fam[1]) then
+                local names = {}
+                for gname in pairs(guns) do
+                    local gl = gname:lower()
+                    for _, k in ipairs(fam[2]) do if gl:find(k, 1, true) then names[#names + 1] = gname; break end end
+                end
+                table.sort(names)
+                for _, gname in ipairs(names) do out[#out + 1] = { name = gname, actor = nil } end
+            end
+        end
+    end
+    -- nobody's gun at all: a pistol, if the mod knows one
+    if #out == 0 and guns["BP_Weapon_EnemyPistol"] then out[1] = { name = "BP_Weapon_EnemyPistol", actor = nil } end
+    return out
+end
+
+local function sizeOf(n)
+    local h, r = 90, 40
+    pcall(function() h = n.CapsuleComponent:GetScaledCapsuleHalfHeight() end)
+    pcall(function() r = n.CapsuleComponent:GetScaledCapsuleRadius() end)
+    return (type(h) == "number" and h > 0) and h or 90, (type(r) == "number" and r > 0) and r or 40
+end
+local function brain(n, on)
+    pcall(function()
+        local c = n:GetController()
+        if not valid(c) then return end
+        if on then
+            pcall(function() c.BrainComponent:RestartLogic() end)
+        else
+            pcall(function() c.BrainComponent:StopLogic("Puppet") end)
+            pcall(function() c:StopMovement() end)
+        end
+    end)
+end
+
+local function stop(i, why)
+    local pp = active[i]
+    if not pp then return end
+    active[i] = nil
+    local n, pawn, pc = pp.n, pp.pawn, pp.pc
+    if valid(pawn) then
+        pcall(function() pawn:K2_DetachFromActor(1, 1, 1) end)
+        local l = valid(n) and locOf(n) or locOf(pawn)
+        if l then
+            local side = (pp.r or 40) + 140
+            local y = math.rad(pp.yaw or 0)
+            pcall(function() pawn:K2_SetActorLocation({ X = l.X - math.sin(y) * side, Y = l.Y + math.cos(y) * side, Z = l.Z + 40 }, false, {}, true) end)
+        end
+        pcall(function() pawn:SetActorHiddenInGame(false) end)
+        pcall(function() pawn:SetActorEnableCollision(true) end)
+        pcall(function() pawn.CharacterMovement:SetMovementMode(1, 0) end)
+        if valid(pc) then pcall(function() pawn:EnableInput(pc) end) end
+        if valid(pc) then pcall(function() pc:SetViewTargetWithBlend(pawn, 0.3, 0, 0, false) end) end
+    end
+    if valid(pp.cam) then pcall(function() pp.cam:K2_DestroyActor() end) end
+    if valid(n) then
+        if pp.orient ~= nil then pcall(function() n.CharacterMovement.bOrientRotationToMovement = pp.orient end) end
+        if CFG.PUPPET_MIND_BACK ~= false then brain(n, true) end
+    end
+    local p = state.wheelP and state.wheelP[i]
+    if p then p.powerLabel = nil end
+    plog("P%d let go of %s (%s)", i, valid(n) and OK.nameOf(n) or "?", why or "B")
+end
+state.puppetStop = stop
+
+local function start(i, p, pc, pawn, n)
+    local h, r = sizeOf(n)
+    local cam
+    local okC, a = pcall(function() return OK.getWorld():SpawnActor(StaticFindObject("/Script/Engine.CameraActor"), locOf(n), { Pitch = 0, Yaw = 0, Roll = 0 }) end)
+    if okC and valid(a) then cam = a else plog("couldn't make the camera") return false end
+    pcall(function() cam.CameraComponent.bConstrainAspectRatio = false end)
+    local yaw = 0
+    pcall(function() yaw = pc.PlayerCameraManager:GetCameraRotation().Yaw end)
+    local pp = { n = n, pawn = pawn, pc = pc, cam = cam, h = h, r = r, yaw = yaw, pitch = -12,
+        guns = gunsOf(n), gi = 1, fake = {}, was = {}, stopAt = 0, hp = nil }
+    -- their mind off, Crypto inside them
+    brain(n, false)
+    pcall(function() pp.orient = n.CharacterMovement.bOrientRotationToMovement; n.CharacterMovement.bOrientRotationToMovement = true end)
+    pcall(function() pawn:DisableInput(pc) end)
+    pcall(function() pawn:SetActorHiddenInGame(true) end)
+    pcall(function() pawn:SetActorEnableCollision(false) end)
+    pcall(function() pawn.CharacterMovement:DisableMovement() end)
+    pcall(function() pawn:K2_AttachToActor(n, FName("None"), 2, 2, 1, false) end)
+    pcall(function() pc:SetViewTargetWithBlend(cam, 0.4, 0, 0, false) end)
+    pcall(function() pp.hp = OK.healthRatio(pawn) end)
+    active[i] = pp
+    if state.wheelArc then pcall(state.wheelArc, pawn, n, 0.6) end
+    if state.wheelMark then pcall(state.wheelMark, n, "Puppet", 2) end
+    local names = {}
+    for _, g in ipairs(pp.guns) do names[#names + 1] = state.gunNice and state.gunNice(g.name) or g.name end
+    plog("P%d took over %s (%.0f cm tall); guns: %s", i, OK.nameOf(n), h * 2, #names > 0 and table.concat(names, ", ") or "none")
+    if state.toast and i == 1 then pcall(state.toast, "Puppet: left stick walk, RT fire, X next gun, A jump, B let go", 5) end
+    return true
+end
+
+-- which body: the person you aim at, or a boss in front of you (they're big and far)
+local function pick(pc, pawn)
+    local me = locOf(pawn)
+    local best, bestScore = nil, nil
+    local fx, fy = 1, 0
+    pcall(function()
+        local rr = pc.PlayerCameraManager:GetCameraRotation()
+        fx, fy = math.cos(math.rad(rr.Yaw)), math.sin(math.rad(rr.Yaw))
+    end)
+    if me and state.wheelNpcs then
+        for _, n in ipairs(state.wheelNpcs()) do
+            if valid(n) and OK.nameOf(n):find("Boss", 1, true) and not (state.deadChar and state.deadChar(n)) then
+                local l = locOf(n)
+                if l then
+                    local d = dist(l, me)
+                    local dx, dy = (l.X - me.X) / math.max(1, d), (l.Y - me.Y) / math.max(1, d)
+                    if d < (CFG.PUPPET_BOSS_RANGE or 9000) and dx * fx + dy * fy > 0.75 and (not bestScore or d < bestScore) then best, bestScore = n, d end
+                end
+            end
+        end
+    end
+    if best then return best end
+    return state.wheelAimedNPC and state.wheelAimedNPC(pc, pawn, CFG.PUPPET_RANGE or 2500) or nil
+end
+
+CAST.puppet = function(i, p, pc, pawn, pressed)
+    if not pressed then return end
+    if active[i] then stop(i, "LT") return end
+    local n = pick(pc, pawn)
+    if not n then plog("P%d: nobody in front of you", i) return end
+    for _, other in pairs(active) do if OK.keyOf(other.n) == OK.keyOf(n) then plog("P%d: someone already drives them", i) return end end
+    if state.wheelSpend and not state.wheelSpend(p, CFG.PUPPET_COST or 2) then plog("P%d: not enough concentration", i) return end
+    start(i, p, pc, pawn, n)
+end
+
+local last = os.clock()
+OK.addTickJob("puppet", 0.0, function()
+    local now = os.clock()
+    local dt = math.min(0.1, now - last)
+    last = now
+    if not next(active) then return end
+    for i, pp in pairs(active) do
+        local n, pawn, pc = pp.n, pp.pawn, pp.pc
+        if not (valid(n) and valid(pawn) and valid(pc)) then stop(i, "gone")
+        elseif state.deadChar and state.deadChar(n) then stop(i, "they died")
+        else
+            local function edge(key)
+                local d = down(pc, key)
+                local e = d and not pp.was[key]
+                pp.was[key] = d
+                return e
+            end
+            if edge("Gamepad_FaceButton_Right") then stop(i, "B")
+            else
+                -- (their mind stays off; Crypto's own buttons stay off: the wheel turns them back on)
+                if now >= pp.stopAt then
+                    pp.stopAt = now + 0.25
+                    brain(n, false)
+                    pcall(function() pawn:DisableInput(pc) end)
+                end
+                -- Crypto can't be hurt in there
+                if pp.hp then pcall(function() OK.setRatio(OK.stat(pawn, "m_pHealthStat"), pp.hp) end) end
+                -- camera
+                local rx, ry = axis(pc, "Gamepad_RightX"), axis(pc, "Gamepad_RightY")
+                if math.abs(rx) < 0.15 then rx = 0 end
+                if math.abs(ry) < 0.15 then ry = 0 end
+                pp.yaw = pp.yaw + rx * (CFG.PUPPET_TURN or 140) * dt
+                pp.pitch = math.max(-60, math.min(35, pp.pitch + ry * (CFG.PUPPET_TILT or 90) * dt))
+                local y, pt = math.rad(pp.yaw), math.rad(pp.pitch)
+                local c = locOf(n)
+                if c then
+                    local back = (CFG.PUPPET_CAM_BACK or 420) + pp.h * (CFG.PUPPET_CAM_SCALE or 3.2)
+                    local tz = c.Z + pp.h * 0.8
+                    local camL = { X = c.X - math.cos(pt) * math.cos(y) * back, Y = c.Y - math.cos(pt) * math.sin(y) * back, Z = tz - math.sin(pt) * back }
+                    pcall(function() pp.cam:K2_SetActorLocation(camL, false, {}, true) end)
+                    pcall(function() pp.cam:K2_SetActorRotation({ Pitch = pp.pitch, Yaw = pp.yaw, Roll = 0 }, false) end)
+                    -- keep the view ours (the game hands it back after some events)
+                    if now >= (pp.viewAt or 0) then
+                        pp.viewAt = now + 1.0
+                        pcall(function() local vt = pc:GetViewTarget(); if not (valid(vt) and OK.keyOf(vt) == OK.keyOf(pp.cam)) then pc:SetViewTargetWithBlend(pp.cam, 0, 0, 0, false) end end)
+                    end
+                end
+                -- walking, the way the camera faces
+                local lx, ly = axis(pc, "Gamepad_LeftX"), axis(pc, "Gamepad_LeftY")
+                local mag = math.min(1, math.sqrt(lx * lx + ly * ly))
+                if mag > 0.18 then
+                    local fx, fy = math.cos(y), math.sin(y)
+                    local wx, wy = fx * ly - fy * lx, fy * ly + fx * lx
+                    local wl = math.max(0.001, math.sqrt(wx * wx + wy * wy))
+                    pcall(function() n:AddMovementInput({ X = wx / wl, Y = wy / wl, Z = 0 }, mag, true) end)
+                end
+                if edge("Gamepad_FaceButton_Bottom") then pcall(function() n:Jump() end) end
+                -- guns
+                if #pp.guns > 1 and edge("Gamepad_FaceButton_Left") then
+                    pp.gi = pp.gi % #pp.guns + 1
+                    plog("P%d: %s", i, state.gunNice and state.gunNice(pp.guns[pp.gi].name) or pp.guns[pp.gi].name)
+                end
+                local g = pp.guns[pp.gi]
+                local p = state.wheelP and state.wheelP[i]
+                if g and state.gunFire then
+                    local held = down(pc, "Gamepad_RightTrigger")
+                    pcall(state.gunFire, g.name, i, pp.fake, pc, pawn, false, held,
+                        { aimPawn = n, origin = valid(g.actor) and g.actor or n, clear = pp.r + 120, owner = pawn })
+                end
+                if p then
+                    p.powerLabel = "Puppet: " .. short(n):gsub("^BP_Character_", ""):gsub("_", " ") .. (pp.fake.powerLabel and ("  |  " .. pp.fake.powerLabel) or "")
+                end
+            end
+        end
+    end
+end)
+OK.onWorldChange(function()
+    -- (a new map: the bodies are gone; Crypto comes back with the new map)
+    for i in pairs(active) do active[i] = nil end
+end)
+
+-- on the wheel, before the gun powers
+POWERS[#POWERS + 1] = { name = "Puppet", cost = "2", ready = true, beta = true, cast = "puppet",
+    desc = "LT on someone or a boss: drive their body. Left stick walk, RT their guns, X next gun, A jump, B let go." }
+if state.rebuildGunPowers then pcall(state.rebuildGunPowers) end
+plog("on the wheel (%d powers)", #POWERS)
