@@ -318,6 +318,46 @@ end)
     local skin = { { pick = "Normal", applied = "Normal" }, { pick = "Normal", applied = "Normal" } }  -- [slot] = { pick, pawnKey, mats = { [k] = { mid, orig = { [param] = texture } } } }
     local texCache = {}
     local function fileExists(p) local f = io.open(p, "rb"); if f then f:close(); return true end return false end
+    -- each style ships as one file, Skins/<style>.pack; a picture is taken out of it (next to
+    -- it, as <style>_<name>.jpg) the first time it's needed. Loose files in Skins/<style>/ work too.
+    local packIndex = {}
+    local function readIndex(style)
+        if packIndex[style] ~= nil then return packIndex[style] end
+        packIndex[style] = false
+        local f = io.open(dir .. style .. ".pack", "rb")
+        if not f then return false end
+        local idx, list = {}, {}
+        if f:read("*l") == "TEDPACK1" then
+            for line in f:lines() do
+                if line == "END" then break end
+                local n, len = line:match("^(%S+) (%d+)$")
+                if n then list[#list + 1] = { n, tonumber(len) } end
+            end
+            local off = f:seek("cur")
+            for _, e in ipairs(list) do idx[e[1]:gsub("%.jpg$", "")] = { off = off, len = e[2] }; off = off + e[2] end
+            packIndex[style] = idx
+        end
+        f:close()
+        return packIndex[style]
+    end
+    local function picturePath(style, name)
+        local loose = dir .. style .. "\\" .. name .. ".jpg"
+        if fileExists(loose) then return loose end
+        local out = dir .. style .. "_" .. name .. ".jpg"
+        if fileExists(out) then return out end
+        local idx = readIndex(style)
+        local e = idx and idx[name]
+        if not e then return nil end
+        local f = io.open(dir .. style .. ".pack", "rb")
+        if not f then return nil end
+        f:seek("set", e.off)
+        local data = f:read(e.len)
+        f:close()
+        local w = io.open(out, "wb")
+        if not w then return nil end
+        w:write(data); w:close()
+        return out
+    end
     local function loadPicture(path)
         if valid(texCache[path]) then return texCache[path] end
         local krl = StaticFindObject("/Script/Engine.Default__KismetRenderingLibrary")
@@ -360,7 +400,8 @@ end)
         for k = 0, nmat - 1 do
             local okM, mat = pcall(function() return mesh:GetMaterial(k) end)
             local e = sk.mats[k]
-            if e and not (okM and valid(mat) and valid(e.mid) and OK.keyOf(mat) == OK.keyOf(e.mid)) then
+            local expect = e and (valid(e.mid) and OK.keyOf(e.mid) or e.matKey)
+            if e and not (okM and valid(mat) and OK.keyOf(mat) == expect) then
                 sk.mats[k] = nil; sk.applied = nil
             end
         end
@@ -376,16 +417,16 @@ end)
                     local orig = {}
                     for _, n in ipairs(order) do
                         local tn = OK.shortName(params[n]) or ""
-                        if tn:sub(-2) == "_c" then orig[n] = params[n] end
+                        if tn:sub(-2) == "_c" and not tn:lower():find("^default") then orig[n] = params[n] end
                     end
-                    if next(orig) then e = { orig = orig }; sk.mats[k] = e end
+                    if next(orig) then e = { orig = orig, matKey = OK.keyOf(mat) }; sk.mats[k] = e end
                 end
                 if e then
                     for n, origTex in pairs(e.orig) do
                         local want = origTex
                         if sk.pick ~= "Normal" then
-                            local path = dir .. sk.pick .. "\\" .. (OK.shortName(origTex) or "?") .. ".jpg"
-                            if fileExists(path) then want = loadPicture(path) or origTex
+                            local path = picturePath(sk.pick, OK.shortName(origTex) or "?")
+                            if path then want = loadPicture(path) or origTex
                             else missing[#missing + 1] = OK.shortName(origTex) or "?" end
                         end
                         if want ~= origTex or valid(e.mid) then

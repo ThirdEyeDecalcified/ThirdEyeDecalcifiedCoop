@@ -343,6 +343,19 @@ end
 -- second call in the same frame (under 4 ms later) is skipped. A job that keeps failing
 -- writes its error once every 10 seconds, not every frame (a log write each frame stutters).
 state.QUIET_OK = { worldChangeGuard = true }
+-- every load from disk says what it's loading, so the freeze watchdog can name it
+if type(LoadAsset) == "function" and not state.loadAssetWrapped then
+    state.loadAssetWrapped = true
+    local rawLoad = LoadAsset
+    LoadAsset = function(...)
+        local prev = state.curSub
+        state.curSub = "loading " .. tostring((...))
+        local res = table.pack(pcall(rawLoad, ...))
+        state.curSub = prev
+        if not res[1] then error(res[2], 0) end
+        return table.unpack(res, 2, res.n)
+    end
+end
 -- Testing aid: job names listed one per line in skip_jobs.txt (next to this file) never run
 state.SKIP_JOBS = {}
 ;(function()

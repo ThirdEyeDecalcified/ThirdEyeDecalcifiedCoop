@@ -3687,6 +3687,10 @@ local keeper = nil
 local function preloadPowerAssets()
     -- Loading from disk while a map is still streaming in freezes the game for good (picture
     -- stuck, sound going): wait until the map has been up for a while, however this got called
+    -- in a live map a load from disk can lock the game up for good, so this only runs in the
+    -- main menu (powers load what they need when used; the watchdog names any that hang)
+    local wn = OK.getWorld() and OK.nameOf(OK.getWorld()) or ""
+    if not wn:find("/Menus/", 1, true) and not CFG.PRELOAD_IN_MAP then return end
     local q = state.mapQuietUntil or 0
     if q == math.huge or os.clock() < q + (CFG.ASSET_LOAD_WAIT or 15) then
         if not state.powerAssetsWaiting then
@@ -3701,7 +3705,9 @@ local function preloadPowerAssets()
     pcall(function() if state.loadClass then wlog("Power assets: green haybale explosion %s", (state.loadClass(OVERLOAD_BOOMS[1]) and state.loadClass(OVERLOAD_BOOMS[2])) and "loaded" or "partly found") end end)
     for _, path in ipairs({ DRONE_MESH, DRONE_FX, CFG.CLOAK_MATERIAL, DRONE_SHOT, extra[1], extra[2] }) do
         if path and path ~= "" and not valid(StaticFindObject(path)) then
+            state.curSub = "preload " .. path
             local ok = pcall(function() LoadAsset(path) end)
+            state.curSub = nil
             wlog("Power assets: %s %s", path:match("[^/]+$"), ok and valid(StaticFindObject(path)) and "loaded" or "not found")
         end
     end
