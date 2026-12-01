@@ -379,6 +379,7 @@ local function runTickJobs(now)
             local ok, err = pcall(j.fn)
             state.curJob = nil
             local took = os.clock() - now
+            j.cost = (j.cost or 0) + took
             if took > 0.25 then log("slow job: %s took %.2f s", j.name, took) end
             if not ok then
                 j.errors = (j.errors or 0) + 1
@@ -390,6 +391,23 @@ local function runTickJobs(now)
         end
         ::skip::
     end
+    -- once a minute: the jobs that took the most time (for performance work)
+    if CFG.JOB_COSTS ~= false and now - (state.costAt or now) >= 60 then
+        local span = now - state.costAt
+        local list = {}
+        for _, j in ipairs(tickJobs) do
+            if (j.cost or 0) > 0 then list[#list + 1] = j end
+        end
+        table.sort(list, function(a, b) return a.cost > b.cost end)
+        local parts = {}
+        for n = 1, math.min(8, #list) do
+            parts[#parts + 1] = string.format("%s %.1f", list[n].name, list[n].cost * 1000 / span)
+        end
+        if #parts > 0 then log("job cost (ms per second): %s", table.concat(parts, ", ")) end
+        for _, j in ipairs(tickJobs) do j.cost = 0 end
+        state.costAt = now
+    end
+    state.costAt = state.costAt or now
 end
 state.runTickJobs = runTickJobs
 
