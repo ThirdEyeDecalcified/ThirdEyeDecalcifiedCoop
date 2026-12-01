@@ -16,9 +16,15 @@
       overkill_freecam.lua   free camera for filming (Ctrl+Shift+F12)
 ]]
 
+local failed = {}
 local function load(name)
     local ok, err = pcall(require, name)
-    if not ok then print(string.format("[OverkillCoop] couldn't load %s: %s\n", name, tostring(err))) end
+    if not ok then
+        print(string.format("[OverkillCoop] couldn't load %s: %s\n", name, tostring(err)))
+        failed[#failed + 1] = { name = name, err = tostring(err) }
+        -- also into the mod's own log (the error used to show up only in UE4SS.log)
+        pcall(function() OverkillCoop.log("LOAD FAILED: %s: %s", name, tostring(err)) end)
+    end
 end
 
 -- The split-screen part filters its own hotkeys; give the other parts the normal key binding back.
@@ -34,3 +40,17 @@ load("overkill_wheel")
 load("overkill_jukebox")
 load("overkill_party")
 load("overkill_freecam")
+
+-- A part that didn't load is said on screen (red, 12 s) once the game is up, so it can't go unseen
+if #failed > 0 and OverkillCoop and OverkillCoop.addTickJob then
+    local names = {}
+    for _, f in ipairs(failed) do names[#names + 1] = f.name end
+    local said = false
+    OverkillCoop.addTickJob("loadFailedNotice", 2.0, function()
+        if said then return end
+        local st = OverkillCoop.state
+        if not (st and st.toast) then return end
+        local ok = pcall(st.toast, "Third Eye: these parts didn't load: " .. table.concat(names, ", ") .. " (see overkill_coop_log.txt)", 12, { R = 1, G = 0.25, B = 0.2, A = 1 })
+        if ok then said = true end
+    end)
+end

@@ -137,6 +137,20 @@ local function hideWorldBars(on)
         fc.bars = {}
     end
 end
+-- while the keyboard or mouse is flying the camera, Player 1's character doesn't take that
+-- movement / look too (the engine keeps a count, so it's only ever switched once each way)
+local function blockP1(on)
+    if (fc.blocked or false) == on then return end
+    local pc = fc.blockPc or OK.player1Controller()
+    if on then fc.blockPc = OK.player1Controller(); pc = fc.blockPc end
+    if valid(pc) then
+        pcall(function() pc:SetIgnoreMoveInput(on) end)
+        pcall(function() pc:SetIgnoreLookInput(on) end)
+    end
+    fc.blocked = on
+    if not on then fc.blockPc = nil end
+    if not fc.blockLogged then fc.blockLogged = true; log("Free camera: Player 1's own movement held while the keyboard / mouse flies the camera") end
+end
 local function start()
     local pc = OK.player1Controller()
     if not valid(pc) then return end
@@ -162,11 +176,12 @@ local function start()
     hideAll()
     hideWorldBars(true)
     state.freecamOn = true
-    log("Free camera on (split screen %s, view %s). NumPad 8/5/4/6 move, PgUp/PgDn up/down, mouse or NumPad 7/9/1/3 look, +/- speed, * / zoom",
+    log("Free camera on (split screen %s, view %s). arrows or NumPad 8/5/4/6 move, PgUp/PgDn up/down, mouse or NumPad 7/9/1/3 look, +/- speed, * / zoom",
         fc.splitWas and "off for now" or "wasn't on", okV and "handed over" or "NOT handed over")
 end
 
 local function stop()
+    blockP1(false)
     state.hudAllHidden = fc.hudOff
     fc.on = false
     state.freecamOn = false
@@ -385,8 +400,9 @@ OK.addTickJob("freecam", 0.0, function()
         if okT and valid(vt) and OK.keyOf(vt) ~= OK.keyOf(cam) then pcall(function() pc:SetViewTargetWithBlend(cam, 0, 0, 0, false) end) end
     end
     -- look
-    local turn = axis(pc, "MouseX") * 0.15 + ((key(pc, "NumPadNine") and 1 or 0) - (key(pc, "NumPadSeven") and 1 or 0)) * 90 * dt
-    local tilt = axis(pc, "MouseY") * 0.15 + ((key(pc, "NumPadThree") and 1 or 0) - (key(pc, "NumPadOne") and 1 or 0)) * 60 * dt
+    local mx, my = axis(pc, "MouseX"), axis(pc, "MouseY")
+    local turn = mx * (CFG.FREECAM_MOUSE or 0.15) + ((key(pc, "NumPadNine") and 1 or 0) - (key(pc, "NumPadSeven") and 1 or 0)) * 90 * dt
+    local tilt = my * (CFG.FREECAM_MOUSE or 0.15) + ((key(pc, "NumPadThree") and 1 or 0) - (key(pc, "NumPadOne") and 1 or 0)) * 60 * dt
     fc.yaw = fc.yaw + turn
     fc.pitch = math.max(-89, math.min(89, fc.pitch + tilt))
     -- speed and zoom
@@ -395,9 +411,12 @@ OK.addTickJob("freecam", 0.0, function()
     if key(pc, "Multiply") then fc.fov = math.max(10, fc.fov - 30 * dt); pcall(function() cam.CameraComponent:SetFieldOfView(fc.fov) end) end
     if key(pc, "Divide") then fc.fov = math.min(140, fc.fov + 30 * dt); pcall(function() cam.CameraComponent:SetFieldOfView(fc.fov) end) end
     -- move (through anything)
-    local f = (key(pc, "NumPadEight") and 1 or 0) - (key(pc, "NumPadFive") and 1 or 0)
-    local r = (key(pc, "NumPadSix") and 1 or 0) - (key(pc, "NumPadFour") and 1 or 0)
+    -- (arrow keys or NumPad 8/5/4/6)
+    local f = ((key(pc, "NumPadEight") or key(pc, "Up")) and 1 or 0) - ((key(pc, "NumPadFive") or key(pc, "Down")) and 1 or 0)
+    local r = ((key(pc, "NumPadSix") or key(pc, "Right")) and 1 or 0) - ((key(pc, "NumPadFour") or key(pc, "Left")) and 1 or 0)
     local u = (key(pc, "PageUp") and 1 or 0) - (key(pc, "PageDown") and 1 or 0)
+    if f ~= 0 or r ~= 0 or u ~= 0 or turn ~= 0 or tilt ~= 0 or math.abs(mx) > 0 or math.abs(my) > 0 then fc.flyAt = now end
+    blockP1(CFG.FREECAM_HOLD_P1 ~= false and now - (fc.flyAt or -10) < 0.3)
     local sp = fc.speed * (key(pc, "LeftShift") and 4 or 1) * dt
     local y, p = math.rad(fc.yaw), math.rad(fc.pitch)
     local fx, fy, fz = math.cos(p) * math.cos(y), math.cos(p) * math.sin(y), math.sin(p)
@@ -412,6 +431,7 @@ end)
 OK.onWorldChange(function()
     -- (a map change mid-flight: split screen comes back)
     if fc.splitWas then pcall(function() splitSettings().bUseSplitscreen = true end); fc.splitWas = nil end
+    blockP1(false)
     fc.bars = {}
     fc.on, fc.hudOff = false, false
     state.hudAllHidden = false

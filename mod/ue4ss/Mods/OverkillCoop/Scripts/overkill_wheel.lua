@@ -3077,7 +3077,8 @@ CAST.overload = function(i, p, pc, pawn, pressed)
     if not pressed then return end
     local n = aimedNPC(pc, pawn, 1600)
     if not n then wlog("P%d Overload Mutation: nobody in front of you", i) return end
-    if not spend(p, CFG.OVERLOAD_COST or 4.5) then   -- (three quarters of the bar) wlog("P%d: not enough concentration", i) return end
+    -- (three quarters of the bar)
+    if not spend(p, CFG.OVERLOAD_COST or 4.5) then wlog("P%d: not enough concentration", i) return end
     state.overloadOn(i, pawn, n, 0)
 end
 

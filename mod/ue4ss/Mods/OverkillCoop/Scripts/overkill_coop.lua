@@ -394,6 +394,9 @@ if type(LoadAsset) == "function" and not state.loadAssetWrapped then
 end
 -- Testing aid: job names listed one per line in skip_jobs.txt (next to this file) never run
 state.SKIP_JOBS = {}
+state.HUD_JOBS = { playerBars = true, hudShield = true, p2Marker = true, p2TargetMarker = true, p2MarkerFollow = true,
+    p2ZapBracket = true, partnerMarkers = true, weaponIcons = true, hudRowShift = true, ownVignette = true,
+    p2Pickups = false }
 ;(function()
     local here = (debug.getinfo(1, "S").source or ""):gsub("^@", ""):match("^(.*[/\\])") or ""
     local f = io.open(here .. "skip_jobs.txt", "r")
@@ -416,6 +419,9 @@ local function runTickJobs(now)
     for _, j in ipairs(tickJobs) do
         if quiet and not state.QUIET_OK[j.name] then goto skip end
         if state.SKIP_JOBS[j.name] then goto skip end
+        -- every HUD hidden (free camera, filming): the mod's own bars and markers don't run, or
+        -- they'd keep switching themselves back on
+        if state.hudAllHidden and state.HUD_JOBS[j.name] then goto skip end
         if now - j.last >= j.interval then
             -- after a map change, each job's first run is written down (so if the game goes
             -- down while a map starts, the log shows what was running last)
@@ -11227,6 +11233,25 @@ end)()
     local lookOpts = { GAME_LOOK }
     for _, n in ipairs(LOOKS) do lookOpts[#lookOpts + 1] = n end
     local look = { pick = GAME_LOOK }
+    -- the character's own variation (how Players 2-4 get their skins): model and pictures together,
+    -- on this body only, the save untouched
+    local LOOK_TAG = { Camouflage = "Camouflage1" }
+    local function assignVariation(pw, tagName)
+        local vc = subObj(pw, "m_pVariationComponent")
+        if not vc then return false, "no variation component" end
+        pcall(function() vc.m_ActiveVariation = FName(tagName) end)
+        local okV, errV = false, nil
+        for _, call in ipairs({
+            function() vc:AssignVariation(FName(tagName)) end,
+            function() vc:AssignVariation(FName(tagName), 0) end,
+            function() vc:AssignVariation(FName(tagName), 0, true) end,
+            function() vc:AssignVariation(FName(tagName), true) end,
+        }) do
+            okV, errV = pcall(call)
+            if okV then break end
+        end
+        return okV, errV
+    end
     local function applyLook(force)
         local pc = player1Controller()
         local pw = valid(pc) and getPawn(pc)
@@ -11240,9 +11265,12 @@ end)()
             -- back to the save's skin: the game redraws its own pick
             local ps = subObj(pc, "PlayerState")
             local tagName = ps and (tagNameOf(ps, "m_oSelectedSkinTag") or tagNameOf(ps, "m_oDefaultSkinTag"))
-            if tagName then pcall(function() pw:OnSkinChanged({ TagName = FName(tagName) }) end) end
             if look.origMesh and valid(look.origMesh) then pcall(function() body:SetSkeletalMesh(look.origMesh, false) end) end
             pcall(function() body:EmptyOverrideMaterials() end)
+            if tagName then
+                assignVariation(pw, tagName)
+                pcall(function() pw:OnSkinChanged({ TagName = FName(tagName) }) end)
+            end
             look.doneFor, look.done = key, GAME_LOOK
             log("Player 1 look: back to the save's skin")
             return
@@ -11255,11 +11283,24 @@ end)()
             return
         end
         if look.doneFor ~= key or not look.origMesh then pcall(function() look.origMesh = body.SkeletalMesh end) end
+        local tagName = "Skin.Crypto." .. (LOOK_TAG[look.pick] or look.pick)
+        local ps = subObj(pc, "PlayerState")
+        local saveTag = ps and tagNameOf(ps, "m_oSelectedSkinTag")
+        -- the game's pictures come with the variation; the model swap first (then the variation
+        -- paints that model), with the model's own materials under it
         local okS, err = pcall(function() body:SetSkeletalMesh(m, false) end)
-        -- the old skin's materials sat on top of the new model: the model's own come back
         pcall(function() body:EmptyOverrideMaterials() end)
+        local okV, errV = assignVariation(pw, tagName)
+        -- (the save's pick stays what it was)
+        if saveTag and tagNameOf(ps, "m_oSelectedSkinTag") ~= saveTag then
+            pcall(function() ps.m_oSelectedSkinTag = { TagName = FName(saveTag) } end)
+            log("Player 1 look: the save's skin was put back to %s", saveTag)
+        end
+        -- the variation may have put a different model on: the picked one goes back on
+        pcall(function() if keyOf(body.SkeletalMesh) ~= keyOf(m) then body:SetSkeletalMesh(m, false) end end)
         look.doneFor, look.done = key, look.pick
-        log("Player 1 look: %s %s", look.pick, okS and "on (body model swapped)" or ("failed: " .. tostring(err)))
+        log("Player 1 look: %s %s; pictures %s", look.pick, okS and "on (body model swapped)" or ("failed: " .. tostring(err)),
+            okV and ("from the variation " .. tagName) or ("NOT changed (" .. tostring(errV) .. ")"))
     end
     add({ key = "p1look", page = PAGE_PLAYERS, label = "Player 1 look (doesn't change your save)",
           options = lookOpts, show = function() return true end,

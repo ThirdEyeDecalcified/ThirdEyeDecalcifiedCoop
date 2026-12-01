@@ -234,14 +234,28 @@ OK.addTickJob("funUfoSize", 1.0, function() if ufoPick ~= "Normal" then applyUfo
 -- each player's colour: Crypto's materials get a tint (whatever skin is on)
 local TINTS = { "Normal", "Red", "Green", "Blue", "Purple", "Gold", "Pink", "Cyan", "White", "Black" }
 local tint = { { glow = "Normal", eye = "Normal" }, { glow = "Normal", eye = "Normal" } }   -- [slot] = { glow, eye, pawnKey, orig }
+-- the colour names a material has: its own list and every parent's (a dynamic copy made by the
+-- skins starts with an empty list, so the names only show up further up the chain)
+local paramLogged = {}
 local function colourParamNames(mat)
-    local names = {}
-    pcall(function()
-        mat.VectorParameterValues:ForEach(function(_, e)
-            local okN, n = pcall(function() return e:get().ParameterInfo.Name:ToString() end)
-            if okN and n then names[#names + 1] = n end
+    local names, seen = {}, {}
+    local m, depth = mat, 0
+    while m and valid(m) and depth < 8 do
+        pcall(function()
+            m.VectorParameterValues:ForEach(function(_, e)
+                local okN, n = pcall(function() return e:get().ParameterInfo.Name:ToString() end)
+                if okN and n and not seen[n] then seen[n] = true; names[#names + 1] = n end
+            end)
         end)
-    end)
+        local okP, par = pcall(function() return m.Parent end)
+        m = (okP and par and valid(par)) and par or nil
+        depth = depth + 1
+    end
+    local base = OK.shortName and OK.shortName(mat) or OK.nameOf(mat)
+    if not paramLogged[base] then
+        paramLogged[base] = true
+        flog("Tint: %s has colours: %s", base, (#names > 0) and table.concat(names, ", ") or "(none)")
+    end
     return names
 end
 local function applyTint(slot)
@@ -264,7 +278,7 @@ local function applyTint(slot)
             local want = {}
             for _, n in ipairs(names) do
                 local l = n:lower()
-                if l:find("glow") or l:find("eye") or l:find("colo") then want[#want + 1] = n end
+                if l:find("glow") or l:find("eye") or l:find("colo") or l:find("emiss") or l:find("light") or l:find("tint") then want[#want + 1] = n end
             end
             if #want > 0 then
                 -- the first time: keep the original values to put back
@@ -285,7 +299,7 @@ local function applyTint(slot)
                         local col = (which == "Normal") and t.orig[k][n] or lin(COLOURS[which])
                         if col then
                             -- glow colours read better brighter
-                            if which ~= "Normal" and n:lower():find("glow") then col = { R = col.R * 4, G = col.G * 4, B = col.B * 4, A = 1 } end
+                            if which ~= "Normal" and (n:lower():find("glow") or n:lower():find("emiss") or n:lower():find("light")) then col = { R = col.R * 4, G = col.G * 4, B = col.B * 4, A = 1 } end
                             pcall(function() mid:SetVectorParameterValue(FName(n), col) end)
                         end
                     end
@@ -345,10 +359,20 @@ end)()
     local PARTS = { "body", "head", "jetpack" }
     local function sigOf(sk) return sk.parts.body .. "|" .. sk.parts.head .. "|" .. sk.parts.jetpack end
     local NORMAL_SIG = "Normal|Normal|Normal"
-    local OPTS, BYLABEL = {}, {}
-    for _, v in ipairs(STYLES) do OPTS[#OPTS + 1] = LABEL[v]; BYLABEL[LABEL[v]] = v end
     local here = (debug.getinfo(1, "S").source or ""):gsub("^@", ""):gsub("/", "\\")
     local dir = (here:match("^(.*\\)Scripts\\[^\\]*$") or "") .. "Skins\\"
+    -- only the styles still in the Skins folder are offered (delete a .pack to take one out)
+    do
+        local kept, gone = {}, {}
+        for _, v in ipairs(STYLES) do
+            local f = (v == "Normal") or io.open(dir .. v .. ".pack", "rb") or io.open(dir .. v .. "_CryptoV2_Body_c.jpg", "rb")
+            if f then if f ~= true then f:close() end; kept[#kept + 1] = v else gone[#gone + 1] = v end
+        end
+        STYLES = kept
+        flog("Skin styles: %d in the Skins folder%s", #kept - 1, #gone > 0 and (" (not there: " .. table.concat(gone, ", ") .. ")") or "")
+    end
+    local OPTS, BYLABEL = {}, {}
+    for _, v in ipairs(STYLES) do OPTS[#OPTS + 1] = LABEL[v] or v; BYLABEL[LABEL[v] or v] = v end
     local skin = {}
     for s2 = 1, 2 do skin[s2] = { parts = { body = "Normal", head = "Normal", jetpack = "Normal" }, applied = NORMAL_SIG } end  -- [slot] = { pick, pawnKey, mats = { [k] = { mid, orig = { [param] = texture } } } }
     local texCache = {}
@@ -442,7 +466,7 @@ end)()
         end
         local sig = sigOf(sk)
         if sk.applied == sig then return end
-        local swapped, missing = 0, {}
+        local swapped, missing, partSeen = 0, {}, {}
         for k = 0, nmat - 1 do
             local okM, mat = pcall(function() return mesh:GetMaterial(k) end)
             if okM and valid(mat) then
@@ -460,7 +484,9 @@ end)()
                 if e then
                     for n, origTex in pairs(e.orig) do
                         local want = origTex
-                        local style = sk.parts[partOf(OK.shortName(origTex))] or "Normal"
+                        local part = partOf(OK.shortName(origTex))
+                        partSeen[part] = true
+                        local style = sk.parts[part] or "Normal"
                         if style ~= "Normal" then
                             local path = picturePath(style, OK.shortName(origTex) or "?")
                             if path then want = loadPicture(path) or origTex
@@ -484,6 +510,16 @@ end)()
             end
         end
         sk.applied = sig
+        -- some skins paint the head on the body picture (OG137, Elvis): a head-only pick can't
+        -- reach it there, and a body pick colours the head too
+        local noPart = {}
+        for _, part in ipairs(PARTS) do
+            if sk.parts[part] ~= "Normal" and not partSeen[part] then noPart[#noPart + 1] = part end
+        end
+        if #noPart > 0 and nmat > 0 then
+            flog("Player %d skin: this skin has no separate %s picture (it's on the body picture)", slot, table.concat(noPart, "/"))
+            pcall(function() if state.toast then state.toast("This skin has no separate " .. table.concat(noPart, "/") .. " picture: it's part of the body", 5) end end)
+        end
         flog("Player %d skin colours (body|head|jetpack) %s: %d picture(s) swapped%s", slot, sig, swapped,
             #missing > 0 and (" | no recoloured copy yet for: " .. table.concat(missing, ", ")) or "")
     end
