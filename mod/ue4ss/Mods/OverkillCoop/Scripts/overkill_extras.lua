@@ -546,6 +546,56 @@ OK.addTickJob("x_noclip", 0.0, function()
 end)
 
 ------------------------------------------------------------------------------------------
+-- Boost / skate speed: while Crypto skates, his speed along the ground is held at the
+-- game's own skate speed (the fastest seen) times this; the game's steering stays as it is
+------------------------------------------------------------------------------------------
+local SKATE_X = { ["Normal"] = 1, ["x1.5"] = 1.5, ["x2"] = 2, ["x3"] = 3, ["x5"] = 5 }
+local skateFast = { pick = "Normal", top = {} }
+add({ key = "x_skatespeed", page = 3, label = "Boost / skate speed", options = { "Normal", "x1.5", "x2", "x3", "x5" },
+    get = function() return skateFast.pick end,
+    set = function(v) skateFast.pick = v; log("Trainer: boost / skate speed %s", v) end,
+    reset = function() skateFast.pick = "Normal" end })
+OK.addTickJob("x_skatespeed", 0.0, function()
+    local mult = SKATE_X[skateFast.pick] or 1
+    if mult == 1 then return end
+    for _, pc in ipairs(players()) do
+        local pw = getPawn(pc)
+        local cm = subObj(pw, "CharacterMovement")
+        local jp = subObj(pw, "m_pJetpackPilotComponent")
+        if cm and jp then
+            local okS, skating = pcall(function() return jp:GetSkateActive() end)
+            local k = OK.keyOf(pw)
+            if okS and skating then
+                pcall(function()
+                    local v = cm.Velocity
+                    local hs = math.sqrt(v.X * v.X + v.Y * v.Y)
+                    -- the game's own top skate speed: watched for the first 0.6 s of a skate
+                    -- (nothing added then), held at that times the pick afterwards
+                    local e = skateFast.top[k]
+                    if not e then e = { t0 = os.clock(), top = 0 }; skateFast.top[k] = e end
+                    if os.clock() - e.t0 < 0.6 then
+                        if hs > e.top then e.top = hs end
+                        return
+                    end
+                    local top = e.top
+                    if top > 200 and hs > top * 0.5 then
+                        local want = top * mult
+                        if hs < want then
+                            local f = want / math.max(1, hs)
+                            cm.Velocity = { X = v.X * f, Y = v.Y * f, Z = v.Z }
+                            pcall(function() cm.MaxWalkSpeed = math.max(cm.MaxWalkSpeed, want) end)
+                        end
+                    end
+                end)
+            else
+                skateFast.top[k] = nil
+            end
+        end
+    end
+end)
+OK.onWorldChange(function() skateFast.top = {} end)
+
+------------------------------------------------------------------------------------------
 -- TEST Skate in the air: while Crypto skates, he keeps his height instead of dropping.
 -- No collision change (it's not no-clip), no buttons: let go of skate and he falls as usual.
 ------------------------------------------------------------------------------------------
@@ -768,20 +818,27 @@ local HATS = {
     ["Sombrero"] = "/Game/Meshes/Characters/Attachments/Crypto_sombrero.Crypto_sombrero",
     ["Antenna helmet"] = "/Game/Meshes/Characters/Attachments/Crypto_Antenna_Helmet.Crypto_Antenna_Helmet",
 }
+-- (the likely crash: the hat was loaded from disk in the middle of a map. They're loaded in
+-- the main menu now, and only ever put on Crypto on foot once the map has settled)
+if state.bankAdd then for _, pth in pairs(HATS) do state.bankAdd(pth) end end
 local hatWanted, hatWorn = nil, {}   -- hatWorn[pawn key] = { actor, name }
 local function takeHatsOff()
     for k, h in pairs(hatWorn) do if valid(h.a) then pcall(function() h.a:K2_DestroyActor() end) end hatWorn[k] = nil end
 end
 local function hatTick()
     if not hatWanted then return end
+    if os.clock() < (state.mapQuietUntil or 0) + 3 then return end
     local path = HATS[hatWanted]
     local mesh = StaticFindObject(path)
-    if not valid(mesh) then pcall(function() LoadAsset(path) end); mesh = StaticFindObject(path) end
-    if not valid(mesh) then return end
+    if not valid(mesh) then
+        if not state.hatMissingLogged then state.hatMissingLogged = true; log("Hat: %s isn't loaded yet (it loads in the main menu: back to the menu once)", hatWanted) end
+        return
+    end
     for _, pc in ipairs(players()) do
         local pw = getPawn(pc)
         local body = subObj(pw, "Mesh")
-        if body then
+        -- (Crypto on foot only: not the saucer, not a body being swapped)
+        if body and valid(pw) and not OK.nameOf(pw):find("UFO") and OK.nameOf(pw):find("Character") then
             local k = OK.keyOf(pw)
             local h = hatWorn[k]
             if not (h and valid(h.a) and h.name == hatWanted) then
@@ -805,7 +862,7 @@ local function hatTick()
 end
 OK.onWorldChange(function() hatWorn = {} end)
 -- (hats crashed the game in testing: the row is only there with CFG.HATS_TEST = true)
-if CFG.HATS_TEST then add({ key = "x_hat", page = 3, label = "TEST  Hat (every player)", options = { "None", "Sombrero", "Antenna helmet" },
+if CFG.HATS ~= false then add({ key = "x_hat", page = 13, label = "Hat (every player)", options = { "None", "Sombrero", "Antenna helmet" },
     get = function() return hatWanted or "None" end,
     set = function(v) takeHatsOff(); hatWanted = HATS[v] and v or nil; log("Trainer: hat %s", v) end,
     reset = function() takeHatsOff(); hatWanted = nil end }) end

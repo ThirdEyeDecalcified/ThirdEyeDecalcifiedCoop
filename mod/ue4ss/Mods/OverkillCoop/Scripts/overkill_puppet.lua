@@ -159,6 +159,8 @@ local function stop(i, why)
     if state.setHudHidden then pcall(state.setHudHidden, i, false) end
     if valid(n) then
         if pp.walk0 then pcall(function() n.CharacterMovement.MaxWalkSpeed = pp.walk0 end) end
+        if pp.faction0 ~= nil then pcall(function() n.m_faction = pp.faction0 end) end
+        if pp.ctrlYaw0 ~= nil then pcall(function() n.bUseControllerRotationYaw = pp.ctrlYaw0 end) end
         if pp.orient ~= nil then pcall(function() n.CharacterMovement.bOrientRotationToMovement = pp.orient end) end
         if CFG.PUPPET_MIND_BACK ~= false then brain(n, true) end
     end
@@ -178,8 +180,13 @@ local function start(i, p, pc, pawn, n)
     pcall(function() yaw = pc.PlayerCameraManager:GetCameraRotation().Yaw end)
     local pp = { n = n, pawn = pawn, pc = pc, cam = cam, h = h, r = r, yaw = yaw, pitch = -12,
         guns = gunsOf(n), gi = 1, fake = {}, was = {}, stopAt = 0, hp = nil }
-    -- their mind off, Crypto inside them; and their gun out (calm cops keep it holstered)
+    -- their mind off, Crypto inside them; and their gun out (calm cops keep it holstered).
+    -- They're on Crypto's side now (enemies go for them), and their AI's focus is cleared
+    -- (alert, it kept turning them toward their old target)
     brain(n, false)
+    pcall(function() pp.faction0 = n.m_faction; n.m_faction = pawn.m_faction end)
+    pcall(function() local c = n:GetController(); c:K2_ClearFocus() end)
+    pcall(function() pp.ctrlYaw0 = n.bUseControllerRotationYaw; n.bUseControllerRotationYaw = false end)
     pcall(function() local em = equipOf(n); if em then em:RequestFirstWeaponEquipped(0, false) end end)
     pcall(function() pp.orient = n.CharacterMovement.bOrientRotationToMovement; n.CharacterMovement.bOrientRotationToMovement = true end)
     pcall(function() pawn:DisableInput(pc) end)
@@ -234,8 +241,17 @@ local function pick(pc, pawn)
     end
     if best then return best end
     local n = state.wheelAimedNPC and state.wheelAimedNPC(pc, pawn, CFG.PUPPET_RANGE or 2500) or nil
-    -- (people and animals only: an explosive crate was taken over once)
-    if n and not (OK.nameOf(n):find("BP_Character", 1, true) or OK.nameOf(n):find("BP_Animal", 1, true)) then return nil end
+    -- (people and animals only: an explosive crate was taken over once, a SAM site crashed
+    -- the game; a body needs legs: the character movement)
+    if n then
+        local nm = OK.nameOf(n)
+        if not (nm:find("BP_Character", 1, true) or nm:find("BP_Animal", 1, true)) then return nil end
+        for _, bad in ipairs({ "SAM", "Turret", "Tank", "Vehicle", "Tesla", "Sentry", "Cannon", "Gun_", "Battery", "Generator" }) do
+            if nm:find(bad, 1, true) then plog("not a body you can drive: %s", short(n)) return nil end
+        end
+        local okM, cm = pcall(function() return n.CharacterMovement end)
+        if not (okM and cm and valid(cm)) then plog("not a body you can drive: %s", short(n)) return nil end
+    end
     return n
 end
 
@@ -326,37 +342,71 @@ OK.addTickJob("puppet", 0.0, function()
                     local wl = math.max(0.001, math.sqrt(wx * wx + wy * wy))
                     pcall(function() n:AddMovementInput({ X = wx / wl, Y = wy / wl, Z = 0 }, mag, true) end)
                 end
-                -- A: a hop (the game's own jump made them ragdoll)
+                -- A: a jump (with the way they're going)
                 if edge("Gamepad_FaceButton_Bottom") then
-                    pcall(function() n:LaunchCharacter({ X = 0, Y = 0, Z = CFG.PUPPET_JUMP or 620 }, false, true) end)
+                    local v = { X = 0, Y = 0, Z = 0 }
+                    pcall(function() v = n.CharacterMovement.Velocity end)
+                    pcall(function() n:LaunchCharacter({ X = (v.X or 0) * 0.3, Y = (v.Y or 0) * 0.3, Z = CFG.PUPPET_JUMP or 760 }, false, true) end)
+                    pp.jumpAt = now
                 end
-                -- Y: ragdoll on purpose (the PK grab and let-go trick); they get back up by themselves
-                if edge("Gamepad_FaceButton_Top") then
-                    pcall(function() n:OnPKPickUp() end)
-                    OK.later(0.05, "puppetLimp" .. i, function() if valid(n) then pcall(function() n:OnPKDrop() end) end end)
+                -- Y: ragdoll on purpose; they get back up by themselves
+                if edge("Gamepad_FaceButton_Top") and state.wheelGoLimp then
+                    pcall(state.wheelGoLimp, n)
+                    pcall(function() n.Mesh:SetAllPhysicsLinearVelocity({ X = math.cos(y) * 300, Y = math.sin(y) * 300, Z = 250 }, false) end)
                 end
-                -- D-pad down: a kick, people right in front go flying
+                -- D-pad down: a mech stomps; in the air, a ground slam; on foot, a kick
                 if edge("Gamepad_DPad_Down") and c then
-                    local fx, fy = math.cos(y), math.sin(y)
-                    local hit = 0
-                    for _, m in ipairs(state.wheelNpcs and state.wheelNpcs() or {}) do
-                        local ml = valid(m) and OK.keyOf(m) ~= OK.keyOf(n) and locOf(m)
-                        if ml then
-                            local dx, dy = ml.X - c.X, ml.Y - c.Y
-                            local d = math.sqrt(dx * dx + dy * dy)
-                            if d < pp.r + (CFG.PUPPET_KICK_REACH or 220) and (dx * fx + dy * fy) / math.max(1, d) > 0.3 then
-                                pcall(function() m:OnPKPickUp() end)
-                                OK.later(0.03, "puppetKick" .. OK.keyOf(m), function()
-                                    if valid(m) then
-                                        pcall(function() m:OnPKDrop() end)
-                                        pcall(function() m.Mesh:SetAllPhysicsLinearVelocity({ X = fx * 1400, Y = fy * 1400, Z = 500 }, false) end)
-                                    end
-                                end)
-                                hit = hit + 1
+                    local falling = false
+                    pcall(function() falling = n.CharacterMovement:IsFalling() end)
+                    local stomper = pcall(function() return n.OnStompAttackStarted end) and OK.nameOf(n):find("PowerSuit") ~= nil
+                    local function shove(radius, power, lift, boom)
+                        local hit = 0
+                        for _, m in ipairs(state.wheelNpcs and state.wheelNpcs() or {}) do
+                            local ml = valid(m) and OK.keyOf(m) ~= OK.keyOf(n) and OK.keyOf(m) ~= OK.keyOf(pawn) and locOf(m)
+                            if ml then
+                                local dx, dy = ml.X - c.X, ml.Y - c.Y
+                                local d = math.sqrt(dx * dx + dy * dy)
+                                local inFront = radius < 400 and ((dx * math.cos(y) + dy * math.sin(y)) / math.max(1, d) > 0.3) or radius >= 400
+                                if d < pp.r + radius and inFront and state.wheelFling then
+                                    local k = power * (1.2 - d / (pp.r + radius))
+                                    pcall(state.wheelFling, m, { X = dx / math.max(1, d) * k, Y = dy / math.max(1, d) * k, Z = lift }, false)
+                                    hit = hit + 1
+                                end
                             end
                         end
+                        if boom and state.wheelBoom then pcall(state.wheelBoom, { X = c.X, Y = c.Y, Z = c.Z - pp.h * 0.8 }, pawn) end
+                        return hit
                     end
-                    plog("P%d kick: %d sent flying", i, hit)
+                    if stomper then
+                        pcall(function() n:OnStompAttackStarted(0.6, math.random() < 0.5) end)
+                        OK.later(0.35, "puppetStomp" .. i, function() if valid(n) then c = locOf(n) or c; plog("P%d stomp: %d thrown", i, shove(CFG.PUPPET_STOMP_RADIUS or 650, 1500, 700, true)) end end)
+                    elseif falling then
+                        -- slam: straight down, then a ring of people thrown on landing
+                        pcall(function() n:LaunchCharacter({ X = 0, Y = 0, Z = -2600 }, true, true) end)
+                        pp.slam = true
+                    else
+                        plog("P%d kick: %d sent flying", i, shove(CFG.PUPPET_KICK_REACH or 240, 1500, 500, false))
+                    end
+                end
+                if pp.slam then
+                    local falling = true
+                    pcall(function() falling = n.CharacterMovement:IsFalling() end)
+                    if not falling then
+                        pp.slam = nil
+                        c = locOf(n) or c
+                        local cnt = 0
+                        for _, m in ipairs(state.wheelNpcs and state.wheelNpcs() or {}) do
+                            local ml = valid(m) and OK.keyOf(m) ~= OK.keyOf(n) and locOf(m)
+                            if ml and dist(ml, c) < pp.r + (CFG.PUPPET_SLAM_RADIUS or 500) and state.wheelFling then
+                                local dx, dy = ml.X - c.X, ml.Y - c.Y
+                                local d = math.max(1, math.sqrt(dx * dx + dy * dy))
+                                pcall(state.wheelFling, m, { X = dx / d * 1100, Y = dy / d * 1100, Z = 650 }, false)
+                                cnt = cnt + 1
+                            end
+                        end
+                        if state.wheelBoom then pcall(state.wheelBoom, { X = c.X, Y = c.Y, Z = c.Z - pp.h * 0.8 }, pawn) end
+                        plog("P%d slam: %d thrown", i, cnt)
+                    end
                 end
                 -- D-pad up: an army grenade (when the mod knows that gun)
                 if edge("Gamepad_DPad_Up") and state.gunFire and state.npcGuns and state.npcGuns["BP_Weapon_Grenade"] then
@@ -391,10 +441,29 @@ OK.addTickJob("puppet", 0.0, function()
                         if not pp.fireLogged then pp.fireLogged = true; plog("P%d: the gun's own fire event %s", i, okW and "called" or "not there") end
                     end
                 end
+                -- firing: they turn to where you aim (otherwise they face the way they walk)
+                if down(pc, "Gamepad_RightTrigger") then
+                    pcall(function()
+                        local r = n:K2_GetActorRotation()
+                        local dy = ((pp.yaw - r.Yaw + 540) % 360) - 180
+                        n:K2_SetActorRotation({ Pitch = 0, Yaw = r.Yaw + dy * math.min(1, dt * 12), Roll = 0 }, false)
+                    end)
+                end
+                -- enemies near go for the puppet (it's on Crypto's side now)
+                if CFG.PUPPET_TARGETED ~= false and now >= (pp.taunt or 0) and c then
+                    pp.taunt = now + 1.5
+                    for _, m in ipairs(state.wheelNpcs and state.wheelNpcs() or {}) do
+                        local ml = valid(m) and OK.keyOf(m) ~= OK.keyOf(n) and locOf(m)
+                        if ml and dist(ml, c) < (CFG.PUPPET_TARGET_RANGE or 4000) and equipOf(m) and not (state.deadChar and state.deadChar(m)) then
+                            pcall(function() m:SetCurrentTarget(n) end)
+                            pcall(function() m:GetController():SetCurrentTarget(n) end)
+                        end
+                    end
+                end
                 -- the controls, at the top of the screen
                 if i == 1 and state.toast and now >= (pp.helpAt or 0) then
                     pp.helpAt = now + 3
-                    pcall(state.toast, "PUPPET  LS walk  RB run  A hop  RT fire  X next gun  Y ragdoll  D-down kick  D-up grenade  B let go"
+                    pcall(state.toast, "PUPPET  LS walk  RB run  A jump  RT fire  X next gun  Y ragdoll  D-down kick / slam (air) / stomp (mech)  D-up grenade  B let go"
                         .. (pp.fake.powerLabel and ("   |   " .. pp.fake.powerLabel) or ""), 3.5)
                 end
                 if p then

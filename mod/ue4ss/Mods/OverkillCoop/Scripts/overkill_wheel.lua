@@ -1527,6 +1527,9 @@ local function fling(a, v, car)
         pcall(function()
             local root = a:K2_GetRootComponent()
             root:SetSimulatePhysics(true)
+            -- (traffic cars drive with gravity off: shoved without it they floated away)
+            pcall(function() root:SetEnableGravity(true) end)
+            pcall(function() root:SetLinearDamping(0.05) end)
             root:SetPhysicsLinearVelocity(v, false, FName("None"))
         end)
         return
@@ -2092,12 +2095,23 @@ CAST.pyro = function(i, p, pc, pawn, pressed)
         local d = math.max(1, math.sqrt(dx * dx + dy * dy))
         local from = { X = c.X - dx / d * 160, Y = c.Y - dy / d * 160, Z = c.Z + 40 }
         local to = { X = c.X + dx / d * 60, Y = c.Y + dy / d * 60, Z = c.Z + 20 }
-        local okF, pr = pcall(fireProjectile, cls, from, to, pawn, 3000, 0)
-        if okF and pr then
-            state.flyShot(pr, from, to, 3000, pawn, nil, 1, function() ignite(n, pawn) end)
-            wlog("P%d Pyrokinesis on %s (a Disintegrator shot)", i, OK.nameOf(n))
-            return
+        -- two shots (what two hits of the Disintegrator do: the burning, flailing run), and
+        -- the mod's own fire on top (the flames you saw before)
+        local shots = CFG.PYRO_SHOTS or 2
+        local okAny = false
+        for k = 1, shots do
+            after(0.15 * (k - 1), function()
+                local c2 = valid(n) and locOf(n)
+                if not c2 then return end
+                local f2 = { X = c2.X - dx / d * 160, Y = c2.Y - dy / d * 160, Z = c2.Z + 40 }
+                local t2 = { X = c2.X + dx / d * 60, Y = c2.Y + dy / d * 60, Z = c2.Z + 20 }
+                local okF, pr = pcall(fireProjectile, cls, f2, t2, pawn, 3000, 0)
+                if okF and pr then state.flyShot(pr, f2, t2, 3000, pawn, nil, 1, function() end) end
+            end)
+            okAny = true
         end
+        if CFG.PYRO_FLAMES ~= false then ignite(n, pawn) end
+        if okAny then wlog("P%d Pyrokinesis on %s (%d Disintegrator shots and flames)", i, OK.nameOf(n), shots) return end
     end
     ignite(n, pawn)
     wlog("P%d Pyrokinesis on %s", i, OK.nameOf(n))
@@ -2151,7 +2165,11 @@ CAST.kinetic = function(i, p, pc, pawn, pressed, held, dt)
             local size = math.min(CFG.BALL_SIZE, 0.6 + (k.t - 0.3) * 1.8)
             k.size = size
             local at = { X = me.X + fx0 * (120 + 50 * size), Y = me.Y + fy0 * (120 + 50 * size), Z = me.Z - 40 + 50 * size }
-            if not valid(k.ball) then k.ball = spawnSphere(at, size, PURPLE) end
+            if not valid(k.ball) then
+                k.ball = spawnSphere(at, size, PURPLE)
+                -- charging: the brain-extract charge-up ripple around the ball
+                if valid(k.ball) then k.ballFx = playFx(CFG.KINETIC_CHARGE_FX or "/Game/VFX/PFX/Gameplay/MentalAbilities/BrainExtract/PFX_BrainExtract_ripple_chargeUp.PFX_BrainExtract_ripple_chargeUp", nil, 1, k.ball:K2_GetRootComponent()) end
+            end
             moveTo(k.ball, at); scaleTo(k.ball, size)
             p.powerLabel = string.format("Kinetic Overload  %s", string.rep("|", math.floor(size / CFG.BALL_SIZE * 6 + 0.5)))
         end
@@ -2176,6 +2194,9 @@ CAST.kinetic = function(i, p, pc, pawn, pressed, held, dt)
                 bounces = bounces + 1
                 local a = math.random() * 2 * math.pi
                 pcall(function() n:LaunchCharacter({ X = math.cos(a) * 250, Y = math.sin(a) * 250, Z = 950 }, true, true) end)
+                -- (each bounce: the jetpack dash's shockwave under them)
+                local fl = locOf(n)
+                if fl then pcall(playFx, CFG.KINETIC_BOUNCE_FX or "/Game/VFX/PFX/Gameplay/Jetpack/PFX_Dash_ShockWave_LVL1.PFX_Dash_ShockWave_LVL1", { X = fl.X, Y = fl.Y, Z = fl.Z - 80 }, 0.7) end
                 if bounces > 1 then hurt(n, 12, pawn) end
             end
             return now - t0 < 6
@@ -2735,6 +2756,7 @@ local function hidePlayersForHysteria(on)
     end
 end
 OK.onWorldChange(function() berserk = {}; playersHidden = false end)
+if state.bankAdd then state.bankAdd(CFG.HYSTERIA_SWING or "/Game/Animation/Characters/_human_animations/male/pistol_01/M_pistol_aim_melee_close.M_pistol_aim_melee_close") end
 local function goBerserk(n, by, depth)
     local key = OK.keyOf(n)
     if berserk[key] then return end
@@ -2754,11 +2776,18 @@ local function goBerserk(n, by, depth)
         for _ = 1, 8 do pick = vals[math.random(#vals)]; if pick ~= f then break end end
         pcall(function() n.m_faction = pick end)
     end
+    -- unarmed people brawl (run at someone and swing); armed ones fight with their guns
+    local armed = false
+    pcall(function()
+        local em = n.m_pEquipmentManagerComponent
+        if em and (em.m_aWeaponList:GetArrayNum() > 0 or em.m_apCurrentlyEquipWeapons:GetArrayNum() > 0) then armed = true end
+    end)
+    local brawl = CFG.HYSTERIA_BRAWL or (not armed and CFG.HYSTERIA_BRAWL_UNARMED ~= false)
     hidePlayersForHysteria(true)
     setOutline(n, true)
     mark(n, "Riot Hysteria", 8)
     -- their own AI off while berserk (unarmed people only ran away), back on afterwards
-    if CFG.HYSTERIA_BRAWL then pcall(function() n:GetController().BrainComponent:StopLogic("Berserk") end) end
+    if brawl then pcall(function() n:GetController().BrainComponent:StopLogic("Berserk") end) end
     berserk[key] = { n = n, f = okF and f or nil }
     local t0, nextHit = os.clock(), 0.4
     addJob("berserk", function()
@@ -2775,18 +2804,18 @@ local function goBerserk(n, by, depth)
                 -- a real swing: run at them and throw the pistol men's close-up melee strike
                 -- go at them: pushed toward the target for a moment (their AI is switched off)
                 -- (the brawl parts crashed the game in testing: off until fixed, HYSTERIA_BRAWL)
-                if CFG.HYSTERIA_BRAWL then pcall(function()
+                if brawl then pcall(function()
                     local vl, nl2 = locOf(v), locOf(n)
                     if vl and nl2 and dist(vl, nl2) > 120 then
                         runAway(n, { X = nl2.X - (vl.X - nl2.X), Y = nl2.Y - (vl.Y - nl2.Y), Z = nl2.Z }, 0.6)
                     end
                 end) end
                 local mp = CFG.HYSTERIA_SWING or "/Game/Animation/Characters/_human_animations/male/pistol_01/M_pistol_aim_melee_close.M_pistol_aim_melee_close"
-                local swing = CFG.HYSTERIA_BRAWL and StaticFindObject(mp) or nil
-                if CFG.HYSTERIA_BRAWL and not valid(swing) then pcall(function() LoadAsset(mp) end); swing = StaticFindObject(mp) end
+                local swing = brawl and StaticFindObject(mp) or nil
+                -- (no loading in a map: the swing is loaded in the main menu)
                 local alive = function(a) return valid(a) and not (state.deadChar and state.deadChar(a)) and not isLimp(a) end
                 state.swinging = state.swinging or {}
-                if CFG.HYSTERIA_BRAWL and valid(swing) and alive(n) and not state.swinging[key] and animFits(n, swing) then
+                if brawl and valid(swing) and alive(n) and not state.swinging[key] and animFits(n, swing) then
                     state.swinging[key] = true
                     pcall(function() n.Mesh:PlayAnimation(swing, false) end)
                     after(0.6, function()
@@ -2805,7 +2834,7 @@ local function goBerserk(n, by, depth)
     end, function()
         if valid(n) then
             setOutline(n, false)
-            if CFG.HYSTERIA_BRAWL then pcall(function() n:GetController().BrainComponent:RestartLogic() end) end
+            if brawl then pcall(function() n:GetController().BrainComponent:RestartLogic() end) end
             if berserk[key] and berserk[key].f ~= nil then pcall(function() n.m_faction = berserk[key].f end) end
         end
         berserk[key] = nil
@@ -3304,6 +3333,16 @@ CAST.cloak = function(i, p, pc, pawn, pressed, held, dt)
                     end
                 end
                 shieldOn()
+                -- a dome you can see: a see-through blue sphere around Crypto (the shield
+                -- effects and the borrowed bubble didn't show)
+                if CFG.DEFLECT_SPHERE ~= false then
+                    local sph = spawnSphere(locOf(pawn), CFG.DEFLECT_SPHERE_SIZE or 2.6, { R = 0.25, G = 0.75, B = 1.0, A = 1 })
+                    if sph then
+                        pcall(function() sph:SetActorEnableCollision(false) end)
+                        pcall(function() sph:K2_AttachToActor(pawn, FName("None"), 2, 2, 1, false) end)
+                        dome.sphere = sph
+                    end
+                end
                 -- the psi mutant boss's protective bubble, worn by Crypto while the dome is up
                 local bubble = nil
                 pcall(function()
@@ -3339,6 +3378,7 @@ CAST.cloak = function(i, p, pc, pawn, pressed, held, dt)
                 end, function()
                     for _, c in ipairs(fxList) do pcall(function() c:Deactivate() end) end
                     if valid(bubble) then pcall(function() bubble:K2_DestroyActor() end) end
+                    if dome.sphere and valid(dome.sphere) then pcall(function() dome.sphere:K2_DestroyActor() end) end
                     if valid(glow) then pcall(function() glow:K2_DestroyActor() end) end
                     for _, e in ipairs(dome.fx or {}) do
                         if valid(e) then pcall(function() e:DeactivateSystem() end); pcall(function() e:K2_DestroyComponent(e) end) end
@@ -3614,9 +3654,28 @@ CAST.psibarrage = function(i, p, pc, pawn, pressed)
             if not (me and l) then return end
             local fx0, fy0 = camDir(pc)
             local from = { X = me.X + fx0 * 80, Y = me.Y + fy0 * 80, Z = me.Z + 110 }
-            local pr = fireProjectile(cls, from, { X = l.X, Y = l.Y, Z = l.Z + 40 }, pawn)
+            local pr
+            if CFG.PSI_BARRAGE_SEEN_GRENADE then
+                pr = fireProjectile(cls, from, { X = l.X, Y = l.Y, Z = l.Z + 40 }, pawn)
+            else
+                -- only what comes after: the grenade is made right on them, unseen (its red
+                -- warning ring with it), and goes off at once
+                local at = { X = l.X, Y = l.Y, Z = l.Z + 30 }
+                pr = fireProjectile(cls, { X = at.X, Y = at.Y, Z = at.Z + 60 }, at, pawn, 50, 0)
+                if pr then
+                    pcall(function() pr:SetActorHiddenInGame(true) end)
+                    pcall(function() pr:SetActorEnableCollision(false) end)
+                    pcall(function() local pm = pr.m_pMovementComponent; pm.Velocity = { X = 0, Y = 0, Z = 0 } end)
+                    after(0.03, function()
+                        if valid(pr) then
+                            local okI = pcall(function() pr:OnImpact(at, { X = 0, Y = 0, Z = -1 }, { X = 0, Y = 0, Z = 1 }, nil) end)
+                            if not okI then pcall(gameExplosion, at, pawn) end
+                        end
+                    end)
+                end
+            end
             -- the hit, when it would land (the grenade's own damage may not count for the player)
-            local tt = math.min(2.0, dist(me, l) / (CFG.PSI_SHOT_SPEED or 2200))
+            local tt = CFG.PSI_BARRAGE_SEEN_GRENADE and math.min(2.0, dist(me, l) / (CFG.PSI_SHOT_SPEED or 2200)) or 0.05
             after(tt, function() if valid(n) then sliceHurt(n, CFG.PSI_BARRAGE_SLICE or 0.4, pawn) end end)
             if not state.psiLogged then state.psiLogged = true; wlog("Psi-Barrage: grenade %s", pr and "thrown" or "couldn't be made") end
         end)
@@ -3649,9 +3708,22 @@ end
 local function pullTo(n, pointFn, seconds, onArrive, maxSpeed)
     goLimp(n)
     local t0 = os.clock()
+    -- (a limp person's body flies, their capsule stays put: the body is what's followed, and
+    -- the time allowed grows with how far they are)
+    local function bodyAt()
+        local okM, ml = pcall(function() return n.Mesh:GetSocketLocation(FName("pelvis")) end)
+        if okM and ml and type(ml.X) == "number" and (ml.X ~= 0 or ml.Y ~= 0) then return { X = ml.X, Y = ml.Y, Z = ml.Z } end
+        local okC, cl = pcall(function() return n.Mesh:K2_GetComponentLocation() end)
+        if okC and cl and type(cl.X) == "number" then return { X = cl.X, Y = cl.Y, Z = cl.Z } end
+        return locOf(n)
+    end
+    do
+        local l0, a0 = bodyAt(), pointFn()
+        if l0 and a0 and maxSpeed then seconds = math.max(seconds or 2.0, dist(l0, a0) / maxSpeed * 2.5 + 1.0) end
+    end
     addJob("pull", function()
         if not valid(n) then return false end
-        local l, at = locOf(n), pointFn()
+        local l, at = bodyAt(), pointFn()
         if not (l and at) then return false end
         local d = dist(l, at)
         if d < 130 then
@@ -5236,33 +5308,73 @@ end)()
             dir = { X = math.cos(pt) * math.cos(y), Y = math.cos(pt) * math.sin(y), Z = math.sin(pt) }
         end)
         if not (from and dir) then return nil end
-        -- the game's crosshair sits above the middle of the view (m_fCrosshairOffsetY): aim
-        -- through that point, not the middle (the middle looks at the ground a few metres ahead)
-        pcall(function()
-            local tc = subObj(pawn, "m_pTargetComponent")
-            local o = tc and tc.m_fCrosshairOffsetY
-            if type(o) ~= "number" then return end
-            local vs = StaticFindObject("/Script/UMG.Default__WidgetLayoutLibrary"):GetViewportSize(OK.getWorld())
-            local sc = StaticFindObject("/Script/UMG.Default__WidgetLayoutLibrary"):GetViewportScale(OK.getWorld())
-            local W, H = vs.X, vs.Y
-            if not (W and H and W > 0) then return end
-            local sx = W * 0.5
-            if valid(state.p2) and state.splitVertical ~= false then
-                sx = (OK.keyOf(pc) == OK.keyOf(state.p2)) and W * 0.75 or W * 0.25
-            end
-            local sy = H * (0.5 - o)
+        -- the game's crosshair sits above the middle of the view: aim through it, not the
+        -- middle (the middle looks at the ground a few metres ahead: shots went down, Blink
+        -- went nowhere). The crosshair's real spot on screen first (the controller's
+        -- GameplayToHud), its offset second, a fixed tilt up if neither can be read.
+        local how, err1 = nil, nil
+        local function deproj(sx, sy)
             local wl, wd = {}, {}
-            local ok = StaticFindObject("/Script/Engine.Default__GameplayStatics"):DeprojectScreenToWorld(pc, { X = sx, Y = sy }, wl, wd)
-            if ok and type(wd.X) == "number" then
-                local dot = wd.X * dir.X + wd.Y * dir.Y + wd.Z * dir.Z
-                local oldZ = dir.Z
-                if dot > 0.85 then dir = { X = wd.X, Y = wd.Y, Z = wd.Z } end
-                if not state.aimDeprojLogged then
-                    state.aimDeprojLogged = true
-                    wlog("Aim: through the crosshair (offset %.3f, %.1f degrees above the middle)", o, math.deg(math.asin(math.max(-1, math.min(1, wd.Z)))) - math.deg(math.asin(math.max(-1, math.min(1, oldZ)))))
-                end
+            local okD, r = pcall(function() return pc:DeprojectScreenPositionToWorld(sx, sy, wl, wd) end)
+            if not (okD and r and type(wd.X) == "number") then
+                local okG, r2 = pcall(function()
+                    return StaticFindObject("/Script/Engine.Default__GameplayStatics"):DeprojectScreenToWorld(pc, { X = sx, Y = sy }, wl, wd)
+                end)
+                if not (okG and r2 and type(wd.X) == "number") then err1 = tostring(okD and "no result" or r) .. " / " .. tostring(okG and "no result" or r2) return nil end
             end
+            local len = math.sqrt(wd.X * wd.X + wd.Y * wd.Y + wd.Z * wd.Z)
+            if len < 0.5 then return nil end
+            return { X = wd.X / len, Y = wd.Y / len, Z = wd.Z / len }
+        end
+        local W, H = nil, nil
+        pcall(function()
+            local vx, vy = 0, 0
+            pc:GetViewportSize(vx, vy)
         end)
+        pcall(function()
+            local vs = StaticFindObject("/Script/UMG.Default__WidgetLayoutLibrary"):GetViewportSize(OK.getWorld())
+            W, H = vs.X, vs.Y
+        end)
+        local sx0 = W and W * 0.5 or nil
+        if W and valid(state.p2) and state.splitVertical ~= false then
+            sx0 = (OK.keyOf(pc) == OK.keyOf(state.p2)) and W * 0.75 or W * 0.25
+        end
+        -- 1) the crosshair's spot on screen
+        if W and W > 0 then
+            pcall(function()
+                local g2h = pc.m_pGameplayToHud
+                local v = g2h and g2h.m_vCrosshairScreenLocation
+                if not (v and type(v.X) == "number" and type(v.Y) == "number" and (v.X ~= 0 or v.Y ~= 0)) then return end
+                local x, y = v.X, v.Y
+                -- (0..1 of the view, or pixels)
+                if x <= 1.5 and y <= 1.5 then x, y = x * W, y * H end
+                local d = deproj(x, y)
+                if d and d.X * dir.X + d.Y * dir.Y + d.Z * dir.Z > 0.8 then dir = d; how = string.format("the crosshair's spot (%.0f, %.0f of %.0fx%.0f)", x, y, W, H) end
+            end)
+        end
+        -- 2) its offset above the middle
+        if not how and W and W > 0 then
+            pcall(function()
+                local tc = subObj(pawn, "m_pTargetComponent")
+                local o = tc and tc.m_fCrosshairOffsetY
+                if type(o) ~= "number" or o == 0 then return end
+                local d = deproj(sx0, H * (0.5 - o))
+                if d and d.X * dir.X + d.Y * dir.Y + d.Z * dir.Z > 0.8 then dir = d; how = string.format("the crosshair offset %.3f", o) end
+            end)
+        end
+        -- 3) a fixed tilt up
+        if not how and CFG.AIM_FALLBACK_UP ~= 0 then
+            local up = math.rad(CFG.AIM_FALLBACK_UP or 5)
+            local hl = math.sqrt(dir.X * dir.X + dir.Y * dir.Y)
+            local pitch = math.atan(dir.Z, hl) + up
+            local hx, hy = dir.X / math.max(1e-6, hl), dir.Y / math.max(1e-6, hl)
+            dir = { X = math.cos(pitch) * hx, Y = math.cos(pitch) * hy, Z = math.sin(pitch) }
+            how = string.format("a fixed %.0f degree tilt up (couldn't read the crosshair: %s)", CFG.AIM_FALLBACK_UP or 5, tostring(err1))
+        end
+        if how and state.aimHowLogged ~= how:sub(1, 20) then
+            state.aimHowLogged = how:sub(1, 20)
+            wlog("Aim: through %s", how)
+        end
         local to = { X = from.X + dir.X * range, Y = from.Y + dir.Y * range, Z = from.Z + dir.Z * range }
         -- the trace starts just past Crypto, not at the camera behind him: his gun and jetpack
         -- are separate actors and stopped it a metre away (Blink went nowhere)
@@ -5309,8 +5421,6 @@ end)()
           desc = "LT: your saucer comes to you, anywhere (LT again in the saucer: back on foot). Experimental." },
     }
     -- back on the wheel (they were taken off earlier; the code was kept)
-    NEW[#NEW + 1] = { name = "Psychic Shove", cost = "1", ready = true, beta = true, cast = "shove",
-        desc = "LT: the jetpack boost's knock-down, sent to where you aim. Everyone near that spot is thrown flat, unhurt." }
     NEW[#NEW + 1] = { name = "Zero-G Cone", cost = "3", ready = true, beta = true, cast = "zerog",
         desc = "LT: everyone in a cone in front of you floats up and drifts." }
     NEW[#NEW + 1] = { name = "Kinetic Overload", cost = "1-2", ready = true, beta = true, cast = "kinetic",
@@ -5493,10 +5603,43 @@ end)()
     -- it, moving with Crypto's own animation
     ------------------------------------------------------------------------------------------
     local HOLO_MAT = "/Game/VFX/Materials/Meshes/M_Hologram_01.M_Hologram_01"
+    -- Pox's own model: found the first time it's in memory (the mothership, his cutscenes),
+    -- remembered in pox_mesh.txt and loaded in the main menu from then on
+    local POX_FILE = "ue4ss/Mods/OverkillCoop/pox_mesh.txt"
+    local poxPath = nil
+    do
+        local f = io.open(POX_FILE, "r")
+        if f then poxPath = (f:read("*l") or ""):match("^(/Game/%S+)"); f:close() end
+        if poxPath and state.bankAdd then state.bankAdd(poxPath) end
+    end
+    OK.onWorldChange(function()
+        if poxPath then return end
+        OK.later(6, "poxMeshScan", function()
+            pcall(function()
+                for _, m in ipairs(FindAllOf("SkeletalMesh") or {}) do
+                    local full = valid(m) and OK.nameOf(m) or ""
+                    local path = full:match("%s(/Game/%S+)$") or full
+                    local short = path:match("([^/%.]+)$") or ""
+                    if short:lower():find("pox") and not short:lower():find("drone") then
+                        poxPath = path
+                        local f = io.open(POX_FILE, "w")
+                        if f then f:write(path .. "\n"); f:close() end
+                        if state.bankAdd then state.bankAdd(path) end
+                        wlog("Pox's model found: %s (the drone hologram uses it from now on)", path)
+                        return
+                    end
+                end
+            end)
+        end)
+    end)
     local function makeHolo(pawn, drone)
-        local mesh = nil
-        pcall(function() mesh = pawn.Mesh.SkeletalMesh end)
-        if not valid(mesh) then return nil end
+        local mesh = poxPath and StaticFindObject(poxPath) or nil
+        local isPox = valid(mesh)
+        -- (no Pox model yet: no hologram, rather than a tiny Crypto)
+        if not isPox then
+            if not state.poxMissingLogged then state.poxMissingLogged = true; wlog("Drone hologram: Pox's model isn't known yet (visit the mothership once)") end
+            return nil
+        end
         local at = locOf(drone)
         local ok, a = pcall(function() return OK.getWorld():SpawnActor(StaticFindObject("/Script/Engine.SkeletalMeshActor"), at, { Pitch = 0, Yaw = 0, Roll = 0 }) end)
         if not (ok and valid(a)) then return nil end
@@ -5504,9 +5647,7 @@ end)()
         pcall(function() sk:SetMobility(2) end)
         pcall(function() sk:SetSkeletalMesh(mesh, true) end)
         pcall(function() sk:SetCollisionEnabled(0) end)
-        -- Crypto's pose, live (the copy follows his animation)
-        pcall(function() sk:SetMasterPoseComponent(pawn.Mesh, true) end)
-        local sc = CFG.DRONE_HOLO_SCALE or 0.22
+        local sc = CFG.DRONE_HOLO_SCALE or 0.3
         pcall(function() a:SetActorScale3D({ X = sc, Y = sc, Z = sc }) end)
         local holo = StaticFindObject(HOLO_MAT)
         if not valid(holo) then pcall(function() holo = LoadAsset(HOLO_MAT) end) end
@@ -5549,6 +5690,9 @@ end)()
     -- power marks the people it hits, so the first few marked right after a cast get it.
     ------------------------------------------------------------------------------------------
     local FX_LINK_SOURCE, FX_LINK_TARGET = 56, 57     -- HypnotizeDistact link source / target
+    local CHAIN_SRC = "/Game/VFX/PFX/Gameplay/MentalAbilities/Hypno/Forget/Channeling/PFX_Chaneling_Crypto_Forget.PFX_Chaneling_Crypto_Forget"
+    local CHAIN_DST = "/Game/VFX/PFX/Gameplay/MentalAbilities/Hypno/Forget/Channeling/PFX_Chaneling_Target_Forget.PFX_Chaneling_Target_Forget"
+    if state.bankAdd then state.bankAdd(CHAIN_SRC); state.bankAdd(CHAIN_DST) end
     local POSTURE_HYPNO = 4
     local poses = {}                                  -- pawn key -> { pawn, untilT, target }
     local function effectComp(a)
@@ -5581,6 +5725,42 @@ end)()
                 end)
                 if id == FX_LINK_SOURCE then okS = ok else okT = ok end
                 after(CFG.MIND_LINK_SECONDS or 0.9, function() if valid(comp) then pcall(function() comp:DeactivateEffect(id, true) end) end end)
+            end
+        end
+        -- the chain itself (the one Forget and Holobob draw): the channeling beam on Crypto,
+        -- its far end kept on the person every frame, and the person's own channeling glow
+        if CFG.MIND_CHAIN ~= false then
+            local secs = CFG.MIND_CHAIN_SECONDS or math.max(1.2, CFG.MIND_LINK_SECONDS or 0.9)
+            local beam = playFx(CHAIN_SRC, nil, 1, subObj(pawn, "Mesh") or pawn:K2_GetRootComponent())
+            local glow = playFx(CHAIN_DST, nil, 1, subObj(n, "Mesh") or n:K2_GetRootComponent())
+            if beam then
+                pcall(function() beam:SetActorParameter(FName("Target"), n) end)
+                pcall(function() beam:SetActorParameter(FName("BeamTarget"), n) end)
+            end
+            local t0 = os.clock()
+            addJob("mindChain", function()
+                if not (valid(pawn) and valid(n)) then return false end
+                local a, b = nil, nil
+                pcall(function() a = pawn.Mesh:GetSocketLocation(FName(CFG.MIND_CHAIN_HAND or "hand_r")) end)
+                if not (a and type(a.X) == "number" and (a.X ~= 0 or a.Y ~= 0)) then a = locOf(pawn) end
+                pcall(function() b = n.Mesh:GetSocketLocation(FName("head")) end)
+                if not (b and type(b.X) == "number" and (b.X ~= 0 or b.Y ~= 0)) then b = locOf(n) end
+                if beam and valid(beam) and a and b then
+                    pcall(function() beam:SetBeamSourcePoint(0, a, 0) end)
+                    pcall(function() beam:SetBeamTargetPoint(0, b, 0) end)
+                    for _, key in ipairs({ "Target", "BeamTarget", "TargetLocation", "BeamEnd", "End" }) do
+                        pcall(function() beam:SetVectorParameter(FName(key), b) end)
+                    end
+                end
+                return os.clock() - t0 < secs
+            end, function()
+                for _, c in ipairs({ beam, glow }) do
+                    if c and valid(c) then pcall(function() c:Deactivate() end); pcall(function() c:K2_DestroyComponent(c) end) end
+                end
+            end)
+            if not state.chainLogged then
+                state.chainLogged = true
+                wlog("Mind chain: beam %s, target glow %s", beam and "on" or "not found", glow and "on" or "not found")
             end
         end
         poses[OK.keyOf(pawn)] = { pawn = pawn, untilT = os.clock() + (CFG.MIND_LINK_SECONDS or 0.9), target = n }
@@ -6152,6 +6332,10 @@ end)()
     state.wheelMark = function(n, power, sec) return mark(n, power, sec) end
     state.wheelNpcs = function() return npcList() end
     state.wheelAimedNPC = function(pc, pawn, range) return aimedNPC(pc, pawn, range) end
+    state.wheelGoLimp = function(n) return goLimp(n) end
+    state.wheelFling = function(a, v, car) return fling(a, v, car) end
+    state.wheelBoom = function(at, by) return gameExplosion(at, by) end
+    state.wheelCars = function() return carList() end
 
     -- Trainer > Combat & Powers: which gun powers are on the wheel
     state.trainerExtras = state.trainerExtras or {}

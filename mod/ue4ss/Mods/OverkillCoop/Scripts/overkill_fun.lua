@@ -136,7 +136,7 @@ add({ key = "c_contagious", page = P_COMBAT, label = "Overload Mutation is conta
 add({ key = "c_linklook", page = P_COMBAT, label = "Mind-link look and Crypto's hand pose on the mod's powers", options = { "On", "Off" },
     get = function() return CFG.MIND_LINK_LOOK == false and "Off" or "On" end,
     set = function(v) CFG.MIND_LINK_LOOK = (v ~= "Off") end })
-add({ key = "c_droneholo", page = P_COMBAT, label = "TEST  Pox's hologram rides the Sentry drone (crashed the game: off)", options = { "Off", "On" },
+add({ key = "c_droneholo", page = P_COMBAT, label = "Pox's hologram rides the Sentry drone (after a visit to the mothership)", options = { "Off", "On" },
     get = function() return CFG.DRONE_HOLO == true and "On" or "Off" end,
     set = function(v) CFG.DRONE_HOLO = (v == "On") end })
 
@@ -531,6 +531,56 @@ end)()
         for slot = 1, 2 do
             if sigOf(skin[slot]) ~= NORMAL_SIG or skin[slot].applied ~= NORMAL_SIG then pcall(applySkin, slot) end
         end
+    end)
+    -- cutscenes: the game shows its own copy of Crypto there. Same model, so Player 1's
+    -- recoloured materials go onto it slot for slot (looked for while the game's HUD is off)
+    local cutLogged = false
+    OK.addTickJob("funSkinCutscene", 2.0, function()
+        if CFG.SKIN_IN_CUTSCENES == false or sigOf(skin[1]) == NORMAL_SIG then return end
+        local pc = OK.player1Controller()
+        local pw = valid(pc) and getPawn(pc)
+        local body = valid(pw) and subObj(pw, "Mesh")
+        if not body then return end
+        -- (only while the game's HUD is hidden: a cutscene or a menu)
+        local hudOn = true
+        pcall(function() local hud = pc.MyHUD; if hud and valid(hud) and hud.bShowHUD == false then hudOn = false end end)
+        if hudOn then
+            pcall(function()
+                for _, hw in ipairs(OK.hudWidgetsOf(pc)) do
+                    if valid(hw) and OK.nameOf(hw):find("BPW_HUD_Base", 1, true) then if not hw:IsVisible() then hudOn = false end break end
+                end
+            end)
+        end
+        if hudOn then return end
+        local model = nil
+        pcall(function() model = body.SkeletalMesh end)
+        if not valid(model) then return end
+        local mk, bk = OK.keyOf(model), OK.keyOf(body)
+        local nmat = 0
+        pcall(function() nmat = body:GetNumMaterials() end)
+        local done = 0
+        -- (never a player's own body: Player 2 is Crypto too, with their own skin)
+        local mine = {}
+        for _, opc in ipairs({ OK.player1Controller(), state.p2, state.extraPlayers and state.extraPlayers[3], state.extraPlayers and state.extraPlayers[4] }) do
+            local opw = valid(opc) and getPawn(opc)
+            if valid(opw) then mine[OK.keyOf(opw)] = true end
+        end
+        for _, c in ipairs(FindAllOf("SkeletalMeshComponent") or {}) do
+            local okO, own = pcall(function() return c:GetOwner() end)
+            if valid(c) and OK.keyOf(c) ~= bk and not (okO and valid(own) and mine[OK.keyOf(own)]) then
+                local okM, m = pcall(function() return c.SkeletalMesh end)
+                if okM and valid(m) and OK.keyOf(m) == mk then
+                    for k = 0, nmat - 1 do
+                        pcall(function()
+                            local want = body:GetMaterial(k)
+                            if valid(want) and OK.keyOf(c:GetMaterial(k)) ~= OK.keyOf(want) then c:SetMaterial(k, want) end
+                        end)
+                    end
+                    done = done + 1
+                end
+            end
+        end
+        if done > 0 and not cutLogged then cutLogged = true; flog("Skin in cutscenes: %d copy/copies of Crypto painted", done) end
     end)
 end)()
 
