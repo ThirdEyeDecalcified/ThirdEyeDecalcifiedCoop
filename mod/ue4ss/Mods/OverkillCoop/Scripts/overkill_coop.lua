@@ -9103,7 +9103,7 @@ log("Keys: Ctrl+Y add Player 2 | Ctrl+I remove Player 2 | Ctrl+T bring P2 to P1 
     -- the pages sorted by what they're for (every option kept): rows moved off the old pages
     local PAGE_REMAP = {
         -- Skins: looks, colours and the skin scan
-        p1look = 13, x_p2skin = 13, act_skinscan = 13,
+        p1look = 13, x_p2skin = 13, act_skinscan = 13, x_aura1 = 13, x_aura2 = 13, x_aura3 = 13, x_aura4 = 13,
         p_skinstyle1 = 13, p_skinstyle2 = 13, p_skinbody1 = 13, p_skinbody2 = 13,
         p_skinhead1 = 13, p_skinhead2 = 13, p_skinjetpack1 = 13, p_skinjetpack2 = 13,
         -- Combat & Powers
