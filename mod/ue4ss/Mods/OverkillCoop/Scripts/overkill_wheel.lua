@@ -1668,16 +1668,29 @@ local function spawnSphere(at, scale, color, show)
         return a
     end
     if color and valid(holo) and CFG.GLOW_SPHERES ~= false then
+        -- (the dynamic copy failed silently before, leaving the checkered default: the
+        -- hologram itself goes on first, so the sphere is never the grey checker)
+        pcall(function() a.StaticMeshComponent:SetMaterial(0, holo) end)
         pcall(function()
-            local mid = a.StaticMeshComponent:CreateDynamicMaterialInstance(0, holo)
+            local mid = nil
+            pcall(function() mid = a.StaticMeshComponent:CreateDynamicMaterialInstance(0, holo, FName("None")) end)
+            if not valid(mid) then pcall(function() mid = a.StaticMeshComponent:CreateDynamicMaterialInstance(0, holo) end) end
+            if not valid(mid) then
+                pcall(function() mid = StaticFindObject("/Script/Engine.Default__KismetMaterialLibrary"):CreateDynamicMaterialInstance(OK.getWorld(), holo, FName("None")) end)
+                if valid(mid) then pcall(function() a.StaticMeshComponent:SetMaterial(0, mid) end) end
+            end
+            if not valid(mid) then
+                if not state.midMissLogged then state.midMissLogged = true; wlog("Spheres: no colour copy of the hologram could be made (plain hologram)") end
+                return
+            end
             -- (a colour can carry its own see-through amount and glow: op, glow)
             local op, gl = color.op or CFG.SPHERE_OPACITY or 0.55, color.glow or CFG.SPHERE_GLOW or 15
             local glowC = (color.R + color.G + color.B < 0.1) and { R = 0.5, G = 0.1, B = 1.0, A = 1 } or { R = color.R, G = color.G, B = color.B, A = color.A or 1 }   -- "black" = deep purple
-            mid:SetScalarParameterValue(FName("Hologram_Opacity"), op)
-            mid:SetScalarParameterValue(FName("HoloLine_Opacity"), color.lines or 1.0)
-            mid:SetScalarParameterValue(FName("HoloLine_GapOpacity"), op)
-            mid:SetScalarParameterValue(FName("Hologram_Emissive"), gl)
-            mid:SetVectorParameterValue(FName("Holo_TintColor"), glowC)
+            pcall(function() mid:SetScalarParameterValue(FName("Hologram_Opacity"), op) end)
+            pcall(function() mid:SetScalarParameterValue(FName("HoloLine_Opacity"), color.lines or 1.0) end)
+            pcall(function() mid:SetScalarParameterValue(FName("HoloLine_GapOpacity"), op) end)
+            pcall(function() mid:SetScalarParameterValue(FName("Hologram_Emissive"), gl) end)
+            pcall(function() mid:SetVectorParameterValue(FName("Holo_TintColor"), glowC) end)
             pcall(function() mid:SetVectorParameterValue(FName("Holo_BaseColor"), glowC) end)
             for _, vn in ipairs(state.holoParamNames().vec) do pcall(function() mid:SetVectorParameterValue(FName(vn), glowC) end) end
             local plain = StaticFindObject("/Engine/EngineResources/WhiteSquareTexture.WhiteSquareTexture")
@@ -2222,6 +2235,36 @@ CAST.pyro = function(i, p, pc, pawn, pressed)
         end
         -- the flames you can see on them while they run (a slow burn: the ash comes later)
         if CFG.PYRO_FLAMES == true or not dis then ignite(n, pawn) end   -- (no Disintegrator yet: the game's on-fire instead)
+        -- what the gun's hit was seen doing to a person (the effect check): the game's burn
+        -- effect 76 (BP_Disintegrator_Burn) on their body, and them told they're on fire and
+        -- taking fire damage, a pulse a second while it burns
+        if CFG.PYRO_BURN_FX ~= false then
+            local ec = subObj(n, "m_pEffectComponent") or subObj(n, "m_pEffectsComponent")
+            local mesh = nil
+            pcall(function() mesh = n.Mesh end)
+            if ec and valid(mesh) then
+                pcall(function() ec:GetBlackboard():SetBool(FName("NPCIsVertical"), true, -1) end)
+                local okE = pcall(function()
+                    ec:ActivateEffectAttachToComponent(CFG.PYRO_BURN_ID or 76, mesh, FName("None"), 2, 2, 2, pc, { X = 0, Y = 0, Z = 0 }, { Pitch = 0, Yaw = 0, Roll = 0 }, false, false)
+                end)
+                if not state.pyroFxLogged then state.pyroFxLogged = true; wlog("Pyrokinesis: the gun's burn effect %s", okE and "on" or "couldn't be started") end
+            end
+            pcall(function() n:OnSetOnFire() end)
+            local tB = os.clock()
+            addJob("pyroBurn", function()
+                if not valid(n) or (state.deadChar and state.deadChar(n)) or os.clock() - tB > (CFG.PYRO_ASH_SECONDS or 6) then return false end
+                if os.clock() >= (tB + 0.0) then
+                    tB = tB  -- (kept for the time limit)
+                end
+                local k = OK.keyOf(n)
+                state.pyroPulse = state.pyroPulse or {}
+                if os.clock() >= (state.pyroPulse[k] or 0) then
+                    state.pyroPulse[k] = os.clock() + 1.0
+                    pcall(function() n:OnTakesFireDamage() end)
+                end
+                return true
+            end)
+        end
         after(CFG.PYRO_ASH_SECONDS or 6, function()
             if valid(n) and not (state.deadChar and state.deadChar(n)) then shot(); after(0.15, shot) end
         end)
@@ -3469,16 +3512,34 @@ CAST.cloak = function(i, p, pc, pawn, pressed, held, dt)
                     -- (a soft, steady see-through dome while the shield is up: faint, not a flash)
                     local sph = spawnSphere(locOf(pawn), CFG.DEFLECT_SPHERE_SIZE or 2.6,
                         { R = 0.3, G = 0.6, B = 1.0, A = 1, op = CFG.DEFLECT_OPACITY or 0.18, glow = CFG.DEFLECT_GLOW or 2.5, lines = 0.5 },
-                        CFG.DEFLECT_SHOW_SPHERE ~= false)
+                        CFG.DEFLECT_SHOW_SPHERE == true)
                     if sph then
                         pcall(function() sph:SetActorEnableCollision(false) end)
                         pcall(function() sph:K2_AttachToActor(pawn, FName("None"), 2, 2, 1, false) end)
                         dome.sphere = sph
                     end
                 end
+                -- Crypto's own force field (the game's effect 41, BP_ForceField_Crypto: the
+                -- bubble seen when his shield takes a hit), kept up the whole time
+                local ffComp = subObj(pawn, "m_pEffectComponent") or subObj(pawn, "m_pEffectsComponent")
+                local FF_ID = CFG.DEFLECT_FORCEFIELD_ID or 41
+                local function ffUp()
+                    if not ffComp then return end
+                    local on = false
+                    pcall(function()
+                        ffComp.m_apPersistentContainers:ForEach(function(_, e)
+                            local c = e:get()
+                            if valid(c) and c.m_eIdentifier == FF_ID and not c.m_bIsDead then on = true end
+                        end)
+                    end)
+                    if not on then pcall(function()
+                        ffComp:ActivateEffectAttachToActor(FF_ID, pawn, FName("None"), 2, 2, 2, pc, { X = 0, Y = 0, Z = 0 }, { Pitch = 0, Yaw = 0, Roll = 0 }, false, false)
+                    end) end
+                end
+                if CFG.DEFLECT_FORCEFIELD ~= false then ffUp(); dome.ffUp = ffUp; dome.ffComp = ffComp end
                 -- the Holobob look on Crypto while the dome is up (the game's own effect 61,
-                -- MentalAbility_Holobob), with its swirl when it goes up
-                if CFG.DEFLECT_HOLOBOB ~= false then
+                -- MentalAbility_Holobob), with its swirl when it goes up (off: it read as a flash)
+                if CFG.DEFLECT_HOLOBOB == true then
                     pcall(function()
                         local ec = subObj(pawn, "m_pEffectComponent") or subObj(pawn, "m_pEffectsComponent")
                         if ec then
@@ -3511,8 +3572,9 @@ CAST.cloak = function(i, p, pc, pawn, pressed, held, dt)
                 addJob("dome", function()
                     if p.dome ~= dome or not valid(pawn) then return false end
                     if os.clock() >= again then
-                        again = os.clock() + 1.0
+                        again = os.clock() + (dome.ffUp and 0.3 or 1.0)
                         shieldOn()   -- the effect is short: play it again
+                        if dome.ffUp then pcall(dome.ffUp) end
                         -- something you can see: the psi mutants' charge-up glow around Crypto
                         -- (the big ripple effect crashed 2-player games: only with DEFLECT_FX set)
                         if CFG.DEFLECT_FX then pcall(function()
@@ -3525,6 +3587,9 @@ CAST.cloak = function(i, p, pc, pawn, pressed, held, dt)
                     for _, c in ipairs(fxList) do pcall(function() c:Deactivate() end) end
                     if valid(bubble) then pcall(function() bubble:K2_DestroyActor() end) end
                     if dome.sphere and valid(dome.sphere) then pcall(function() dome.sphere:K2_DestroyActor() end) end
+                    if dome.ffComp and valid(dome.ffComp) then
+                        pcall(function() dome.ffComp:DeactivateEffect(CFG.DEFLECT_FORCEFIELD_ID or 41, true) end)
+                    end
                     if dome.holobobFx and valid(dome.holobobFx) then
                         pcall(function() dome.holobobFx:DeactivateEffect(CFG.DEFLECT_EFFECT_ID or 61, true) end)
                         pcall(playFx, "/Game/VFX/PFX/Gameplay/MentalAbilities/Holobob/PFX_HolobobSwirl_end.PFX_HolobobSwirl_end", locOf(pawn), 1.5)
@@ -5542,12 +5607,18 @@ end
             local p = P[i]
             local pawn = getPawn(pc)
             if not inSaucer(pawn) or state.trainerOpen then
+                if p.ufoOverlay and (p.ufoWhyAt or 0) < os.clock() then
+                    p.ufoWhyAt = os.clock() + 5
+                    wlog("P%d saucer wheel shut: %s", i, state.trainerOpen and "the trainer is open" or ("not in a saucer now (" .. (valid(pawn) and OK.shortName(pawn:GetClass()) or "no body") .. ")"))
+                end
                 if p.ufoOverlay or p.ufoInputOff then closeUfo(p) end
                 p.ufoLbAt = nil
             else
                 local lbRaw = valid(pc) and kbDown(pc, "Gamepad_LeftShoulder")
                 if lbRaw then p.ufoLbRawAt = os.clock() end
-                local lb = lbRaw or (p.ufoLbRawAt ~= nil and os.clock() - p.ufoLbRawAt < (CFG.LB_DEBOUNCE or 0.09))
+                -- (while it's open a longer grace: a short drop in the reading shut it)
+                local grace = p.ufoOverlay and (CFG.UFO_LB_GRACE or 0.3) or (CFG.LB_DEBOUNCE or 0.09)
+                local lb = lbRaw or (p.ufoLbRawAt ~= nil and os.clock() - p.ufoLbRawAt < grace)
                 -- (a longer tap window in the saucer: quick-cycling was hard to hit)
                 local tapT = CFG.UFO_LB_TAP_TIME or 0.35
                 pcall(closeGameWheel, pawn)          -- in case the game's own wheel still opens
@@ -5583,6 +5654,10 @@ end
                     end
                 elseif p.ufoLbAt then
                     local short = os.clock() - p.ufoLbAt < tapT
+                    if p.ufoOverlay and (p.ufoWhyAt or 0) < os.clock() then
+                        p.ufoWhyAt = os.clock() + 5
+                        wlog("P%d saucer wheel shut: LB read as let go after %.1f s", i, os.clock() - p.ufoLbAt)
+                    end
                     p.ufoLbAt = nil
                     local pick = p.ufoPending
                     p.ufoPending = nil
@@ -6114,7 +6189,39 @@ end)()
             end)
         end
     end
-    OK.addTickJob("effectChainProbe", 0.5, function()
+    -- the Disintegrator check: what the game itself calls on a person when the real gun hits
+    -- them (set on fire, fire damage, the gun's damage-over-time), each written down with the
+    -- time, and the effects running on them right then
+    local disHooked = false
+    OK.addTickJob("disintegratorProbe", 2.0, function()
+        if disHooked or CFG.DIS_PROBE == false then return end
+        disHooked = true
+        local count = {}
+        for _, fn in ipairs({
+            "/Script/BFGCore.BFGNPCCharacterGameplay:OnSetOnFire",
+            "/Script/BFGCore.BFGNPCCharacterGameplay:OnTakesFireDamage",
+            "/Script/BFGCore.BFGNPCCharacterGameplay:OnFireExinguished",
+            "/Script/BFGCore.BFGWeapon_DisintegratorRay:OnDotApplied",
+        }) do
+            local okH, err = pcall(RegisterHook, fn, function(ctx, a1, a2)
+                local short = fn:match(":(.+)$")
+                count[short] = (count[short] or 0) + 1
+                if count[short] > 12 then return end   -- (enough to see the pattern)
+                local who = "?"
+                pcall(function() who = OK.shortName(ctx:get():GetClass()) end)
+                local extra = ""
+                pcall(function() if a1 then local t = a1:get(); if valid(t) then extra = " target " .. OK.shortName(t:GetClass()) end end end)
+                pcall(function() if a2 then extra = extra .. " stacks " .. tostring(a2:get()) end end)
+                wlog("Disintegrator check: %s on %s%s", short, who, extra)
+                pcall(function()
+                    local self0 = ctx:get()
+                    if self0 and self0.Mesh then probeActor(self0, "burning " .. who) end
+                end)
+            end)
+            wlog("Disintegrator check: watching %s %s", fn:match(":(.+)$"), okH and "" or ("(couldn't: " .. tostring(err) .. ")"))
+        end
+    end)
+    OK.addTickJob("effectChainProbe", 1.0, function()
         if CFG.CHAIN_PROBE == false then return end
         local pawn = getPawn(OK.player1Controller())
         if not valid(pawn) then return end
@@ -6130,7 +6237,7 @@ end)()
             end
         end
         table.sort(near, function(a, b) return a.d < b.d end)
-        for k = 1, math.min(6, #near) do probeActor(near[k].n, OK.shortName(near[k].n:GetClass()):gsub("^BP_Character_", "")) end
+        for k = 1, math.min(4, #near) do probeActor(near[k].n, OK.shortName(near[k].n:GetClass()):gsub("^BP_Character_", "")) end
     end)
     local function linkLook(ctx, n, power)
         if CFG.MIND_LINK_LOOK == false then return end

@@ -7467,7 +7467,24 @@ end)
     local WARM = CFG.WARM_SPAWN_LIST or {
         "/Game/Blueprints/Character/Humanoids/Enemies/BP_Character_Enemy_PowerSuit_Base.BP_Character_Enemy_PowerSuit_Base_C",
         "/Game/Blueprints/Character/Humanoids/Enemies/BP_Character_Enemy_Boss_Roboprez.BP_Character_Enemy_Boss_Roboprez_C",
+        "/Game/Blueprints/Character/Humanoids/Enemies/BP_Character_Enemy_BossSilhouette.BP_Character_Enemy_BossSilhouette_C",
     }
+    -- (and any other boss or heavy one seen so far, from npcs.txt: Armquist once his fight is met)
+    pcall(function()
+        local f = io.open("ue4ss/Mods/OverkillCoop/npcs.txt", "r")
+        if not f then return end
+        local have = {}
+        for _, w in ipairs(WARM) do have[w] = true end
+        for line in f:lines() do
+            local pth = line:match("^%S+%s+(/%S+)")
+            if pth and not have[pth] and (pth:find("Armquist", 1, true) or pth:find("Armquest", 1, true) or pth:find("_Boss", 1, true) or pth:find("Boss_", 1, true))
+                and pth:find("/Character/Humanoids/", 1, true) then
+                have[pth] = true
+                WARM[#WARM + 1] = pth
+            end
+        end
+        f:close()
+    end)
     local function isAsset(o)
         local p0 = nameOf(o)
         return p0:find("/Game/", 1, true) and not p0:find("PersistentLevel", 1, true) and not p0:find("/Transient", 1, true)
@@ -8004,6 +8021,7 @@ log("Keys: Ctrl+Y add Player 2 | Ctrl+I remove Player 2 | Ctrl+T bring P2 to P1 
             if ok and valid(a) then
                 pcall(function() a:SpawnDefaultController() end)
                 spawned[#spawned + 1] = a
+                state.modSpawned = state.modSpawned or {}; state.modSpawned[keyOf(a)] = true
                 made = made + 1
             elseif i == 1 then
                 log("Trainer: spawning %s failed: %s", label, tostring(a))
@@ -8049,6 +8067,7 @@ log("Keys: Ctrl+Y add Player 2 | Ctrl+I remove Player 2 | Ctrl+T bring P2 to P1 
         if ok and valid(a) then
             pcall(function() a:SpawnDefaultController() end)
             spawned[#spawned + 1] = a
+            state.modSpawned = state.modSpawned or {}; state.modSpawned[keyOf(a)] = true
             return a
         end
         return nil

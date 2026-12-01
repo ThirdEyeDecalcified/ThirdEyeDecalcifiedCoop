@@ -119,7 +119,42 @@ local function sizeOf(n)
     local h, r = 90, 40
     pcall(function() h = n.CapsuleComponent:GetScaledCapsuleHalfHeight() end)
     pcall(function() r = n.CapsuleComponent:GetScaledCapsuleRadius() end)
-    return (type(h) == "number" and h > 0) and h or 90, (type(r) == "number" and r > 0) and r or 40
+    h = (type(h) == "number" and h > 0) and h or 90
+    r = (type(r) == "number" and r > 0) and r or 40
+    -- bosses stand far taller than their capsule (Robo-Prez: a 176 cm capsule): their body's
+    -- own size counts (the camera sat at their feet)
+    pcall(function()
+        local b = n.Mesh.Bounds
+        local ez, ex = b.BoxExtent.Z, math.max(b.BoxExtent.X, b.BoxExtent.Y)
+        if type(ez) == "number" and ez > h * 1.3 and ez < 3000 then h = ez end
+        if type(ex) == "number" and ex > r * 1.5 and ex < 3000 then r = ex * 0.6 end
+    end)
+    return h, r
+end
+local function isBoss(n) return OK.nameOf(n):find("Boss", 1, true) ~= nil end
+-- back on their feet from a ragdoll: the game's own stand-up first, a plain reset if that
+-- doesn't take (the body is put back on the capsule where it lies)
+local function standUp(n, pp)
+    pcall(function() n:OnReadyToStandUp(false, {}) end)
+    OK.later(0.4, "puppetStand", function()
+        if not valid(n) then return end
+        local limp = state.wIsLimp and state.wIsLimp(n)
+        if not limp then return end
+        local at = nil
+        pcall(function() at = n.Mesh:GetSocketLocation(FName("pelvis")) end)
+        pcall(function() n.Mesh:SetSimulatePhysics(false) end)
+        pcall(function() n.Mesh:SetAllBodiesSimulatePhysics(false) end)
+        if at and type(at.X) == "number" and (at.X ~= 0 or at.Y ~= 0) then
+            pcall(function() n:K2_SetActorLocation({ X = at.X, Y = at.Y, Z = at.Z + (pp and pp.h or 90) }, false, {}, true) end)
+        end
+        pcall(function() n.Mesh:K2_AttachToComponent(n.CapsuleComponent, FName("None"), 1, 1, 1, true) end)
+        if pp and pp.meshRel then
+            pcall(function() n.Mesh:K2_SetRelativeLocationAndRotation(pp.meshRel.l, pp.meshRel.r, false, {}, true) end)
+        end
+        pcall(function() n.CharacterMovement:SetMovementMode(1, 0) end)
+        pcall(function() n:OnFinishedStandingUp() end)
+        plog("stood back up (reset)")
+    end)
 end
 local function brain(n, on)
     pcall(function()
@@ -192,6 +227,10 @@ local function start(i, p, pc, pawn, n)
     -- (alert, it kept turning them toward their old target)
     brain(n, false)
     stopTheirAnim(n)
+    pcall(function() pp.meshRel = { l = n.Mesh:GetRelativeLocation(), r = n.Mesh:GetRelativeRotation() } end)
+    if not (pp.meshRel and pp.meshRel.l and type(pp.meshRel.l.X) == "number") then
+        pcall(function() pp.meshRel = { l = n.Mesh.RelativeLocation, r = n.Mesh.RelativeRotation } end)
+    end
     pcall(function() pp.faction0 = n.m_faction; n.m_faction = pawn.m_faction end)
     pcall(function() local c = n:GetController(); c:K2_ClearFocus() end)
     pcall(function() pp.ctrlYaw0 = n.bUseControllerRotationYaw; n.bUseControllerRotationYaw = false end)
@@ -222,7 +261,7 @@ local function start(i, p, pc, pawn, n)
     local names = {}
     for _, g in ipairs(pp.guns) do names[#names + 1] = state.gunNice and state.gunNice(g.name) or g.name end
     plog("P%d took over %s (%.0f cm tall); guns: %s", i, OK.nameOf(n), h * 2, #names > 0 and table.concat(names, ", ") or "none")
-    if state.toast and i == 1 then pcall(state.toast, "Puppet: left stick walk, RT fire, X next gun, A jump, B let go", 5) end
+    if state.toast and i == 1 then pcall(state.toast, "Puppet: left stick walk, RT fire, X next gun, A jump, D-pad right stand up, B let go", 5) end
     return true
 end
 
@@ -356,7 +395,13 @@ OK.addTickJob("puppet", 0.0, function()
                     pcall(function() n:AddMovementInput({ X = wx / wl, Y = wy / wl, Z = 0 }, mag, true) end)
                 end
                 -- A: a jump (with the way they're going)
-                if edge("Gamepad_FaceButton_Bottom") then
+                -- D-pad right: back on their feet (from a ragdoll)
+                if edge("Gamepad_DPad_Right") then standUp(n, pp) end
+                -- (a boss's jump is its own leap; launching one knocked it over)
+                if isBoss(n) and edge("Gamepad_FaceButton_Bottom") then
+                    local okL = pcall(function() n.Mesh:GetAnimInstance():G2ABossLeapAction() end)
+                    plog("boss leap %s", okL and "asked for" or "not available")
+                elseif edge("Gamepad_FaceButton_Bottom") then
                     local v = { X = 0, Y = 0, Z = 0 }
                     pcall(function() v = n.CharacterMovement.Velocity end)
                     pcall(function() n:LaunchCharacter({ X = (v.X or 0) * 0.3, Y = (v.Y or 0) * 0.3, Z = CFG.PUPPET_JUMP or 760 }, false, true) end)
@@ -476,7 +521,7 @@ OK.addTickJob("puppet", 0.0, function()
                 -- the controls, at the top of the screen
                 if i == 1 and state.toast and now >= (pp.helpAt or 0) then
                     pp.helpAt = now + 3
-                    pcall(state.toast, "PUPPET  LS walk  RB run  A jump  RT fire  X next gun  Y ragdoll  D-down kick / slam (air) / stomp (mech)  D-up grenade  B let go"
+                    pcall(state.toast, "PUPPET  LS walk  RB run  A jump  RT fire  X next gun  Y ragdoll  D-right stand up  D-down kick / slam (air) / stomp (mech)  D-up grenade  B let go"
                         .. (pp.fake.powerLabel and ("   |   " .. pp.fake.powerLabel) or ""), 3.5)
                 end
                 if p then
@@ -493,12 +538,64 @@ end)
 
 -- on the wheel in Body Snatch's place (and with its icon): Puppet does what it did, and more
 local PUPPET = { name = "Puppet", cost = "2", ready = true, beta = true, cast = "puppet",
-    desc = "LT on someone or a boss: drive their body. LS walk, RB run, A hop, RT their guns, X next gun, Y ragdoll, D-pad down kick, D-pad up grenade, B let go." }
+    desc = "LT on someone or a boss: drive their body. LS walk, RB run, A hop, RT their guns, X next gun, Y ragdoll, D-pad right stand up, D-pad down kick, D-pad up grenade, B let go." }
 local replaced = false
 for k, e in ipairs(POWERS) do
     if e.name == "Body Snatch" then POWERS[k] = PUPPET; replaced = true; break end
 end
 if not replaced then POWERS[#POWERS + 1] = PUPPET end
 state.puppetBusy = function(i) return active[i] ~= nil end
+
+-- Bosses on foot: the game only lets a saucer hurt Robo-Prez. Crypto's own guns on foot now
+-- chip at a boss a little (BOSS_FOOT_DAMAGE of its health per shot moment, RT held with the
+-- crosshair on it), and a boss that runs out of health drops as a ragdoll instead of standing
+-- there spinning.
+local bossDown = {}
+OK.addTickJob("bossOnFoot", 0.25, function()
+    if CFG.BOSS_FOOT_DAMAGE == false or CFG.BOSS_FOOT_DAMAGE == 0 then return end
+    local bosses = {}
+    for _, n in ipairs(state.wheelNpcs and state.wheelNpcs() or {}) do
+        if valid(n) and isBoss(n) then bosses[#bosses + 1] = n end
+    end
+    if #bosses == 0 then return end
+    local hurt = CFG.BOSS_FOOT_DAMAGE or 0.004
+    for i, pc in ipairs(state.wx and state.wx.controllers and state.wx.controllers() or { OK.player1Controller() }) do
+        local pawn = OK.getPawn(pc)
+        if valid(pawn) and not active[i] and not OK.nameOf(pawn):find("UFO", 1, true)
+            and (down(pc, "Gamepad_RightTrigger") or down(pc, "LeftMouseButton")) and state.aimHit then
+            local at = state.aimHit(pc, pawn, 20000)
+            if at then
+                for _, b in ipairs(bosses) do
+                    local l = locOf(b)
+                    local h, r = sizeOf(b)
+                    if l and not (state.deadChar and state.deadChar(b)) and math.abs(at.Z - l.Z) < h * 1.3 and math.sqrt((at.X - l.X) ^ 2 + (at.Y - l.Y) ^ 2) < r * 2.2 then
+                        local hp = OK.healthRatio(b)
+                        if type(hp) == "number" and hp > 0 then
+                            pcall(function() OK.setRatio(OK.stat(b, "m_pHealthStat"), math.max(0, hp - hurt)) end)
+                            if not state.bossFootLogged then state.bossFootLogged = true; plog("Crypto's guns on foot chip at %s", short(b)) end
+                        end
+                    end
+                end
+            end
+        end
+    end
+    -- out of health: a ragdoll (once)
+    for _, b in ipairs(bosses) do
+        local k = OK.keyOf(b)
+        local hp = OK.healthRatio(b)
+        -- (only bosses the trainer made: in their real fight the game's own ending runs)
+        if not bossDown[k] and type(hp) == "number" and hp <= 0.001 and CFG.BOSS_DEATH_RAGDOLL ~= false and state.modSpawned and state.modSpawned[k] then
+            bossDown[k] = true
+            pcall(function() b:GetController().BrainComponent:StopLogic("dead") end)
+            pcall(function() b.CharacterMovement:DisableMovement() end)
+            pcall(function() b.Mesh:SetCollisionProfileName(FName("Ragdoll"), true) end)
+            pcall(function() b.Mesh:SetAllBodiesSimulatePhysics(true) end)
+            pcall(function() b.Mesh:SetSimulatePhysics(true) end)
+            pcall(function() b.CapsuleComponent:SetCollisionEnabled(0) end)
+            plog("%s is down: ragdoll", short(b))
+        end
+    end
+end)
+OK.onWorldChange(function() bossDown = {} end)
 if state.rebuildGunPowers then pcall(state.rebuildGunPowers) end
 plog("on the wheel (%d powers)", #POWERS)
