@@ -9089,9 +9089,9 @@ log("Keys: Ctrl+Y add Player 2 | Ctrl+I remove Player 2 | Ctrl+T bring P2 to P1 
     end
 
     local PAGES = { "Welcome", "Controls", "Players", "World", "Spawn & travel", "Active", "Known issues", "Projectiles", "Upgrades",
-        "Combat & Powers", "Fun", "Co-op" }
+        "Combat & Powers", "Fun", "Co-op", "Skins" }
     -- the order the tabs are shown and stepped through (page numbers stay as they are)
-    local TAB_ORDER = { 1, 6, 3, 10, 8, 9, 4, 11, 5, 12, 2, 7 }
+    local TAB_ORDER = { 1, 6, 3, 13, 10, 8, 9, 4, 11, 5, 12, 2, 7 }
     local function tabStep(page, dir)
         local at = 1
         for k, pg in ipairs(TAB_ORDER) do if pg == page then at = k end end
@@ -9102,6 +9102,10 @@ log("Keys: Ctrl+Y add Player 2 | Ctrl+I remove Player 2 | Ctrl+T bring P2 to P1 
         spawncount = 5, spawn = 5, despawn = 5, tp = 5, start = 5, save = 1 }
     -- the pages sorted by what they're for (every option kept): rows moved off the old pages
     local PAGE_REMAP = {
+        -- Skins: looks, colours and the skin scan
+        p1look = 13, x_p2skin = 13, act_skinscan = 13,
+        p_skinstyle1 = 13, p_skinstyle2 = 13, p_skinbody1 = 13, p_skinbody2 = 13,
+        p_skinhead1 = 13, p_skinhead2 = 13, p_skinjetpack1 = 13, p_skinjetpack2 = 13,
         -- Combat & Powers
         x_conc = 10, x_chain = 10, x_pkblue = 10, x_pkfloat = 10, holo = 10, hyp = 10, ufoweap = 10,
         x_wreck = 10, x_ff = 10, ammo = 10,
