@@ -156,7 +156,9 @@ local function stop(i, why)
     if valid(pp.cam) then pcall(function() pp.cam:K2_DestroyActor() end) end
     for _, x in ipairs(pp.xhs or {}) do if valid(x.w) then pcall(function() x.w:SetVisibility(x.vis or 4) end) end end
     if state.texMarkerHide then pcall(state.texMarkerHide, "puppetAim" .. i) end
+    if state.setHudHidden then pcall(state.setHudHidden, i, false) end
     if valid(n) then
+        if pp.walk0 then pcall(function() n.CharacterMovement.MaxWalkSpeed = pp.walk0 end) end
         if pp.orient ~= nil then pcall(function() n.CharacterMovement.bOrientRotationToMovement = pp.orient end) end
         if CFG.PUPPET_MIND_BACK ~= false then brain(n, true) end
     end
@@ -187,6 +189,12 @@ local function start(i, p, pc, pawn, n)
     pcall(function() pawn:K2_AttachToActor(n, FName("None"), 2, 2, 1, false) end)
     pcall(function() pc:SetViewTargetWithBlend(cam, 0.4, 0, 0, false) end)
     pcall(function() pp.hp = OK.healthRatio(pawn) end)
+    -- their walk (AI pace) up to a jog; RB runs. Crypto's own HUD off while driving
+    pcall(function() pp.walk0 = n.CharacterMovement.MaxWalkSpeed end)
+    if type(pp.walk0) ~= "number" then pp.walk0 = 350 end
+    pp.jog = math.max(pp.walk0, CFG.PUPPET_JOG or 380)
+    pcall(function() n.CharacterMovement.MaxWalkSpeed = pp.jog end)
+    if state.setHudHidden and CFG.PUPPET_HIDE_HUD ~= false then pcall(state.setHudHidden, i, true) end
     pp.xhs = {}
     for _, xh in ipairs(cryptoCrosshairs(pawn)) do
         local okV, v = pcall(function() return xh:GetVisibility() end)
@@ -299,11 +307,17 @@ OK.addTickJob("puppet", 0.0, function()
                     local cl = locOf(pp.cam)
                     if not at and d2 and cl then at = { X = cl.X + d2.X * 8000, Y = cl.Y + d2.Y * 8000, Z = cl.Z + d2.Z * 8000 } end
                     if at then
-                        pcall(state.texMarkerAt, "puppetAim" .. i, pc, CFG.PUPPET_RETICLE or (state.sentryMarkName and state.sentryMarkName()) or "PSI_Marker",
-                            at, CFG.PUPPET_RETICLE_SIZE or 48, { R = 1, G = 0.5, B = 0.9, A = 1 })
+                        -- (prototype crosshair 12 in the NumPad - viewer)
+                        pcall(state.texMarkerAt, "puppetAim" .. i, pc, CFG.PUPPET_RETICLE or "PLACEHOLDER_Crosshair_DeathRay",
+                            at, CFG.PUPPET_RETICLE_SIZE or 56, nil)
                     end
                 end
                 -- walking, the way the camera faces
+                local running = down(pc, "Gamepad_RightShoulder")
+                if running ~= pp.running then
+                    pp.running = running
+                    pcall(function() n.CharacterMovement.MaxWalkSpeed = running and pp.jog * (CFG.PUPPET_RUN or 2.2) or pp.jog end)
+                end
                 local lx, ly = axis(pc, "Gamepad_LeftX"), axis(pc, "Gamepad_LeftY")
                 local mag = math.min(1, math.sqrt(lx * lx + ly * ly))
                 if mag > 0.18 then
@@ -312,7 +326,45 @@ OK.addTickJob("puppet", 0.0, function()
                     local wl = math.max(0.001, math.sqrt(wx * wx + wy * wy))
                     pcall(function() n:AddMovementInput({ X = wx / wl, Y = wy / wl, Z = 0 }, mag, true) end)
                 end
-                if edge("Gamepad_FaceButton_Bottom") then pcall(function() n:Jump() end) end
+                -- A: a hop (the game's own jump made them ragdoll)
+                if edge("Gamepad_FaceButton_Bottom") then
+                    pcall(function() n:LaunchCharacter({ X = 0, Y = 0, Z = CFG.PUPPET_JUMP or 620 }, false, true) end)
+                end
+                -- Y: ragdoll on purpose (the PK grab and let-go trick); they get back up by themselves
+                if edge("Gamepad_FaceButton_Top") then
+                    pcall(function() n:OnPKPickUp() end)
+                    OK.later(0.05, "puppetLimp" .. i, function() if valid(n) then pcall(function() n:OnPKDrop() end) end end)
+                end
+                -- D-pad down: a kick, people right in front go flying
+                if edge("Gamepad_DPad_Down") and c then
+                    local fx, fy = math.cos(y), math.sin(y)
+                    local hit = 0
+                    for _, m in ipairs(state.wheelNpcs and state.wheelNpcs() or {}) do
+                        local ml = valid(m) and OK.keyOf(m) ~= OK.keyOf(n) and locOf(m)
+                        if ml then
+                            local dx, dy = ml.X - c.X, ml.Y - c.Y
+                            local d = math.sqrt(dx * dx + dy * dy)
+                            if d < pp.r + (CFG.PUPPET_KICK_REACH or 220) and (dx * fx + dy * fy) / math.max(1, d) > 0.3 then
+                                pcall(function() m:OnPKPickUp() end)
+                                OK.later(0.03, "puppetKick" .. OK.keyOf(m), function()
+                                    if valid(m) then
+                                        pcall(function() m:OnPKDrop() end)
+                                        pcall(function() m.Mesh:SetAllPhysicsLinearVelocity({ X = fx * 1400, Y = fy * 1400, Z = 500 }, false) end)
+                                    end
+                                end)
+                                hit = hit + 1
+                            end
+                        end
+                    end
+                    plog("P%d kick: %d sent flying", i, hit)
+                end
+                -- D-pad up: an army grenade (when the mod knows that gun)
+                if edge("Gamepad_DPad_Up") and state.gunFire and state.npcGuns and state.npcGuns["BP_Weapon_Grenade"] then
+                    pp.nade = pp.nade or {}
+                    pcall(state.gunFire, "BP_Weapon_Grenade", i, pp.nade, pc, pawn, false, true,
+                        { aimPawn = n, origin = n, clear = pp.r + 120, owner = pawn })
+                    OK.later(0.1, "puppetNade" .. i, function() pcall(state.gunFire, "BP_Weapon_Grenade", i, pp.nade, pc, pawn, false, false, { aimPawn = n, origin = n, clear = pp.r + 120, owner = pawn }) end)
+                end
                 -- guns (read again a second in: the gun they just drew)
                 if pp.regunAt and now >= pp.regunAt then
                     pp.regunAt = nil
@@ -327,8 +379,23 @@ OK.addTickJob("puppet", 0.0, function()
                 local p = state.wheelP and state.wheelP[i]
                 if g and state.gunFire then
                     local held = down(pc, "Gamepad_RightTrigger")
+                    local W = pp.fake.guns and pp.fake.guns[g.name]
+                    local before = W and W.shots or 0
                     pcall(state.gunFire, g.name, i, pp.fake, pc, pawn, false, held,
                         { aimPawn = n, origin = valid(g.actor) and g.actor or n, clear = pp.r + 120, owner = pawn, weaponActor = g.actor })
+                    W = pp.fake.guns and pp.fake.guns[g.name]
+                    -- a shot went out: the gun's own fire event (its flash and sound)
+                    if W and W.shots ~= before and W.shots > 0 and valid(g.actor) then
+                        pcall(function() g.actor:OnStartedFire() end)
+                        local okW = pcall(function() g.actor:OnWeaponFire(FName(CFG.PUPPET_MUZZLE or "Muzzle")) end)
+                        if not pp.fireLogged then pp.fireLogged = true; plog("P%d: the gun's own fire event %s", i, okW and "called" or "not there") end
+                    end
+                end
+                -- the controls, at the top of the screen
+                if i == 1 and state.toast and now >= (pp.helpAt or 0) then
+                    pp.helpAt = now + 3
+                    pcall(state.toast, "PUPPET  LS walk  RB run  A hop  RT fire  X next gun  Y ragdoll  D-down kick  D-up grenade  B let go"
+                        .. (pp.fake.powerLabel and ("   |   " .. pp.fake.powerLabel) or ""), 3.5)
                 end
                 if p then
                     p.powerLabel = "Puppet: " .. short(n):gsub("^BP_Character_", ""):gsub("_", " ") .. (pp.fake.powerLabel and ("  |  " .. pp.fake.powerLabel) or "")
@@ -342,8 +409,14 @@ OK.onWorldChange(function()
     for i in pairs(active) do active[i] = nil end
 end)
 
--- on the wheel, before the gun powers
-POWERS[#POWERS + 1] = { name = "Puppet", cost = "2", ready = true, beta = true, cast = "puppet",
-    desc = "LT on someone or a boss: drive their body. Left stick walk, RT their guns, X next gun, A jump, B let go." }
+-- on the wheel in Body Snatch's place (and with its icon): Puppet does what it did, and more
+local PUPPET = { name = "Puppet", cost = "2", ready = true, beta = true, cast = "puppet",
+    desc = "LT on someone or a boss: drive their body. LS walk, RB run, A hop, RT their guns, X next gun, Y ragdoll, D-pad down kick, D-pad up grenade, B let go." }
+local replaced = false
+for k, e in ipairs(POWERS) do
+    if e.name == "Body Snatch" then POWERS[k] = PUPPET; replaced = true; break end
+end
+if not replaced then POWERS[#POWERS + 1] = PUPPET end
+state.puppetBusy = function(i) return active[i] ~= nil end
 if state.rebuildGunPowers then pcall(state.rebuildGunPowers) end
 plog("on the wheel (%d powers)", #POWERS)

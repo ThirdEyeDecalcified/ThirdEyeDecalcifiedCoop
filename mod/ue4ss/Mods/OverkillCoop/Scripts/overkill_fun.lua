@@ -564,8 +564,7 @@ OK.addTickJob("funCrowd", 5.0, function() if crowdPick ~= "Normal" then applyCro
 local TRAFFIC = { ["Normal"] = 1, ["Slow (x0.5)"] = 0.5, ["Fast (x1.6)"] = 1.6, ["Insane (x3)"] = 3 }
 local trafficPick, trafficBase = "Normal", {}
 OK.onWorldChange(function() trafficBase = {} end)
-add({ key = "w_traffic", page = P_WORLD, label = "TEST  Traffic speed", options = { "Normal", "Slow (x0.5)", "Fast (x1.6)", "Insane (x3)" },
-    get = function() return trafficPick end, set = function(v) trafficPick = v end })
+-- (Traffic speed row removed: it did nothing you could see)
 OK.addTickJob("funTraffic", 0.5, function()
     local f = TRAFFIC[trafficPick] or 1
     if f == 1 and next(trafficBase) == nil then return end

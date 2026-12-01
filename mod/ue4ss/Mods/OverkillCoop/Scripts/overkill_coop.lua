@@ -7485,7 +7485,7 @@ end)()
 end)()
 
 pcall(state.applySplit)
-log("Loaded. Pads: Start on pad 2 = join | Select + L3 = bring the other player to you")
+log("Third Eye Decalcified Co-op 3.5 loaded. Pads: Start on pad 2 = join | Select + L3 = bring the other player to you")
 log("Keys: Ctrl+Y add Player 2 | Ctrl+I remove Player 2 | Ctrl+T bring P2 to P1 | Ctrl+Shift+T bring P1 to P2")
 ------------------------------------------------------------------------------------------
 -- TRAINER MENU (Ctrl+Shift+M): drop-down lists clicked with the mouse. Player 1's controller

@@ -291,7 +291,7 @@ end)
 local ICON_FILE = {
     ["Lock-on"] = "lockon", ["Psychic Ragdoll"] = "ragdoll", ["Free Love"] = "freelove", ["Free Fear"] = "freefear",
     ["Cryokinesis"] = "cryo", ["Zero-G Cone"] = "zerog", ["Mutant Shockwave"] = "shockwave", ["Pyrokinesis"] = "pyro",
-    ["Riot Hysteria"] = "hysteria", ["Body Snatch"] = "bodysnatch", ["Overload Mutation"] = "overload",
+    ["Riot Hysteria"] = "hysteria", ["Body Snatch"] = "bodysnatch", ["Puppet"] = "bodysnatch", ["Overload Mutation"] = "overload",
     ["Cloak & Deflector"] = "cloak", ["Psychic Tether"] = "tether", ["Kinetic Overload"] = "kinetic",
     ["Black Hole PK"] = "blackhole", ["Furon Sentry Probe"] = "sentry",
     ["Psi-Barrage"] = "psibarrage", ["Super Baller Disc"] = "baller",
@@ -3540,6 +3540,12 @@ fireProjectile = function(cls, from, to, pawn, speed, lob, opts)
         local homing = nil
         if opts and valid(opts.homingTarget) then pcall(function() homing = opts.homingTarget:K2_GetRootComponent() end) end
         local okF, errF = pcall(function() pr:FireProjectile((opts and opts.maxDist) or CFG.GUN_MAX_DISTANCE or 30000, homing, dirU) end)
+        -- (it homed in on whatever the game had locked on to, often the ground in front)
+        if not homing then
+            pcall(function() pr.m_bIsHoming = false end)
+            pcall(function() pr.m_pHomingTarget = nil end)
+            pcall(function() local pm = pr.m_pMovementComponent; pm.bIsHomingProjectile = false; pm.HomingTargetComponent = nil end)
+        end
         if not state.fireProjLogged then
             state.fireProjLogged = true
             wlog("Projectiles: the game's own launch %s", okF and "called" or ("failed: " .. tostring(errF)))
@@ -3682,16 +3688,22 @@ CAST.tether = function(i, p, pc, pawn, pressed)
         if d2 then dir = d2 end
     end
     if not at then wlog("P%d Psychic Tether: nothing to grab within reach", i) return end
-    -- caught a person: they're yanked to you (PK the other way round)
-    local caught, bestD = nil, CFG.TETHER_CATCH or 220
+    -- caught a person: they're yanked to you (PK the other way round); whoever is under the
+    -- crosshair counts too (the aim point alone missed people)
+    local caught, bestD = nil, CFG.TETHER_CATCH or 300
+    do
+        local n0 = aimedNPC(pc, pawn, math.min(range, CFG.TETHER_PERSON_RANGE or 6000))
+        if n0 then caught, bestD = n0, 0 end
+    end
     for _, n in ipairs(npcList()) do
         local l = valid(n) and locOf(n)
-        if l then
+        if l and bestD > 0 then
             local d = dist(l, at)
             if d < bestD then caught, bestD = n, d end
         end
     end
     if not spend(p, 1) then wlog("P%d: not enough concentration", i) return end
+    wlog("P%d Psychic Tether: %s", i, caught and ("caught " .. OK.nameOf(caught)) or "no one caught: grappling to the spot")
     if caught then
         local function hand()
             local l = locOf(pawn)
@@ -4348,7 +4360,10 @@ local function lockOnFor(p, pawn, pc)
     -- (every power but Lock-on itself: the lock made Crypto hold his gun fixed, which stiffened
     -- the powers' animations; from the first frame LT is down)
     local ltNow = pc and OK.kbDown(pc, "Gamepad_LeftTrigger") or false
-    local off = pw and pw.name ~= "Lock-on" and (p.ltWas or ltNow) or false
+    -- (all the time while another power is picked: it still locked on now and then when it was
+    -- only off with LT down; PK's arcs use the same search, so not while RB is held)
+    local pkNow = pc and OK.kbDown(pc, "Gamepad_RightShoulder") or false
+    local off = pw and pw.name ~= "Lock-on" and not pkNow and true or false
     local fm = subObj(pawn, "m_pFocusComponent")
     if not fm then return end
     if off and not p.lockSaved then
@@ -4664,6 +4679,8 @@ OK.addTickJob("mindWheel", 0.0, function()
         local lbRaw = valid(pc) and kbDown(pc, "Gamepad_LeftShoulder")
         if lbRaw then p.lbRawAt = os.clock() end
         local lb = lbRaw or (p.lbRawAt ~= nil and os.clock() - p.lbRawAt < (CFG.LB_DEBOUNCE or 0.09))
+        -- (driving a Puppet: the wheel stays shut, its buttons are the puppet's)
+        if state.puppetBusy and state.puppetBusy(i) then lb = false; p.lbRawAt = nil end
         -- (looking after the game's own wheel: every frame while LB is involved, five times a
         -- second otherwise; it cost a lot each frame with two players)
         local idleCheck = lb or (p.lbUpAt and os.clock() - p.lbUpAt < 1.0) or os.clock() - (p.idleAt or 0) > 0.2
