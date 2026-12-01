@@ -467,7 +467,7 @@ local function runTickJobs(now)
             table.sort(fl, function(a, b) return a[2] > b[2] end)
             local fp = {}
             for n = 1, math.min(6, #fl) do fp[#fp + 1] = string.format("%s %.1f", fl[n][1], fl[n][2] * 1000 / span) end
-            log("  power effects (ms per second): %s", table.concat(fp, ", "))
+            log("  inside (ms per second): %s", table.concat(fp, ", "))
             state.fxCost = {}
         end
         for _, j in ipairs(tickJobs) do j.cost = 0 end
@@ -726,6 +726,19 @@ local function spawnPlayer2()
     local p1 = getP1(world, statics)
     if not p1 then log("FAIL: Player 1 controller (index 0) not found."); return end
     log("Player 1 controller: %s", nameOf(p1))
+
+    -- Player 1 in a saucer: Player 2 came in broken that way; P1 lands first, P2 follows
+    if CFG.P2_LAND_P1_FIRST ~= false and not state.p2AfterLanding then
+        local p1pawn = getPawn(p1)
+        if valid(p1pawn) and nameOf(p1pawn):find("UFO") and state.trP1Saucer then
+            state.p2AfterLanding = true
+            local okL, err = pcall(state.trP1Saucer, "On foot")
+            log("Player 2: Player 1 is in a saucer, landing first (%s); Player 2 joins in 2 s", okL and "ok" or tostring(err))
+            if state.toast then pcall(state.toast, "Landing Player 1's saucer first, then Player 2 joins", 3) end
+            later(2.0, "p2AfterLanding", function() pcall(spawnPlayer2); state.p2AfterLanding = nil end)
+            return
+        end
+    end
 
     if CFG.FORCE_ENABLE_SPLITSCREEN then
         local vp = FindFirstOf("GameViewportClient")
@@ -6071,8 +6084,36 @@ end
 -- laid out for a full-width screen and overlaps the radar / weapon icon on a half screen.
 do
     local applied = {}
+    -- how hard: the amounts were set on a 21:9 screen; narrower screens need more
+    -- (Trainer > Co-op: Auto picks by the screen's shape)
+    local SQUEEZE = {
+        ["21:9 (ultrawide)"] = { scale = 1.0, shift = 1.0 },
+        ["16:9"] = { scale = 0.85, shift = 1.45 },
+        ["4:3"] = { scale = 0.7, shift = 1.9 },
+        ["Off"] = { scale = 1 / 0.8, shift = 0 },
+    }
+    state.hudSqueeze = state.hudSqueeze or "Auto (by screen shape)"
+    local function squeeze()
+        local pick = state.hudSqueeze
+        if SQUEEZE[pick] then return SQUEEZE[pick], pick end
+        local aspect = 21 / 9
+        pcall(function()
+            local vs = StaticFindObject("/Script/UMG.Default__WidgetLayoutLibrary"):GetViewportSize(getWorld())
+            if vs.X > 0 and vs.Y > 0 then aspect = vs.X / vs.Y end
+        end)
+        if aspect >= 2.1 then return SQUEEZE["21:9 (ultrawide)"], "21:9 (ultrawide)" end
+        if aspect >= 1.5 then return SQUEEZE["16:9"], "16:9" end
+        return SQUEEZE["4:3"], "4:3"
+    end
+    state.trainerExtras = state.trainerExtras or {}
+    state.trainerExtras[#state.trainerExtras + 1] = { key = "x_hudsqueeze", page = 12,
+        label = "Split screen: bottom HUD row squeezed for your screen shape",
+        options = { "Auto (by screen shape)", "21:9 (ultrawide)", "16:9", "4:3", "Off" },
+        get = function() return state.hudSqueeze end,
+        set = function(v) state.hudSqueeze = v; local _, used = squeeze(); log("Trainer: HUD squeeze %s (using %s)", v, used) end }
     addTickJob("hudRowShift", 1.0, function()
         local split = valid(state.p2)
+        local sq = squeeze()
         local list = { player1Controller(), state.p2 }
         -- Players 3 and 4 get the same squeeze (their screens are even narrower)
         for slot = 3, 4 do
@@ -6086,10 +6127,10 @@ do
                     local slotW = subObj(hud, "BPW_UI_Slot_Weapon")
                     local quick = slotW and subObj(slotW, "HB_QuickSlots")
                     local dxH = 0
-                    local dxQ = split and -CFG.HUD_QUICKSLOT_SHIFT or 0
+                    local dxQ = split and -math.floor(CFG.HUD_QUICKSLOT_SHIFT * sq.shift + 0.5) or 0
                     -- the hints row: squeezed toward its middle (left icons move right, right icons left)
                     if hints then
-                        local sc = split and CFG.HUD_HINT_SCALE or 1.0
+                        local sc = split and math.min(1.0, CFG.HUD_HINT_SCALE * sq.scale) or 1.0
                         local hk = (keyOf(hints) or "?") .. "s"
                         if applied[hk] ~= sc then
                             pcall(function() hints:SetRenderTransformPivot({ X = 0.5, Y = 1.0 }) end)
@@ -8460,7 +8501,23 @@ log("Keys: Ctrl+Y add Player 2 | Ctrl+I remove Player 2 | Ctrl+T bring P2 to P1 
             return 10
         end
         local live, hits = {}, {}
-        onWorldChange(function() live, hits = {}, {} end)
+        -- buildings don't move: their bounds are measured once per map
+        local bounds = {}
+        local function boundsOf(b)
+            local k = keyOf(b)
+            local e = k and bounds[k]
+            if e == nil and k then
+                e = false
+                pcall(function()
+                    local o_, e_ = {}, {}
+                    b:GetActorBounds(false, o_, e_)
+                    if o_.X and e_.X then e = { o = { X = o_.X, Y = o_.Y, Z = o_.Z }, e = { X = e_.X, Y = e_.Y, Z = e_.Z } } end
+                end)
+                bounds[k] = e
+            end
+            return e or nil
+        end
+        onWorldChange(function() live, hits, bounds = {}, {}, {} end)
         state.trainerExtras = state.trainerExtras or {}
         state.trainerExtras[#state.trainerExtras + 1] = { key = "x_wreck", page = 4,
             label = "Weapons wreck buildings on foot (by how strong the shot is)",
@@ -8517,20 +8574,41 @@ log("Keys: Ctrl+Y add Player 2 | Ctrl+I remove Player 2 | Ctrl+T bring P2 to P1 
                 for _ in pairs(live) do np = np + 1 end
                 log("Wreck: watching %d flying shots now, %d buildings on this map", np, nb)
             end
-            -- shots that just ended: did they end at a building?
+            -- shots that just ended: did they end at a building? (the characters are listed once
+            -- a tick, and at most 40 ended shots are looked at: a boss's machine gun ends dozens)
+            local chars = nil
+            local function charList()
+                if chars then return chars end
+                chars = {}
+                pcall(function()
+                    local arr = {}
+                    getStatics():GetAllActorsOfClass(getWorld(), StaticFindObject("/Script/Engine.Character"), arr)
+                    for _, a in ipairs(arr) do
+                        local c = a
+                        if type(a) == "userdata" and not valid(a) then pcall(function() c = a:get() end) end
+                        if valid(c) then
+                            local okC, cl = pcall(function() return c:K2_GetActorLocation() end)
+                            if okC and cl then chars[#chars + 1] = { c = c, l = cl } end
+                        end
+                    end
+                end)
+                return chars
+            end
+            local handled = 0
             for k, e in pairs(live) do
                 if not seenNow[k] then
                     live[k] = nil
+                    handled = handled + 1
+                    if handled > 40 then e.at = nil end
                     if (state.wreckEnds or 0) < 6 and e.at then
                         state.wreckEnds = (state.wreckEnds or 0) + 1
                         local best = nil
                         for _, b in ipairs(buildingList()) do
-                            pcall(function()
-                                local o_, e_ = {}, {}
-                                b:GetActorBounds(false, o_, e_)
-                                local d = math.max(0, math.abs(e.at.X - o_.X) - e_.X) + math.max(0, math.abs(e.at.Y - o_.Y) - e_.Y)
+                            local bb = valid(b) and boundsOf(b)
+                            if bb then
+                                local d = math.max(0, math.abs(e.at.X - bb.o.X) - bb.e.X) + math.max(0, math.abs(e.at.Y - bb.o.Y) - bb.e.Y)
                                 if not best or d < best then best = d end
-                            end)
+                            end
                         end
                         log("Wreck: shot %s ended (%s), nearest building %s cm away", e.n, e.mine and "a player's" or "an NPC's", best and string.format("%.0f", best) or "?")
                     end
@@ -8541,14 +8619,11 @@ log("Keys: Ctrl+Y add Player 2 | Ctrl+I remove Player 2 | Ctrl+T bring P2 to P1 
                     -- friendly fire: an NPC's shot that ended at another NPC hurts them
                     if state.trFF == "On" and e.at and not e.mine then
                         pcall(function()
-                            local arr = {}
-                            getStatics():GetAllActorsOfClass(getWorld(), StaticFindObject("/Script/Engine.Character"), arr)
-                            for _, a in ipairs(arr) do
-                                local c = a
-                                if type(a) == "userdata" and not valid(a) then pcall(function() c = a:get() end) end
-                                if valid(c) and not state.notTargetable(c) and not (valid(e.shooter) and keyOf(c) == keyOf(e.shooter)) then
-                                    local okC, cl = pcall(function() return c:K2_GetActorLocation() end)
-                                    if okC and cl and math.abs(cl.X - e.at.X) + math.abs(cl.Y - e.at.Y) + math.abs(cl.Z - e.at.Z) < 260 then
+                            for _, ch in ipairs(charList()) do
+                                local c, cl = ch.c, ch.l
+                                if valid(c) and math.abs(cl.X - e.at.X) + math.abs(cl.Y - e.at.Y) + math.abs(cl.Z - e.at.Z) < 260
+                                    and not state.notTargetable(c) and not (valid(e.shooter) and keyOf(c) == keyOf(e.shooter)) then
+                                    do
                                         pcall(gameDamage, c, 2.0 * powerOf(e.n), valid(e.shooter) and e.shooter or c)
                                         if (state.ffLogs or 0) < 6 then
                                             state.ffLogs = (state.ffLogs or 0) + 1
@@ -8562,12 +8637,9 @@ log("Keys: Ctrl+Y add Player 2 | Ctrl+I remove Player 2 | Ctrl+T bring P2 to P1 
                     if wreckOn and e.at and (e.mine or state.trWreck == "Everyone's shots") then
                         for _, b in ipairs(buildingList()) do
                             if valid(b) then
-                                local okB, o, ex = pcall(function()
-                                    local o_, e_ = {}, {}
-                                    b:GetActorBounds(false, o_, e_)
-                                    return o_, e_
-                                end)
-                                if okB and o and o.X and ex and ex.X then
+                                local bb = boundsOf(b)
+                                local o, ex = bb and bb.o, bb and bb.e
+                                if o and ex then
                                     local dx = math.max(0, math.abs(e.at.X - o.X) - ex.X)
                                     local dy = math.max(0, math.abs(e.at.Y - o.Y) - ex.Y)
                                     local dz = math.max(0, math.abs(e.at.Z - o.Z) - ex.Z)

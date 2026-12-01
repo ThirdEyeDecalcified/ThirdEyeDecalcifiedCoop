@@ -1797,7 +1797,7 @@ local POWER_COLOR = {
     ["Pyrokinesis"] = { R = 1.0, G = 0.5, B = 0.05 },     ["Free Love"] = { R = 1.0, G = 0.4, B = 0.8 },
     ["Free Fear"] = { R = 1.0, G = 0.9, B = 0.1 },        ["Zero-G Cone"] = { R = 0.9, G = 0.9, B = 1.0 },
     ["Psychic Tether"] = { R = 1.0, G = 0.75, B = 0.2 },  ["Body Snatch"] = { R = 0.2, G = 1.0, B = 0.6 },
-    ["Smitten"] = { R = 1.0, G = 0.6, B = 0.85 },         ["Mind Flash"] = { R = 1.0, G = 1.0, B = 0.6 },
+    ["Smitten"] = { R = 1.0, G = 0.6, B = 0.85 },         ["Mind Flash"] = { R = 1.0, G = 1.0, B = 0.6 }, ["Psychic Shove"] = { R = 0.7, G = 0.6, B = 1.0 },
     ["Super Baller Disc"] = { R = 0.6, G = 0.2, B = 1.0 }, ["Furon Sentry Probe"] = { R = 0.3, G = 0.9, B = 1.0 },
 }
 local function tintArc(a, c)
@@ -1832,7 +1832,7 @@ local MARK_TEXT = {
     ["Riot Hysteria"] = "BERSERK", ["Overload Mutation"] = "OVERLOAD", ["Kinetic Overload"] = "BOUNCY",
     ["Pyrokinesis"] = "BURNING", ["Free Fear"] = "SCARED", ["Free Love"] = "GROOVY", ["Cryokinesis"] = "FROZEN",
     ["Zero-G Cone"] = "FLOATING", ["Psychic Tether"] = "TETHERED", ["Psychic Ragdoll"] = "LIMP",
-    ["Smitten"] = "SMITTEN", ["Mind Flash"] = "STUNNED", ["Super Baller Disc"] = "DISLOCATED", ["Furon Sentry Probe"] = "MARKED",
+    ["Smitten"] = "SMITTEN", ["Mind Flash"] = "STUNNED", ["Psychic Shove"] = "SHOVED", ["Super Baller Disc"] = "DISLOCATED", ["Furon Sentry Probe"] = "MARKED",
 }
 local marks = {}       -- npc key -> { n, power, untilT, labels = { [slot] = textActor } }
 local textClass = nil
@@ -2082,6 +2082,23 @@ CAST.pyro = function(i, p, pc, pawn, pressed)
     if not n then wlog("P%d Pyrokinesis: nobody in front of you", i) return end
     if not spend(p, 2) then wlog("P%d: not enough concentration", i) return end
     link(pawn, n, 0.8, "Pyrokinesis")
+    -- what one Disintegrator shot does to them (they burn, flail and run): a real shot of it,
+    -- flown into them from just in front; the mod's own fire stands in if it doesn't go off
+    local path = CFG.PYRO_SHOT or "/Game/Blueprints/Projectiles/BP_ProjectileDisintegrationRay.BP_ProjectileDisintegrationRay_C"
+    local cls = StaticFindObject(path)
+    local c, me = locOf(n), locOf(pawn)
+    if valid(cls) and c and me and state.flyShot then
+        local dx, dy = c.X - me.X, c.Y - me.Y
+        local d = math.max(1, math.sqrt(dx * dx + dy * dy))
+        local from = { X = c.X - dx / d * 160, Y = c.Y - dy / d * 160, Z = c.Z + 40 }
+        local to = { X = c.X + dx / d * 60, Y = c.Y + dy / d * 60, Z = c.Z + 20 }
+        local okF, pr = pcall(fireProjectile, cls, from, to, pawn, 3000, 0)
+        if okF and pr then
+            state.flyShot(pr, from, to, 3000, pawn, nil, 1, function() ignite(n, pawn) end)
+            wlog("P%d Pyrokinesis on %s (a Disintegrator shot)", i, OK.nameOf(n))
+            return
+        end
+    end
     ignite(n, pawn)
     wlog("P%d Pyrokinesis on %s", i, OK.nameOf(n))
 end
@@ -2982,7 +2999,14 @@ local function radioactiveGlow(n)
         local mat = cm and cm:GetMaterial(0)
         if valid(mat) then
             local okN, cnt = pcall(function() return n.Mesh:GetNumMaterials() end)
-            for k = 0, (okN and cnt or 1) - 1 do pcall(function() n.Mesh:SetMaterial(k, mat) end) end
+            -- (their own materials are kept, to go back on when the glow ends)
+            local own = {}
+            for k = 0, (okN and cnt or 1) - 1 do
+                pcall(function() own[k] = n.Mesh:GetMaterial(k) end)
+                pcall(function() n.Mesh:SetMaterial(k, mat) end)
+            end
+            state.glowOwnMats = state.glowOwnMats or {}
+            state.glowOwnMats[OK.keyOf(n)] = own
             if not state.cowLookLogged then state.cowLookLogged = true; wlog("Overload: borrowed the radioactive cow's look (%s)", OK.shortName(mat)) end
         end
     end)
@@ -3034,6 +3058,17 @@ state.overloadOn = function(i, pawn, n, gen)
                     after(0.35 + math.random() * 0.4, function() if valid(m) then overloadOn(i, pawn, m, (gen or 0) + 1) end end)
                 end
                 wlog("Overload Mutation went off (%s): %d caught in it, %d overloaded by it (link %d)", how or "mod blast", cnt, #caught, gen or 0)
+                -- blown up: the body is gone (and its green glow with it)
+                if CFG.OVERLOAD_BODY_GONE ~= false then
+                    if valid(light) then pcall(function() light:K2_DestroyActor() end) end
+                    pcall(function() setOutline(n, false) end)
+                    after(0.12, function()
+                        if not valid(n) then return end
+                        pcall(function() n:SetActorHiddenInGame(true) end)
+                        pcall(function() n:SetActorEnableCollision(false) end)
+                        pcall(function() n.Mesh:SetSimulatePhysics(false) end)
+                    end)
+                end
             end
             return false
         end
@@ -3051,13 +3086,14 @@ state.overloadOn = function(i, pawn, n, gen)
             local late = os.clock() - t0 > (CFG.OVERLOAD_FUSE or 5) - (CFG.OVERLOAD_BANG_SECONDS or 1.5)
             -- (the game's "?" / "!" are sprites whose sheet isn't loaded: they drew as white boxes;
             -- the prototype crosshairs are plain pictures, tinted the overload's green)
-            local pic = late and (CFG.OVERLOAD_MARKER_LATE or "PLACEHOLDER_Crosshair_IonDetonator") or (CFG.OVERLOAD_MARKER or "PSI_Marker")
+            -- (the last moments: the same green marker, bigger and brighter, not a second picture)
+            local pic = late and (CFG.OVERLOAD_MARKER_LATE or CFG.OVERLOAD_MARKER or "PSI_Marker") or (CFG.OVERLOAD_MARKER or "PSI_Marker")
             local tag = late and "!" or "?"
             for vi, vpc in ipairs(controllers()) do
                 local id = "overload" .. key .. "_" .. vi
                 if late and not lateShown then pcall(state.texMarkerHide, id .. "?") end
                 local okM, made = pcall(state.texMarkerAt, id .. tag, vpc, pic,
-                    { X = c.X, Y = c.Y, Z = c.Z + 120 }, CFG.OVERLOAD_MARKER_SIZE or 56,
+                    { X = c.X, Y = c.Y, Z = c.Z + 120 }, (CFG.OVERLOAD_MARKER_SIZE or 56) * (late and 1.4 or 1),
                     late and { R = 0.6, G = 1, B = 0.1, A = 1 } or { R = 0.25, G = 1, B = 0.15, A = 1 })
                 if okM and made then shown = true end
             end
@@ -3069,6 +3105,12 @@ state.overloadOn = function(i, pawn, n, gen)
         if state.texMarkerHide then for vi = 1, 4 do for _, tg in ipairs({ "", "?", "!" }) do pcall(state.texMarkerHide, "overload" .. key .. "_" .. vi .. tg) end end end
         if valid(light) then pcall(function() light:K2_DestroyActor() end) end
         if valid(n) then setOutline(n, false) end
+        -- their own look back (the green stayed on people after the glow)
+        local own = state.glowOwnMats and state.glowOwnMats[key]
+        if own and valid(n) then
+            for k, m in pairs(own) do if valid(m) then pcall(function() n.Mesh:SetMaterial(k, m) end) end end
+        end
+        if state.glowOwnMats then state.glowOwnMats[key] = nil end
         overloaded[key] = nil
     end)
     wlog("P%d Overload Mutation on %s (glowing; blows up when they die)%s", i, OK.nameOf(n), (gen or 0) > 0 and (" [caught, link " .. gen .. "]") or "")
@@ -3559,7 +3601,7 @@ local function aimedCar(pc, pawn, range)
     return best
 end
 -- drive a limp body toward a moving point until it gets there (or time runs out)
-local function pullTo(n, pointFn, seconds, onArrive)
+local function pullTo(n, pointFn, seconds, onArrive, maxSpeed)
     goLimp(n)
     local t0 = os.clock()
     addJob("pull", function()
@@ -3572,7 +3614,7 @@ local function pullTo(n, pointFn, seconds, onArrive)
             if onArrive then pcall(onArrive) end
             return false
         end
-        local sp = math.min(2200, 300 + d * 4)
+        local sp = math.min(maxSpeed or 2200, 300 + d * (maxSpeed and 10 or 4))
         local v = { X = (at.X - l.X) / d * sp, Y = (at.Y - l.Y) / d * sp, Z = (at.Z - l.Z) / d * sp + 120 }
         fling(n, v, false)
         return os.clock() - t0 < (seconds or 2.0)
@@ -3592,19 +3634,38 @@ CAST.tether = function(i, p, pc, pawn, pressed)
         dir = { X = math.cos(pt) * math.cos(y), Y = math.cos(pt) * math.sin(y), Z = math.sin(pt) }
     end)
     if not (from and dir) then return end
-    local to = { X = from.X + dir.X * CFG.TETHER_RANGE, Y = from.Y + dir.Y * CFG.TETHER_RANGE, Z = from.Z + dir.Z * CFG.TETHER_RANGE }
-    local hit = {}
-    local okT, got = pcall(function()
-        return StaticFindObject("/Script/Engine.Default__KismetSystemLibrary"):LineTraceSingle(OK.getWorld(), from, to, 0, false, { pawn }, 0, hit, true,
-            { R = 0, G = 0, B = 0, A = 0 }, { R = 0, G = 0, B = 0, A = 0 }, 0)
-    end)
+    -- (the full reach, through the real crosshair, past Crypto's own gun and jetpack)
+    local range = math.max(CFG.TETHER_RANGE or 0, CFG.TETHER_MAX_RANGE or 20000)
     local at = nil
-    if okT and got then
-        pcall(function() at = hit.ImpactPoint or hit.Location end)
-        if at and type(at.X) ~= "number" then at = nil end
+    if state.aimHit then
+        local a2, d2 = state.aimHit(pc, pawn, range)
+        at = a2
+        if d2 then dir = d2 end
     end
     if not at then wlog("P%d Psychic Tether: nothing to grab within reach", i) return end
+    -- caught a person: they're yanked to you (PK the other way round)
+    local caught, bestD = nil, CFG.TETHER_CATCH or 220
+    for _, n in ipairs(npcList()) do
+        local l = valid(n) and locOf(n)
+        if l then
+            local d = dist(l, at)
+            if d < bestD then caught, bestD = n, d end
+        end
+    end
     if not spend(p, 1) then wlog("P%d: not enough concentration", i) return end
+    if caught then
+        local function hand()
+            local l = locOf(pawn)
+            if not l then return nil end
+            -- just in front of Crypto
+            return { X = l.X + dir.X * 160, Y = l.Y + dir.Y * 160, Z = l.Z + 40 }
+        end
+        pcall(arcTo, pawn, caught, 0.9)
+        pullTo(caught, hand, CFG.TETHER_YANK_SECONDS or 2.5, nil, CFG.TETHER_YANK_SPEED or 6000)
+        mark(caught, "Psychic Tether", 1.2)
+        wlog("P%d Psychic Tether: yanked %s from %.0f m", i, OK.nameOf(caught), (locOf(pawn) and dist(locOf(pawn), at) or 0) / 100)
+        return
+    end
     local hook = spawnSphere(at, 0.35, { R = 0.3, G = 0.9, B = 1.0, A = 1 })   -- where it caught
     local g = { stop = false }
     p.grapple = g
@@ -3651,7 +3712,7 @@ CAST.tether = function(i, p, pc, pawn, pressed)
     -- a small kick toward the hook to start the swing
     pcall(function()
         local d0 = math.max(1, L)
-        local k0 = CFG.TETHER_KICK or 2200
+        local k0 = math.max(CFG.TETHER_KICK or 0, CFG.TETHER_MAX_KICK or 3600)
         pawn:LaunchCharacter({ X = (at.X - me0.X) / d0 * k0, Y = (at.Y - me0.Y) / d0 * k0, Z = math.max(900, (at.Z - me0.Z) / d0 * k0) }, false, false)
     end)
     addJob("grapple", function(dt)
@@ -3660,7 +3721,7 @@ CAST.tether = function(i, p, pc, pawn, pressed)
         if not me then return false end
         local elapsed = os.clock() - t0
         if elapsed > (CFG.TETHER_SECONDS or 8) then return false end
-        L = math.max(150, L - (CFG.TETHER_REEL or 350) * dt)
+        L = math.max(150, L - math.max(CFG.TETHER_REEL or 0, CFG.TETHER_MAX_REEL or 1100) * dt)
         local dx, dy, dz = me.X - at.X, me.Y - at.Y, me.Z - at.Z
         local d = math.sqrt(dx * dx + dy * dy + dz * dz)
         if d < 170 then return false end
@@ -4086,6 +4147,11 @@ CAST.sentry = function(i, p, pc, pawn, pressed, held, dt)
                     if not (bl and pos) then return end
                     local carrier = spawnSphere(pos, 0.1, nil)
                     if not carrier then return end
+                    -- its sound: Majestic's alien-tech pistol once that gun is known, the mutants' pulse till then
+                    pcall(function()
+                        local g = state.npcGuns and state.npcGuns["BP_Weapon_EnemyMajesticAlienTechPistol"]
+                        playSound(CFG.SENTRY_BOLT_SOUND or (g and g.sound) or "/Game/Audio/Cues/Weapon/NPC/s_weap_mutant_pulse_cue.s_weap_mutant_pulse_cue", pos, CFG.SENTRY_BOLT_VOLUME or 0.5)
+                    end)
                     pcall(function() carrier:SetActorHiddenInGame(false); carrier.StaticMeshComponent:SetVisibility(false, false) end)
                     playFx(CFG.SENTRY_BOLT_FX or "/Game/VFX/PFX/Gameplay/Weapons/PFX_IonDetoProjectileTrail.PFX_IonDetoProjectileTrail", nil, CFG.SENTRY_BOLT_SCALE or 0.6, carrier.StaticMeshComponent)
                     local from0, to0, b0 = { X = pos.X, Y = pos.Y, Z = pos.Z }, { X = bl.X, Y = bl.Y, Z = bl.Z + 50 }, os.clock()
@@ -4234,10 +4300,13 @@ end
 -- (its search radius is set to 0, and put back when another power is picked)
 local NO_LOCK = { ["Cloak & Deflector"] = true, ["Furon Sentry Probe"] = true, ["Psychic Tether"] = true,
                   ["Free Love"] = true, ["Free Fear"] = true }
-local function lockOnFor(p, pawn)
+local function lockOnFor(p, pawn, pc)
     local pw = POWERS[p.power or 1]
     -- only while LT is down: PK's yellow arcs use the same search, so it stays on otherwise
-    local off = pw and NO_LOCK[pw.name] and p.ltWas or false
+    -- (every power but Lock-on itself: the lock made Crypto hold his gun fixed, which stiffened
+    -- the powers' animations; from the first frame LT is down)
+    local ltNow = pc and OK.kbDown(pc, "Gamepad_LeftTrigger") or false
+    local off = pw and pw.name ~= "Lock-on" and (p.ltWas or ltNow) or false
     local fm = subObj(pawn, "m_pFocusComponent")
     if not fm then return end
     if off and not p.lockSaved then
@@ -4263,7 +4332,7 @@ local function lockOnFor(p, pawn)
 end
 
 local function powersTick(i, p, pc, pawn)
-    pcall(lockOnFor, p, pawn)
+    pcall(lockOnFor, p, pawn, pc)
     local now = os.clock()
     local dt = math.min(0.1, now - (p.powAt or now))
     p.powAt = now
@@ -4681,7 +4750,13 @@ OK.addTickJob("mindWheel", 0.0, function()
         end
 
         -- the power panel
-        if onFoot(pawn) and not p.overlay and not state.trainerOpen then powersTick(i, p, pc, pawn) end
+        if onFoot(pawn) and not p.overlay and not state.trainerOpen then
+            local t0 = os.clock()
+            powersTick(i, p, pc, pawn)
+            state.fxCost = state.fxCost or {}
+            state.fxCost["wheel: powers"] = (state.fxCost["wheel: powers"] or 0) + os.clock() - t0
+        end
+        local tPanel = os.clock()
         -- the panel waits a few seconds after a new body appears (the game is still busy
         -- setting up its own HUD right after a map loads)
         local pk2 = onFoot(pawn) and OK.keyOf(pawn) or nil
@@ -4690,18 +4765,42 @@ OK.addTickJob("mindWheel", 0.0, function()
             if not (p.panel and valid(p.panel.widget)) then p.panel = buildPanel(i, pc) end
             if p.panel then
                 local pw = POWERS[p.power or 1]
-                setText(p.panel.name, p.powerLabel or (((p.power or 1) == 1) and "" or pw.name))
+                local txt = p.powerLabel or (((p.power or 1) == 1) and "" or pw.name)
+                if p.panel.txtWas ~= txt then p.panel.txtWas = txt; setText(p.panel.name, txt) end
                 if p.panel.iconFor ~= pw.name then
                     p.panel.iconFor = pw.name
                     local shown = (p.power or 1) ~= 1 and setPowerIcon(p.panel.icon, pw.name)
                     pcall(function() p.panel.icon:SetVisibility(shown and 4 or 2) end)
                 end
-                pcall(function() p.panel.lt:SetVisibility((p.power or 1) ~= 1 and 4 or 2) end)
-                setMeter(p.panel, concentration(pawn, p))
-                placePanel(i, p)
+                local ltVis = (p.power or 1) ~= 1 and 4 or 2
+                if p.panel.ltWas ~= ltVis then p.panel.ltWas = ltVis; pcall(function() p.panel.lt:SetVisibility(ltVis) end) end
+                local c = concentration(pawn, p)
+                local cq = c and math.floor(c * 200 + 0.5) or -1
+                if p.panel.meterWas ~= cq then p.panel.meterWas = cq; setMeter(p.panel, c) end
+                local nowP = os.clock()
+                if nowP >= (p.panel.placeAt or 0) then p.panel.placeAt = nowP + 0.25; placePanel(i, p) end
+                -- the game's own HUD hidden (a cutscene, a menu): the meter goes too
+                if nowP >= (p.gameHudAt or 0) then
+                    p.gameHudAt = nowP + 0.25
+                    local shown = true
+                    pcall(function() local hud = pc.MyHUD; if hud and valid(hud) and hud.bShowHUD == false then shown = false end end)
+                    if shown then
+                        pcall(function()
+                            for _, hw in ipairs(OK.hudWidgetsOf(pc)) do
+                                if valid(hw) and OK.nameOf(hw):find("BPW_HUD_Base", 1, true) then
+                                    if not hw:IsVisible() then shown = false end
+                                    local okO, op = pcall(function() return hw:GetRenderOpacity() end)
+                                    if okO and type(op) == "number" and op < 0.05 then shown = false end
+                                    break
+                                end
+                            end
+                        end)
+                    end
+                    p.gameHudShown = shown
+                end
                 pcall(function()
                     local w = p.panel.widget
-                    if p.overlay or state.hudAllHidden then w:SetVisibility(2)   -- only the wheel shows while it's open; nothing while every HUD is hidden
+                    if p.overlay or state.hudAllHidden or (CFG.METER_WITH_GAME_HUD ~= false and p.gameHudShown == false) then w:SetVisibility(2)   -- only the wheel shows while it's open; nothing while every HUD is hidden or the game's own HUD is off
                     else
                         if not w:IsVisible() then w:SetVisibility(4) end
                         w:SetRenderOpacity(1.0)
@@ -4711,6 +4810,8 @@ OK.addTickJob("mindWheel", 0.0, function()
         elseif p.panel and valid(p.panel.widget) then
             pcall(function() p.panel.widget:SetVisibility(2) end)
         end
+        state.fxCost = state.fxCost or {}
+        state.fxCost["wheel: panel"] = (state.fxCost["wheel: panel"] or 0) + os.clock() - tPanel
     end
     -- leftovers for a player who left
     local present = #controllers()
@@ -4835,7 +4936,7 @@ end
         { key = "Gamepad_FaceButton_Bottom", btn = "A", label = "Quantum Deconstructor", match = { "Quantum", "Deconstruct", "Decontruct" },
           icon = { { "icon", "quantum" }, { "ufo", "quantum" }, { "decon" } } },
         -- not a weapon: out of the saucer, back on foot
-        { key = "Gamepad_DPad_Down", btn = "D-pad down", label = "Get out and walk", exit = true, match = {}, icon = {} },
+        { key = "Gamepad_DPad_Down", btn = "DPad_Down", label = "Get out and walk", exit = true, match = {}, icon = {} },
     }
     local function inSaucer(pawn) return valid(pawn) and OK.nameOf(pawn):find("UFO") ~= nil end
     state.wheelInSaucer = inSaucer
@@ -4902,7 +5003,7 @@ end
         addV(col, textBlock(tree, "SAUCER  WEAPONS", 22, COL.cyan), 4)
         local cross = U("UniformGridPanel", tree, nm("UCross"))
         pcall(function() cross:SetSlotPadding({ Left = 4, Top = 4, Right = 4, Bottom = 4 }) end)
-        local spots = { Y = { 0, 1 }, X = { 1, 0 }, B = { 1, 2 }, A = { 2, 1 } }
+        local spots = { Y = { 0, 1 }, X = { 1, 0 }, B = { 1, 2 }, A = { 2, 1 }, DPad_Down = { 3, 1 } }
         local cards = {}
         for k, e in ipairs(UFO_WEAPONS) do
             local b = border(tree, { R = 0, G = 0, B = 0, A = 0 }, 4)
@@ -4927,7 +5028,7 @@ end
             pcall(function() label:SetJustification(1) end)
             addV(v, label)
             pcall(function() b:SetContent(v) end)
-            gridAdd(cross, sized(tree, b, 132, icon and 124 or 70), spots[e.btn][1], spots[e.btn][2])
+            gridAdd(cross, sized(tree, b, 132, icon and 124 or 70), (spots[e.btn] or { 3, 1 })[1], (spots[e.btn] or { 3, 1 })[2])
             cards[k] = { label = label, icon = icon }
         end
         gridAdd(cross, sized(tree, U("SizeBox", tree, nm("UMid")), 30, 30), 1, 1)
@@ -5104,9 +5205,30 @@ end)()
             end
         end)
         local to = { X = from.X + dir.X * range, Y = from.Y + dir.Y * range, Z = from.Z + dir.Z * range }
+        -- the trace starts just past Crypto, not at the camera behind him: his gun and jetpack
+        -- are separate actors and stopped it a metre away (Blink went nowhere)
+        local tFrom = from
+        pcall(function()
+            local me = pawn:K2_GetActorLocation()
+            local along = (me.X - from.X) * dir.X + (me.Y - from.Y) * dir.Y + (me.Z - from.Z) * dir.Z
+            if along > 0 then
+                local k = along + (CFG.AIM_PAST_PAWN or 90)
+                tFrom = { X = from.X + dir.X * k, Y = from.Y + dir.Y * k, Z = from.Z + dir.Z * k }
+            end
+        end)
+        local ignore = { pawn }
+        pcall(function()
+            local att = {}
+            pawn:GetAttachedActors(att)
+            for _, a in ipairs(att) do
+                local v = a
+                if type(a) == "userdata" and not valid(a) then pcall(function() v = a:get() end) end
+                if valid(v) then ignore[#ignore + 1] = v end
+            end
+        end)
         local hit = {}
         local okT, got = pcall(function()
-            return StaticFindObject("/Script/Engine.Default__KismetSystemLibrary"):LineTraceSingle(OK.getWorld(), from, to, 0, false, { pawn }, 0, hit, true,
+            return StaticFindObject("/Script/Engine.Default__KismetSystemLibrary"):LineTraceSingle(OK.getWorld(), tFrom, to, 0, false, ignore, 0, hit, true,
                 { R = 0, G = 0, B = 0, A = 0 }, { R = 0, G = 0, B = 0, A = 0 }, 0)
         end)
         local at = nil
@@ -5128,8 +5250,8 @@ end)()
           desc = "LT: your saucer comes to you, anywhere (LT again in the saucer: back on foot). Experimental." },
     }
     -- back on the wheel (they were taken off earlier; the code was kept)
-    NEW[#NEW + 1] = { name = "Psychic Ragdoll", cost = "1", ready = true, beta = true, cast = "ragdoll",
-        desc = "LT: people in front of you go limp and get thrown back." }
+    NEW[#NEW + 1] = { name = "Psychic Shove", cost = "1", ready = true, beta = true, cast = "shove",
+        desc = "LT: the jetpack boost's knock-down, sent to where you aim. Everyone near that spot is thrown flat, unhurt." }
     NEW[#NEW + 1] = { name = "Zero-G Cone", cost = "3", ready = true, beta = true, cast = "zerog",
         desc = "LT: everyone in a cone in front of you floats up and drifts." }
     NEW[#NEW + 1] = { name = "Kinetic Overload", cost = "1-2", ready = true, beta = true, cast = "kinetic",
@@ -5158,10 +5280,54 @@ end)()
         -- just short of what was hit, a little above it
         local dest = { X = at.X - dir.X * 90, Y = at.Y - dir.Y * 90, Z = at.Z - dir.Z * 90 + 60 }
         flash({ X = me.X, Y = me.Y, Z = me.Z })
-        pcall(function() pawn:K2_SetActorLocation(dest, false, {}, true) end)
+        local okT = pcall(function() return pawn:K2_TeleportTo(dest, pawn:K2_GetActorRotation()) end)
+        local now = locOf(pawn)
+        if not (now and dist(now, dest) < 150) then pcall(function() pawn:K2_SetActorLocation(dest, false, {}, true) end) end
         pcall(function() subObj(pawn, "CharacterMovement").Velocity = { X = 0, Y = 0, Z = 0 } end)
         flash(dest)
-        wlog("P%d Blink: %.0f m", i, dist(me, dest) / 100)
+        now = locOf(pawn)
+        wlog("P%d Blink: %.0f m (%s)", i, dist(me, dest) / 100, (now and dist(now, dest) < 150) and "arrived" or "the game held you back")
+    end
+
+    -- Psychic Shove: the knock-down the jetpack boost gives people when it starts, sent to
+    -- wherever you aim. Everyone near that spot is thrown flat, away from it, unhurt; cars
+    -- near it are shoved too.
+    CAST.shove = function(i, p, pc, pawn, pressed)
+        if not pressed then return end
+        local at, dir = aimHit(pc, pawn, CFG.SHOVE_RANGE or 4000)
+        local me = locOf(pawn)
+        if not (me and dir) then return end
+        if not at then local r = CFG.SHOVE_RANGE or 4000; at = { X = me.X + dir.X * r, Y = me.Y + dir.Y * r, Z = me.Z + dir.Z * r } end
+        if not spend(p, CFG.SHOVE_COST or 1) then wlog("P%d: not enough concentration", i) return end
+        local R = CFG.SHOVE_RADIUS or 650
+        pcall(lightningRing, function() return { X = at.X, Y = at.Y, Z = at.Z + 20 } end, 6, function() return R * 0.5 end, 0.4, 0)
+        local skip = playerKeys()
+        local n0, nc = 0, 0
+        for _, n in ipairs(npcList()) do
+            local l = valid(n) and not skip[OK.keyOf(n)] and not (state.deadChar and state.deadChar(n)) and locOf(n)
+            if l then
+                local d = dist(l, at)
+                if d < R then
+                    -- away from the spot (and a little away from you, so a shove at your feet still clears room)
+                    local dx, dy = l.X - at.X + dir.X * 60, l.Y - at.Y + dir.Y * 60
+                    local dd = math.max(1, math.sqrt(dx * dx + dy * dy))
+                    local sp = (CFG.SHOVE_PUSH or 1400) * (1.25 - d / R)
+                    fling(n, { X = dx / dd * sp, Y = dy / dd * sp, Z = CFG.SHOVE_LIFT or 420 }, false)
+                    mark(n, "Psychic Shove", 1.5)
+                    n0 = n0 + 1
+                end
+            end
+        end
+        for _, v in ipairs(carList()) do
+            local l = valid(v) and not skip[OK.keyOf(v)] and locOf(v)
+            if l and dist(l, at) < R + 200 then
+                local dx, dy = l.X - at.X, l.Y - at.Y
+                local dd = math.max(1, math.sqrt(dx * dx + dy * dy))
+                fling(v, { X = dx / dd * 600, Y = dy / dd * 600, Z = 250 }, true)
+                nc = nc + 1
+            end
+        end
+        wlog("P%d Psychic Shove %.0f m away: %d knocked down, %d cars shoved", i, dist(me, at) / 100, n0, nc)
     end
 
     CAST.swap = function(i, p, pc, pawn, pressed)
@@ -5443,13 +5609,13 @@ end)()
     local function save()
         local f = io.open(FILE, "w")
         if not f then return end
-        f:write("# Third Eye Decalcified Co-op: enemy guns seen (name proj salvoMin salvoMax gap reload clip spread [pellets])\n")
+        f:write("# Third Eye Decalcified Co-op: enemy guns seen (name proj salvoMin salvoMax gap reload clip spread pellets fireSound)\n")
         local names = {}
         for n in pairs(guns) do names[#names + 1] = n end
         table.sort(names)
         for _, n in ipairs(names) do
             local g = guns[n]
-            f:write(string.format("%s %s %d %d %.3f %.3f %d %.3f %d\n", n, g.proj, g.salvoMin, g.salvoMax, g.gap, g.reload, g.clip, g.spread, g.pellets or 1))
+            f:write(string.format("%s %s %d %d %.3f %.3f %d %.3f %d %s\n", n, g.proj, g.salvoMin, g.salvoMax, g.gap, g.reload, g.clip, g.spread, g.pellets or 1, g.sound or "-"))
         end
         f:close()
     end
@@ -5457,9 +5623,9 @@ end)()
         local f = io.open(FILE, "r")
         if f then
             for line in f:lines() do
-                local n, proj, a, b, gap, rl, clip, sp, pel = line:match("^(%S+)%s+(/%S+)%s+(%d+)%s+(%d+)%s+(%S+)%s+(%S+)%s+(%d+)%s+(%S+)%s*(%d*)")
+                local n, proj, a, b, gap, rl, clip, sp, pel, snd = line:match("^(%S+)%s+(/%S+)%s+(%d+)%s+(%d+)%s+(%S+)%s+(%S+)%s+(%d+)%s+(%S+)%s*(%d*)%s*(%S*)")
                 if n then guns[n] = { proj = proj, salvoMin = tonumber(a), salvoMax = tonumber(b), gap = tonumber(gap), reload = tonumber(rl),
-                    clip = tonumber(clip), spread = tonumber(sp), pellets = tonumber(pel) } end
+                    clip = tonumber(clip), spread = tonumber(sp), pellets = tonumber(pel), sound = (snd and snd:find("^/")) and snd or nil } end
             end
             f:close()
         end
@@ -5571,6 +5737,107 @@ end)()
         if l:find("grenade") then return 450 end
         return 0
     end
+    -- explosive things (blast on impact) and how hard a bullet hits
+    local function isExplosive(n)
+        local l = n:lower()
+        for _, k in ipairs({ "grenade", "missile", "sam", "tank", "aoe", "mine", "pulsefield", "roboprez", "rocket", "mortar", "airforce", "navy", "exploder" }) do
+            if l:find(k) then return true end
+        end
+        return false
+    end
+    local function impact(at, pawn, n, target, pellets)
+        if isExplosive(n) then
+            pcall(blast, at, pawn, CFG.GUN_BLAST_RADIUS or 420)
+            pcall(playFx, CFG.GUN_BLAST_FX or "/Game/VFX/PFX/Gameplay/Misc/Cows/PFX_CowExplosion.PFX_CowExplosion", at, 0.7)
+            pcall(playSound, "/Game/Audio/Cues/Weapon/NPC/s_weap_explosion_cue.s_weap_explosion_cue", at, 0.8)
+            return
+        end
+        local dmg = (CFG.GUN_POWER_DAMAGE or 40) / math.max(1, (pellets or 1) * 0.5)
+        if valid(target) then pcall(hurt, target, dmg, pawn) return end
+        for _, a in ipairs(npcList()) do
+            local l = valid(a) and locOf(a)
+            if l and dist(l, at) < 90 then pcall(hurt, a, dmg, pawn) return end
+        end
+    end
+    -- who stands on the shot's line, nearest first (a flown shot stops at the first)
+    local function firstOnLine(start, to, pawn)
+        local dx, dy, dz = to.X - start.X, to.Y - start.Y, to.Z - start.Z
+        local len = math.max(1, math.sqrt(dx * dx + dy * dy + dz * dz))
+        local ux, uy, uz = dx / len, dy / len, dz / len
+        local best, bestT = nil, len
+        local mine = OK.keyOf(pawn)
+        for _, a in ipairs(npcList()) do
+            if valid(a) and OK.keyOf(a) ~= mine then
+                local l = locOf(a)
+                if l then
+                    local t = (l.X - start.X) * ux + (l.Y - start.Y) * uy + (l.Z - start.Z) * uz
+                    if t > 0 and t < bestT then
+                        local px, py, pz = start.X + ux * t, start.Y + uy * t, start.Z + uz * t
+                        local off2 = (l.X - px) ^ 2 + (l.Y - py) ^ 2 + ((l.Z - pz) * 0.5) ^ 2
+                        if off2 < (CFG.GUN_HIT_WIDTH or 75) ^ 2 then best, bestT = a, t end
+                    end
+                end
+            end
+        end
+        return best, bestT, { X = ux, Y = uy, Z = uz }
+    end
+    -- the game's projectile is spawned; if it doesn't fly by itself (most don't, without the
+    -- gun that normally launches them), the mod flies it along the aim at its real speed,
+    -- moving it WITH its collision (a sweep), so its own hit happens: the Disintegrator's
+    -- burn, a grenade's blast, the Tesla zap. Only if it reaches the end without the game's
+    -- hit going off does the mod's own hit stand in. (onLand: a power's own stand-in.)
+    local flightLogged = {}
+    local function hiddenOrGone(pr)
+        if not valid(pr) then return true end
+        local okH, h = pcall(function() return pr.bHidden end)
+        return okH and h == true
+    end
+    local function flyShot(pr, start, to, spd, pawn, n, pellets, onLand)
+        local target, tHit, u = firstOnLine(start, to, pawn)
+        local land = to
+        -- (a little past the person on the line, so the sweep goes through them)
+        if target then land = { X = start.X + u.X * (tHit + 80), Y = start.Y + u.Y * (tHit + 80), Z = start.Z + u.Z * (tHit + 80) } end
+        local d = math.max(1, dist(start, land))
+        local dur = d / math.max(300, spd)
+        local t0, checked, manual, stuck = os.clock(), false, false, 0
+        local label = n and niceName(n) or "shot"
+        local function standIn(at)
+            if onLand then pcall(onLand, at, target) else impact(at, pawn, n, target, pellets) end
+        end
+        addJob("gunShot", function()
+            local t = os.clock() - t0
+            if hiddenOrGone(pr) then
+                if manual and not flightLogged[label .. "hit"] then flightLogged[label .. "hit"] = true; wlog("Gun power %s: the game's own hit went off", label) end
+                return false
+            end
+            if not checked and t > 0.05 then
+                checked = true
+                local l = locOf(pr)
+                manual = not (l and dist(l, start) > 8)
+                if not flightLogged[label] then
+                    flightLogged[label] = true
+                    wlog("Gun power %s: the projectile %s", label, manual and "stood still, the mod flies it (sweeping)" or "flies by itself")
+                end
+            end
+            if manual then
+                local k = math.min(1, t / dur)
+                local want = { X = start.X + (land.X - start.X) * k, Y = start.Y + (land.Y - start.Y) * k, Z = start.Z + (land.Z - start.Z) * k }
+                pcall(function() pr:K2_SetActorLocation(want, CFG.GUN_SWEEP ~= false, {}, false) end)
+                if hiddenOrGone(pr) then return false end
+                -- blocked short of where it should be (it hit something that didn't set it off)
+                local l = locOf(pr)
+                if l and dist(l, want) > 40 then stuck = stuck + 1 else stuck = 0 end
+                if k >= 1 or stuck >= 3 then
+                    standIn(l or land)
+                    destroy(pr)
+                    return false
+                end
+            end
+            return t < dur + 6
+        end)
+    end
+    state.flyShot = flyShot
+    state.gunProjSpeed = function(cls, path) return projSpeed(cls, path) end
     local function fireGun(n, i, p, pc, pawn, pressed, held)
         local g = guns[n]
         if not g then return end
@@ -5612,9 +5879,11 @@ end)()
         local spd, lob = projSpeed(W.cls, g.proj), lobFor(n)
         local fired = 0
         for _ = 1, pellets do
-            local ok, pr = pcall(fireProjectile, W.cls, start, spreadTo(start, to, spread), pawn, spd, lob)
-            if ok and pr then fired = fired + 1 end
+            local aimAt = spreadTo(start, to, spread)
+            local ok, pr = pcall(fireProjectile, W.cls, start, aimAt, pawn, spd, lob)
+            if ok and pr then fired = fired + 1; flyShot(pr, start, aimAt, spd, pawn, n, pellets) end
         end
+        if g.sound then pcall(playSound, g.sound, start, 0.9) end
         if not W.logged then W.logged = true; wlog("P%d %s: %d of %d shot(s) out (speed %.0f)", i, label, fired, pellets, spd) end
         W.shots = W.shots + 1
         W.burstLeft = W.burstLeft - 1
@@ -5685,6 +5954,18 @@ end)()
         pcall(function() g.reload = w.m_fReloadTime end)
         pcall(function() g.clip = w.m_iShotsPerReloadCount end)
         pcall(function() g.spread = w.m_fBaseInaccuracy end)
+        -- the gun's firing sound (any sound field on it)
+        eachProp(w, function(pn)
+            if g.sound then return end
+            local l = pn:lower()
+            if (l:find("sound") or l:find("audio") or l:find("cue")) and (l:find("fire") or l:find("shot") or l:find("shoot") or l:find("weapon")) then
+                local okV, v = pcall(function() return w[pn] end)
+                if okV and v ~= nil and valid(v) then
+                    local path = pathOfCls(v)
+                    if path and path:find("^/Game/") then g.sound = path end
+                end
+            end
+        end)
         for _, f in ipairs({ "m_iProjectilesPerShot", "m_iNumProjectilesPerShot", "m_iNumberOfProjectiles", "m_iPelletCount", "m_iPellets", "m_iBulletsPerShot" }) do
             local okP, v = pcall(function() return w[f] end)
             if okP and type(v) == "number" and v > 1 then g.pellets = math.floor(v); break end
@@ -5740,6 +6021,7 @@ end)()
             #beams > 0 and (" | no projectile (beams or melee?): " .. table.concat(beams, ", ")) or "")
     end)
 
+    local soundTried = {}
     -- in a map: any enemy gun around (live ones have their projectile filled in)
     OK.addTickJob("npcGunScan", 5.0, function()
         if os.clock() < (state.mapQuietUntil or 0) + 10 then return end
@@ -5757,6 +6039,11 @@ end)()
                         if n ~= "" and not guns[n] and not isPlayerGun(n) then
                             local g = profileOf(w, n)
                             if g and keep(n, g, "in the map") then added = added + 1 end
+                        elseif guns[n] and not guns[n].sound and not soundTried[n] then
+                            -- (kept before sounds were read: just its sound)
+                            soundTried[n] = true
+                            local g = profileOf(w, n)
+                            if g and g.sound then guns[n].sound = g.sound; added = added + 1; wlog("Gun power %s: firing sound %s", niceName(n), g.sound) end
                         end
                     end
                 end
