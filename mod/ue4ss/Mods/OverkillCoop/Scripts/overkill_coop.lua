@@ -275,10 +275,20 @@ local function valid(obj)
     return ok and res == true
 end
 
+-- full names are asked for many times a frame (is this body on foot? in a saucer?): each
+-- object's name is kept for 2 s, by its address
+local nameMemo, nameMemoAt = {}, 0
 local function nameOf(obj)
     if not valid(obj) then return "<invalid>" end
+    local now = os.clock()
+    if now - nameMemoAt > 2 then nameMemo, nameMemoAt = {}, now end
+    local okA, addr = pcall(function() return obj:GetAddress() end)
+    local m = okA and nameMemo[addr]
+    if m then return m end
     local ok, res = pcall(function() return obj:GetFullName() end)
-    return ok and tostring(res) or "<unnamed>"
+    local n = ok and tostring(res) or "<unnamed>"
+    if okA and ok then nameMemo[addr] = n end
+    return n
 end
 
 local function classNameOf(obj)
@@ -426,6 +436,16 @@ local function runTickJobs(now)
             parts[#parts + 1] = string.format("%s %.1f", list[n].name, list[n].cost * 1000 / span)
         end
         if #parts > 0 then log("job cost (ms per second): %s", table.concat(parts, ", ")) end
+        -- inside mindPowerFx: each power effect's share
+        if state.fxCost and next(state.fxCost) then
+            local fl = {}
+            for n, c in pairs(state.fxCost) do fl[#fl + 1] = { n, c } end
+            table.sort(fl, function(a, b) return a[2] > b[2] end)
+            local fp = {}
+            for n = 1, math.min(6, #fl) do fp[#fp + 1] = string.format("%s %.1f", fl[n][1], fl[n][2] * 1000 / span) end
+            log("  power effects (ms per second): %s", table.concat(fp, ", "))
+            state.fxCost = {}
+        end
         for _, j in ipairs(tickJobs) do j.cost = 0 end
         state.costAt = now
     end
@@ -470,12 +490,42 @@ local function getStatics()
     return nil
 end
 
-local function getWorld()
-    local ok, w = pcall(function() return UEHelpers.GetWorld() end)
-    if ok and valid(w) then return w end
-    local fw = FindFirstOf("World")
-    if valid(fw) then return fw end
-    return nil
+-- UEHelpers.GetWorld searches every player controller on each call, and the mod asks for the
+-- world hundreds of times a second: the answer is kept for half a second (and dropped the
+-- moment a map starts loading)
+state.worldCache, state.worldCacheAt = nil, -10
+local function getWorld(fresh)
+    local now = os.clock()
+    local w = state.worldCache
+    if not fresh and w and now - state.worldCacheAt < 0.5 and valid(w) then return w end
+    local ok
+    ok, w = pcall(function() return UEHelpers.GetWorld() end)
+    if not (ok and valid(w)) then
+        w = FindFirstOf("World")
+        if not valid(w) then w = nil end
+    end
+    state.worldCache, state.worldCacheAt = w, now
+    return w
+end
+-- engine classes never go away: each "/Script/..." look-up is done once
+if type(StaticFindObject) == "function" and not state.sfoWrapped then
+    state.sfoWrapped = true
+    local rawFind = StaticFindObject
+    local classCache = {}
+    StaticFindObject = function(path, ...)
+        if type(path) == "string" and path:sub(1, 8) == "/Script/" then
+            local c = classCache[path]
+            if c then
+                local okV, isV = pcall(function() return c:IsValid() end)
+                if okV and isV then return c end
+            end
+            c = rawFind(path, ...)
+            local okV, isV = pcall(function() return c and c:IsValid() end)
+            if okV and isV then classCache[path] = c end
+            return c
+        end
+        return rawFind(path, ...)
+    end
 end
 
 -- The game state is looked up from many jobs, some every frame: remember it for a second
@@ -2708,10 +2758,17 @@ end)
 ------------------------------------------------------------------------------------------
 local xhair = {}  -- [1] = Player 1, [2] = Player 2: { base = {x, y}, written = {x, y} }
 
+-- Player 1's controller, kept for a quarter of a second (asked for many times a frame)
+local p1Cache, p1CacheAt = nil, -10
 local function player1Controller()
+    local now = os.clock()
+    if p1Cache and now - p1CacheAt < 0.25 and valid(p1Cache) then return p1Cache end
     local w, st = getWorld(), getStatics()
-    return (w and st) and getP1(w, st) or nil
+    p1Cache = (w and st) and getP1(w, st) or nil
+    p1CacheAt = now
+    return p1Cache
 end
+state.dropP1Cache = function() p1Cache = nil; state.worldCache = nil end
 
 local function fixCrosshair(pc, slot)
     if not CFG.WRITE_CROSSHAIR_VALUE then return end
@@ -5749,7 +5806,8 @@ do
     if type(RegisterLoadMapPreHook) == "function" then
         local okH, errH = pcall(function()
             RegisterLoadMapPreHook(function()
-                state.mapQuietUntil = math.huge      -- jobs wait until the new map is in
+                state.mapQuietUntil = math.huge
+    if state.dropP1Cache then pcall(state.dropP1Cache) end      -- jobs wait until the new map is in
                 -- only when leaving a playable map (not again from the mothership / menus,
                 -- where there's nothing to undo and touching game objects isn't safe)
                 local wn = ""
@@ -5771,11 +5829,12 @@ do
     end
     local lastWorld = nil
     addTickJob("worldChangeGuard", 0.5, function()
-        local w = getWorld()
+        local w = getWorld(true)
         local name = w and nameOf(w) or nil
         if not name then return end
         if lastWorld and name ~= lastWorld then
             log("World changed: %s", name)
+            pcall(state.dropP1Cache)
             state.mapQuietUntil = os.clock() + (CFG.MAP_QUIET_SECONDS or 3)
             state.crumbUntil = state.mapQuietUntil + 25
             state.crumbGen = (state.crumbGen or 0) + 1
@@ -8256,13 +8315,14 @@ log("Keys: Ctrl+Y add Player 2 | Ctrl+I remove Player 2 | Ctrl+T bring P2 to P1 
                 for _, a in ipairs(arr) do
                     local v = a
                     if type(a) == "userdata" and not valid(a) then pcall(function() v = a:get() end) end
-                    if valid(v) and not nameOf(v):find("Beam") then
+                    -- (the game keeps used shots in a pool: a shot "ends" when it is hidden again;
+                    -- the hidden ones are most of the pool, so they're skipped first)
+                    local okH, hid = pcall(function() return v.bHidden end)
+                    hid = okH and hid == true
+                    if not hid and valid(v) and not nameOf(v):find("Beam") then
                         local k = keyOf(v)
                         local okL, l = pcall(function() return v:K2_GetActorLocation() end)
-                        -- (the game keeps used shots in a pool: a shot "ends" when it is hidden again)
-                        local okH, hid = pcall(function() return v.bHidden end)
-                        hid = okH and hid == true
-                        if k and okL and l and not hid then
+                        if k and okL and l then
                             seenNow[k] = true
                             local e = live[k]
                             if not e then
@@ -9105,7 +9165,7 @@ log("Keys: Ctrl+Y add Player 2 | Ctrl+I remove Player 2 | Ctrl+T bring P2 to P1 
     -- the pages sorted by what they're for (every option kept): rows moved off the old pages
     local PAGE_REMAP = {
         -- Skins: looks, colours and the skin scan
-        p1look = 13, x_p2skin = 13, x_aura1 = 13, x_aura2 = 13, x_aura3 = 13, x_aura4 = 13,
+        p1look = 13, x_aura1 = 13, x_aura2 = 13, x_aura3 = 13, x_aura4 = 13,
         p_skinstyle1 = 13, p_skinstyle2 = 13, p_skinbody1 = 13, p_skinbody2 = 13,
         p_skinhead1 = 13, p_skinhead2 = 13, p_skinjetpack1 = 13, p_skinjetpack2 = 13,
         -- Combat & Powers
@@ -11010,66 +11070,6 @@ end)()
           options = lookOpts, show = function() return true end,
           get = function() return look.pick end,
           set = function(v) look.pick = v or GAME_LOOK; pcall(applyLook, true) end })
-    -- ---------- Skin scan: one press steps Player 2 through every skin ----------
-    -- Each skin's 3D parts (the body model and anything attached: hair, jetpack...) with their
-    -- materials go to the log, then Player 2 gets their own skin back. Tells which heads, bodies
-    -- and jetpacks can be mixed between skins.
-    local function partsOf(pw)
-        local out, seen = {}, {}
-        local function addComp(c)
-            if not valid(c) then return end
-            local k = keyOf(c)
-            if seen[k] then return end
-            seen[k] = true
-            local model
-            pcall(function() model = c.SkeletalMesh end)
-            if not valid(model) then pcall(function() model = c.StaticMesh end) end
-            if not valid(model) then return end
-            local mats, n = {}, 0
-            pcall(function() n = c:GetNumMaterials() end)
-            for m = 0, n - 1 do pcall(function() mats[#mats + 1] = shortName(c:GetMaterial(m)) end) end
-            local vis = true
-            pcall(function() vis = c:IsVisible() end)
-            out[#out + 1] = string.format("%s [%s] model %s%s | %s", shortName(c), (nameOf(c):match("^(%S+)") or "?"),
-                nameOf(model):match("%s(/%S+)$") or shortName(model), vis and "" or " (hidden)", table.concat(mats, ", "))
-        end
-        addComp(subObj(pw, "Mesh"))
-        for _, field in ipairs({ "BlueprintCreatedComponents", "InstanceComponents" }) do
-            pcall(function() pw[field]:ForEach(function(_, e) pcall(addComp, e:get()) end) end)
-        end
-        return out
-    end
-    local function setSkinOf(pc, name)
-        local ps = subObj(pc, "PlayerState")
-        local tag = { TagName = FName(name) }
-        if ps then pcall(function() ps:SetSelectedSkin(tag, false, CFG.SKIN_MARK_USER_CHANGED) end) end
-        local pw = getPawn(pc)
-        if valid(pw) then pcall(function() pw:OnSkinChanged(tag) end) end
-    end
-    add({ key = "act_skinscanall", page = 13, label = "Scan every skin (Player 2 tries each one for ~40 s; results in the log)",
-          options = { "(choose)", "Scan" }, show = function() return valid(state.p2) end,
-          get = function() return "(choose)" end,
-          set = function(v)
-              if v ~= "Scan" or not valid(state.p2) then return end
-              local list = loadSkinList()
-              local ps = subObj(state.p2, "PlayerState")
-              local orig = ps and tagNameOf(ps, "m_oSelectedSkinTag")
-              log("Skin scan: %d skins, %.1f s each (Player 2 goes back to %s after)", #list, 2.5, tostring(orig))
-              for i, name in ipairs(list) do
-                  later((i - 1) * 2.5, "skinScanSet", function() if valid(state.p2) then setSkinOf(state.p2, name) end end)
-                  later((i - 1) * 2.5 + 2.0, "skinScanRead", function()
-                      local pw = valid(state.p2) and getPawn(state.p2)
-                      if not valid(pw) then return end
-                      local parts = partsOf(pw)
-                      log("Skin scan %d/%d %s: %d part(s)", i, #list, name, #parts)
-                      for _, line in ipairs(parts) do log("    %s", line) end
-                  end)
-              end
-              later(#list * 2.5 + 0.5, "skinScanDone", function()
-                  if valid(state.p2) and orig then setSkinOf(state.p2, orig) end
-                  log("Skin scan: done")
-              end)
-          end })
     addTickJob("p1Look", 1.0, function()
         if look.pick ~= GAME_LOOK and os.clock() > (state.mapQuietUntil or 0) + 2 then pcall(applyLook, false) end
     end)

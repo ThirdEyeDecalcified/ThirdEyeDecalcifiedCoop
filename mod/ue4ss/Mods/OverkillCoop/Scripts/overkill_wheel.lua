@@ -773,12 +773,12 @@ local function buildPanel(i, pc)
     pcall(function() w:SetVisibility(4) end)
     if not pcall(function() w:AddToPlayerScreen(5) end) then return nil end
     pcall(function() w:SetAlignmentInViewport({ X = 1, Y = 1 }) end)
-    return { widget = w, lt = ltChip, name = name, icon = picon, pills = pills, lastFill = -1 }
+    return { widget = w, lt = ltChip, name = name, icon = picon, pills = pills, lastFill = -1, glass = glass, rim = rim }
 end
 -- Like the 2005 bar: yellow pills = concentration you have; a spent pill flashes white and
 -- fades away (from the right); a refilled pill comes in pale and warms to yellow.
 local PILL_FULL = { R = 1.0, G = 0.86, B = 0.12, A = 1 }
-local PILL_CYAN = { R = 0.36, G = 0.92, B = 1.0, A = 1 }      -- default look: cyan and white only
+local PILL_CYAN = { R = 0.40, G = 1.0, B = 1.0, A = 1 }       -- default look: the HUD's pale cyan (170,255,255)
 local PALE_CYAN = { R = 0.9, G = 1.0, B = 1.0, A = 1 }
 local SPEND_TIME, FRESH_TIME = 0.55, 0.8
 local function mix(a, b, t)
@@ -797,6 +797,16 @@ local function setMeter(panel, pct)
         for k = last + 1, fill do panel.freshAt[k] = now end
     end
     panel.lastFill = fill
+    -- the default look uses the game HUD's own colours only: its cyan rim, see-through inside
+    -- (no navy glass); "Classic yellow" keeps the 2005-style dark strip
+    local style = state.meterStyle or "Cyan & white"
+    if panel.styleShown ~= style then
+        panel.styleShown = style
+        local classicS = style == "Classic yellow"
+        -- (from the game's radar: rim 102,251,255; inside a see-through dark teal)
+        pcall(function() panel.glass:SetBrushColor(classicS and { R = 0.04, G = 0.05, B = 0.16, A = 0.88 } or { R = 0.008, G = 0.11, B = 0.15, A = 0.5 }) end)
+        pcall(function() panel.rim:SetBrushColor(classicS and { R = 0.36, G = 0.92, B = 1.0, A = 0.95 } or { R = 0.133, G = 0.965, B = 1.0, A = 1 }) end)
+    end
     for k, pb in ipairs(panel.pills) do
         local col, key
         local classic = state.meterStyle == "Classic yellow"
@@ -968,7 +978,8 @@ local function npcList()
         for _, a in ipairs(out) do
             local v = a
             if type(a) == "userdata" and not valid(a) then pcall(function() v = a:get() end) end
-            if valid(v) and not pk[OK.keyOf(v)] then list[#list + 1] = v end
+            -- (never a saucer: a parked one got zapped to pieces by the drone)
+            if valid(v) and not pk[OK.keyOf(v)] and not OK.nameOf(v):find("UFO", 1, true) then list[#list + 1] = v end
         end
     end)
     npcCache = list
@@ -3690,7 +3701,7 @@ local function preloadPowerAssets()
     -- in a live map a load from disk can lock the game up for good, so this only runs in the
     -- main menu (powers load what they need when used; the watchdog names any that hang)
     local wn = OK.getWorld() and OK.nameOf(OK.getWorld()) or ""
-    if not wn:find("/Menus/", 1, true) and not CFG.PRELOAD_IN_MAP then return end
+    local inMenu = wn:find("/Menus/", 1, true) ~= nil
     local q = state.mapQuietUntil or 0
     if q == math.huge or os.clock() < q + (CFG.ASSET_LOAD_WAIT or 15) then
         if not state.powerAssetsWaiting then
@@ -3699,11 +3710,19 @@ local function preloadPowerAssets()
         end
         return
     end
-    -- (the psi mutants' attacks too, once the mod has seen them)
-    local extra = {}
-    for _, v in pairs(psiClasses or {}) do extra[#extra + 1] = v end
-    pcall(function() if state.loadClass then wlog("Power assets: green haybale explosion %s", (state.loadClass(OVERLOAD_BOOMS[1]) and state.loadClass(OVERLOAD_BOOMS[2])) and "loaded" or "partly found") end end)
-    for _, path in ipairs({ DRONE_MESH, DRONE_FX, CFG.CLOAK_MATERIAL, DRONE_SHOT, extra[1], extra[2] }) do
+    -- in a live map only plain models, effects and materials are loaded (the game's blueprints
+    -- only in the main menu: one of those locked the game up when loaded in a map)
+    local list = { DRONE_MESH, DRONE_FX, CFG.CLOAK_MATERIAL, SPHERE, CYLINDER }
+    if inMenu or CFG.PRELOAD_IN_MAP then
+        list[6], list[7], list[8] = nil, nil, nil
+        -- (the psi mutants' attacks too, once the mod has seen them)
+        local extra = {}
+        for _, v in pairs(psiClasses or {}) do extra[#extra + 1] = v end
+        pcall(function() if state.loadClass then wlog("Power assets: green haybale explosion %s", (state.loadClass(OVERLOAD_BOOMS[1]) and state.loadClass(OVERLOAD_BOOMS[2])) and "loaded" or "partly found") end end)
+        list[6], list[7], list[8] = DRONE_SHOT, extra[1], extra[2]
+    end
+    for li = 1, 8 do
+        local path = list[li]   -- (some can be missing: a plain loop over the slots)
         if path and path ~= "" and not valid(StaticFindObject(path)) then
             state.curSub = "preload " .. path
             local ok = pcall(function() LoadAsset(path) end)
@@ -3743,7 +3762,7 @@ if OK.later then OK.later(12, "powerAssets", preloadPowerAssets) end
 state.sentryMarkName = function()
     local want = CFG.SENTRY_MARKER or "PLACEHOLDER_Crosshair_ZapOMatic"
     if valid(StaticFindObject("/Game/UI/PLACEHOLDERS/" .. want .. "." .. want)) then return want end
-    return "Tex2D_Icon_Overhead_Alert03_png"
+    return nil   -- (the "!" sprite drew as a white square)
 end
 -- Furon Sentry Probe: a little drone over your shoulder that zaps enemies near you
 default("SENTRY_MARK_SECONDS", 8)      -- Gastro mark: how long the drone goes after who you marked
@@ -3915,7 +3934,8 @@ CAST.sentry = function(i, p, pc, pawn, pressed, held, dt)
         -- the Zap-O-Matic crosshair over whoever the drone is zapping (on its owner's screen)
         if state.texMarkerAt then
             local tl = valid(s.markOn) and locOf(s.markOn)
-            if tl then pcall(state.texMarkerAt, "drone" .. i, pc, state.sentryMarkName(), { X = tl.X, Y = tl.Y, Z = tl.Z + 60 }, CFG.SENTRY_MARKER_SIZE or 56)
+            local mkName = state.sentryMarkName()
+            if tl and mkName then pcall(state.texMarkerAt, "drone" .. i, pc, mkName, { X = tl.X, Y = tl.Y, Z = tl.Z + 60 }, CFG.SENTRY_MARKER_SIZE or 56)
             elseif state.texMarkerHide then pcall(state.texMarkerHide, "drone" .. i) end
         end
         if t >= s.zapAt then
@@ -4010,7 +4030,10 @@ OK.addTickJob("mindPowerFx", 0.0, function()
     while k <= #fx.jobs do
         local j = fx.jobs[k]
         state.curSub = j.name
+        local t0 = os.clock()
         local ok, keep = pcall(j.fn, dt)
+        state.fxCost = state.fxCost or {}
+        state.fxCost[j.name] = (state.fxCost[j.name] or 0) + (os.clock() - t0)
         state.curSub = nil
         if not ok then wlog("%s failed: %s", j.name, tostring(keep)) end
         if ok and keep then
@@ -4422,9 +4445,13 @@ OK.addTickJob("mindWheel", 0.0, function()
         local lbRaw = valid(pc) and kbDown(pc, "Gamepad_LeftShoulder")
         if lbRaw then p.lbRawAt = os.clock() end
         local lb = lbRaw or (p.lbRawAt ~= nil and os.clock() - p.lbRawAt < (CFG.LB_DEBOUNCE or 0.09))
-        if valid(pawn) then pcall(hideGameMenuOf, pawn) end
+        -- (looking after the game's own wheel: every frame while LB is involved, five times a
+        -- second otherwise; it cost a lot each frame with two players)
+        local idleCheck = lb or (p.lbUpAt and os.clock() - p.lbUpAt < 1.0) or os.clock() - (p.idleAt or 0) > 0.2
+        if idleCheck then p.idleAt = os.clock() end
+        if valid(pawn) and idleCheck then pcall(hideGameMenuOf, pawn) end
         -- the game's wheel button stays taken away on foot (per body: a new body gets it again)
-        if onFoot(pawn) and OK.keyOf(pawn) == p.panelPawn and os.clock() >= (p.panelWait or math.huge) then
+        if idleCheck and onFoot(pawn) and OK.keyOf(pawn) == p.panelPawn and os.clock() >= (p.panelWait or math.huge) then
             local pk = OK.keyOf(pawn)
             if closeGameWheel(pawn) then
                 p.gameWheelAt = os.clock()

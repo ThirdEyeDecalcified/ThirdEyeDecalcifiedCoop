@@ -5,7 +5,7 @@
     touched: however many players there are, they all keep playing underneath. The camera
     films into a picture that covers the screen; Ctrl+Shift+F12 again takes it away.
     Keys (free while the camera is on; only Player 2's optional keyboard mode also uses them):
-      NumPad 8 / 5 / 4 / 6   forward / back / left / right
+      NumPad 8 / 5 / 4 / 6 or the arrow keys   forward / back / left / right
       Page Up / Page Down    up / down
       Mouse, or NumPad 7 / 9 and 1 / 3   look around (turn / tilt)
       NumPad + / -           faster / slower (hold Left Shift: 4x)
@@ -49,6 +49,13 @@ local function hideAll()
             elseif fc.hidden[k] then
                 pcall(function() w:SetVisibility(2) end)
             end
+        end
+    end
+    -- health bars and tags drawn in the world (widget components): left out of the camera's
+    -- picture only, so nobody's own view changes
+    if valid(cam) then
+        for _, wc in ipairs(FindAllOf("WidgetComponent") or {}) do
+            if valid(wc) then pcall(function() cam.CaptureComponent2D:HideComponent(wc) end) end
         end
     end
     for _, a in ipairs(FindAllOf("TextRenderActor") or {}) do
@@ -347,8 +354,8 @@ OK.addTickJob("freecam", 0.0, function()
     if key(pc, "Multiply") then fc.fov = math.max(10, fc.fov - 30 * dt); pcall(function() cam.CaptureComponent2D.FOVAngle = fc.fov end) end
     if key(pc, "Divide") then fc.fov = math.min(140, fc.fov + 30 * dt); pcall(function() cam.CaptureComponent2D.FOVAngle = fc.fov end) end
     -- move (through anything)
-    local f = (key(pc, "NumPadEight") and 1 or 0) - (key(pc, "NumPadFive") and 1 or 0)
-    local r = (key(pc, "NumPadSix") and 1 or 0) - (key(pc, "NumPadFour") and 1 or 0)
+    local f = ((key(pc, "NumPadEight") or key(pc, "Up")) and 1 or 0) - ((key(pc, "NumPadFive") or key(pc, "Down")) and 1 or 0)
+    local r = ((key(pc, "NumPadSix") or key(pc, "Right")) and 1 or 0) - ((key(pc, "NumPadFour") or key(pc, "Left")) and 1 or 0)
     local u = (key(pc, "PageUp") and 1 or 0) - (key(pc, "PageDown") and 1 or 0)
     local sp = fc.speed * (key(pc, "LeftShift") and 4 or 1) * dt
     local y, p = math.rad(fc.yaw), math.rad(fc.pitch)

@@ -431,7 +431,8 @@ local SKINS = {
 }
 local skinNames = { "(keep current)" }
 for _, e in ipairs(SKINS) do skinNames[#skinNames + 1] = e[1] end
-add({ key = "x_p2skin", page = 3, p2only = true, label = "Player 2 skin (safest on the mothership)", options = skinNames,
+add({ key = "x_p2skin", page = 3, p2only = true, show = function() return false end,   -- (row taken out: Delete still changes Player 2's skin)
+    label = "Player 2 skin (safest on the mothership)", options = skinNames,
     get = function() return skinNames[1] end,
     set = function(v)
         for _, e in ipairs(SKINS) do
