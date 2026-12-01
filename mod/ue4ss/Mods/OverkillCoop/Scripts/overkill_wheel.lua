@@ -4661,7 +4661,8 @@ local function playCatalog(step)
     wlog("%s  (%s)", msg, path)
 end
 if Key.DECIMAL ~= nil then
-    RegisterKeyBind(Key.DECIMAL, function()
+    -- (plain NumPad . is the free camera now; the catalog's "next" is Alt+NumPad .)
+    RegisterKeyBind(Key.DECIMAL, { ModifierKey.ALT }, function()
         if state.freecamOn or state.kbOn then return end
         OK.runGame("fxCatalog", function() playCatalog(1) end)
     end)

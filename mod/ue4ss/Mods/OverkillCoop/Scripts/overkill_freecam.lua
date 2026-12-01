@@ -1,5 +1,5 @@
 --[[
-    Third Eye Decalcified Co-op - free camera for filming (hidden key: Ctrl+Shift+F12)
+    Third Eye Decalcified Co-op - free camera for filming (NumPad . or Ctrl+Shift+F12)
     A free-flying camera that goes through anything, shown over the WHOLE screen (split screen
     or not), with every HUD (the game's and the mod's) hidden. Nobody's view or controls are
     touched: however many players there are, they all keep playing underneath. The camera
@@ -370,6 +370,11 @@ OK.onWorldChange(function()
 end)
 
 RegisterKeyBind(Key.F12, { ModifierKey.CONTROL, ModifierKey.SHIFT }, function()
+    OK.runGame("freecam", function() if fc.on then stop() else start() end end)
+end)
+-- NumPad . also turns it on and off (except while Player 2 plays on the keyboard: it's their dash)
+RegisterKeyBind(Key.DECIMAL, function()
+    if state.kbOn then return end
     OK.runGame("freecam", function() if fc.on then stop() else start() end end)
 end)
 

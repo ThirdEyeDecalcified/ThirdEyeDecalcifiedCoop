@@ -10968,12 +10968,42 @@ end)()
               log("DNA: +%d (%s) -> %s", n, okC and "cheat manager" or "direct", okD and tostring(now) or "?")
           end })
 
-    -- ---------- Player 1's look, without the save ----------
-    add({ key = "act_p1look", page = PAGE_PLAYERS, label = "Player 1 look (this session only, not saved)",
-          options = { "(choose)", "Next look", "Previous look" }, show = function() return true end,
-          get = function() return "(choose)" end,
-          set = function(v)
-              if v == "Next look" then cycleSkin(player1Controller(), 1, "P1V")
-              elseif v == "Previous look" then cycleSkin(player1Controller(), -1, "P1V") end
-          end })
+    -- ---------- Player 1's look, without touching the save ----------
+    -- Only Player 1's body is redrawn with another skin; the save keeps the skin picked at the
+    -- Mothership. "Game's skin" goes back to that. Saving this row (X) brings the look back
+    -- after every map change and restart; unsaved, the game's skin comes back on the next load.
+    local LOOKS = { "Default", "Damaged", "OG137", "Pulp", "Cowboy", "Clown", "ClownDark", "Darksiders", "Elvis",
+        "Xenowolf", "Krampus", "Camouflage1", "Camouflage2", "Frozen", "24kt" }
+    local GAME_LOOK = "Game's skin (from your save)"
+    local lookOpts = { GAME_LOOK }
+    for _, n in ipairs(LOOKS) do lookOpts[#lookOpts + 1] = n end
+    local look = { pick = GAME_LOOK }
+    local function applyLook(force)
+        local pc = player1Controller()
+        local pw = valid(pc) and getPawn(pc)
+        if not valid(pw) or nameOf(pw):find("UFO") then return end
+        local key = keyOf(pw)
+        if not force and look.doneFor == key and look.done == look.pick then return end
+        local tagName
+        if look.pick == GAME_LOOK then
+            if look.done == nil or look.done == GAME_LOOK then look.doneFor, look.done = key, GAME_LOOK; return end
+            local ps = subObj(pc, "PlayerState")
+            tagName = ps and (tagNameOf(ps, "m_oSelectedSkinTag") or tagNameOf(ps, "m_oDefaultSkinTag"))
+        else
+            tagName = "Skin.Crypto." .. look.pick
+        end
+        if not tagName or tagName == "" or tagName == "None" then return end
+        local tag = { TagName = FName(tagName) }
+        local ok, err = pcall(function() pw:OnSkinChanged(tag) end)
+        look.doneFor, look.done = key, look.pick
+        state.skinGen = (state.skinGen or 0) + 1
+        log("Player 1 look: %s (%s) %s", look.pick, tagName, ok and "shown" or ("failed: " .. tostring(err)))
+    end
+    add({ key = "p1look", page = PAGE_PLAYERS, label = "Player 1 look (doesn't change your save)",
+          options = lookOpts, show = function() return true end,
+          get = function() return look.pick end,
+          set = function(v) look.pick = v or GAME_LOOK; pcall(applyLook, true) end })
+    addTickJob("p1Look", 1.0, function()
+        if look.pick ~= GAME_LOOK and os.clock() > (state.mapQuietUntil or 0) + 2 then pcall(applyLook, false) end
+    end)
 end)()
