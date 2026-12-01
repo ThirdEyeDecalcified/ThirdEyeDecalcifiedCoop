@@ -3546,6 +3546,20 @@ fireProjectile = function(cls, from, to, pawn, speed, lob, opts)
         end
         if okF then
             pcall(function() pr:Activate() end)
+            -- the game sends it the way its holder aims (Crypto, hidden inside a Puppet, faced
+            -- anywhere: shots went in random directions): the aim's direction is put back, at
+            -- the projectile's own speed (and a grenade's lob)
+            if CFG.GUN_FORCE_AIM ~= false then
+                pcall(function()
+                    local pm = pr.m_pMovementComponent
+                    if not (pm and valid(pm)) then return end
+                    local sp = pm.InitialSpeed
+                    if type(sp) ~= "number" or sp <= 0 then sp = speed or 6000 end
+                    local lz = (type(lob) == "number" and lob > 0) and lob or 0
+                    pm.Velocity = { X = dirU.X * sp, Y = dirU.Y * sp, Z = dirU.Z * sp + lz }
+                    pr:K2_SetActorRotation({ Pitch = math.deg(math.asin(math.max(-1, math.min(1, dirU.Z)))), Yaw = math.deg(math.atan(dirU.Y, dirU.X)), Roll = 0 }, false)
+                end)
+            end
             return pr
         end
     end

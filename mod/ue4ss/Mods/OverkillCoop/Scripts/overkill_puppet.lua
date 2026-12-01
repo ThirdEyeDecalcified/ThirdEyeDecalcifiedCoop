@@ -98,6 +98,23 @@ local function gunsOf(n)
     if #unknown > 0 then plog("guns the mod hasn't seen fire yet (shown once they've been seen in use): %s", table.concat(unknown, ", ")) end
     return out
 end
+-- Crypto's own crosshair (his weapons' widgets): hidden while he drives someone, since it sits
+-- at a fixed spot on screen that ended up on the puppet's body
+local function cryptoCrosshairs(pawn)
+    local out = {}
+    local em = equipOf(pawn)
+    if not em then return out end
+    pcall(function()
+        em.m_aWeaponList:ForEach(function(_, e)
+            local okG, w = pcall(function() return e:get() end)
+            if okG and valid(w) then
+                local okX, xh = pcall(function() return w.m_CrosshairInstance end)
+                if okX and xh and valid(xh) then out[#out + 1] = xh end
+            end
+        end)
+    end)
+    return out
+end
 local function sizeOf(n)
     local h, r = 90, 40
     pcall(function() h = n.CapsuleComponent:GetScaledCapsuleHalfHeight() end)
@@ -137,6 +154,8 @@ local function stop(i, why)
         if valid(pc) then pcall(function() pc:SetViewTargetWithBlend(pawn, 0.3, 0, 0, false) end) end
     end
     if valid(pp.cam) then pcall(function() pp.cam:K2_DestroyActor() end) end
+    for _, x in ipairs(pp.xhs or {}) do if valid(x.w) then pcall(function() x.w:SetVisibility(x.vis or 4) end) end end
+    if state.texMarkerHide then pcall(state.texMarkerHide, "puppetAim" .. i) end
     if valid(n) then
         if pp.orient ~= nil then pcall(function() n.CharacterMovement.bOrientRotationToMovement = pp.orient end) end
         if CFG.PUPPET_MIND_BACK ~= false then brain(n, true) end
@@ -168,6 +187,11 @@ local function start(i, p, pc, pawn, n)
     pcall(function() pawn:K2_AttachToActor(n, FName("None"), 2, 2, 1, false) end)
     pcall(function() pc:SetViewTargetWithBlend(cam, 0.4, 0, 0, false) end)
     pcall(function() pp.hp = OK.healthRatio(pawn) end)
+    pp.xhs = {}
+    for _, xh in ipairs(cryptoCrosshairs(pawn)) do
+        local okV, v = pcall(function() return xh:GetVisibility() end)
+        pp.xhs[#pp.xhs + 1] = { w = xh, vis = okV and v or 4 }
+    end
     active[i] = pp
     pp.regunAt = os.clock() + 1.0
     if state.wheelArc then pcall(state.wheelArc, pawn, n, 0.6) end
@@ -266,6 +290,17 @@ OK.addTickJob("puppet", 0.0, function()
                     if now >= (pp.viewAt or 0) then
                         pp.viewAt = now + 1.0
                         pcall(function() local vt = pc:GetViewTarget(); if not (valid(vt) and OK.keyOf(vt) == OK.keyOf(pp.cam)) then pc:SetViewTargetWithBlend(pp.cam, 0, 0, 0, false) end end)
+                    end
+                end
+                -- where the shots go: the mod's own reticle there (the game's is hidden)
+                for _, x in ipairs(pp.xhs or {}) do if valid(x.w) then pcall(function() if x.w:IsVisible() then x.w:SetVisibility(2) end end) end end
+                if state.aimHit and state.texMarkerAt then
+                    local at, d2 = state.aimHit(pc, n, 20000)
+                    local cl = locOf(pp.cam)
+                    if not at and d2 and cl then at = { X = cl.X + d2.X * 8000, Y = cl.Y + d2.Y * 8000, Z = cl.Z + d2.Z * 8000 } end
+                    if at then
+                        pcall(state.texMarkerAt, "puppetAim" .. i, pc, CFG.PUPPET_RETICLE or (state.sentryMarkName and state.sentryMarkName()) or "PSI_Marker",
+                            at, CFG.PUPPET_RETICLE_SIZE or 48, { R = 1, G = 0.5, B = 0.9, A = 1 })
                     end
                 end
                 -- walking, the way the camera faces

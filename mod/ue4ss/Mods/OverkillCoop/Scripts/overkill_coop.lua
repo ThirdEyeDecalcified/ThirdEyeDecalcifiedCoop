@@ -7835,8 +7835,31 @@ log("Keys: Ctrl+Y add Player 2 | Ctrl+I remove Player 2 | Ctrl+T bring P2 to P1 
             if n and n ~= lastMap then lastMap = n; pcall(rememberSkies) end
         end)
     end
+    -- bosses only in their own fight: spawning Robo-Prez on the open map made the game load the
+    -- rest of him from disk mid-map, and it locked up (the hang catcher's stack: inside the spawn)
+    local function bossBlocked(label, c)
+        if CFG.ALLOW_BOSS_SPAWN == true then return false end
+        if not (label:find("Boss", 1, true) or label:find("Roboprez", 1, true) or label:find("Armquist", 1, true) or label:find("Silhouette", 1, true)) then return false end
+        local here = false
+        -- (one already on the map: you're in its fight, everything of it is loaded)
+        pcall(function()
+            local cls = c
+            if type(c) == "table" and c.path then cls = StaticFindObject(c.path) end
+            if not valid(cls) then return end
+            local arr = {}
+            getStatics():GetAllActorsOfClass(getWorld(), cls, arr)
+            here = #arr > 0
+        end)
+        return not here
+    end
     local function spawnNpc(label)
         local _, byName = npcClasses()
+        local c0 = byName[label]
+        if bossBlocked(label, c0) then
+            log("Trainer: %s can only be spawned during its own fight (outside it the game froze loading the rest of the boss)", label)
+            if state.toast then pcall(state.toast, label .. ": only during its own fight (it froze the game elsewhere)", 5) end
+            return
+        end
         local c = state.npcClassFor and state.npcClassFor(byName, label) or byName[label]
         if not valid(c) then log("Trainer: %s isn't loaded on this map", label); return end
         local pawn = getPawn(player1Controller())
@@ -7885,6 +7908,7 @@ log("Keys: Ctrl+Y add Player 2 | Ctrl+I remove Player 2 | Ctrl+T bring P2 to P1 
     state.npcTypes = function() return npcClasses() end
     state.spawnNpcAt = function(label, pos, yaw)
         local _, byName = npcClasses()
+        if bossBlocked(label, byName[label]) then return nil end
         local c = npcClassFor(byName, label)
         if not valid(c) then return nil end
         local statics, world = getStatics(), getWorld()
