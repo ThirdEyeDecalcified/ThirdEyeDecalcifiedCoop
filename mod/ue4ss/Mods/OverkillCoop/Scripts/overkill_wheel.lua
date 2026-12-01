@@ -6272,9 +6272,13 @@ end)()
             if comp then
                 pcall(function()
                     local bb = comp:GetBlackboard()
-                    for _, key in ipairs({ "Target", "LinkTarget", "Source", "Other", "TargetActor" }) do
+                    -- (the game's own chain reads BEAM_TARGET_ACTOR, PSY TARGET LOCATION and
+                    -- MENTAL ABILITY LINK PROGRESS: seen on its PK ability's effect)
+                    for _, key in ipairs({ "BEAM_TARGET_ACTOR", "Target", "LinkTarget", "Source", "Other", "TargetActor" }) do
                         pcall(function() bb:SetActor(FName(key), other, -1) end)
                     end
+                    pcall(function() local ol = other:K2_GetActorLocation(); bb:SetVector(FName("PSY TARGET LOCATION"), ol, -1) end)
+                    pcall(function() bb:SetFloat(FName("MENTAL ABILITY LINK PROGRESS"), 1.0, -1) end)
                     for _, key in ipairs({ "Color", "Colour", "LinkColor", "Tint" }) do
                         pcall(function() bb:SetColor(FName(key), fc, -1) end)
                     end

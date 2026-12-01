@@ -454,8 +454,22 @@ local function applyDamage(victim, amount, pc, pawn, mode)
         mx = (okM and type(mx) == "number" and mx > 0) and mx or nil
         -- amount is "damage points"; scale to this NPC's health so a hard slam can kill
         local dmg = mx and (amount / 100.0) * mx * D.StatDamageScale or amount
+        -- bosses: a thrown car is a hit, not a kill (Armquist went from 534 to 0 in one throw,
+        -- written straight in, and the fight crashed a few seconds later). A share of their
+        -- health per hit at most, never the last of it (their own fight ends them), and never
+        -- written behind the game's back
+        local isBoss = false
+        pcall(function() isBoss = victim:GetFullName():find("Boss", 1, true) ~= nil end)
+        local modMade = false
+        pcall(function() modMade = OverkillCoop.state.modSpawned and OverkillCoop.state.modSpawned[OverkillCoop.keyOf(victim)] end)
+        if isBoss and mx then dmg = math.min(dmg, mx * (Config.BossHitShare or 0.06)) end
         if before then
             local after = math.max(0, before - dmg)
+            if isBoss and mx and not modMade then
+                after = math.max(after, mx * 0.02)
+                if before <= mx * 0.02 then return end
+                dmg = before - after
+            end
             if floor > 0 and mx then
                 if before <= mx * floor then return end
                 after = math.max(after, mx * floor)
@@ -484,6 +498,10 @@ local function applyDamage(victim, amount, pc, pawn, mode)
                 check = statValue(st)
                 if ok and check and check <= after + 0.01 then how = tries[i][1]; StatSetter = i; break end
                 if not ok and loggedTries < 12 then loggedTries = loggedTries + 1; log("  " .. tries[i][1] .. ": " .. tostring(err)) end
+            end
+            if not how and isBoss then
+                log("PK hit on a boss: the game took no damage, left as it is (no straight write on bosses)")
+                return
             end
             if not how then
                 how = "write (game not told)"

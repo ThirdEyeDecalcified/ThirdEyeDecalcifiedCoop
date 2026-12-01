@@ -571,7 +571,9 @@ OK.addTickJob("bossOnFoot", 0.25, function()
                     if l and not (state.deadChar and state.deadChar(b)) and math.abs(at.Z - l.Z) < h * 1.3 and math.sqrt((at.X - l.X) ^ 2 + (at.Y - l.Y) ^ 2) < r * 2.2 then
                         local hp = OK.healthRatio(b)
                         if type(hp) == "number" and hp > 0 then
-                            pcall(function() OK.setRatio(OK.stat(b, "m_pHealthStat"), math.max(0, hp - hurt)) end)
+                            -- (a boss in its own fight keeps its last bit: the game ends it)
+                            local low = (state.modSpawned and state.modSpawned[OK.keyOf(b)]) and 0 or 0.02
+                            if hp > low then pcall(function() OK.setRatio(OK.stat(b, "m_pHealthStat"), math.max(low, hp - hurt)) end) end
                             if not state.bossFootLogged then state.bossFootLogged = true; plog("Crypto's guns on foot chip at %s", short(b)) end
                         end
                     end
