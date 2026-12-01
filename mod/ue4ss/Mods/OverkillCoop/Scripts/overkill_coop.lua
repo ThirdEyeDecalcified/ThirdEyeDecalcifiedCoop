@@ -7395,6 +7395,7 @@ end)
         if os.clock() < state.mapQuietUntil + 2 then return end   -- (the menu settles first)
         if not state.bankFilled then
             state.bankFilled = true; refill(); total = #queue
+            state.bankProgress = { done = 0, total = total }
             -- something to draw the progress line with in the main menu (no HUD there)
             if not (state.toastTemplate and valid(state.toastTemplate)) then
                 for _, w in ipairs(FindAllOf("UserWidget") or {}) do
@@ -7430,8 +7431,9 @@ end)
                 done = done + 1
             end
         end
+        state.bankProgress = { done = total - #queue, total = total }
         if #queue > 0 then
-            if state.toast then pcall(state.toast, string.format("Third Eye: getting the mod ready  %d / %d", total - #queue, total), 2) end
+            if state.toast and not state.loadScreenUp then pcall(state.toast, string.format("Third Eye: getting the mod ready  %d / %d", total - #queue, total), 2) end
         elseif done > 0 and not reported then
             reported = true
             local n = 0
@@ -11421,10 +11423,11 @@ end)()
         log("Player 1 look: %s %s; pictures %s", look.pick, okS and "on (body model swapped)" or ("failed: " .. tostring(err)),
             okV and ("from the variation " .. tagName) or ("NOT changed (" .. tostring(errV) .. ")"))
     end
-    add({ key = "p1look", page = PAGE_PLAYERS, label = "Player 1 look (doesn't change your save)",
+    -- (the Player 1 look row is gone: Puppet and the skin styles took over from it)
+    if CFG.P1_LOOK_ROW then add({ key = "p1look", page = PAGE_PLAYERS, label = "Player 1 look (doesn't change your save)",
           options = lookOpts, show = function() return true end,
           get = function() return look.pick end,
-          set = function(v) look.pick = v or GAME_LOOK; pcall(applyLook, true) end })
+          set = function(v) look.pick = v or GAME_LOOK; pcall(applyLook, true) end }) end
     -- what Players 2-4 are wearing (shown only)
     for slot = 2, 4 do
         local opts = { "?" }

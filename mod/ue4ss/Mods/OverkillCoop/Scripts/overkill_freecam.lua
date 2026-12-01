@@ -451,7 +451,9 @@ local function markFail(why)
     return nil
 end
 local function buildTexMarker(pc, texName, size, tint)
-    local tex, isSprite = reticleTexture(texName)
+    -- (a picture can come ready-made: the power icons)
+    local tex, isSprite
+    if type(texName) == "userdata" then tex = texName else tex, isSprite = reticleTexture(texName) end
     if not tex then return markFail("no picture " .. tostring(texName)) end
     local wbl = StaticFindObject("/Script/UMG.Default__WidgetBlueprintLibrary")
     local template = nil
@@ -550,6 +552,76 @@ state.toast = function(msg, seconds, colour)
     pcall(function() toastW:SetVisibility(4); toastW:SetRenderOpacity(1.0) end)
     toastUntil = os.clock() + (seconds or 3)
 end
+-- The loading screen: the first time the main menu comes up, the mod's logo covers the screen
+-- with a progress line while the mod loads what it needs (bosses, guns, effects), and goes the
+-- moment that's done. (No sitting in the menu waiting for the jingle any more.)
+local loadW, loadText, loadGone = nil, nil, false
+local function logoPath()
+    local here = (debug.getinfo(1, "S").source or ""):gsub("^@", ""):gsub("/", "\\")
+    return (here:match("^(.*\\)Scripts\\[^\\]*$") or "") .. "logo.png"
+end
+local function buildLoadScreen()
+    local pc = OK.player1Controller()
+    local wbl = StaticFindObject("/Script/UMG.Default__WidgetBlueprintLibrary")
+    local template = state.toastTemplate
+    if not (valid(wbl) and template and valid(template)) then return false end
+    local okW, w = pcall(function() return wbl:Create(OK.getWorld(), template:GetClass(), pc) end)
+    if not (okW and valid(w)) then return false end
+    local tree = OK.subObj(w, "WidgetTree")
+    if not tree then return false end
+    local function make(cls, name) return StaticConstructObject(StaticFindObject("/Script/UMG." .. cls), tree, FName(name)) end
+    local border = make("Border", "OK_LoadBack")
+    local box = make("VerticalBox", "OK_LoadBox")
+    local img = make("Image", "OK_LoadLogo")
+    local tb = make("TextBlock", "OK_LoadText")
+    if not (valid(border) and valid(box) and valid(tb)) then return false end
+    pcall(function() border:SetBrushColor({ R = 0, G = 0, B = 0, A = 1 }) end)
+    pcall(function() border:SetHorizontalAlignment(2); border:SetVerticalAlignment(2) end)
+    pcall(function() border:SetContent(box) end)
+    if valid(img) then
+        local okT, tex = pcall(function() return StaticFindObject("/Script/Engine.Default__KismetRenderingLibrary"):ImportFileAsTexture2D(OK.getWorld(), logoPath()) end)
+        if okT and valid(tex) then
+            pcall(function() img:SetBrushFromTexture(tex, true) end)
+            pcall(function()
+                local slot = box:AddChildToVerticalBox(img)
+                slot:SetHorizontalAlignment(2)
+            end)
+        end
+    end
+    pcall(function() local f = tb.Font; f.Size = 26; tb:SetFont(f) end)
+    pcall(function() tb:SetColorAndOpacity({ SpecifiedColor = { R = 0.55, G = 1, B = 0.55, A = 1 }, ColorUseRule = 0 }) end)
+    pcall(function() tb:SetJustification(1) end)
+    pcall(function() local slot = box:AddChildToVerticalBox(tb); slot:SetHorizontalAlignment(2); slot:SetPadding({ Left = 0, Top = 24, Right = 0, Bottom = 0 }) end)
+    pcall(function() tree.RootWidget = border end)
+    -- (Visible: it takes the mouse, so the menu underneath can't be clicked through)
+    pcall(function() w:AddToViewport(2000) end)
+    pcall(function() w:SetVisibility(0) end)
+    loadW, loadText = w, tb
+    state.loadScreenUp = true
+    state.loadScreenAt = os.clock()
+    log("Loading screen: up")
+    return true
+end
+OK.addTickJob("loadScreen", 0.1, function()
+    if loadGone or CFG.LOAD_SCREEN == false then return end
+    local pr0 = state.bankProgress
+    local finished = state.bankDoneAt or (pr0 and pr0.done >= pr0.total)
+    -- (never stuck: 90 s at most, and a map started means it's over)
+    if loadW and (os.clock() - (state.loadScreenAt or os.clock()) > (CFG.LOAD_SCREEN_MAX or 90) or state.inLiveMap) then finished = true end
+    if finished and (loadW or state.bankFilled) then
+        loadGone = true
+        if valid(loadW) then pcall(function() loadW:RemoveFromParent() end) end
+        loadW, loadText, state.loadScreenUp = nil, nil, false
+        log("Loading screen: done")
+        return
+    end
+    -- (the main menu, once the mod has started loading)
+    if state.inLiveMap or not state.bankFilled then return end
+    if not valid(loadW) and not buildLoadScreen() then return end
+    local pr = state.bankProgress
+    local txt = "Third Eye Decalcified Co-op 3.5\nloading the mod  " .. (pr and string.format("%d / %d", pr.done, pr.total) or "...")
+    pcall(function() loadText:SetText(FText(txt)) end)
+end)
 OK.addTickJob("toast", 0.1, function()
     if not valid(toastW) then return end
     if os.clock() > toastUntil then pcall(function() toastW:SetVisibility(2) end)

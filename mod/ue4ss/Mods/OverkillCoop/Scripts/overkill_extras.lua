@@ -546,54 +546,41 @@ OK.addTickJob("x_noclip", 0.0, function()
 end)
 
 ------------------------------------------------------------------------------------------
--- Boost / skate speed: while Crypto skates, his speed along the ground is held at the
--- game's own skate speed (the fastest seen) times this; the game's steering stays as it is
+-- Boost / skate speed: the jetpack's own numbers (UBFGDataAsset_JetpackParams, from the header
+-- dump: skate start / top speed and acceleration, cruise and glide), scaled; Normal puts the
+-- game's values back. (Pushing the velocity didn't speed up the skate, and the walk got faster.)
 ------------------------------------------------------------------------------------------
 local SKATE_X = { ["Normal"] = 1, ["x1.5"] = 1.5, ["x2"] = 2, ["x3"] = 3, ["x5"] = 5 }
-local skateFast = { pick = "Normal", top = {} }
-add({ key = "x_skatespeed", page = 3, label = "Boost / skate speed", options = { "Normal", "x1.5", "x2", "x3", "x5" },
-    get = function() return skateFast.pick end,
-    set = function(v) skateFast.pick = v; log("Trainer: boost / skate speed %s", v) end,
-    reset = function() skateFast.pick = "Normal" end })
-OK.addTickJob("x_skatespeed", 0.0, function()
+local SKATE_FIELDS = { "m_fSkateForwardAcceleration", "m_fSkateStartForwardSpeed", "m_fSkateMaxForwardSpeed",
+    "m_fCruiseForwardAcceleration", "m_fCruiseMaxForwardSpeed", "m_fGlideForwardAcceleration", "m_fGlideMaxForwardSpeed",
+    "m_fTakeOffMaxForwardSpeed", "m_fHoverMaxForwardSpeed" }
+local skateFast = { pick = "Normal", base = {} }
+local function applySkateSpeed()
     local mult = SKATE_X[skateFast.pick] or 1
-    if mult == 1 then return end
-    for _, pc in ipairs(players()) do
-        local pw = getPawn(pc)
-        local cm = subObj(pw, "CharacterMovement")
-        local jp = subObj(pw, "m_pJetpackPilotComponent")
-        if cm and jp then
-            local okS, skating = pcall(function() return jp:GetSkateActive() end)
-            local k = OK.keyOf(pw)
-            if okS and skating then
-                pcall(function()
-                    local v = cm.Velocity
-                    local hs = math.sqrt(v.X * v.X + v.Y * v.Y)
-                    -- the game's own top skate speed: watched for the first 0.6 s of a skate
-                    -- (nothing added then), held at that times the pick afterwards
-                    local e = skateFast.top[k]
-                    if not e then e = { t0 = os.clock(), top = 0 }; skateFast.top[k] = e end
-                    if os.clock() - e.t0 < 0.6 then
-                        if hs > e.top then e.top = hs end
-                        return
-                    end
-                    local top = e.top
-                    if top > 200 and hs > top * 0.5 then
-                        local want = top * mult
-                        if hs < want then
-                            local f = want / math.max(1, hs)
-                            cm.Velocity = { X = v.X * f, Y = v.Y * f, Z = v.Z }
-                            pcall(function() cm.MaxWalkSpeed = math.max(cm.MaxWalkSpeed, want) end)
-                        end
-                    end
-                end)
-            else
-                skateFast.top[k] = nil
+    local n = 0
+    pcall(function()
+        for _, a in ipairs(FindAllOf("BFGDataAsset_JetpackParams") or {}) do
+            if valid(a) then
+                local k = OK.keyOf(a)
+                local b = skateFast.base[k]
+                if not b then
+                    b = {}
+                    for _, f in ipairs(SKATE_FIELDS) do local ok, v = pcall(function() return a[f] end); if ok and type(v) == "number" then b[f] = v end end
+                    skateFast.base[k] = b
+                end
+                for f, v in pairs(b) do pcall(function() a[f] = v * mult end) end
+                n = n + 1
             end
         end
-    end
-end)
-OK.onWorldChange(function() skateFast.top = {} end)
+    end)
+    log("Trainer: boost / skate speed %s (%d jetpack setting(s))", skateFast.pick, n)
+end
+add({ key = "x_skatespeed", page = 3, label = "Boost / skate speed", options = { "Normal", "x1.5", "x2", "x3", "x5" },
+    get = function() return skateFast.pick end,
+    set = function(v) skateFast.pick = v; applySkateSpeed() end,
+    reset = function() skateFast.pick = "Normal"; applySkateSpeed() end })
+-- (a new map can bring the settings back in fresh)
+OK.onWorldChange(function() if skateFast.pick ~= "Normal" then OK.later(5, "skateSpeedAgain", applySkateSpeed) end end)
 
 ------------------------------------------------------------------------------------------
 -- TEST Skate in the air: while Crypto skates, he keeps his height instead of dropping.

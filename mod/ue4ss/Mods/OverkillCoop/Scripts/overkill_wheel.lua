@@ -1561,6 +1561,29 @@ OK.onWorldChange(function() fx = { jobs = {}, fires = {} }; limpAt = {}; carCach
 -- the invisible "anchors" that carry the end of a lightning arc
 local SPHERE = "/Engine/BasicShapes/Sphere.Sphere"
 local SHAPE_MAT = "/Engine/BasicShapes/BasicShapeMaterial.BasicShapeMaterial"
+-- in a cutscene: the controller is in cinematic mode, or its view was handed to a cinematic
+-- camera (not the mod's own free camera or Puppet camera)
+state.inCutscene = function(pc)
+    if not valid(pc) then return false end
+    local cine = false
+    pcall(function() if pc.bCinematicMode == true then cine = true end end)
+    if not cine then
+        pcall(function()
+            local vt = pc:GetViewTarget()
+            local nm = valid(vt) and OK.nameOf(vt) or ""
+            if nm:find("CineCamera", 1, true) or nm:find("LevelSequence", 1, true) or nm:find("Sequence", 1, true) then cine = true end
+        end)
+    end
+    if cine and (state.freecamOn or (state.puppetBusy and state.puppetBusy(1))) then cine = false end
+    return cine
+end
+-- (loaded in the main menu: nothing is loaded from disk inside a map)
+if state.bankAdd then
+    state.bankAdd(SPHERE)
+    state.bankAdd("/Game/VFX/Materials/Meshes/M_Hologram_01.M_Hologram_01")
+    state.bankAdd("/Game/VFX/PFX/Gameplay/Jetpack/PFX_Dash_ShockWave_LVL1.PFX_Dash_ShockWave_LVL1")
+    state.bankAdd("/Game/VFX/PFX/Gameplay/MentalAbilities/BrainExtract/PFX_BrainExtract_ripple_chargeUp.PFX_BrainExtract_ripple_chargeUp")
+end
 local function spawnMeshActor(at, mesh)
     local ok, a = pcall(function()
         return OK.getWorld():SpawnActor(StaticFindObject("/Script/Engine.StaticMeshActor"), at, { Pitch = 0, Yaw = 0, Roll = 0 })
@@ -1579,7 +1602,7 @@ local function sphereMesh()
     if not valid(m) then pcall(function() m = LoadAsset(SPHERE) end) end
     return valid(m) and m or nil
 end
-local function spawnSphere(at, scale, color)
+local function spawnSphere(at, scale, color, show)
     local mesh = sphereMesh()
     if not mesh then return nil end
     local a = spawnMeshActor(at, mesh)
@@ -1588,7 +1611,9 @@ local function spawnSphere(at, scale, color)
     pcall(function() a.StaticMeshComponent:SetCollisionEnabled(0) end)
     -- the plain shapes only ever showed up black or grey: kept for the powers' workings but
     -- not drawn, unless SHOW_SPHERES is switched on
-    if not CFG.SHOW_SPHERES then pcall(function() a:SetActorHiddenInGame(true) end) end
+    -- (show: a sphere meant to be seen, the deflector's dome and the kinetic ball, with the
+    -- hologram look below)
+    if not CFG.SHOW_SPHERES and not show then pcall(function() a:SetActorHiddenInGame(true) end) end
     local holo = color and StaticFindObject(CFG.CLOAK_MATERIAL ~= "" and CFG.CLOAK_MATERIAL or "/Game/VFX/Materials/Meshes/M_Hologram_01.M_Hologram_01")
     if color and valid(holo) and CFG.GLOW_SPHERES ~= false then
         pcall(function()
@@ -2097,21 +2122,35 @@ CAST.pyro = function(i, p, pc, pawn, pressed)
         local to = { X = c.X + dx / d * 60, Y = c.Y + dy / d * 60, Z = c.Z + 20 }
         -- two shots (what two hits of the Disintegrator do: the burning, flailing run), and
         -- the mod's own fire on top (the flames you saw before)
-        local shots = CFG.PYRO_SHOTS or 2
-        local okAny = false
-        for k = 1, shots do
-            after(0.15 * (k - 1), function()
-                local c2 = valid(n) and locOf(n)
-                if not c2 then return end
-                local f2 = { X = c2.X - dx / d * 160, Y = c2.Y - dy / d * 160, Z = c2.Z + 40 }
-                local t2 = { X = c2.X + dx / d * 60, Y = c2.Y + dy / d * 60, Z = c2.Z + 20 }
-                local okF, pr = pcall(fireProjectile, cls, f2, t2, pawn, 3000, 0)
-                if okF and pr then state.flyShot(pr, f2, t2, 3000, pawn, nil, 1, function() end) end
-            end)
-            okAny = true
+        -- one light Disintegrator hit: they catch fire, flail and run (most of the hit's damage
+        -- is given back, so it doesn't fry them on the spot); if they're still burning after
+        -- PYRO_ASH_SECONDS, two more hits turn them to ash
+        local function shot()
+            local c2 = valid(n) and locOf(n)
+            if not c2 then return end
+            local f2 = { X = c2.X - dx / d * 160, Y = c2.Y - dy / d * 160, Z = c2.Z + 40 }
+            local t2 = { X = c2.X + dx / d * 60, Y = c2.Y + dy / d * 60, Z = c2.Z + 20 }
+            local okF, pr = pcall(fireProjectile, cls, f2, t2, pawn, 3000, 0)
+            if okF and pr then state.flyShot(pr, f2, t2, 3000, pawn, nil, 1, function() end) end
         end
-        if CFG.PYRO_FLAMES ~= false then ignite(n, pawn) end
-        if okAny then wlog("P%d Pyrokinesis on %s (%d Disintegrator shots and flames)", i, OK.nameOf(n), shots) return end
+        local hp0 = OK.healthRatio(n)
+        shot()
+        if type(hp0) == "number" and CFG.PYRO_GENTLE ~= false then
+            for _, t in ipairs({ 0.25, 0.6 }) do
+                after(t, function()
+                    if not valid(n) or (state.deadChar and state.deadChar(n)) then return end
+                    local hp = OK.healthRatio(n)
+                    local keep = hp0 * (CFG.PYRO_KEEP or 0.8)
+                    if type(hp) == "number" and hp < keep then pcall(function() OK.setRatio(OK.stat(n, "m_pHealthStat"), keep) end) end
+                end)
+            end
+        end
+        if CFG.PYRO_FLAMES then ignite(n, pawn) end
+        after(CFG.PYRO_ASH_SECONDS or 10, function()
+            if valid(n) and not (state.deadChar and state.deadChar(n)) then shot(); after(0.15, shot) end
+        end)
+        wlog("P%d Pyrokinesis on %s (set on fire; ash in %ds)", i, OK.nameOf(n), CFG.PYRO_ASH_SECONDS or 10)
+        do return end
     end
     ignite(n, pawn)
     wlog("P%d Pyrokinesis on %s", i, OK.nameOf(n))
@@ -2166,7 +2205,7 @@ CAST.kinetic = function(i, p, pc, pawn, pressed, held, dt)
             k.size = size
             local at = { X = me.X + fx0 * (120 + 50 * size), Y = me.Y + fy0 * (120 + 50 * size), Z = me.Z - 40 + 50 * size }
             if not valid(k.ball) then
-                k.ball = spawnSphere(at, size, PURPLE)
+                k.ball = spawnSphere(at, size, PURPLE, true)
                 -- charging: the brain-extract charge-up ripple around the ball
                 if valid(k.ball) then k.ballFx = playFx(CFG.KINETIC_CHARGE_FX or "/Game/VFX/PFX/Gameplay/MentalAbilities/BrainExtract/PFX_BrainExtract_ripple_chargeUp.PFX_BrainExtract_ripple_chargeUp", nil, 1, k.ball:K2_GetRootComponent()) end
             end
@@ -3116,14 +3155,19 @@ state.overloadOn = function(i, pawn, n, gen)
             -- (the game's "?" / "!" are sprites whose sheet isn't loaded: they drew as white boxes;
             -- the prototype crosshairs are plain pictures, tinted the overload's green)
             -- (the last moments: the same green marker, bigger and brighter, not a second picture)
-            local pic = late and (CFG.OVERLOAD_MARKER_LATE or CFG.OVERLOAD_MARKER or "PSI_Marker") or (CFG.OVERLOAD_MARKER or "PSI_Marker")
+            -- the power's own icon (from the wheel) over their head; the prototype marker only
+            -- if that can't be had
+            local icon = (not CFG.OVERLOAD_MARKER) and powerTexture("Overload Mutation") or nil
+            local pic = icon or (late and (CFG.OVERLOAD_MARKER_LATE or CFG.OVERLOAD_MARKER or "PSI_Marker") or (CFG.OVERLOAD_MARKER or "PSI_Marker"))
             local tag = late and "!" or "?"
+            local tintM = nil
+            if not icon then tintM = late and { R = 0.6, G = 1, B = 0.1, A = 1 } or { R = 0.25, G = 1, B = 0.15, A = 1 } end
             for vi, vpc in ipairs(controllers()) do
                 local id = "overload" .. key .. "_" .. vi
                 if late and not lateShown then pcall(state.texMarkerHide, id .. "?") end
                 local okM, made = pcall(state.texMarkerAt, id .. tag, vpc, pic,
                     { X = c.X, Y = c.Y, Z = c.Z + 120 }, (CFG.OVERLOAD_MARKER_SIZE or 56) * (late and 1.4 or 1),
-                    late and { R = 0.6, G = 1, B = 0.1, A = 1 } or { R = 0.25, G = 1, B = 0.15, A = 1 })
+                    tintM)
                 if okM and made then shown = true end
             end
             if late then lateShown = true end
@@ -3336,7 +3380,7 @@ CAST.cloak = function(i, p, pc, pawn, pressed, held, dt)
                 -- a dome you can see: a see-through blue sphere around Crypto (the shield
                 -- effects and the borrowed bubble didn't show)
                 if CFG.DEFLECT_SPHERE ~= false then
-                    local sph = spawnSphere(locOf(pawn), CFG.DEFLECT_SPHERE_SIZE or 2.6, { R = 0.25, G = 0.75, B = 1.0, A = 1 })
+                    local sph = spawnSphere(locOf(pawn), CFG.DEFLECT_SPHERE_SIZE or 2.6, { R = 0.25, G = 0.75, B = 1.0, A = 1 }, true)
                     if sph then
                         pcall(function() sph:SetActorEnableCollision(false) end)
                         pcall(function() sph:K2_AttachToActor(pawn, FName("None"), 2, 2, 1, false) end)
@@ -3670,6 +3714,8 @@ CAST.psibarrage = function(i, p, pc, pawn, pressed)
                         if valid(pr) then
                             local okI = pcall(function() pr:OnImpact(at, { X = 0, Y = 0, Z = -1 }, { X = 0, Y = 0, Z = 1 }, nil) end)
                             if not okI then pcall(gameExplosion, at, pawn) end
+                            -- (and gone straight after: what's left of it drew a red ring)
+                            after(0.05, function() if valid(pr) then destroy(pr) end end)
                         end
                     end)
                 end
@@ -4895,6 +4941,8 @@ OK.addTickJob("mindWheel", 0.0, function()
         if CFG.WHEEL_PANEL and onFoot(pawn) and os.clock() >= (p.panelWait or 0) then
             if not (p.panel and valid(p.panel.widget)) then p.panel = buildPanel(i, pc) end
             if p.panel then
+                -- (a gun power's name and ammo go when another power is picked)
+                if p.powerLabelIdx and p.powerLabelIdx ~= p.power then p.powerLabel, p.powerLabelIdx = nil, nil end
                 local pw = POWERS[p.power or 1]
                 local txt = p.powerLabel or (((p.power or 1) == 1) and "" or pw.name)
                 if p.panel.txtWas ~= txt then p.panel.txtWas = txt; setText(p.panel.name, txt) end
@@ -4927,6 +4975,7 @@ OK.addTickJob("mindWheel", 0.0, function()
                             end
                         end)
                     end
+                    if shown and state.inCutscene and state.inCutscene(pc) then shown = false end
                     p.gameHudShown = shown
                 end
                 pcall(function()
@@ -5647,7 +5696,8 @@ end)()
         pcall(function() sk:SetMobility(2) end)
         pcall(function() sk:SetSkeletalMesh(mesh, true) end)
         pcall(function() sk:SetCollisionEnabled(0) end)
-        local sc = CFG.DRONE_HOLO_SCALE or 0.3
+        -- (the cutscenes' look: Pox's bust floating above the drone, a little smaller than Crypto)
+        local sc = CFG.DRONE_HOLO_SCALE or 0.6
         pcall(function() a:SetActorScale3D({ X = sc, Y = sc, Z = sc }) end)
         local holo = StaticFindObject(HOLO_MAT)
         if not valid(holo) then pcall(function() holo = LoadAsset(HOLO_MAT) end) end
@@ -5657,14 +5707,14 @@ end)()
             for k = 0, math.max(0, (nmat or 1) - 1) do
                 pcall(function()
                     local mid = sk:CreateDynamicMaterialInstance(k, holo)
-                    mid:SetVectorParameterValue(FName("Holo_TintColor"), { R = 0.1, G = 0.9, B = 1.0, A = 1 })
+                    mid:SetVectorParameterValue(FName("Holo_TintColor"), CFG.DRONE_HOLO_TINT or { R = 0.35, G = 0.55, B = 1.0, A = 1 })
                     mid:SetScalarParameterValue(FName("Hologram_Opacity"), 0.7)
                     mid:SetScalarParameterValue(FName("Hologram_Emissive"), 12)
                 end)
             end
         end
         pcall(function() a:K2_AttachToActor(drone, FName("None"), 1, 1, 0, false) end)
-        pcall(function() a:K2_SetActorRelativeLocation({ X = 0, Y = 0, Z = CFG.DRONE_HOLO_HEIGHT or 30 }, false, {}, true) end)
+        pcall(function() a:K2_SetActorRelativeLocation({ X = 0, Y = 0, Z = CFG.DRONE_HOLO_HEIGHT or 45 }, false, {}, true) end)
         return a
     end
     OK.addTickJob("droneHolo", 0.25, function()
@@ -5689,7 +5739,9 @@ end)()
     -- the person) and Crypto's mental-ability hand pose, on everyone a power touches: every
     -- power marks the people it hits, so the first few marked right after a cast get it.
     ------------------------------------------------------------------------------------------
-    local FX_LINK_SOURCE, FX_LINK_TARGET = 56, 57     -- HypnotizeDistact link source / target
+    -- (from the enum dump: 58 / 59 are HypnotizeForgetLinkSource / Target, the chain Forget
+    -- draws; this used 56 / 57, which are Distract's link target and Forget itself)
+    local FX_LINK_SOURCE, FX_LINK_TARGET = CFG.MIND_LINK_SOURCE_ID or 58, CFG.MIND_LINK_TARGET_ID or 59
     local CHAIN_SRC = "/Game/VFX/PFX/Gameplay/MentalAbilities/Hypno/Forget/Channeling/PFX_Chaneling_Crypto_Forget.PFX_Chaneling_Crypto_Forget"
     local CHAIN_DST = "/Game/VFX/PFX/Gameplay/MentalAbilities/Hypno/Forget/Channeling/PFX_Chaneling_Target_Forget.PFX_Chaneling_Target_Forget"
     if state.bankAdd then state.bankAdd(CHAIN_SRC); state.bankAdd(CHAIN_DST) end
@@ -5724,12 +5776,12 @@ end)()
                     comp:ActivateEffectAttachToActor(id, owner, FName("None"), 2, 2, 2, pc, { X = 0, Y = 0, Z = 0 }, { Pitch = 0, Yaw = 0, Roll = 0 }, false, false)
                 end)
                 if id == FX_LINK_SOURCE then okS = ok else okT = ok end
-                after(CFG.MIND_LINK_SECONDS or 0.9, function() if valid(comp) then pcall(function() comp:DeactivateEffect(id, true) end) end end)
+                after(CFG.MIND_LINK_SECONDS or 1.5, function() if valid(comp) then pcall(function() comp:DeactivateEffect(id, true) end) end end)
             end
         end
         -- the chain itself (the one Forget and Holobob draw): the channeling beam on Crypto,
         -- its far end kept on the person every frame, and the person's own channeling glow
-        if CFG.MIND_CHAIN ~= false then
+        if CFG.MIND_CHAIN == true then
             local secs = CFG.MIND_CHAIN_SECONDS or math.max(1.2, CFG.MIND_LINK_SECONDS or 0.9)
             local beam = playFx(CHAIN_SRC, nil, 1, subObj(pawn, "Mesh") or pawn:K2_GetRootComponent())
             local glow = playFx(CHAIN_DST, nil, 1, subObj(n, "Mesh") or n:K2_GetRootComponent())
@@ -5763,7 +5815,7 @@ end)()
                 wlog("Mind chain: beam %s, target glow %s", beam and "on" or "not found", glow and "on" or "not found")
             end
         end
-        poses[OK.keyOf(pawn)] = { pawn = pawn, untilT = os.clock() + (CFG.MIND_LINK_SECONDS or 0.9), target = n }
+        poses[OK.keyOf(pawn)] = { pawn = pawn, untilT = os.clock() + (CFG.MIND_LINK_SECONDS or 1.5), target = n }
         if not state.linkLogged then
             state.linkLogged = true
             wlog("Mind-link look: Crypto's effect %s, the target's %s (%s)", okS and "started" or "not started", okT and "started" or "not started", power)
@@ -6104,6 +6156,7 @@ end)()
         if not W then W = { shots = 0, burstLeft = 0, nextAt = 0 }; p.guns[n] = W end
         local label = niceName(n)
         p.powerLabel = string.format("%s  %d / %d", label, g.clip - W.shots, g.clip)
+        p.powerLabelIdx = p.power
         if W.reloadUntil and now < W.reloadUntil then p.powerLabel = label .. "  reloading" end
         if not held then W.burstLeft = 0 return end
         if now < W.nextAt then return end

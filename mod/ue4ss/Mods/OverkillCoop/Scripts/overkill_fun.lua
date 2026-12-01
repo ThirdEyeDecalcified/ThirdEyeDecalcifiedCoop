@@ -27,6 +27,16 @@ OK.onWorldChange(function() once = {} end)
 -- 10 Combat & Powers, 11 Fun, 12 Co-op)
 local P_PLAYERS, P_WORLD, P_SPAWN, P_COMBAT, P_FUN = 3, 4, 5, 10, 11
 
+-- each player's controller: 1 and 2, and Players 3 and 4 (the party module's)
+local function slotPc(slot)
+    if slot == 1 then return OK.player1Controller() end
+    if slot == 2 then return state.p2 end
+    return state.extraPlayers and state.extraPlayers[slot] or nil
+end
+local function slotShow(slot)
+    if slot <= 1 then return nil end
+    return function() return valid(slotPc(slot)) end
+end
 local function wx() return state.wx or {} end
 local function controllers()
     local list = { OK.player1Controller() }
@@ -223,7 +233,7 @@ OK.addTickJob("funUfoSize", 1.0, function() if ufoPick ~= "Normal" then applyUfo
 ;(function()
 -- each player's colour: Crypto's materials get a tint (whatever skin is on)
 local TINTS = { "Normal", "Red", "Green", "Blue", "Purple", "Gold", "Pink", "Cyan", "White", "Black" }
-local tint = { { glow = "Normal", eye = "Normal" }, { glow = "Normal", eye = "Normal" } }   -- [slot] = { glow, eye, pawnKey, orig }
+local tint = { { glow = "Normal", eye = "Normal" }, { glow = "Normal", eye = "Normal" }, { glow = "Normal", eye = "Normal" }, { glow = "Normal", eye = "Normal" } }   -- [slot] = { glow, eye, pawnKey, orig }
 -- the colour names a material has: its own list and every parent's (a dynamic copy made by the
 -- skins starts with an empty list, so the names only show up further up the chain)
 local paramLogged = {}
@@ -250,16 +260,26 @@ local function colourParamNames(mat)
 end
 local function applyTint(slot)
     local t = tint[slot]
-    local pc = (slot == 1) and OK.player1Controller() or state.p2
+    local pc = slotPc(slot)
     local pw = valid(pc) and getPawn(pc)
     local mesh = valid(pw) and subObj(pw, "Mesh")
     if not mesh then return end
     local pick = (t.glow or "Normal") .. "|" .. (t.eye or "Normal")
     local key = OK.keyOf(pw)
     if t.pawnKey ~= key then t.pawnKey, t.orig, t.applied = key, {}, nil end
-    if t.applied == pick then return end
+    -- (after the skin styles put their own materials on, a map in: the colours go on again;
+    -- they used to stay on only in the map where they were picked)
+    if os.clock() < (state.mapQuietUntil or 0) + 7 then return end
     local nmat = 0
     pcall(function() nmat = mesh:GetNumMaterials() end)
+    local sigParts = {}
+    for k = 0, nmat - 1 do
+        local okM, mat = pcall(function() return mesh:GetMaterial(k) end)
+        sigParts[#sigParts + 1] = okM and valid(mat) and tostring(OK.keyOf(mat)) or "-"
+    end
+    local matSig = table.concat(sigParts, ",")
+    if t.applied == pick and t.matSig == matSig then return end
+    if t.matSig ~= matSig and t.applied == pick and pick == "Normal|Normal" then t.matSig = matSig return end
     local done = 0
     for k = 0, nmat - 1 do
         local okM, mat = pcall(function() return mesh:GetMaterial(k) end)
@@ -299,20 +319,27 @@ local function applyTint(slot)
         end
     end
     t.applied = pick
+    -- (what the body wears now, after any new dynamic copies made just above)
+    local sp2 = {}
+    for k = 0, nmat - 1 do
+        local okM, mat = pcall(function() return mesh:GetMaterial(k) end)
+        sp2[#sp2 + 1] = okM and valid(mat) and tostring(OK.keyOf(mat)) or "-"
+    end
+    t.matSig = table.concat(sp2, ",")
     flog("Player %d lights|eyes colour %s (%d material(s) changed)", slot, pick, done)
 end
-for slot = 1, 2 do
+for slot = 1, 4 do
     add({ key = "p_lights" .. slot, page = 13, label = "Player " .. slot .. " suit lights colour", options = TINTS,
-        p2only = slot == 2 or nil,
+        show = slotShow(slot),
         get = function() return tint[slot].glow or "Normal" end,
         set = function(v) tint[slot].glow = v; tint[slot].applied = nil; applyTint(slot) end })
     add({ key = "p_eyes" .. slot, page = 13, label = "Player " .. slot .. " eye colour", options = TINTS,
-        p2only = slot == 2 or nil,
+        show = slotShow(slot),
         get = function() return tint[slot].eye or "Normal" end,
         set = function(v) tint[slot].eye = v; tint[slot].applied = nil; applyTint(slot) end })
 end
 OK.addTickJob("funTint", 1.0, function()
-    for slot = 1, 2 do
+    for slot = 1, 4 do
         if (tint[slot].glow or "Normal") ~= "Normal" or (tint[slot].eye or "Normal") ~= "Normal" or tint[slot].applied ~= "Normal|Normal" then
             if tint[slot].applied ~= nil or (tint[slot].glow ~= "Normal" or tint[slot].eye ~= "Normal") then pcall(applyTint, slot) end
         end
@@ -364,7 +391,7 @@ end)()
     local OPTS, BYLABEL = {}, {}
     for _, v in ipairs(STYLES) do OPTS[#OPTS + 1] = LABEL[v] or v; BYLABEL[LABEL[v] or v] = v end
     local skin = {}
-    for s2 = 1, 2 do skin[s2] = { parts = { body = "Normal", head = "Normal", jetpack = "Normal" }, applied = NORMAL_SIG } end  -- [slot] = { pick, pawnKey, mats = { [k] = { mid, orig = { [param] = texture } } } }
+    for s2 = 1, 4 do skin[s2] = { parts = { body = "Normal", head = "Normal", jetpack = "Normal" }, applied = NORMAL_SIG } end  -- [slot] = { pick, pawnKey, mats = { [k] = { mid, orig = { [param] = texture } } } }
     local texCache = {}
     local function fileExists(p) local f = io.open(p, "rb"); if f then f:close(); return true end return false end
     -- each style ships as one file, Skins/<style>.pack; a picture is taken out of it (next to
@@ -437,7 +464,7 @@ end)()
     local function applySkin(slot)
         local sk = skin[slot]
         if os.clock() < (state.mapQuietUntil or 0) + 5 then return end
-        local pc = (slot == 1) and OK.player1Controller() or state.p2
+        local pc = slotPc(slot)
         local pw = valid(pc) and getPawn(pc)
         local mesh = valid(pw) and subObj(pw, "Mesh")
         if not mesh or OK.nameOf(pw):find("UFO") then return end
@@ -513,22 +540,22 @@ end)()
         flog("Player %d skin colours (body|head|jetpack) %s: %d picture(s) swapped%s", slot, sig, swapped,
             #missing > 0 and (" | no recoloured copy yet for: " .. table.concat(missing, ", ")) or "")
     end
-    for slot = 1, 2 do
+    for slot = 1, 4 do
         local function changed() skin[slot].applied = nil; pcall(applySkin, slot) end
         add({ key = "p_skinstyle" .. slot, page = P_PLAYERS, label = "Player " .. slot .. " skin colours (whole skin)", options = OPTS,
-            p2only = slot == 2 or nil,
+            show = slotShow(slot),
             get = function() return LABEL[skin[slot].parts.body] or "Normal" end,
             set = function(v) local st = BYLABEL[v] or "Normal"; for _, part in ipairs(PARTS) do skin[slot].parts[part] = st end; changed() end })
         for _, part in ipairs(PARTS) do
             add({ key = "p_skin" .. part .. slot, page = P_PLAYERS, label = "Player " .. slot .. " " .. part .. " colours only", options = OPTS,
-                p2only = slot == 2 or nil,
+                show = slotShow(slot),
                 get = function() return LABEL[skin[slot].parts[part]] or "Normal" end,
                 set = function(v) skin[slot].parts[part] = BYLABEL[v] or "Normal"; changed() end })
         end
     end
-    OK.onWorldChange(function() texCache = {}; for s2 = 1, 2 do skin[s2].pawnKey = nil end end)
+    OK.onWorldChange(function() texCache = {}; for s2 = 1, 4 do skin[s2].pawnKey = nil end end)
     OK.addTickJob("funSkinStyle", 1.0, function()
-        for slot = 1, 2 do
+        for slot = 1, 4 do
             if sigOf(skin[slot]) ~= NORMAL_SIG or skin[slot].applied ~= NORMAL_SIG then pcall(applySkin, slot) end
         end
     end)
@@ -551,6 +578,7 @@ end)()
                 end
             end)
         end
+        if hudOn and state.inCutscene and state.inCutscene(pc) then hudOn = false end
         if hudOn then return end
         local model = nil
         pcall(function() model = body.SkeletalMesh end)
@@ -569,7 +597,14 @@ end)()
             local okO, own = pcall(function() return c:GetOwner() end)
             if valid(c) and OK.keyOf(c) ~= bk and not (okO and valid(own) and mine[OK.keyOf(own)]) then
                 local okM, m = pcall(function() return c.SkeletalMesh end)
-                if okM and valid(m) and OK.keyOf(m) == mk then
+                local same = okM and valid(m) and OK.keyOf(m) == mk
+                -- (the cutscene's Crypto can be a copy of the model: same name family, same slots)
+                if not same and okM and valid(m) and CFG.SKIN_CUTSCENE_LOOSE ~= false then
+                    local nm = (OK.shortName(m) or ""):lower()
+                    local okN, cn = pcall(function() return c:GetNumMaterials() end)
+                    if nm:find("crypto") and okN and cn == nmat then same = true end
+                end
+                if same then
                     for k = 0, nmat - 1 do
                         pcall(function()
                             local want = body:GetMaterial(k)
