@@ -3789,6 +3789,7 @@ if state.bankAdd then
         "/Game/VFX/Materials/Meshes/M_Hologram_01.M_Hologram_01",
         "/Game/UI/PLACEHOLDERS/PLACEHOLDER_Crosshair_ZapOMatic.PLACEHOLDER_Crosshair_ZapOMatic" }) do state.bankAdd(pth) end
     for _, pth in ipairs(OVERLOAD_BOOMS or {}) do state.bankAdd(pth) end
+    state.bankAdd("/Game/Audio/Waves/Music/m_mm04_poolparty_loop.m_mm04_poolparty_loop")
     if CFG.CLOAK_MATERIAL and CFG.CLOAK_MATERIAL ~= "" then state.bankAdd(CFG.CLOAK_MATERIAL) end
 end
 -- Furon Sentry Probe: a little drone over your shoulder that zaps enemies near you
@@ -3980,12 +3981,19 @@ CAST.sentry = function(i, p, pc, pawn, pressed, held, dt)
         end
         if t >= s.zapAt then
             local best, bd = nil, CFG.SENTRY_RANGE
-            for _, n in ipairs(npcList()) do
+            -- a new target is looked for twice a second at most (going through everyone each
+            -- rapid-fire shot cost a third of every second); the current one is kept meanwhile
+            local keepOld = valid(s.target) and t < (s.scanAt or 0) and not (state.deadChar and state.deadChar(s.target))
+            if keepOld then best = s.target end
+            if not keepOld then s.scanAt = t + 0.5 end
+            for _, n in ipairs(keepOld and {} or npcList()) do
                 -- anyone (civilians too), never a player
-                if valid(n) and (CFG.SENTRY_ENEMIES_ONLY and isEnemy(n) or not CFG.SENTRY_ENEMIES_ONLY) and not isPlayerPawn(n)
+                -- (distance first: the slower checks only for someone closer than the best so far)
+                local nl = valid(n) and locOf(n)
+                local d = nl and dist(nl, pos)
+                if d and d < bd and (CFG.SENTRY_ENEMIES_ONLY and isEnemy(n) or not CFG.SENTRY_ENEMIES_ONLY) and not isPlayerPawn(n)
                     and not (state.deadChar and state.deadChar(n)) then
-                    local nl = locOf(n)
-                    if nl then local d = dist(nl, pos); if d < bd then best, bd = n, d end end
+                    best, bd = n, d
                 end
             end
             -- keep zapping the same person while they're alive and in range

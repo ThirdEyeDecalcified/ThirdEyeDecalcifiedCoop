@@ -7287,12 +7287,24 @@ end)
         return grew
     end
     local reported = false
-    addTickJob("assetBank", 0.1, function()
+    local total = 0
+    addTickJob("assetBank", 0, function()
         if state.inLiveMap or not state.mapQuietUntil or state.mapQuietUntil == math.huge then return end
-        if os.clock() < state.mapQuietUntil + 1 then return end
-        if not state.bankFilled then state.bankFilled = true; refill() end
+        if not state.bankFilled then
+            state.bankFilled = true; refill(); total = #queue
+            -- something to draw the progress line with in the main menu (no HUD there)
+            if not (state.toastTemplate and valid(state.toastTemplate)) then
+                for _, w in ipairs(FindAllOf("UserWidget") or {}) do
+                    -- (a small text widget only: a bigger one could run its own menu logic)
+                    if valid(w) and nameOf(w):find("BPW_", 1, true) and nameOf(w):find("Text", 1, true) then state.toastTemplate = w; break end
+                end
+            end
+        end
+        if #queue == 0 then return end
+        -- as much as a quarter of a second each time (the menu is still; a short stutter there is fine)
+        local t0 = os.clock()
         local done = 0
-        while #queue > 0 and done < 4 do
+        while #queue > 0 and os.clock() - t0 < 0.25 do
             local pth = table.remove(queue, 1)
             if not banked[pth] then
                 local obj = StaticFindObject(pth)
@@ -7304,15 +7316,21 @@ end)
                     state.curSub = nil
                 end
                 if valid(obj) and keep(obj) then banked[pth] = true; state.bankWant[pth] = nil
-                else queued[pth] = nil end   -- (tried again next time)
+                else
+                    queued[pth] = nil   -- (tried again next time)
+                    log("Asset bank: %s %s", pth, valid(obj) and "loaded but couldn't be kept" or "not found")
+                end
                 done = done + 1
             end
         end
-        if #queue == 0 and done > 0 and not reported then
+        if #queue > 0 then
+            if state.toast then pcall(state.toast, string.format("Third Eye: getting the mod ready  %d / %d", total - #queue, total), 2) end
+        elseif done > 0 and not reported then
             reported = true
             local n = 0
             for _ in pairs(banked) do n = n + 1 end
             log("Asset bank: %d things loaded in the main menu and kept for every map", n)
+            if state.toast then pcall(state.toast, "Third Eye: ready", 5, { R = 0.2, G = 1, B = 0.3, A = 1 }) end
         end
     end)
     onWorldChange(function() state.bankFilled = false; reported = false end)
@@ -9248,7 +9266,7 @@ log("Keys: Ctrl+Y add Player 2 | Ctrl+I remove Player 2 | Ctrl+T bring P2 to P1 
     local PAGES = { "Welcome", "Controls", "Players", "World", "Spawn & travel", "Active", "Known issues", "Projectiles", "Upgrades",
         "Combat & Powers", "Fun", "Co-op", "Skins" }
     -- the order the tabs are shown and stepped through (page numbers stay as they are)
-    local TAB_ORDER = { 1, 6, 3, 13, 10, 8, 9, 4, 11, 5, 12, 2, 7 }
+    local TAB_ORDER = { 1, 6, 3, 13, 10, 8, 9, 4, 11, 12, 2, 7 }   -- (Spawn & travel's rows went to World and Fun)
     local function tabStep(page, dir)
         local at = 1
         for k, pg in ipairs(TAB_ORDER) do if pg == page then at = k end end
@@ -9259,6 +9277,8 @@ log("Keys: Ctrl+Y add Player 2 | Ctrl+I remove Player 2 | Ctrl+T bring P2 to P1 
         spawncount = 5, spawn = 5, despawn = 5, tp = 5, start = 5, save = 1 }
     -- the pages sorted by what they're for (every option kept): rows moved off the old pages
     local PAGE_REMAP = {
+        -- the old Spawn & travel page: travel on World, spawning on Fun
+        tp = 4, start = 4, spawncount = 11, spawn = 11, despawn = 11,
         -- Skins: looks, colours and the skin scan
         p1look = 13, x_aura1 = 13, x_aura2 = 13, x_aura3 = 13, x_aura4 = 13,
         p_skinstyle1 = 13, p_skinstyle2 = 13, p_skinbody1 = 13, p_skinbody2 = 13,
@@ -9455,7 +9475,8 @@ log("Keys: Ctrl+Y add Player 2 | Ctrl+I remove Player 2 | Ctrl+T bring P2 to P1 
             end
             if padMode then pcall(function() local sl = tabs:AddChildToHorizontalBox(chip("OK_TabLB", "LB")); sl:SetVerticalAlignment(2) end) end
             for _, pi in ipairs(TAB_ORDER) do
-                local TAB_SHORT = { ["Spawn & travel"] = "Travel", ["Known issues"] = "Issues", ["Projectiles"] = "Shots", ["Combat & Powers"] = "Combat" }
+                local TAB_SHORT = { ["Spawn & travel"] = "Travel", ["Known issues"] = "Issues", ["Projectiles"] = "Shots", ["Combat & Powers"] = "Combat",
+                    ["Welcome"] = "Home", ["Controls"] = "Keys", ["Upgrades"] = "Upgr" }
                 local pn = TAB_SHORT[PAGES[pi]] or PAGES[pi]
                 local t
                 if pi == page then
@@ -9463,9 +9484,9 @@ log("Keys: Ctrl+Y add Player 2 | Ctrl+I remove Player 2 | Ctrl+T bring P2 to P1 
                     t = U("Border", tree, "OK_TabOn" .. pi)
                     pcall(function() t:SetBrushColor({ R = 1, G = 0.8, B = 0.15, A = 1 }) end)
                     pcall(function() t:SetPadding({ Left = 0, Top = 1, Right = 0, Bottom = 1 }) end)
-                    pcall(function() t:SetContent(text("OK_Tab" .. pi, "  " .. string.upper(pn) .. "  ", 14, { R = 0.05, G = 0.05, B = 0.02, A = 1 })) end)
+                    pcall(function() t:SetContent(text("OK_Tab" .. pi, " " .. string.upper(pn) .. " ", 14, { R = 0.05, G = 0.05, B = 0.02, A = 1 })) end)
                 else
-                    t = text("OK_Tab" .. pi, "  " .. string.upper(pn) .. "  ", 13, CYD)
+                    t = text("OK_Tab" .. pi, " " .. string.upper(pn) .. " ", 13, CYD)
                 end
                 pcall(function() local sl = tabs:AddChildToHorizontalBox(t); sl:SetVerticalAlignment(2) end)
             end
@@ -11196,6 +11217,28 @@ end)()
           options = lookOpts, show = function() return true end,
           get = function() return look.pick end,
           set = function(v) look.pick = v or GAME_LOOK; pcall(applyLook, true) end })
+    -- what Players 2-4 are wearing (shown only)
+    for slot = 2, 4 do
+        local opts = { "?" }
+        local function pcOf()
+            if slot == 2 then return state.p2 end
+            return state.extraPlayers and state.extraPlayers[slot] or nil
+        end
+        add({ key = "act_skinnow" .. slot, page = 13, label = "Player " .. slot .. " is wearing", options = opts,
+              show = function() return valid(pcOf()) end,
+              get = function()
+                  local pc = pcOf()
+                  local tag = state.extraSkinName and state.extraSkinName["P" .. slot]
+                  if not tag and valid(pc) then
+                      local ps = subObj(pc, "PlayerState")
+                      tag = ps and (tagNameOf(ps, "m_oSelectedSkinTag") or tagNameOf(ps, "m_oDefaultSkinTag"))
+                  end
+                  local n = tag and (tostring(tag):match("([^%.]+)$")) or "?"
+                  opts[1] = n
+                  return n
+              end,
+              set = function() end })
+    end
     addTickJob("p1Look", 1.0, function()
         if look.pick ~= GAME_LOOK and os.clock() > (state.mapQuietUntil or 0) + 2 then pcall(applyLook, false) end
     end)

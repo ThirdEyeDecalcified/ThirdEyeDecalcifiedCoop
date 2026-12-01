@@ -187,6 +187,8 @@ end
 local function bump() juke.gen = juke.gen + 1 end
 -- the DLL moves on to the next song by itself and says which one it's on
 local function readStatus()
+    -- just after a pick, the player's report still names the old song: don't take it back
+    if juke.pickAt and os.clock() - juke.pickAt < 3 then return end
     local f = io.open(STATUS_FILE, "r")
     if not f then return end
     local text = f:read("*a") or ""
@@ -229,6 +231,7 @@ add({ key = "j_track", page = 4, label = "Mod song (A: play / stop)", options = 
         end
         local was = juke.track
         for i, t in ipairs(tracks) do if t.name == v then juke.track = i end end
+        juke.pickAt = os.clock()
         if juke.playing and was == juke.track then
             juke.playing = false
             jlog("mod song stopped")
@@ -257,6 +260,8 @@ local GAME_SONGS = {
     "m_mm04_poolparty_loop", "m_mm04_poolparty_start", "m_silhouettemarch", "m_celloriff", "m_triplebrass", "m_sadbrass",
     "m_jingle_victory_01", "m_jingle_defeat",
 }
+-- the game's songs are loaded in the main menu (nothing loads from disk inside a map)
+if state.bankAdd then for _, n in ipairs(GAME_SONGS) do state.bankAdd("/Game/Audio/Waves/Music/" .. n .. "." .. n) end end
 local gameSongNames = { "Off" }
 for _, n in ipairs(GAME_SONGS) do gameSongNames[#gameSongNames + 1] = n end
 local gameSong = { name = "Off", comp = nil, all = {} }

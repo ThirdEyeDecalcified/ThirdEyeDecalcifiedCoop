@@ -135,6 +135,9 @@ local function start()
     pcall(function() cc.bCaptureEveryFrame = true end)
     pcall(function() cc.FOVAngle = fc.fov end)
     screen = makeScreen(rt)
+    fc.picLogged = false
+    -- the mod's split-screen HUD fixes leave this one alone
+    if screen then state.modPlacedWidgets = state.modPlacedWidgets or {}; state.modPlacedWidgets[OK.keyOf(screen) or ""] = true end
     if not screen then log("Free camera: couldn't put the picture on screen"); pcall(function() a:K2_DestroyActor() end); cam = nil; return end
     fc.on, fc.yaw, fc.pitch = true, rot.Yaw, rot.Pitch
     state.hudAllHidden = true
@@ -342,7 +345,16 @@ OK.addTickJob("freecam", 0.0, function()
     local pc = OK.player1Controller()
     if not (valid(pc) and valid(cam) and valid(screen)) then stop() return end
     -- new HUD pieces (alerts, tags...) stay hidden too
-    if now >= rehideAt then rehideAt = now + 1.5; hideAll() end
+    if now >= rehideAt then
+        rehideAt = now + 1.5
+        hideAll()
+        -- the picture must stay over the whole screen (with two players something put it away)
+        local okI, inVp = pcall(function() return screen:IsInViewport() end)
+        local okV, vis = pcall(function() return screen:IsVisible() end)
+        if not fc.picLogged then fc.picLogged = true; log("Free camera picture: on screen %s, visible %s", tostring(okI and inVp), tostring(okV and vis)) end
+        if okI and not inVp then pcall(function() screen:AddToViewport(10000) end) end
+        if okV and not vis then pcall(function() screen:SetVisibility(4) end) end
+    end
     -- look
     local turn = axis(pc, "MouseX") * 0.15 + ((key(pc, "NumPadNine") and 1 or 0) - (key(pc, "NumPadSeven") and 1 or 0)) * 90 * dt
     local tilt = axis(pc, "MouseY") * 0.15 + ((key(pc, "NumPadThree") and 1 or 0) - (key(pc, "NumPadOne") and 1 or 0)) * 60 * dt
@@ -354,8 +366,8 @@ OK.addTickJob("freecam", 0.0, function()
     if key(pc, "Multiply") then fc.fov = math.max(10, fc.fov - 30 * dt); pcall(function() cam.CaptureComponent2D.FOVAngle = fc.fov end) end
     if key(pc, "Divide") then fc.fov = math.min(140, fc.fov + 30 * dt); pcall(function() cam.CaptureComponent2D.FOVAngle = fc.fov end) end
     -- move (through anything)
-    local f = ((key(pc, "NumPadEight") or key(pc, "Up")) and 1 or 0) - ((key(pc, "NumPadFive") or key(pc, "Down")) and 1 or 0)
-    local r = ((key(pc, "NumPadSix") or key(pc, "Right")) and 1 or 0) - ((key(pc, "NumPadFour") or key(pc, "Left")) and 1 or 0)
+    local f = (key(pc, "NumPadEight") and 1 or 0) - (key(pc, "NumPadFive") and 1 or 0)
+    local r = (key(pc, "NumPadSix") and 1 or 0) - (key(pc, "NumPadFour") and 1 or 0)
     local u = (key(pc, "PageUp") and 1 or 0) - (key(pc, "PageDown") and 1 or 0)
     local sp = fc.speed * (key(pc, "LeftShift") and 4 or 1) * dt
     local y, p = math.rad(fc.yaw), math.rad(fc.pitch)
@@ -414,8 +426,10 @@ local function buildTexMarker(pc, texName, size)
     if not (valid(sb) and valid(img)) then return markFail("parts") end
     pcall(function() sb:SetWidthOverride(size); sb:SetHeightOverride(size) end)
     pcall(function() sb:AddChild(img) end)
-    if isSprite then pcall(function() img:SetBrushResourceObject(tex) end)
+    local isTex = OK.nameOf(tex):find("^Texture2D ") ~= nil
+    if isSprite and not isTex then pcall(function() img:SetBrushResourceObject(tex) end)
     else pcall(function() img:SetBrushFromTexture(tex, false) end) end
+    if not state.texKindLogged then state.texKindLogged = true; log("Target marker picture %s is a %s", texName, (OK.nameOf(tex):match("^(%S+)") or "?")) end
     pcall(function() img:SetBrushSize({ X = size, Y = size }) end)
     pcall(function() tree.RootWidget = sb end)
     pcall(function() sb:SetVisibility(4) end)
@@ -461,7 +475,7 @@ end
 
 -- A line of text at the top of Player 1's screen for a few seconds (effect catalog names)
 local toastW, toastText, toastUntil = nil, nil, 0
-state.toast = function(msg, seconds)
+state.toast = function(msg, seconds, colour)
     local pc = OK.player1Controller()
     if not valid(toastW) then
         local wbl = StaticFindObject("/Script/UMG.Default__WidgetBlueprintLibrary")
@@ -470,6 +484,8 @@ state.toast = function(msg, seconds)
             local note = OK.subObj(hud, "BPW_HUD_TextNotification")
             if note then template = note break end
         end
+        -- (in the main menu there's no HUD to borrow from: then the menu's own widget class)
+        if not template and state.toastTemplate and valid(state.toastTemplate) then template = state.toastTemplate end
         if not (valid(wbl) and template) then return end
         local okW, w = pcall(function() return wbl:Create(OK.getWorld(), template:GetClass(), pc) end)
         if not (okW and valid(w)) then return end
@@ -486,6 +502,7 @@ state.toast = function(msg, seconds)
         toastW, toastText = w, tb
     end
     pcall(function() toastText:SetText(FText(msg)) end)
+    pcall(function() toastText:SetColorAndOpacity({ SpecifiedColor = colour or { R = 1, G = 0.85, B = 0.3, A = 1 }, ColorUseRule = 0 }) end)
     pcall(function() toastW:SetVisibility(4); toastW:SetRenderOpacity(1.0) end)
     toastUntil = os.clock() + (seconds or 3)
 end
