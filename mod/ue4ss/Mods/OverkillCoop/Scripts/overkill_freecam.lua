@@ -216,8 +216,7 @@ local RETICLES = {
 -- the prototype crosshairs are loaded in the main menu (nothing loads from disk in a map)
 if state.bankAdd then
     for _, n in ipairs(RETICLES) do
-        if not n:find("^Tex2D_") then state.bankAdd("/Game/UI/PLACEHOLDERS/" .. n .. "." .. n)
-        else state.bankAdd("/Game/UI/Textures/basic/Frames/" .. n .. "." .. n) end
+        state.bankAdd("/Game/UI/PLACEHOLDERS/" .. n .. "." .. n)   -- (the flare lives here too)
     end
 end
 local retIdx = 0

@@ -608,7 +608,13 @@ end
 add({ key = "x_skatespeed", page = 3, label = "Boost / skate / jetpack / dodge speed", options = { "Normal", "x1.5", "x2", "x3", "x5" },
     get = function() return skateFast.pick end,
     set = function(v) skateFast.pick = v; applySkateSpeed() end,
-    reset = function() skateFast.pick = "Normal"; applySkateSpeed() end })
+    -- (on a map change only if it was ever sped up: the leave-map moment is no time to
+    -- go through the game's data for nothing)
+    reset = function()
+        local was = skateFast.pick
+        skateFast.pick = "Normal"
+        if was and was ~= "Normal" then applySkateSpeed() end
+    end })
 -- (a new map can bring the settings back in fresh)
 OK.onWorldChange(function() if skateFast.pick ~= "Normal" then OK.later(5, "skateSpeedAgain", applySkateSpeed) end end)
 
