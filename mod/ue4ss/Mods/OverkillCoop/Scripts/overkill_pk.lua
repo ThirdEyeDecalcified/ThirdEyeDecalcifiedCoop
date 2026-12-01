@@ -831,6 +831,7 @@ local function Tick(pc)
     if valid(pk) then
         local okS, st = pcall(function() return pk.m_eAbilityState end)
         st = okS and st or nil
+        if type(st) ~= "number" then st = "?" end   -- (read as an object: a new address every frame, which flooded the log)
         local tk = valid(target) and className(target) or "nothing"
         local line = tostring(st) .. "|" .. tk .. "|" .. tostring(rbDown)
         if line ~= State.lastPKLine then

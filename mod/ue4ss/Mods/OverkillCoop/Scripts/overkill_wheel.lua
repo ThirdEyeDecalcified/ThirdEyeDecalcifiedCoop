@@ -1622,6 +1622,28 @@ local function sphereMesh()
     if not valid(m) then pcall(function() m = LoadAsset(SPHERE) end) end
     return valid(m) and m or nil
 end
+-- the hologram material's real parameter names (read once from the material itself: its
+-- colour is a single vector parameter whose name was only guessed before, so spheres stayed
+-- the material's own colour)
+state.holoParamNames = (function()
+local holoNames = nil
+return function()
+    if holoNames then return holoNames end
+    holoNames = { vec = {}, scal = {}, tex = {} }
+    local base = "/Game/VFX/Materials/Meshes/M_Hologram_01.M_Hologram_01:MaterialExpression"
+    local function nameOfExpr(path)
+        local e = StaticFindObject(path)
+        if not valid(e) then return nil end
+        local okN, nmv = pcall(function() return e.ParameterName:ToString() end)
+        return okN and nmv and nmv ~= "" and nmv ~= "None" and nmv or nil
+    end
+    for k = 0, 3 do local v = nameOfExpr(base .. "VectorParameter_" .. k); if v then holoNames.vec[#holoNames.vec + 1] = v end end
+    for k = 0, 20 do local v = nameOfExpr(base .. "ScalarParameter_" .. k); if v then holoNames.scal[#holoNames.scal + 1] = v end end
+    for k = 0, 3 do local v = nameOfExpr(base .. "TextureSampleParameter2D_" .. k); if v then holoNames.tex[#holoNames.tex + 1] = v end end
+    wlog("Hologram look: colour %s | numbers %s | pictures %s", table.concat(holoNames.vec, ", "), table.concat(holoNames.scal, ", "), table.concat(holoNames.tex, ", "))
+    return holoNames
+end
+end)()
 local function spawnSphere(at, scale, color, show)
     local mesh = sphereMesh()
     if not mesh then return nil end
@@ -1638,13 +1660,16 @@ local function spawnSphere(at, scale, color, show)
     if color and valid(holo) and CFG.GLOW_SPHERES ~= false then
         pcall(function()
             local mid = a.StaticMeshComponent:CreateDynamicMaterialInstance(0, holo)
-            local glowC = (color.R + color.G + color.B < 0.1) and { R = 0.5, G = 0.1, B = 1.0, A = 1 } or color   -- "black" = deep purple
-            mid:SetScalarParameterValue(FName("Hologram_Opacity"), CFG.SPHERE_OPACITY or 0.55)
-            mid:SetScalarParameterValue(FName("HoloLine_Opacity"), 1.0)
-            mid:SetScalarParameterValue(FName("HoloLine_GapOpacity"), CFG.SPHERE_OPACITY or 0.55)
-            mid:SetScalarParameterValue(FName("Hologram_Emissive"), CFG.SPHERE_GLOW or 15)
+            -- (a colour can carry its own see-through amount and glow: op, glow)
+            local op, gl = color.op or CFG.SPHERE_OPACITY or 0.55, color.glow or CFG.SPHERE_GLOW or 15
+            local glowC = (color.R + color.G + color.B < 0.1) and { R = 0.5, G = 0.1, B = 1.0, A = 1 } or { R = color.R, G = color.G, B = color.B, A = color.A or 1 }   -- "black" = deep purple
+            mid:SetScalarParameterValue(FName("Hologram_Opacity"), op)
+            mid:SetScalarParameterValue(FName("HoloLine_Opacity"), color.lines or 1.0)
+            mid:SetScalarParameterValue(FName("HoloLine_GapOpacity"), op)
+            mid:SetScalarParameterValue(FName("Hologram_Emissive"), gl)
             mid:SetVectorParameterValue(FName("Holo_TintColor"), glowC)
             pcall(function() mid:SetVectorParameterValue(FName("Holo_BaseColor"), glowC) end)
+            for _, vn in ipairs(state.holoParamNames().vec) do pcall(function() mid:SetVectorParameterValue(FName(vn), glowC) end) end
             local plain = StaticFindObject("/Engine/EngineResources/WhiteSquareTexture.WhiteSquareTexture")
             if valid(plain) then pcall(function() mid:SetTextureParameterValue(FName("Holo_BaseColor"), plain) end) end
         end)
@@ -2153,9 +2178,12 @@ CAST.pyro = function(i, p, pc, pawn, pressed)
             local okF, pr = pcall(fireProjectile, cls, f2, t2, pawn, 3000, 0)
             if okF and pr then state.flyShot(pr, f2, t2, 3000, pawn, nil, 1, function() end) end
         end
+        -- 1:1 with the gun: a real Disintegrator hit and nothing else of the mod's (the
+        -- health given back and the mod's own fire changed how they ran); still alive after
+        -- PYRO_ASH_SECONDS (6), two more hits finish them to ash
         local hp0 = OK.healthRatio(n)
         shot()
-        if type(hp0) == "number" and CFG.PYRO_GENTLE ~= false then
+        if type(hp0) == "number" and CFG.PYRO_GENTLE == true then
             for _, t in ipairs({ 0.25, 0.6 }) do
                 after(t, function()
                     if not valid(n) or (state.deadChar and state.deadChar(n)) then return end
@@ -2166,11 +2194,11 @@ CAST.pyro = function(i, p, pc, pawn, pressed)
             end
         end
         -- the flames you can see on them while they run (a slow burn: the ash comes later)
-        if CFG.PYRO_FLAMES ~= false then ignite(n, pawn) end
-        after(CFG.PYRO_ASH_SECONDS or 10, function()
+        if CFG.PYRO_FLAMES == true then ignite(n, pawn) end
+        after(CFG.PYRO_ASH_SECONDS or 6, function()
             if valid(n) and not (state.deadChar and state.deadChar(n)) then shot(); after(0.15, shot) end
         end)
-        wlog("P%d Pyrokinesis on %s (set on fire; ash in %ds)", i, OK.nameOf(n), CFG.PYRO_ASH_SECONDS or 10)
+        wlog("P%d Pyrokinesis on %s (a Disintegrator hit; ash in %ds)", i, OK.nameOf(n), CFG.PYRO_ASH_SECONDS or 6)
         do return end
     end
     ignite(n, pawn)
@@ -3411,7 +3439,10 @@ CAST.cloak = function(i, p, pc, pawn, pressed, held, dt)
                 -- a dome you can see: a see-through blue sphere around Crypto (the shield
                 -- effects and the borrowed bubble didn't show)
                 if CFG.DEFLECT_SPHERE ~= false then
-                    local sph = spawnSphere(locOf(pawn), CFG.DEFLECT_SPHERE_SIZE or 2.6, { R = 0.25, G = 0.75, B = 1.0, A = 1 }, CFG.DEFLECT_SHOW_SPHERE == true)
+                    -- (a soft, steady see-through dome while the shield is up: faint, not a flash)
+                    local sph = spawnSphere(locOf(pawn), CFG.DEFLECT_SPHERE_SIZE or 2.6,
+                        { R = 0.3, G = 0.6, B = 1.0, A = 1, op = CFG.DEFLECT_OPACITY or 0.18, glow = CFG.DEFLECT_GLOW or 2.5, lines = 0.5 },
+                        CFG.DEFLECT_SHOW_SPHERE ~= false)
                     if sph then
                         pcall(function() sph:SetActorEnableCollision(false) end)
                         pcall(function() sph:K2_AttachToActor(pawn, FName("None"), 2, 2, 1, false) end)
@@ -3752,7 +3783,10 @@ CAST.psibarrage = function(i, p, pc, pawn, pressed)
                 -- the grenade lands right on them and does its own thing (its red field and what
                 -- follows); only the grenade itself isn't seen
                 local at = { X = l.X, Y = l.Y, Z = l.Z + 30 }
+                local cdo, tel0 = nil, nil
+                pcall(function() cdo = cls:GetCDO(); tel0 = cdo.m_pEffectTelegraphClass; cdo.m_pEffectTelegraphClass = nil end)
                 pr = fireProjectile(cls, { X = at.X, Y = at.Y, Z = at.Z + 80 }, at, pawn, 300, 0)
+                if cdo and tel0 then pcall(function() cdo.m_pEffectTelegraphClass = tel0 end) end   -- the mutants' own grenades keep it
                 if pr then
                     local function hideBody()
                         pcall(function()
@@ -3765,8 +3799,25 @@ CAST.psibarrage = function(i, p, pc, pawn, pressed)
                             end
                         end)
                     end
-                    hideBody()
-                    after(0.05, hideBody)
+                    -- the red ring is the grenade's "telegraph" warning (its own part, made
+                    -- from m_pEffectTelegraphClass): none for this one, and hidden if it was
+                    -- already made; the explosion and what follows stay
+                    local function noRing()
+                        if not valid(pr) then return end
+                        pcall(function() pr.m_pEffectTelegraphClass = nil end)
+                        pcall(function()
+                            local tc = pr.m_pEffectTelegraphComp
+                            if tc and valid(tc) then
+                                pcall(function() tc:SetVisibility(false, true) end)
+                                pcall(function() tc:SetHiddenInGame(true, true) end)
+                                pcall(function() tc:Deactivate() end)
+                                if not state.psiRingLogged then state.psiRingLogged = true; wlog("Psi-Barrage: the grenade's red ring (%s) hidden", OK.nameOf(tc)) end
+                            end
+                        end)
+                    end
+                    hideBody(); noRing()
+                    after(0.05, function() hideBody(); noRing() end)
+                    for _, t in ipairs({ 0.2, 0.5, 1.0, 1.5, 2.5 }) do after(t, noRing) end
                 end
             end
             local tt = CFG.PSI_BARRAGE_SEEN_GRENADE and math.min(2.0, dist(me, l) / (CFG.PSI_SHOT_SPEED or 2200)) or 0.05
@@ -3894,7 +3945,24 @@ CAST.tether = function(i, p, pc, pawn, pressed)
                 return false
             end
             local sp = math.min(spd, 400 + d * 6)
-            pcall(function() caught:LaunchCharacter({ X = dx / d * sp, Y = dy / d * sp, Z = dz / d * sp + 260 }, true, true) end)
+            -- already limp (a ragdoll): launching does nothing to a ragdoll, so its body is
+            -- flown instead (and the capsule follows it)
+            local limp = false
+            pcall(function() limp = caught.Mesh:IsSimulatingPhysics(FName("None")) end)
+            if not limp then pcall(function() limp = caught.Mesh:IsAnySimulatingPhysics() end) end
+            if limp then
+                local pl = nil
+                pcall(function() pl = caught.Mesh:GetSocketLocation(FName("pelvis")) end)
+                if pl and type(pl.X) == "number" and (pl.X ~= 0 or pl.Y ~= 0) then
+                    dx, dy, dz = h.X - pl.X, h.Y - pl.Y, h.Z - pl.Z
+                    d = math.max(1, math.sqrt(dx * dx + dy * dy + dz * dz))
+                    if d < 170 then return false end
+                    sp = math.min(spd, 400 + d * 6)
+                end
+                pcall(function() caught.Mesh:SetAllPhysicsLinearVelocity({ X = dx / d * sp, Y = dy / d * sp, Z = dz / d * sp + 200 }, false) end)
+            else
+                pcall(function() caught:LaunchCharacter({ X = dx / d * sp, Y = dy / d * sp, Z = dz / d * sp + 260 }, true, true) end)
+            end
             return true
         end)
         mark(caught, "Psychic Tether", 1.2)
@@ -4858,6 +4926,77 @@ local function schemeTick()
     for k, e in pairs(schemeGate.moved) do if not valid(e.sc) then schemeGate.moved[k] = nil end end
 end
 OK.addTickJob("lbSchemes", 0.25, function() pcall(schemeTick) end)
+
+-- LT's own lock-on / Focus Mode, the same way: while any player has a power other than
+-- Lock-on picked, the game's LT actions in the on-foot schemes need LT held for hours, so
+-- the game never locks on (the mod reads LT straight from the pad for the powers). Back as
+-- they were with Lock-on picked again. Swapped only with LT up on every pad.
+local LT_KEYS = { Gamepad_LeftTrigger = true, Gamepad_LeftTriggerAxis = true, RightMouseButton = true }
+local ltGate = { moved = {}, logged = {}, at = 0 }
+local function ltSet(sc, take)
+    local k = OK.keyOf(sc)
+    if take then
+        if ltGate.moved[k] then return end
+        local moved, info = {}, {}
+        pcall(function()
+            sc.m_aInputActionMaps:ForEach(function(_, me)
+                local m = me:get()
+                local n = "(unnamed)"
+                pcall(function() local v = OK.shortName(m.m_pInputActionInfo); if v and v ~= "" then n = v end end)
+                pcall(function()
+                    m.m_aInputPatterns:ForEach(function(_, pe)
+                        pe:get().m_aInputPatternsElements:ForEach(function(_, ee)
+                            local el = ee:get()
+                            local k1 = el.m_oKey.KeyName:ToString()
+                            local k2 = el.m_oKeySecondary.KeyName:ToString()
+                            if LT_KEYS[k1] or LT_KEYS[k2] then
+                                moved[#moved + 1] = { el = el, t0 = el.m_fMinTime }
+                                info[#info + 1] = n
+                                el.m_fMinTime = NEVER
+                            end
+                        end)
+                    end)
+                end)
+            end)
+        end)
+        ltGate.moved[k] = { sc = sc, list = moved }
+        if #moved > 0 and not ltGate.logged[k] then
+            ltGate.logged[k] = true
+            wlog("LT: the game's own lock-on switched off in %s (%s)", OK.shortName(sc), table.concat(info, ", "))
+        end
+    else
+        local e = ltGate.moved[k]
+        if not e then return end
+        for _, mv in ipairs(e.list) do pcall(function() mv.el.m_fMinTime = mv.t0 end) end
+        ltGate.moved[k] = nil
+    end
+end
+local function ltWanted()
+    if CFG.POWERS_NO_FOCUS == false or not CFG.MIND_WHEEL then return false end
+    for i, pc in ipairs(controllers()) do
+        local pw = POWERS[(P[i] and P[i].power) or 1]
+        if valid(pc) and pw and pw.name ~= "Lock-on" then return true end
+    end
+    return false
+end
+OK.addTickJob("ltSchemes", 0.25, function()
+    pcall(function()
+        for _, pc in ipairs(controllers()) do
+            if valid(pc) and (kbDown(pc, "Gamepad_LeftTrigger") or kbDown(pc, "RightMouseButton")) then return end
+        end
+        local want = ltWanted()
+        if want == ltGate.want and os.clock() < ltGate.at then return end
+        ltGate.want = want
+        ltGate.at = os.clock() + 2.0           -- (new schemes after a map change get it too)
+        for _, sc in ipairs(FindAllOf("BFGInputScheme") or {}) do
+            if valid(sc) then
+                local n = schemeName(sc)
+                ltSet(sc, want and not n:find("UFO", 1, true) or false)
+            end
+        end
+        for k, e in pairs(ltGate.moved) do if not valid(e.sc) then ltGate.moved[k] = nil end end
+    end)
+end)
 state.lbSchemesGiveBack = function()
     for _, e in pairs(schemeGate.moved) do if valid(e.sc) then schemeSet(e.sc, false) end end
 end
@@ -5297,6 +5436,7 @@ end
         addV(col, textBlock(tree, "Let go of LB to switch", 11, COL.cyanDim), 2)
         pcall(function() tree.RootWidget = root end)
         pcall(function() w:SetVisibility(4) end)
+        pcall(function() w:SetRenderOpacity(1.0) end)
         -- never more than half the player's part of the screen in either direction
         pcall(function()
             local wll = StaticFindObject("/Script/UMG.Default__WidgetLayoutLibrary")
@@ -5389,6 +5529,13 @@ end
                     if p.ufoOverlay then
                         for k, e in ipairs(UFO_WEAPONS) do if edge(p, pc, e.key) then p.ufoPending = k end end
                         refreshUfo(p, pawn)
+                        -- the borrowed widget class hides itself now and then: keep it showing
+                        pcall(function()
+                            local w = p.ufoOverlay.widget
+                            if not w:IsVisible() then w:SetVisibility(4) end
+                            w:SetRenderOpacity(1.0)
+                            if not w:IsInViewport() then w:AddToPlayerScreen(150) end
+                        end)
                     end
                 elseif p.ufoLbAt then
                     local short = os.clock() - p.ufoLbAt < tapT
@@ -5524,15 +5671,23 @@ end)()
             end
         end)
         local ignore = { pawn }
-        pcall(function()
-            local att = {}
-            pawn:GetAttachedActors(att)
-            for _, a in ipairs(att) do
-                local v = a
-                if type(a) == "userdata" and not valid(a) then pcall(function() v = a:get() end) end
-                if valid(v) then ignore[#ignore + 1] = v end
-            end
-        end)
+        -- what's attached to them, and what's attached to that (a Puppet carries the hidden
+        -- Crypto, and Crypto his gun and jetpack: the trace stopped on them, on the puppet's body)
+        local function addAttached(a0, depth)
+            pcall(function()
+                local att = {}
+                a0:GetAttachedActors(att)
+                for _, a in ipairs(att) do
+                    local v = a
+                    if type(a) == "userdata" and not valid(a) then pcall(function() v = a:get() end) end
+                    if valid(v) then
+                        ignore[#ignore + 1] = v
+                        if depth < 2 then addAttached(v, depth + 1) end
+                    end
+                end
+            end)
+        end
+        addAttached(pawn, 1)
         local hit = {}
         local okT, got = pcall(function()
             return StaticFindObject("/Script/Engine.Default__KismetSystemLibrary"):LineTraceSingle(OK.getWorld(), tFrom, to, 0, false, ignore, 0, hit, true,
@@ -6071,13 +6226,25 @@ end)()
 
     -- which are on the wheel: "Majestic and mutants first, then the rest" (all), only Majestic
     -- and the mutants, or none
-    CFG.NPC_GUN_POWERS = CFG.NPC_GUN_POWERS or "All enemy guns"
+    -- "The good ones" (the default) leaves out the plain ones below; "All collected" has
+    -- every gun met so far
+    CFG.NPC_GUN_POWERS = CFG.NPC_GUN_POWERS or "The good ones"
+    local PLAIN = CFG.NPC_GUN_PLAIN or { "majesticrevolver", "tommy", "armygrenade", "armyrifle", "airforce", "coppistol",
+        "copshotgun", "gunturret", "homing", "powersuitarmgrenade", "sentrygun", "minelauncher", "bossseeking",
+        "bossatomizerbeam", "bossprojectile" }
+    local function plain(n)
+        local a = niceName(n):lower():gsub("[%s%-_]", "")
+        local b = n:lower():gsub("[%s%-_]", "")
+        for _, w in ipairs(PLAIN) do if a:find(w, 1, true) or b:find(w, 1, true) then return true end end
+        return false
+    end
     local inList = {}        -- gun name -> the POWERS entry
     local function wanted(n)
         local m = CFG.NPC_GUN_POWERS
         if m == "Off" then return false end
         if m == "Majestic and mutants" then return famOf(n) <= 2 end
-        return true
+        if m == "All collected" or m == "All enemy guns" then return true end
+        return not plain(n)
     end
     local function rebuildGunPowers()
         -- out with the old gun entries, then all the wanted ones in order (family, then name)
@@ -6510,7 +6677,7 @@ end)()
     state.trainerExtras = state.trainerExtras or {}
     state.trainerExtras[#state.trainerExtras + 1] = {
         key = "c_gunpowers", page = 10, label = "Enemy gun powers on the wheel (hold LT: fires like that gun)",
-        options = { "All enemy guns", "Majestic and mutants", "Off" },
+        options = { "The good ones", "All collected", "Majestic and mutants", "Off" },
         get = function() return CFG.NPC_GUN_POWERS end,
         set = function(v) CFG.NPC_GUN_POWERS = v; local n = rebuildGunPowers(); wlog("Gun powers: %s (%d on the wheel)", v, n) end,
     }

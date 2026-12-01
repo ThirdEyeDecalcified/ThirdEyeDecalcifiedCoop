@@ -170,6 +170,13 @@ local function stop(i, why)
 end
 state.puppetStop = stop
 
+-- whatever they were acting out (searching with a torch, talking, looking around) stops, so
+-- they walk and aim instead of finishing it
+local function stopTheirAnim(n)
+    pcall(function() n:StopAnimMontage(nil) end)
+    pcall(function() n.Mesh:GetAnimInstance():Montage_Stop(0.15, nil) end)
+    pcall(function() n.Mesh:GetAnimInstance():StopAllMontages(0.15) end)
+end
 local function start(i, p, pc, pawn, n)
     local h, r = sizeOf(n)
     local cam
@@ -184,6 +191,7 @@ local function start(i, p, pc, pawn, n)
     -- They're on Crypto's side now (enemies go for them), and their AI's focus is cleared
     -- (alert, it kept turning them toward their old target)
     brain(n, false)
+    stopTheirAnim(n)
     pcall(function() pp.faction0 = n.m_faction; n.m_faction = pawn.m_faction end)
     pcall(function() local c = n:GetController(); c:K2_ClearFocus() end)
     pcall(function() pp.ctrlYaw0 = n.bUseControllerRotationYaw; n.bUseControllerRotationYaw = false end)
@@ -336,6 +344,11 @@ OK.addTickJob("puppet", 0.0, function()
                 end
                 local lx, ly = axis(pc, "Gamepad_LeftX"), axis(pc, "Gamepad_LeftY")
                 local mag = math.min(1, math.sqrt(lx * lx + ly * ly))
+                -- (their old act can start again from their animation: stopped while they move)
+                if (mag > 0.18 or down(pc, "Gamepad_RightTrigger")) and now >= (pp.animStopAt or 0) then
+                    pp.animStopAt = now + 0.5
+                    stopTheirAnim(n)
+                end
                 if mag > 0.18 then
                     local fx, fy = math.cos(y), math.sin(y)
                     local wx, wy = fx * ly - fy * lx, fy * ly + fx * lx
