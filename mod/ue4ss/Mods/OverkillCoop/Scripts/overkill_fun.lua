@@ -135,14 +135,6 @@ end)
 add({ key = "c_contagious", page = P_COMBAT, label = "Overload Mutation is contagious (people its blast catches get it too)", options = { "On", "Off" },
     get = function() return CFG.OVERLOAD_CONTAGIOUS == false and "Off" or "On" end,
     set = function(v) CFG.OVERLOAD_CONTAGIOUS = (v ~= "Off") end })
--- the list: every projectile, then every enemy gun seen (those fire like that gun: its
--- bursts, rate and reload; the list grows as guns are found)
-state.weaponShotOptions = state.weaponShotOptions or { "Cycle through all" }
-for _, n in ipairs(state.projNames and state.projNames() or {}) do table.insert(state.weaponShotOptions, n) end
-add({ key = "c_wspick", page = P_COMBAT, label = "Weapon Shots power fires (NPC: ones fire like that enemy's gun, hold LT)",
-    options = state.weaponShotOptions,
-    get = function() return state.weaponShotPick or "Cycle through all" end,
-    set = function(v) state.weaponShotPick = v end })
 add({ key = "c_linklook", page = P_COMBAT, label = "Mind-link look and Crypto's hand pose on the mod's powers", options = { "On", "Off" },
     get = function() return CFG.MIND_LINK_LOOK == false and "Off" or "On" end,
     set = function(v) CFG.MIND_LINK_LOOK = (v ~= "Off") end })

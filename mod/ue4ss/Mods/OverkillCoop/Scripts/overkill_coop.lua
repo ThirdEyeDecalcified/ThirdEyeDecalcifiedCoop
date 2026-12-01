@@ -7373,6 +7373,7 @@ end)
             local n = 0
             for _ in pairs(banked) do n = n + 1 end
             log("Asset bank: %d things loaded in the main menu and kept for every map", n)
+            state.bankDoneAt = os.clock()
             if state.toast then pcall(state.toast, "Third Eye: ready", 5, { R = 0.2, G = 1, B = 0.3, A = 1 }) end
             -- and a sound, since nothing can be drawn in the main menu: the game's victory jingle
             if CFG.BANK_READY_SOUND ~= false then pcall(function()

@@ -5124,8 +5124,6 @@ end)()
           desc = "LT: teleport to wherever you aim (a wall stops you just short of it)." },
         { name = "Swap Places", cost = "1", ready = true, beta = true, cast = "swap",
           desc = "LT on someone: you swap places with them." },
-        { name = "Weapon Shots", cost = "free", ready = true, beta = true, cast = "weaponshot",
-          desc = "LT: fires one of the game's projectiles at where you aim. Each press, the next one on the list (or the one picked in Trainer > Combat & Powers). For testing." },
         { name = "Call Saucer", cost = "free", ready = true, beta = true, cast = "callsaucer",
           desc = "LT: your saucer comes to you, anywhere (LT again in the saucer: back on foot). Experimental." },
     }
@@ -5431,87 +5429,110 @@ end)()
 end)()
 
 ------------------------------------------------------------------------------------------
--- NPC weapons for the Weapon Shots power: every enemy gun seen is kept (npc_guns.txt) with
--- how it fires (its projectile, shots per burst, time between shots, reload, clip, spread),
--- so the power can fire exactly like that gun. Picked in Trainer > Combat & Powers.
+-- Enemy gun powers: every enemy gun the mod knows is its own power on the wheel. Hold LT and
+-- it fires like that enemy does: the gun's own projectile, its bursts, the time between
+-- shots, the clip and the reload, and its spread (shotguns a spray of pellets). Majestic's and
+-- the mutants' come first. Guns are found two ways: in the main menu (the weapon blueprints the
+-- asset bank brought in with the enemies) and in maps (any enemy gun around), and kept in
+-- npc_guns.txt. Trainer > Combat & Powers says which are on the wheel.
 ------------------------------------------------------------------------------------------
 ;(function()
     local FILE = "ue4ss/Mods/OverkillCoop/npc_guns.txt"
-    local guns = {}          -- name -> profile
+    local guns = {}          -- name -> profile { proj, salvoMin, salvoMax, gap, reload, clip, spread, pellets }
     state.npcGuns = guns
     local function save()
         local f = io.open(FILE, "w")
         if not f then return end
-        f:write("# Third Eye Decalcified Co-op: enemy guns seen (name proj salvoMin salvoMax gap reload clip spread)\n")
+        f:write("# Third Eye Decalcified Co-op: enemy guns seen (name proj salvoMin salvoMax gap reload clip spread [pellets])\n")
         local names = {}
         for n in pairs(guns) do names[#names + 1] = n end
         table.sort(names)
         for _, n in ipairs(names) do
             local g = guns[n]
-            f:write(string.format("%s %s %d %d %.3f %.3f %d %.3f\n", n, g.proj, g.salvoMin, g.salvoMax, g.gap, g.reload, g.clip, g.spread))
+            f:write(string.format("%s %s %d %d %.3f %.3f %d %.3f %d\n", n, g.proj, g.salvoMin, g.salvoMax, g.gap, g.reload, g.clip, g.spread, g.pellets or 1))
         end
         f:close()
     end
-    local function load()
+    do
         local f = io.open(FILE, "r")
-        if not f then return end
-        for line in f:lines() do
-            local n, proj, a, b, gap, rl, clip, sp = line:match("^(%S+)%s+(/%S+)%s+(%d+)%s+(%d+)%s+(%S+)%s+(%S+)%s+(%d+)%s+(%S+)")
-            if n then guns[n] = { proj = proj, salvoMin = tonumber(a), salvoMax = tonumber(b), gap = tonumber(gap), reload = tonumber(rl), clip = tonumber(clip), spread = tonumber(sp) } end
-        end
-        f:close()
-    end
-    load()
-    -- the trainer row's list grows as guns are found
-    state.weaponShotOptions = state.weaponShotOptions or { "Cycle through all" }
-    local function listGun(n)
-        local label = "NPC: " .. n
-        for _, o in ipairs(state.weaponShotOptions) do if o == label then return end end
-        table.insert(state.weaponShotOptions, label)
-    end
-    for n in pairs(guns) do listGun(n) end
-    local function num(v, d) return (type(v) == "number" and v == v) and v or d end
-    OK.addTickJob("npcGunScan", 5.0, function()
-        if os.clock() < (state.mapQuietUntil or 0) + 10 then return end
-        local cls = StaticFindObject("/Script/BFGCore.BFGWeapon_Enemy")
-        if not valid(cls) then return end
-        local raw, added = {}, 0
-        pcall(function() OK.getStatics():GetAllActorsOfClass(OK.getWorld(), cls, raw) end)
-        for _, a in ipairs(raw) do
-            local w = a
-            if type(a) == "userdata" and not valid(a) then pcall(function() w = a:get() end) end
-            if valid(w) then
-                local n = OK.shortName(w:GetClass()) or ""
-                n = n:gsub("_C$", "")
-                if n ~= "" and not guns[n] then
-                    local g = {}
-                    pcall(function() g.proj = OK.nameOf(w.m_pCachedProjectileClass):match("%s(/%S+)$") end)
-                    if g.proj then
-                        pcall(function() g.salvoMin = w.m_iMinimumShotsPerSalvo end)
-                        pcall(function() g.salvoMax = w.m_iMaximumShotsPerSalvo end)
-                        pcall(function() g.gap = w.m_fTimeBetweenSalvoShots end)
-                        pcall(function() g.reload = w.m_fReloadTime end)
-                        pcall(function() g.clip = w.m_iShotsPerReloadCount end)
-                        pcall(function() g.spread = w.m_fBaseInaccuracy end)
-                        g.salvoMin = math.max(1, math.floor(num(g.salvoMin, 1)))
-                        g.salvoMax = math.max(g.salvoMin, math.floor(num(g.salvoMax, g.salvoMin)))
-                        g.gap = math.max(0.03, num(g.gap, 0.15))
-                        g.reload = math.max(0, num(g.reload, 1))
-                        g.clip = math.max(1, math.floor(num(g.clip, 30)))
-                        g.spread = math.max(0, num(g.spread, 2))
-                        guns[n] = g
-                        listGun(n)
-                        added = added + 1
-                        wlog("NPC gun kept: %s (%d-%d a burst, %.2f s apart, reload %.1f s, clip %d)", n, g.salvoMin, g.salvoMax, g.gap, g.reload, g.clip)
-                    end
-                end
+        if f then
+            for line in f:lines() do
+                local n, proj, a, b, gap, rl, clip, sp, pel = line:match("^(%S+)%s+(/%S+)%s+(%d+)%s+(%d+)%s+(%S+)%s+(%S+)%s+(%d+)%s+(%S+)%s*(%d*)")
+                if n then guns[n] = { proj = proj, salvoMin = tonumber(a), salvoMax = tonumber(b), gap = tonumber(gap), reload = tonumber(rl),
+                    clip = tonumber(clip), spread = tonumber(sp), pellets = tonumber(pel) } end
             end
+            f:close()
         end
-        if added > 0 then save() end
-    end)
+    end
 
-    -- Weapon Shots, again: projectile list (one per press) or an NPC gun (hold LT: it fires
-    -- in bursts at that gun's own rate, reloading like it does)
+    -- names and families
+    local function famOf(n)
+        local l = n:lower()
+        if l:find("majestic") or l:find("tommy") or l:find("alientech") or l:find("mib") then return 1 end
+        if l:find("psi") or l:find("mutan") or l:find("mindlink") then return 2 end
+        return 3
+    end
+    local NICE = {
+        BP_Weapon_EnemyMajesticRevolver = "Majestic Revolver",
+        BP_Weapon_PsiGrenade = "Mutant Psi Grenade",
+        BP_WeaponEnemyMindLinkPulseField = "Mutant Pulse Field",
+        BP_Weapon_EnemyShotgun_Cop = "Cop Shotgun",
+        BP_Weapon_EnemyShotgun = "Farmer Shotgun",
+        BP_Weapon_EnemySemiAutoRifle = "Army Rifle",
+        BP_Weapon_EnemyPistol = "Cop Pistol",
+        BP_Weapon_EnemyTank = "Tank Cannon",
+        BP_Weapon_GunTurret = "Gun Turret",
+        BP_Weapon_SentryGun = "Sentry Gun",
+        BP_Weapon_SAM = "SAM Missiles",
+        BP_Weapon_Grenade = "Army Grenade",
+    }
+    local function niceName(n)
+        if NICE[n] then return NICE[n] end
+        local s = n:gsub("^BP_Weapon_?", ""):gsub("^Enemy_?", ""):gsub("_", " ")
+        s = s:gsub("(%l)(%u)", "%1 %2"):gsub("(%u)(%u%l)", "%1 %2")
+        s = s:gsub("Alien Tech", "Alien-Tech"):gsub("Semi Auto", "Semi-Auto")
+        if famOf(n) == 2 and not s:find("Mutant") then s = "Mutant " .. s end
+        return s
+    end
+    local function isShotgun(n) return n:lower():find("shotgun") ~= nil end
+
+    -- which are on the wheel: "Majestic and mutants first, then the rest" (all), only Majestic
+    -- and the mutants, or none
+    CFG.NPC_GUN_POWERS = CFG.NPC_GUN_POWERS or "All enemy guns"
+    local inList = {}        -- gun name -> the POWERS entry
+    local function wanted(n)
+        local m = CFG.NPC_GUN_POWERS
+        if m == "Off" then return false end
+        if m == "Majestic and mutants" then return famOf(n) <= 2 end
+        return true
+    end
+    local function rebuildGunPowers()
+        -- out with the old gun entries, then all the wanted ones in order (family, then name)
+        for k = #POWERS, 1, -1 do if POWERS[k].npcGun then table.remove(POWERS, k) end end
+        inList = {}
+        local names = {}
+        for n in pairs(guns) do if wanted(n) then names[#names + 1] = n end end
+        table.sort(names, function(a, b)
+            local fa, fb = famOf(a), famOf(b)
+            if fa ~= fb then return fa < fb end
+            return niceName(a) < niceName(b)
+        end)
+        for _, n in ipairs(names) do
+            local g = guns[n]
+            local fam = ({ "Majestic", "Mutant", "Enemy" })[famOf(n)]
+            local e = { name = niceName(n), cost = "free", ready = true, beta = true, cast = "gun_" .. n, npcGun = n,
+                desc = string.format("Hold LT: fires like the %s gun it's from (%s). %d-%d a burst, %.2f s apart, clip %d, reload %.1f s.",
+                    fam, niceName(n), g.salvoMin, g.salvoMax, g.gap, g.clip, g.reload) }
+            POWERS[#POWERS + 1] = e
+            inList[n] = e
+        end
+        -- (a player on a power that moved keeps a valid square)
+        for _, p in pairs(P) do if p.power and p.power > #POWERS then p.power = #POWERS end end
+        return #names
+    end
+    state.rebuildGunPowers = rebuildGunPowers
+
+    -- the shot itself
     local function aimLine(pc, pawn)
         local at, dir = state.aimHit(pc, pawn, 20000)
         local me = locOf(pawn)
@@ -5527,37 +5548,236 @@ end)()
         local r = math.tan(math.rad(deg)) * d
         return { X = to.X + (math.random() * 2 - 1) * r, Y = to.Y + (math.random() * 2 - 1) * r, Z = to.Z + (math.random() * 2 - 1) * r * 0.6 }
     end
-    local plainShot = CAST.weaponshot
-    CAST.weaponshot = function(i, p, pc, pawn, pressed, held, dt)
-        local pick = state.weaponShotPick or "Cycle through all"
-        local gunName = pick:match("^NPC: (.+)$")
-        if not gunName then return plainShot(i, p, pc, pawn, pressed, held, dt) end
-        local g = guns[gunName]
+    -- the projectile's own speed (from its class defaults), so bullets fly like bullets
+    local speedOf = {}
+    local function projSpeed(cls, path)
+        if speedOf[path] then return speedOf[path] end
+        local spd = nil
+        pcall(function()
+            local cdo = cls:GetCDO()
+            for _, nm in ipairs({ "ProjectileMovement", "m_pProjectileMovement", "ProjectileMovementComponent" }) do
+                local pm = subObj(cdo, nm)
+                if pm then
+                    local v = pm.InitialSpeed
+                    if type(v) == "number" and v > 0 then spd = v; break end
+                end
+            end
+        end)
+        speedOf[path] = spd or CFG.WEAPON_SHOT_SPEED or 6000
+        return speedOf[path]
+    end
+    local function lobFor(n)
+        local l = n:lower()
+        if l:find("grenade") then return 450 end
+        return 0
+    end
+    local function fireGun(n, i, p, pc, pawn, pressed, held)
+        local g = guns[n]
         if not g then return end
         local now = os.clock()
-        local W = p.npcGun
-        if not W or W.name ~= gunName then W = { name = gunName, shots = 0, burstLeft = 0, nextAt = 0 }; p.npcGun = W end
-        p.powerLabel = string.format("%s  %d / %d", gunName, g.clip - W.shots, g.clip)
+        p.guns = p.guns or {}
+        local W = p.guns[n]
+        if not W then W = { shots = 0, burstLeft = 0, nextAt = 0 }; p.guns[n] = W end
+        local label = niceName(n)
+        p.powerLabel = string.format("%s  %d / %d", label, g.clip - W.shots, g.clip)
+        if W.reloadUntil and now < W.reloadUntil then p.powerLabel = label .. "  reloading" end
         if not held then W.burstLeft = 0 return end
         if now < W.nextAt then return end
         if W.shots >= g.clip then
             W.shots = 0
             W.nextAt = now + g.reload
-            p.powerLabel = gunName .. "  reloading"
+            W.reloadUntil = W.nextAt
+            p.powerLabel = label .. "  reloading"
             return
         end
         if W.burstLeft <= 0 then W.burstLeft = math.random(g.salvoMin, g.salvoMax) end
         if not valid(W.cls) then
+            -- (loaded in the main menu; no loading inside a map)
             W.cls = StaticFindObject(g.proj)
             if not valid(W.cls) and state.loadClass then W.cls = state.loadClass(g.proj) end
-            if not valid(W.cls) then wlog("Weapon Shots: %s's projectile couldn't be loaded", gunName); W.nextAt = now + 2 return end
+            if not valid(W.cls) then
+                wlog("P%d %s: its projectile isn't in memory (%s); it's loaded in the main menu next time", i, label, g.proj)
+                if state.bankAdd then state.bankAdd(g.proj) end
+                W.nextAt = now + 3
+                return
+            end
         end
         local start, to = aimLine(pc, pawn)
         if not start then return end
-        pcall(fireProjectile, W.cls, start, spreadTo(start, to, g.spread), pawn, CFG.WEAPON_SHOT_SPEED or 6000, false)
+        -- (a shotgun whose burst is near-instant already fires its pellets that way)
+        local burstIsPellets = g.salvoMin >= 3 and g.gap <= 0.05
+        local pellets = g.pellets and g.pellets > 1 and g.pellets or ((isShotgun(n) and not burstIsPellets) and (CFG.SHOTGUN_PELLETS or 6) or 1)
+        local spread = g.spread
+        if (pellets > 1 or (isShotgun(n) and burstIsPellets)) and spread < 3 then spread = CFG.SHOTGUN_SPREAD or 5 end
+        local spd, lob = projSpeed(W.cls, g.proj), lobFor(n)
+        local fired = 0
+        for _ = 1, pellets do
+            local ok, pr = pcall(fireProjectile, W.cls, start, spreadTo(start, to, spread), pawn, spd, lob)
+            if ok and pr then fired = fired + 1 end
+        end
+        if not W.logged then W.logged = true; wlog("P%d %s: %d of %d shot(s) out (speed %.0f)", i, label, fired, pellets, spd) end
         W.shots = W.shots + 1
         W.burstLeft = W.burstLeft - 1
         -- between bursts a short pause, like the enemy's own rhythm
         W.nextAt = now + ((W.burstLeft > 0) and g.gap or math.max(g.gap * 3, 0.35))
     end
+    setmetatable(CAST, { __index = function(_, k)
+        local n = type(k) == "string" and k:match("^gun_(.+)$")
+        if n and guns[n] then
+            return function(i, p, pc, pawn, pressed, held) return fireGun(n, i, p, pc, pawn, pressed, held) end
+        end
+        return nil
+    end })
+
+    -- reading a gun: from a live weapon or from its class defaults
+    local function num(v, d) return (type(v) == "number" and v == v) and v or d end
+    local function pathOfCls(c)
+        if not valid(c) then return nil end
+        local full = OK.nameOf(c)
+        return full:match("%s(/%S+)$") or (full:find("^/") and full) or nil
+    end
+    -- every field of an object's class and the classes it's built on
+    local function eachProp(w, fn)
+        local c = nil
+        pcall(function() c = w:GetClass() end)
+        local depth = 0
+        while c and valid(c) and depth < 12 do
+            pcall(function() c:ForEachProperty(function(pp) fn(pp:GetFName():ToString()) end) end)
+            local okS, sup = pcall(function() return c:GetSuperStruct() end)
+            c = (okS and sup and valid(sup)) and sup or nil
+            depth = depth + 1
+        end
+    end
+    local propLogged = false
+    local function profileOf(w, n)
+        local g = {}
+        pcall(function() g.proj = pathOfCls(w.m_pCachedProjectileClass) end)
+        if not g.proj then
+            -- the class defaults have no "cached" projectile yet: any projectile class field
+            eachProp(w, function(pn)
+                if g.proj then return end
+                if pn:find("Projectile") and not pn:find("Speed") then
+                    local okV, v = pcall(function() return w[pn] end)
+                    if okV and v ~= nil then
+                        local path = nil
+                        pcall(function() path = pathOfCls(v) end)
+                        if not path then pcall(function() path = v:ToString() end) end
+                        if not path then pcall(function() path = v.ObjectPath and v.ObjectPath:ToString() end) end
+                        if type(path) == "string" and path:find("^/Game/") then g.proj = path end
+                    end
+                end
+            end)
+        end
+        if not propLogged and not g.proj then
+            -- once: what a gun's defaults hold, so a missing field can be found
+            propLogged = true
+            local names = {}
+            eachProp(w, function(pn)
+                local l = pn:lower()
+                if l:find("proj") or l:find("pellet") or l:find("pershot") or l:find("count") then names[#names + 1] = pn end
+            end)
+            wlog("Enemy guns: %s's defaults have no projectile I can read; fields: %s", n, #names > 0 and table.concat(names, ", ") or "(none listed)")
+        end
+        if not g.proj then return nil end
+        pcall(function() g.salvoMin = w.m_iMinimumShotsPerSalvo end)
+        pcall(function() g.salvoMax = w.m_iMaximumShotsPerSalvo end)
+        pcall(function() g.gap = w.m_fTimeBetweenSalvoShots end)
+        pcall(function() g.reload = w.m_fReloadTime end)
+        pcall(function() g.clip = w.m_iShotsPerReloadCount end)
+        pcall(function() g.spread = w.m_fBaseInaccuracy end)
+        for _, f in ipairs({ "m_iProjectilesPerShot", "m_iNumProjectilesPerShot", "m_iNumberOfProjectiles", "m_iPelletCount", "m_iPellets", "m_iBulletsPerShot" }) do
+            local okP, v = pcall(function() return w[f] end)
+            if okP and type(v) == "number" and v > 1 then g.pellets = math.floor(v); break end
+        end
+        g.salvoMin = math.max(1, math.floor(num(g.salvoMin, 1)))
+        g.salvoMax = math.max(g.salvoMin, math.floor(num(g.salvoMax, g.salvoMin)))
+        g.gap = math.max(0.03, num(g.gap, 0.15))
+        g.reload = math.max(0, num(g.reload, 1))
+        g.clip = math.max(1, math.floor(num(g.clip, 30)))
+        g.spread = math.max(0, num(g.spread, 2))
+        return g
+    end
+    local function isPlayerGun(n)
+        if n:find("UFO") then return true end
+        for _, k in ipairs({ "DisintegratorRay", "IonDetonator", "AnalProbe", "ZapOMatic", "Zap_O_Matic", "Meteor", "Player" }) do
+            if n:find(k) then return true end
+        end
+        return false
+    end
+    local function keep(n, g, where)
+        if guns[n] and guns[n].proj then return false end
+        guns[n] = g
+        if state.bankAdd then state.bankAdd(g.proj) end
+        wlog("Enemy gun found (%s): %s = %s (%d-%d a burst, %.2f s apart, reload %.1f s, clip %d%s)", where, n, niceName(n),
+            g.salvoMin, g.salvoMax, g.gap, g.reload, g.clip, (g.pellets and g.pellets > 1) and (", " .. g.pellets .. " pellets") or "")
+        return true
+    end
+
+    -- in the main menu, once the asset bank is done: every enemy weapon blueprint in memory
+    local catalogued = false
+    OK.addTickJob("npcGunCatalog", 2.0, function()
+        if catalogued or not state.bankDoneAt or os.clock() < state.bankDoneAt + 1 then return end
+        catalogued = true
+        local added, seen, beams = 0, 0, {}
+        for _, c in ipairs(FindAllOf("BlueprintGeneratedClass") or {}) do
+            if valid(c) then
+                local n = (OK.shortName(c) or ""):gsub("_C$", "")
+                if n:find("^BP_Weapon") and not isPlayerGun(n) then
+                    seen = seen + 1
+                    local okD, cdo = pcall(function() return c:GetCDO() end)
+                    if okD and valid(cdo) then
+                        local g = profileOf(cdo, n)
+                        if g then
+                            if keep(n, g, "menu") then added = added + 1 end
+                        elseif not guns[n] then beams[#beams + 1] = n end
+                    end
+                end
+            end
+        end
+        if added > 0 then save() end
+        local nOn = rebuildGunPowers()
+        wlog("Enemy guns: %d weapon blueprints in memory, %d new; %d gun powers on the wheel%s", seen, added, nOn,
+            #beams > 0 and (" | no projectile (beams or melee?): " .. table.concat(beams, ", ")) or "")
+    end)
+
+    -- in a map: any enemy gun around (live ones have their projectile filled in)
+    OK.addTickJob("npcGunScan", 5.0, function()
+        if os.clock() < (state.mapQuietUntil or 0) + 10 then return end
+        local added = 0
+        for _, base in ipairs({ "/Script/BFGCore.BFGWeapon_Enemy", "/Script/BFGCore.BFGWeapon_BaseProjectile" }) do
+            local cls = StaticFindObject(base)
+            if valid(cls) then
+                local raw = {}
+                pcall(function() OK.getStatics():GetAllActorsOfClass(OK.getWorld(), cls, raw) end)
+                for _, a in ipairs(raw) do
+                    local w = a
+                    if type(a) == "userdata" and not valid(a) then pcall(function() w = a:get() end) end
+                    if valid(w) then
+                        local n = (OK.shortName(w:GetClass()) or ""):gsub("_C$", "")
+                        if n ~= "" and not guns[n] and not isPlayerGun(n) then
+                            local g = profileOf(w, n)
+                            if g and keep(n, g, "in the map") then added = added + 1 end
+                        end
+                    end
+                end
+            end
+        end
+        -- the psi mutants' attacks the mod already borrowed (the grenade, the pulse field)
+        for key, n in pairs({ psigrenade = "BP_Weapon_PsiGrenade", pulsefield = "BP_WeaponEnemyMindLinkPulseField" }) do
+            if not guns[n] and psiClasses[key] then
+                if keep(n, { proj = psiClasses[key], salvoMin = 1, salvoMax = 1, gap = 0.8, reload = 2.5, clip = 3, spread = 0 }, "psi mutants") then added = added + 1 end
+            end
+        end
+        if added > 0 then save(); rebuildGunPowers() end
+    end)
+    rebuildGunPowers()
+
+    -- Trainer > Combat & Powers: which gun powers are on the wheel
+    state.trainerExtras = state.trainerExtras or {}
+    state.trainerExtras[#state.trainerExtras + 1] = {
+        key = "c_gunpowers", page = 10, label = "Enemy gun powers on the wheel (hold LT: fires like that gun)",
+        options = { "All enemy guns", "Majestic and mutants", "Off" },
+        get = function() return CFG.NPC_GUN_POWERS end,
+        set = function(v) CFG.NPC_GUN_POWERS = v; local n = rebuildGunPowers(); wlog("Gun powers: %s (%d on the wheel)", v, n) end,
+    }
 end)()
