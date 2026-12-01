@@ -96,6 +96,20 @@ local function makeScreen(rt)
     local img = tree and StaticConstructObject(StaticFindObject("/Script/UMG.Image"), tree, FName("OK_FreecamImage"))
     if not valid(img) then return nil end
     pcall(function() img:SetBrushResourceObject(rt) end)
+    -- (if that didn't take, the picture showed as a plain white screen: put it in the brush
+    -- directly, then have the image pick the change up)
+    local how = "brush call"
+    local okR, res = pcall(function() return img.Brush.ResourceObject end)
+    if not (okR and valid(res)) then
+        how = "brush field"
+        pcall(function() img.Brush.ResourceObject = rt end)
+        pcall(function() img.Brush.DrawAs = 3 end)          -- as an image
+        pcall(function() img:SynchronizeProperties() end)
+        okR, res = pcall(function() return img.Brush.ResourceObject end)
+    end
+    pcall(function() img:SetBrushSize({ X = rt.SizeX or 1920, Y = rt.SizeY or 1080 }) end)
+    pcall(function() img:SetColorAndOpacity({ R = 1, G = 1, B = 1, A = 1 }) end)
+    log("Free camera picture: camera image %s (%s)", (okR and valid(res)) and "attached" or "NOT attached", how)
     pcall(function() tree.RootWidget = img end)
     -- on the viewport itself (not a player's part of it): the whole screen, above everything
     pcall(function() w:AddToViewport(10000) end)
@@ -182,6 +196,12 @@ local RETICLES = {
     "PLACEHOLDER_Crosshair_Disintegrator", "PLACEHOLDER_Crosshair_IonDetonator", "PLACEHOLDER_Crosshair_ZapOMatic",
     "PLACEHOLDER_TargetMarkerAnalProbe", "PSI_Marker", "SHOOT_Marker", "Tex2D_sucess_flare_DUMMY",
 }
+-- the prototype crosshairs are loaded in the main menu (nothing loads from disk in a map)
+if state.bankAdd then
+    for _, n in ipairs(RETICLES) do
+        if not n:find("^Tex2D_") then state.bankAdd("/Game/UI/PLACEHOLDERS/" .. n .. "." .. n) end
+    end
+end
 local retIdx = 0
 local retImg, retText = nil, nil
 local SPRITE_DIR = "/Game/UI/Textures/basic/Frames/"
@@ -407,7 +427,7 @@ local function markFail(why)
     if not state["markFail" .. why] then state["markFail" .. why] = true; log("Target marker: couldn't be made (%s)", why) end
     return nil
 end
-local function buildTexMarker(pc, texName, size)
+local function buildTexMarker(pc, texName, size, tint)
     local tex, isSprite = reticleTexture(texName)
     if not tex then return markFail("no picture " .. tostring(texName)) end
     local wbl = StaticFindObject("/Script/UMG.Default__WidgetBlueprintLibrary")
@@ -429,6 +449,7 @@ local function buildTexMarker(pc, texName, size)
     local isTex = OK.nameOf(tex):find("^Texture2D ") ~= nil
     if isSprite and not isTex then pcall(function() img:SetBrushResourceObject(tex) end)
     else pcall(function() img:SetBrushFromTexture(tex, false) end) end
+    if tint then pcall(function() img:SetColorAndOpacity(tint) end) end
     if not state.texKindLogged then state.texKindLogged = true; log("Target marker picture %s is a %s", texName, (OK.nameOf(tex):match("^(%S+)") or "?")) end
     pcall(function() img:SetBrushSize({ X = size, Y = size }) end)
     pcall(function() tree.RootWidget = sb end)
@@ -441,13 +462,13 @@ local function buildTexMarker(pc, texName, size)
     pcall(function() w:SetAlignmentInViewport({ X = 0.5, Y = 0.5 }) end)
     return w
 end
-state.texMarkerAt = function(id, pc, texName, loc, size)
-    -- not in split screen for now: both crashes with the drone and Overload in 2 players
-    -- happened with these on-screen markers (the word labels are used instead)
-    if valid(state.p2) and not CFG.TEX_MARKERS_SPLIT then return false end
+state.texMarkerAt = function(id, pc, texName, loc, size, tint)
+    -- (on again in split screen: the drone / Overload "crashes" in 2 players were the
+    -- pictures being loaded from disk mid-map, which no longer happens)
+    if valid(state.p2) and CFG.TEX_MARKERS_SPLIT == false then return false end
     local m = texMarkers[id]
     if not (m and valid(m.w)) then
-        local w = buildTexMarker(pc, texName, size or 64)
+        local w = buildTexMarker(pc, texName, size or 64, tint)
         if not w then return false end
         m = { w = w }
         texMarkers[id] = m

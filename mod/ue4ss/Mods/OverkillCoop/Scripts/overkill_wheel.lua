@@ -131,7 +131,7 @@ local POWERS = {
       desc = "LT while holding something with PK: it becomes a black hole. Everything nearby slams into it, then it blows." },
     { name = "Cloak & Deflector",  cost = "drain",     ready = true, beta = true, cast = "cloak",
       desc = "Tap LT: cloak on (uses the bar up as it goes), tap again: off. Hold LT: Crypto's shield as a dome." },
-    { name = "Overload Mutation",  cost = "3",         ready = true, beta = true, cast = "overload",
+    { name = "Overload Mutation",  cost = "3/4 bar",         ready = true, beta = true, cast = "overload",
       desc = "LT: someone glows radioactive green like the mutant cows, and blows up like one when they die." },
     { name = "Furon Sentry Probe", cost = "drain",         ready = true, beta = true, cast = "sentry",
       desc = "LT: a drone hovers over your shoulder and shoots enemies near you, like the second game's Gastro. Tap LT at someone: it flies over and goes after them. Hold LT: rapid fire (1 dot). Tap LT at nobody: send it home." },
@@ -210,8 +210,15 @@ local function newHost(pc)
         local note = subObj(w, "BPW_HUD_TextNotification")
         if note then template = note break end
     end
-    if not (valid(wbl) and template) then return nil end
-    local okC, w = pcall(function() return wbl:Create(OK.getWorld(), template:GetClass(), pc) end)
+    -- (the saucer's HUD has no text notification to borrow: the kind seen on foot is kept)
+    local cls = nil
+    if template then cls = template:GetClass(); state.hostWidgetClass = cls
+    elseif state.hostWidgetClass and valid(state.hostWidgetClass) then cls = state.hostWidgetClass end
+    if not (valid(wbl) and cls) then
+        if not state.hostMissLogged then state.hostMissLogged = true; wlog("Wheel: no widget to build on yet (seen on foot first)") end
+        return nil
+    end
+    local okC, w = pcall(function() return wbl:Create(OK.getWorld(), cls, pc) end)
     if not (okC and valid(w)) then return nil end
     local tree = subObj(w, "WidgetTree")
     if not tree then return nil end
@@ -2990,15 +2997,11 @@ state.overloadOn = function(i, pawn, n, gen)
     if not state.texMarkerAt then mark(n, "Overload Mutation", CFG.OVERLOAD_SECONDS) end   -- the crosshair picture replaces the words
     setOutline(n, true)
     local light = radioactiveGlow(n)
-    -- they panic and run (the scared run), then go off after OVERLOAD_FUSE seconds
+    -- they cower where they stand (no running off: the push made them slide), then go off
+    -- after OVERLOAD_FUSE seconds
     pcall(function() makeCoward(n) end)
-    pcall(function()
-        local me, nl = locOf(pawn), locOf(n)
-        local dx, dy = nl.X - me.X, nl.Y - me.Y
-        local d = math.max(1, math.sqrt(dx * dx + dy * dy))
-        StaticFindObject("/Script/AIModule.Default__AIBlueprintHelperLibrary"):SimpleMoveToLocation(n:GetController(), { X = nl.X + dx / d * 2000, Y = nl.Y + dy / d * 2000, Z = nl.Z })
-        runAway(n, me, CFG.OVERLOAD_FUSE or 5)
-    end)
+    pcall(function() subObj(n, "CharacterMovement"):StopMovementImmediately() end)
+    pcall(function() n:GetController():StopMovement() end)
     local key = OK.keyOf(n)
     if overloaded[key] then return end
     overloaded[key] = true
@@ -3046,13 +3049,16 @@ state.overloadOn = function(i, pawn, n, gen)
         local shown = false
         if c and state.texMarkerAt then
             local late = os.clock() - t0 > (CFG.OVERLOAD_FUSE or 5) - (CFG.OVERLOAD_BANG_SECONDS or 1.5)
-            local pic = late and (CFG.OVERLOAD_MARKER_LATE or "Tex2D_Icon_Overhead_Alert03_png") or (CFG.OVERLOAD_MARKER or "Tex2D_Icon_Overhead_Alert02_png")
+            -- (the game's "?" / "!" are sprites whose sheet isn't loaded: they drew as white boxes;
+            -- the prototype crosshairs are plain pictures, tinted the overload's green)
+            local pic = late and (CFG.OVERLOAD_MARKER_LATE or "PLACEHOLDER_Crosshair_IonDetonator") or (CFG.OVERLOAD_MARKER or "PSI_Marker")
             local tag = late and "!" or "?"
             for vi, vpc in ipairs(controllers()) do
                 local id = "overload" .. key .. "_" .. vi
                 if late and not lateShown then pcall(state.texMarkerHide, id .. "?") end
                 local okM, made = pcall(state.texMarkerAt, id .. tag, vpc, pic,
-                    { X = c.X, Y = c.Y, Z = c.Z + 120 }, CFG.OVERLOAD_MARKER_SIZE or 56)
+                    { X = c.X, Y = c.Y, Z = c.Z + 120 }, CFG.OVERLOAD_MARKER_SIZE or 56,
+                    late and { R = 0.6, G = 1, B = 0.1, A = 1 } or { R = 0.25, G = 1, B = 0.15, A = 1 })
                 if okM and made then shown = true end
             end
             if late then lateShown = true end
@@ -3071,7 +3077,7 @@ CAST.overload = function(i, p, pc, pawn, pressed)
     if not pressed then return end
     local n = aimedNPC(pc, pawn, 1600)
     if not n then wlog("P%d Overload Mutation: nobody in front of you", i) return end
-    if not spend(p, 3) then wlog("P%d: not enough concentration", i) return end
+    if not spend(p, CFG.OVERLOAD_COST or 4.5) then   -- (three quarters of the bar) wlog("P%d: not enough concentration", i) return end
     state.overloadOn(i, pawn, n, 0)
 end
 
@@ -3783,6 +3789,58 @@ state.sentryMarkName = function()
     if valid(StaticFindObject("/Game/UI/PLACEHOLDERS/" .. want .. "." .. want)) then return want end
     return nil   -- (the "!" sprite drew as a white square)
 end
+-- every game asset the mod's scripts name, loaded in the main menu (made from the scripts'
+-- text: paths that turn up nowhere just log "not found" once)
+if state.bankAdd then
+    for _, pth in ipairs({
+        "/Game/.../X.X_C",
+        "/Game/Animation/Characters/_human_animations/male/pistol_01/M_pistol_aim_melee_close.M_pistol_aim_melee_close",
+        "/Game/Audio/Cues/Weapon/NPC/s_weap_explosion_cue.s_weap_explosion_cue",
+        "/Game/Audio/Cues/Weapon/NPC/s_weap_mutant_pulse_cue.s_weap_mutant_pulse_cue",
+        "/Game/Audio/Waves/Music/m_mm04_poolparty_loop.m_mm04_poolparty_loop",
+        "/Game/Blueprints/Character/Animals/BP_Animal_Cow_Radioactive.BP_Animal_Cow_Radioactive_C",
+        "/Game/Blueprints/Items/Destructibles_Explosives/BP_Item_Explosive_GasBottle.BP_Item_Explosive_GasBottle_C",
+        "/Game/Blueprints/Items/Destructibles_Explosives/BP_Item_Explosive_OilBarrel.BP_Item_Explosive_OilBarrel_C",
+        "/Game/Blueprints/Items/Destructibles_Explosives/BP_Item_Explosive_RadioactiveHaybale.BP_Item_Explosive_RadioactiveHaybale_C",
+        "/Game/Blueprints/Items/Destructibles_Explosives/BP_Item_Explosive_RadioactiveHaystack.BP_Item_Explosive_RadioactiveHaystack_C",
+        "/Game/Blueprints/MentalAbilities/BP_MentalAbility_Holobob.BP_MentalAbility_Holobob_C",
+        "/Game/Blueprints/MentalAbilities/BP_MentalAbility_Hypnotize_Distract.BP_MentalAbility_Hypnotize_Distract_C",
+        "/Game/Blueprints/Projectiles/BP_ProjectileDisintegrationRay_Smaller.BP_ProjectileDisintegrationRay_Smaller_C",
+        "/Game/Blueprints/Projectiles/BP_ProjectileMindLinkPulseField.BP_ProjectileMindLinkPulseField_C",
+        "/Game/Blueprints/Weapon/Crypto/BP_Zap-O-MaticBeam.BP_Zap-O-MaticBeam_C",
+        "/Game/Blueprints/Weapon/PSI/BP_PSYPulse_Link.BP_PSYPulse_Link_C",
+        "/Game/Blueprints/Weapon/UFO/BP_DeathRayBeam.BP_DeathRayBeam_C",
+        "/Game/Meshes/Characters/Attachments/Crypto_Antenna_Helmet.Crypto_Antenna_Helmet",
+        "/Game/Meshes/Characters/Attachments/Crypto_sombrero.Crypto_sombrero",
+        "/Game/Meshes/Characters/crypto.Crypto",
+        "/Game/Meshes/Characters/crypto_24K_skeletal_mesh.crypto_24K_skeletal_mesh",
+        "/Game/Meshes/Characters/crypto_OG137.crypto_OG137",
+        "/Game/Meshes/Characters/crypto_camouflage.crypto_camouflage",
+        "/Game/Meshes/Characters/crypto_clown.crypto_clown",
+        "/Game/Meshes/Characters/crypto_cowboy_skin.crypto_cowboy_skin",
+        "/Game/Meshes/Characters/crypto_darksiders_skeletal_mesh.crypto_darksiders_skeletal_mesh",
+        "/Game/Meshes/Characters/crypto_elvis_skin.crypto_elvis_skin",
+        "/Game/Meshes/Characters/crypto_frost.crypto_frost",
+        "/Game/Meshes/Characters/crypto_krampus.crypto_krampus",
+        "/Game/Meshes/Characters/crypto_retro_pulp.Crypto_Retro_Pulp",
+        "/Game/Meshes/Characters/crypto_xenowolf_skin.crypto_xenowolf_skin",
+        "/Game/Meshes/Furon_Tech/Orthopox_Drone.Orthopox_Drone",
+        "/Game/UI/PLACEHOLDERS/PLACEHOLDER_Crosshair_ZapOMatic.PLACEHOLDER_Crosshair_ZapOMatic",
+        "/Game/UI/Textures/Menu/Frames/icons-skins-%d_png.icons-skins-%d_png",
+        "/Game/VFX/Blueprints/PSY/BP_PSY_Shield.BP_PSY_Shield_C",
+        "/Game/VFX/CutScenes/Generic/PFX_PoxDroneEngine.PFX_PoxDroneEngine",
+        "/Game/VFX/Materials/Meshes/M_Hologram_01.M_Hologram_01",
+        "/Game/VFX/PFX/Gameplay/MentalAbilities/BrainExtract/PFX_BrainExtractPSI_Explode.PFX_BrainExtractPSI_Explode",
+        "/Game/VFX/PFX/Gameplay/MentalAbilities/Hypno/Distract/PFX_Loop_Stun.PFX_Loop_Stun",
+        "/Game/VFX/PFX/Gameplay/MentalAbilities/Hypno/Follow/PFX_Loop_Follow.PFX_Loop_Follow",
+        "/Game/VFX/PFX/Gameplay/Misc/Cows/PFX_CowExplosion.PFX_CowExplosion",
+        "/Game/VFX/PFX/Gameplay/PSY_Mutan/PFX_MutanChanelingTarget_Anticipation.PFX_MutanChanelingTarget_Anticipation",
+        "/Game/VFX/PFX/Gameplay/PSY_Mutan/PFX_MutanWave.PFX_MutanWave",
+        "/Game/VFX/PFX/Gameplay/Weapons/CharacterDesintegration/PFX_EmbersIonSkeleteonHorizontal.PFX_EmbersIonSkeleteonHorizontal",
+        "/Game/VFX/PFX/Gameplay/Weapons/Mech/PFX_ArmquistRemainingFlames.PFX_ArmquistRemainingFlames",
+        "/Game/VFX/PFX/Gameplay/Weapons/PFX_IonDetoProjectileTrail.PFX_IonDetoProjectileTrail",
+    }) do state.bankAdd(pth) end
+end
 -- everything the powers borrow goes in the asset bank (loaded in the main menu, kept for the session)
 if state.bankAdd then
     for _, pth in ipairs({ DRONE_MESH, DRONE_FX, DRONE_SHOT, SPHERE, SHAPE_MAT, CYLINDER, DISTRACT, HOLOBOB,
@@ -4021,7 +4079,8 @@ CAST.sentry = function(i, p, pc, pawn, pressed, held, dt)
                 s.markOn = best
                 -- a bolt you can see, Zap-O-Matic style: a blue streak (the Ion Detonator's trail,
                 -- catalog 145) flies from the drone to them on an invisible carrier
-                if CFG.SENTRY_BOLT then pcall(function()
+                s.boltN = (s.boltN or 0) + 1
+                if CFG.SENTRY_BOLT ~= false and (not rapid or s.boltN % 3 == 1) then pcall(function()
                     local bl = locOf(best)
                     if not (bl and pos) then return end
                     local carrier = spawnSphere(pos, 0.1, nil)
@@ -4774,6 +4833,8 @@ end
           icon = { { "icon", "sonic" }, { "ufo", "sonic" } } },
         { key = "Gamepad_FaceButton_Bottom", btn = "A", label = "Quantum Deconstructor", match = { "Quantum", "Deconstruct", "Decontruct" },
           icon = { { "icon", "quantum" }, { "ufo", "quantum" }, { "decon" } } },
+        -- not a weapon: out of the saucer, back on foot
+        { key = "Gamepad_DPad_Down", btn = "D-pad down", label = "Get out and walk", exit = true, match = {}, icon = {} },
     }
     local function inSaucer(pawn) return valid(pawn) and OK.nameOf(pawn):find("UFO") ~= nil end
     state.wheelInSaucer = inSaucer
@@ -4807,7 +4868,7 @@ end
         local at = currentIndex(list, cur) or 0
         for step = 1, #UFO_WEAPONS do
             local k = (at + step - 1) % #UFO_WEAPONS + 1
-            if k ~= at and ufoFind(list, UFO_WEAPONS[k]) then
+            if k ~= at and not UFO_WEAPONS[k].exit and ufoFind(list, UFO_WEAPONS[k]) then
                 wlog("P%d saucer LB tap: next weapon %s", i, UFO_WEAPONS[k].label)
                 ufoEquip(i, pawn, k)
                 return
@@ -4903,7 +4964,7 @@ end
         local at = currentIndex(list, cur)
         for k, e in ipairs(UFO_WEAPONS) do
             local c = o.cards[k]
-            local have = ufoFind(list, e) ~= nil
+            local have = e.exit or ufoFind(list, e) ~= nil
             local picked = p.ufoPending == k
             local col = not have and COL.grey or (picked and COL.yellow or (k == at and COL.cyan or COL.white))
             setColor(c.label, col)
@@ -4967,7 +5028,14 @@ end
                     p.ufoPending = nil
                     local wasOpen = p.ufoOverlay ~= nil
                     closeUfo(p)
-                    if pick then OK.later(0.1, "ufoEquip" .. i, function() ufoEquip(i, pawn, pick) end)
+                    if pick and UFO_WEAPONS[pick].exit then
+                        OK.later(0.1, "ufoExit" .. i, function()
+                            local fn = (i == 1) and state.trP1Saucer or state.trP2Saucer
+                            local ok, err = false, "not available here"
+                            if fn then ok, err = pcall(fn, "On foot") end
+                            wlog("P%d saucer wheel: get out and walk (%s)", i, ok and "ok" or tostring(err))
+                        end)
+                    elseif pick then OK.later(0.1, "ufoEquip" .. i, function() ufoEquip(i, pawn, pick) end)
                     elseif short and not wasOpen then ufoCycle(i, pawn) end
                 end
             end
@@ -5007,6 +5075,33 @@ end)()
             dir = { X = math.cos(pt) * math.cos(y), Y = math.cos(pt) * math.sin(y), Z = math.sin(pt) }
         end)
         if not (from and dir) then return nil end
+        -- the game's crosshair sits above the middle of the view (m_fCrosshairOffsetY): aim
+        -- through that point, not the middle (the middle looks at the ground a few metres ahead)
+        pcall(function()
+            local tc = subObj(pawn, "m_pTargetComponent")
+            local o = tc and tc.m_fCrosshairOffsetY
+            if type(o) ~= "number" then return end
+            local vs = StaticFindObject("/Script/UMG.Default__WidgetLayoutLibrary"):GetViewportSize(OK.getWorld())
+            local sc = StaticFindObject("/Script/UMG.Default__WidgetLayoutLibrary"):GetViewportScale(OK.getWorld())
+            local W, H = vs.X, vs.Y
+            if not (W and H and W > 0) then return end
+            local sx = W * 0.5
+            if valid(state.p2) and state.splitVertical ~= false then
+                sx = (OK.keyOf(pc) == OK.keyOf(state.p2)) and W * 0.75 or W * 0.25
+            end
+            local sy = H * (0.5 - o)
+            local wl, wd = {}, {}
+            local ok = StaticFindObject("/Script/Engine.Default__GameplayStatics"):DeprojectScreenToWorld(pc, { X = sx, Y = sy }, wl, wd)
+            if ok and type(wd.X) == "number" then
+                local dot = wd.X * dir.X + wd.Y * dir.Y + wd.Z * dir.Z
+                local oldZ = dir.Z
+                if dot > 0.85 then dir = { X = wd.X, Y = wd.Y, Z = wd.Z } end
+                if not state.aimDeprojLogged then
+                    state.aimDeprojLogged = true
+                    wlog("Aim: through the crosshair (offset %.3f, %.1f degrees above the middle)", o, math.deg(math.asin(math.max(-1, math.min(1, wd.Z)))) - math.deg(math.asin(math.max(-1, math.min(1, oldZ)))))
+                end
+            end
+        end)
         local to = { X = from.X + dir.X * range, Y = from.Y + dir.Y * range, Z = from.Z + dir.Z * range }
         local hit = {}
         local okT, got = pcall(function()
@@ -5033,6 +5128,15 @@ end)()
         { name = "Call Saucer", cost = "free", ready = true, beta = true, cast = "callsaucer",
           desc = "LT: your saucer comes to you, anywhere (LT again in the saucer: back on foot). Experimental." },
     }
+    -- back on the wheel (they were taken off earlier; the code was kept)
+    NEW[#NEW + 1] = { name = "Psychic Ragdoll", cost = "1", ready = true, beta = true, cast = "ragdoll",
+        desc = "LT: people in front of you go limp and get thrown back." }
+    NEW[#NEW + 1] = { name = "Zero-G Cone", cost = "3", ready = true, beta = true, cast = "zerog",
+        desc = "LT: everyone in a cone in front of you floats up and drifts." }
+    NEW[#NEW + 1] = { name = "Kinetic Overload", cost = "1-2", ready = true, beta = true, cast = "kinetic",
+        desc = "Tap LT: the person you aim at can't stop bouncing. Hold LT: a purple bowling ball grows; let go to roll it." }
+    NEW[#NEW + 1] = { name = "Psychic Tether", cost = "1", ready = true, beta = true, cast = "tether",
+        desc = "LT: a psychic grapple where you look; it pulls you to what it hits. LT again lets go." }
     for _, e in ipairs(NEW) do POWERS[#POWERS + 1] = e end
     POWER_COLOR["Blink"] = { R = 0.4, G = 0.8, B = 1.0, A = 1 }
     POWER_COLOR["Swap Places"] = { R = 0.9, G = 0.5, B = 1.0, A = 1 }
