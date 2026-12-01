@@ -2682,14 +2682,17 @@ end
 
 local crosshairHooked = false
 local function startCrosshairFix()
-    if crosshairHooked or not CFG.AIM_CENTER_FIX then return end
+    if crosshairHooked then return end
+    -- the per-frame hook is needed in one-player games too: without it every job (the wheel,
+    -- the powers, the drone, the disc) only ran 4 times a second
+    if not valid(FindFirstOf("BP_CharacterPlayer_C")) then return end
     local ok, err = pcall(function()
         RegisterHook(KB_TICK_FN, function(Context)
             pcall(function()
                 local now = os.clock()
                 state.lastTick = now
                 runTickJobs(now)
-                if not valid(state.p2) then
+                if not (CFG.AIM_CENTER_FIX and valid(state.p2)) then
                     if xhair[1] then restoreCrosshair() end
                     return
                 end
@@ -2706,7 +2709,10 @@ local function startCrosshairFix()
     end)
     crosshairHooked = ok
     state.tickHooked = ok
-    log("Split-screen crosshair fix: %s", ok and "on (each crosshair centred on its own half)" or ("FAILED: " .. tostring(err)))
+    if ok or not state.tickHookFailLogged then
+        state.tickHookFailLogged = not ok
+        log("Per-frame hook (jobs every frame, split-screen crosshair fix): %s", ok and "on" or ("FAILED: " .. tostring(err)))
+    end
 end
 
 -- Flip a gamepad axis for Player 2 only, with Unreal's InvertAxisKey command on P2's controller.
@@ -7065,7 +7071,10 @@ LoopAsync(250, function()
     -- Once the character tick runs the jobs, this timer thread stops for good: any Lua running
     -- here at the same moment as the game thread is what corrupts UE4SS ("Ref was not function").
     if state.tickHooked then return true end
-    runGame("tickJobs", function() runTickJobs(os.clock()) end)
+    runGame("tickJobs", function()
+        pcall(startCrosshairFix)            -- start the per-frame hook as soon as a player exists
+        runTickJobs(os.clock())
+    end)
     return false
 end)
 
@@ -7345,6 +7354,33 @@ log("Keys: Ctrl+Y add Player 2 | Ctrl+I remove Player 2 | Ctrl+T bring P2 to P1 
     -- NPC spawner: any person/animal type loaded on this map, spawned in front of Player 1.
     local spawned = {}
     onWorldChange(function() spawned = {} end)
+    -- every kind of person / animal seen on any map is kept in npcs.txt (by its path), so it
+    -- can be spawned anywhere: it's loaded from the game files when picked
+    local NPC_FILE = "ue4ss/Mods/OverkillCoop/npcs.txt"
+    state.npcKnown = state.npcKnown or nil
+    local function npcKnown()
+        if state.npcKnown then return state.npcKnown end
+        state.npcKnown = {}
+        local f = io.open(NPC_FILE, "r")
+        if f then
+            for line in f:lines() do
+                local short, path = line:match("^(%S+)%s+(/%S+)")
+                if short then state.npcKnown[short] = path end
+            end
+            f:close()
+        end
+        return state.npcKnown
+    end
+    local function npcSave()
+        local f = io.open(NPC_FILE, "w")
+        if not f then return end
+        f:write("# Third Eye Decalcified Co-op: every kind of NPC / animal seen (Trainer > Spawn & travel)\n")
+        local names = {}
+        for n in pairs(npcKnown()) do names[#names + 1] = n end
+        table.sort(names)
+        for _, n in ipairs(names) do f:write(n .. " " .. state.npcKnown[n] .. "\n") end
+        f:close()
+    end
     local function npcClasses()
         local list, seen = {}, {}
         -- the kinds of people/animals in this map right now (taken from the actors themselves)
@@ -7363,12 +7399,23 @@ log("Keys: Ctrl+Y add Player 2 | Ctrl+I remove Player 2 | Ctrl+T bring P2 to P1 
                 end
             end
         end)
+        local known, added = npcKnown(), 0
         for _, c in ipairs(classes) do
             local n = nameOf(c)
             if n:find("BP_", 1, true) and not n:find("Player", 1, true) and not n:find("SKEL_", 1, true)
                 and not n:find("REINST", 1, true) then
                 local short = n:match("([%w_]+)_C$") or n:match("[^%.]+$")
                 if short and not seen[short] then seen[short] = c; list[#list + 1] = short end
+                local path = n:match("%s(/%S+)$")
+                if short and path and not known[short] then known[short] = path; added = added + 1 end
+            end
+        end
+        if added > 0 then npcSave(); log("NPC list: %d new kind(s) kept for every map (npcs.txt)", added) end
+        -- the ones from other maps: on the list too, loaded when picked
+        for short, path in pairs(known) do
+            if not seen[short] then
+                list[#list + 1] = short
+                seen[short] = setmetatable({}, { __index = { path = path } })
             end
         end
         table.sort(list)
@@ -7384,7 +7431,7 @@ log("Keys: Ctrl+Y add Player 2 | Ctrl+I remove Player 2 | Ctrl+T bring P2 to P1 
     end
     local function spawnNpc(label)
         local _, byName = npcClasses()
-        local c = byName[label]
+        local c = state.npcClassFor and state.npcClassFor(byName, label) or byName[label]
         if not valid(c) then log("Trainer: %s isn't loaded on this map", label); return end
         local pawn = getPawn(player1Controller())
         if not valid(pawn) then return end
@@ -7415,10 +7462,24 @@ log("Keys: Ctrl+Y add Player 2 | Ctrl+I remove Player 2 | Ctrl+T bring P2 to P1 
         log("Trainer: spawned %d x %s", made, label)
     end
     -- for other parts of the mod (raining people): spawn one of this map's NPC types at a spot
+    local function npcClassFor(byName, label)
+        local c = byName[label]
+        if type(c) == "table" and c.path then
+            local path = c.path
+            local lc = StaticFindObject(path)
+            if not valid(lc) and state.loadClass then lc = state.loadClass(path) end
+            if not valid(lc) then pcall(function() lc = LoadAsset(path) end) end
+            if valid(lc) then byName[label] = lc; return lc end
+            log("Trainer: %s couldn't be loaded on this map", label)
+            return nil
+        end
+        return valid(c) and c or nil
+    end
+    state.npcClassFor = npcClassFor
     state.npcTypes = function() return npcClasses() end
     state.spawnNpcAt = function(label, pos, yaw)
         local _, byName = npcClasses()
-        local c = byName[label]
+        local c = npcClassFor(byName, label)
         if not valid(c) then return nil end
         local statics, world = getStatics(), getWorld()
         yaw = yaw or 0
@@ -8737,7 +8798,10 @@ log("Keys: Ctrl+Y add Player 2 | Ctrl+I remove Player 2 | Ctrl+T bring P2 to P1 
     -- Player 1 saucer (same idea as Player 2's, for a quick saucer anywhere).
     local p1ufo, p1walker = nil, nil
     onWorldChange(function() p1ufo, p1walker = nil, nil end)
-    local function applyP1Saucer(label)
+    local applyP1Saucer
+    state.trP1Saucer = function(label) return applyP1Saucer(label) end
+    state.trP2Saucer = function(label) if applyP2Saucer then return applyP2Saucer(label) end end
+    function applyP1Saucer(label)
         local pc = player1Controller()
         if not valid(pc) then return end
         local statics, world = getStatics(), getWorld()
@@ -8897,9 +8961,10 @@ log("Keys: Ctrl+Y add Player 2 | Ctrl+I remove Player 2 | Ctrl+T bring P2 to P1 
         end
     end
 
-    local PAGES = { "Welcome", "Controls", "Players", "World", "Spawn & travel", "Active", "Known issues", "Projectiles", "Upgrades" }
+    local PAGES = { "Welcome", "Controls", "Players", "World", "Spawn & travel", "Active", "Known issues", "Projectiles", "Upgrades",
+        "Combat & Powers", "Fun", "Co-op" }
     -- the order the tabs are shown and stepped through (page numbers stay as they are)
-    local TAB_ORDER = { 1, 6, 2, 3, 4, 5, 8, 9, 7 }
+    local TAB_ORDER = { 1, 6, 3, 10, 8, 9, 4, 11, 5, 12, 2, 7 }
     local function tabStep(page, dir)
         local at = 1
         for k, pg in ipairs(TAB_ORDER) do if pg == page then at = k end end
@@ -8908,6 +8973,19 @@ log("Keys: Ctrl+Y add Player 2 | Ctrl+I remove Player 2 | Ctrl+T bring P2 to P1 
     local PAGE_OF = { time = 4, set = 4, foreign = 4, fog = 4, speed = 4, gravity = 4, bounds = 4,
         ignore = 3, riot = 3, wanted = 3, holo = 3, ammo = 3, ufoweap = 3, p2ufo = 3, p1ufo = 3, god = 3, fuel = 3, hyp = 3, size1 = 3, size2 = 3,
         spawncount = 5, spawn = 5, despawn = 5, tp = 5, start = 5, save = 1 }
+    -- the pages sorted by what they're for (every option kept): rows moved off the old pages
+    local PAGE_REMAP = {
+        -- Combat & Powers
+        x_conc = 10, x_chain = 10, x_pkblue = 10, x_pkfloat = 10, holo = 10, hyp = 10, ufoweap = 10,
+        x_wreck = 10, x_ff = 10, ammo = 10,
+        -- World (rules)
+        ignore = 4, wanted = 4,
+        -- Fun
+        riot = 11, x_bounce = 11, x_fragile = 11, x_nodeath = 11, x_rain = 11, x_slow = 11, x_hat = 11,
+        -- Co-op
+        x_bars = 12, x_leash = 12, x_party = 12,
+    }
+    for k, pg in pairs(PAGE_REMAP) do if PAGE_OF[k] then PAGE_OF[k] = pg end end
     local WELCOME = {
         { "THIRD EYE DECALCIFIED CO-OP  (early access beta)", true },
         { "Split-screen co-op, an overhauled PK, a mind & weapons wheel with new mind powers, and a trainer." },
@@ -9089,7 +9167,7 @@ log("Keys: Ctrl+Y add Player 2 | Ctrl+I remove Player 2 | Ctrl+T bring P2 to P1 
             end
             if padMode then pcall(function() local sl = tabs:AddChildToHorizontalBox(chip("OK_TabLB", "LB")); sl:SetVerticalAlignment(2) end) end
             for _, pi in ipairs(TAB_ORDER) do
-                local TAB_SHORT = { ["Spawn & travel"] = "Travel", ["Known issues"] = "Issues", ["Projectiles"] = "Shots" }
+                local TAB_SHORT = { ["Spawn & travel"] = "Travel", ["Known issues"] = "Issues", ["Projectiles"] = "Shots", ["Combat & Powers"] = "Combat" }
                 local pn = TAB_SHORT[PAGES[pi]] or PAGES[pi]
                 local t
                 if pi == page then
@@ -9219,7 +9297,7 @@ log("Keys: Ctrl+Y add Player 2 | Ctrl+I remove Player 2 | Ctrl+T bring P2 to P1 
             local list = { "(pick who to spawn)" }
             for _, t in ipairs(types) do list[#list + 1] = t end
             row("spawncount", "How many to spawn", { "1", "3", "5", "10" }, state.trSpawnCount or "3", function(v) state.trSpawnCount = v end)
-            row("spawn", "Spawn in front of Player 1 (types on this map)", list, list[1], spawnNpc)
+            row("spawn", "Spawn in front of Player 1 (every kind seen on any map)", list, list[1], spawnNpc)
             row("despawn", "Spawned NPCs", { "(keep them)", "Remove the ones I spawned" }, "(keep them)", despawnAll)
         end
         row("ignore", "NPCs ignore both players (invisible)", { "Off", "On" }, state.trIgnore or "Off", applyIgnore)
@@ -9246,7 +9324,7 @@ log("Keys: Ctrl+Y add Player 2 | Ctrl+I remove Player 2 | Ctrl+T bring P2 to P1 
         pcall(dumpAlertSystem)
         -- rows added by other parts of the mod (state.trainerExtras: key, page, label, options, get, set)
         for _, e in ipairs(state.trainerExtras or {}) do
-            PAGE_OF[e.key] = e.page
+            PAGE_OF[e.key] = PAGE_REMAP[e.key] or e.page
             if (not e.p2only or valid(state.p2)) and (not e.show or e.show()) then
                 local okG, cur = pcall(e.get)
                 row(e.key, e.label, e.options, okG and cur or e.options[1], function(v)
@@ -10198,6 +10276,12 @@ end)()
         return valid(c) and c or nil
     end
     state.projClassFor = classFor
+    state.projNames = function()
+        local out = {}
+        for n, k in pairs(knownKind) do if k == "proj" then out[#out + 1] = n end end
+        table.sort(out)
+        return out
+    end
     local function refreshProjectiles()
         local seen = {}
         for n, k in pairs(knownKind) do if k == "proj" then seen[n] = true end end

@@ -174,7 +174,16 @@ local RETICLES = {
 }
 local retIdx = 0
 local retImg, retText = nil, nil
+local SPRITE_DIR = "/Game/UI/Textures/basic/Frames/"
 local function reticleTexture(name)
+    -- the game's HUD pictures (paper sprites, like the "!" and "?" over people's heads) by
+    -- their name; the placeholder textures otherwise
+    if name:find("^Tex2D_") then
+        local sp = SPRITE_DIR .. name .. "." .. name
+        local t = StaticFindObject(sp)
+        if not valid(t) then pcall(function() t = LoadAsset(sp) end) end
+        if valid(t) then return t, true end
+    end
     local path = "/Game/UI/PLACEHOLDERS/" .. name .. "." .. name
     local t = StaticFindObject(path)
     if not valid(t) then pcall(function() t = LoadAsset(path) end) end
@@ -367,7 +376,7 @@ local function markFail(why)
     return nil
 end
 local function buildTexMarker(pc, texName, size)
-    local tex = reticleTexture(texName)
+    local tex, isSprite = reticleTexture(texName)
     if not tex then return markFail("no picture " .. tostring(texName)) end
     local wbl = StaticFindObject("/Script/UMG.Default__WidgetBlueprintLibrary")
     local template = nil
@@ -385,7 +394,8 @@ local function buildTexMarker(pc, texName, size)
     if not (valid(sb) and valid(img)) then return markFail("parts") end
     pcall(function() sb:SetWidthOverride(size); sb:SetHeightOverride(size) end)
     pcall(function() sb:AddChild(img) end)
-    pcall(function() img:SetBrushFromTexture(tex, false) end)
+    if isSprite then pcall(function() img:SetBrushResourceObject(tex) end)
+    else pcall(function() img:SetBrushFromTexture(tex, false) end) end
     pcall(function() img:SetBrushSize({ X = size, Y = size }) end)
     pcall(function() tree.RootWidget = sb end)
     pcall(function() sb:SetVisibility(4) end)

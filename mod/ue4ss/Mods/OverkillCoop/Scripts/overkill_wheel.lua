@@ -1970,10 +1970,13 @@ CAST.blackhole = function(i, p, pc, pawn, pressed)
     local function centerFn() return c end
     lightningRing(centerFn, 6, function(f) return 420 * (1 - f) + 90 end, CFG.BLACK_HOLE_SECONDS, 0)
     wlog("P%d Black Hole PK on %s%s", i, OK.nameOf(t), core and "" or " (no sphere model)")
+    -- the pull waits a moment for the black hole's look to show (it lagged behind the pull)
+    local pullDelay = CFG.BLACK_HOLE_PULL_DELAY or 0.5
     addJob("blackhole", function(dt)
         local now = os.clock()
         local age = now - t0
         if valid(t) then pin(t, c) end
+        if age < pullDelay then scaleTo(core, 0.3 + age * 1.2) return true end
         scaleTo(core, 0.9 + 0.25 * math.sin(age * 14) + age * 0.25)
         if valid(core) then pcall(function() core:K2_SetActorRotation({ Pitch = age * 300, Yaw = age * 520, Roll = 0 }, false) end) end
         local R = CFG.BLACK_HOLE_RANGE
@@ -2925,11 +2928,12 @@ local function radioactiveGlow(n)
     end)
     return light
 end
-CAST.overload = function(i, p, pc, pawn, pressed)
-    if not pressed then return end
-    local n = aimedNPC(pc, pawn, 1600)
-    if not n then wlog("P%d Overload Mutation: nobody in front of you", i) return end
-    if not spend(p, 3) then wlog("P%d: not enough concentration", i) return end
+-- Overload on one person (from the power, or caught in another overload's blast: gen counts
+-- the links of the chain)
+state.overloaded = {}
+OK.onWorldChange(function() state.overloaded = {} end)
+state.overloadOn = function(i, pawn, n, gen)
+    local overloaded, overloadOn = state.overloaded, state.overloadOn
     if not state.texMarkerAt then mark(n, "Overload Mutation", CFG.OVERLOAD_SECONDS) end   -- the crosshair picture replaces the words
     setOutline(n, true)
     local light = radioactiveGlow(n)
@@ -2943,7 +2947,9 @@ CAST.overload = function(i, p, pc, pawn, pressed)
         runAway(n, me, CFG.OVERLOAD_FUSE or 5)
     end)
     local key = OK.keyOf(n)
-    local t0, lastAt = os.clock(), nil
+    if overloaded[key] then return end
+    overloaded[key] = true
+    local t0, lastAt, lateShown = os.clock(), nil, false
     addJob("overload", function()
         if not valid(n) then return false end
         local c = locOf(n)
@@ -2955,8 +2961,23 @@ CAST.overload = function(i, p, pc, pawn, pressed)
                 local fx = playFx("cowBlast", at, CFG.OVERLOAD_FX_SCALE or 1.6)
                 playSound("boomSound", at, 1.0)
                 local how = fx and "the radioactive cow's green blast" or gameExplosion(at, pawn)
+                -- contagious: people the blast catches are overloaded too (a few, a few links deep)
+                local caught = {}
+                if CFG.OVERLOAD_CONTAGIOUS ~= false and (gen or 0) < (CFG.OVERLOAD_CHAIN_DEPTH or 3) then
+                    local skip = playerKeys()
+                    for _, m in ipairs(npcList()) do
+                        local mk = valid(m) and OK.keyOf(m)
+                        if mk and mk ~= key and not skip[mk] and not overloaded[mk] and #caught < (CFG.OVERLOAD_CHAIN_PER_BLAST or 4) then
+                            local ml = locOf(m)
+                            if ml and dist(ml, at) < CFG.OVERLOAD_RADIUS and math.random() < (CFG.OVERLOAD_CHAIN_CHANCE or 0.6) then caught[#caught + 1] = m end
+                        end
+                    end
+                end
                 local cnt = blast(at, pawn, CFG.OVERLOAD_RADIUS, key)
-                wlog("Overload Mutation went off (%s): %d caught in it", how or "mod blast", cnt)
+                for _, m in ipairs(caught) do
+                    after(0.35 + math.random() * 0.4, function() if valid(m) then overloadOn(i, pawn, m, (gen or 0) + 1) end end)
+                end
+                wlog("Overload Mutation went off (%s): %d caught in it, %d overloaded by it (link %d)", how or "mod blast", cnt, #caught, gen or 0)
             end
             return false
         end
@@ -2966,24 +2987,39 @@ CAST.overload = function(i, p, pc, pawn, pressed)
             pcall(function() OK.setRatio(OK.stat(n, "m_pHealthStat"), 0) end)
         end
         if os.clock() - t0 > CFG.OVERLOAD_SECONDS then return false end   -- the glow fades after a while
-        -- the crosshair picture (PLACEHOLDER_Crosshair_AnalProbe, viewer no. 11) on their body,
-        -- on every player's screen, instead of the word label
+        -- the game's own overhead "?" (the one people get when they're curious) above their
+        -- head, turning into the "!" for the last moments before they blow, on every player's
+        -- screen, instead of the word label
         local shown = false
         if c and state.texMarkerAt then
+            local late = os.clock() - t0 > (CFG.OVERLOAD_FUSE or 5) - (CFG.OVERLOAD_BANG_SECONDS or 1.5)
+            local pic = late and (CFG.OVERLOAD_MARKER_LATE or "Tex2D_Icon_Overhead_Alert03_png") or (CFG.OVERLOAD_MARKER or "Tex2D_Icon_Overhead_Alert02_png")
+            local tag = late and "!" or "?"
             for vi, vpc in ipairs(controllers()) do
-                local okM, made = pcall(state.texMarkerAt, "overload" .. key .. "_" .. vi, vpc, CFG.OVERLOAD_MARKER or "PLACEHOLDER_Crosshair_AnalProbe",
-                    { X = c.X, Y = c.Y, Z = c.Z + 20 }, CFG.OVERLOAD_MARKER_SIZE or 64)
+                local id = "overload" .. key .. "_" .. vi
+                if late and not lateShown then pcall(state.texMarkerHide, id .. "?") end
+                local okM, made = pcall(state.texMarkerAt, id .. tag, vpc, pic,
+                    { X = c.X, Y = c.Y, Z = c.Z + 120 }, CFG.OVERLOAD_MARKER_SIZE or 56)
                 if okM and made then shown = true end
             end
+            if late then lateShown = true end
         end
         if not shown then mark(n, "Overload Mutation", 2) end
         return true
     end, function()
-        if state.texMarkerHide then for vi = 1, 4 do pcall(state.texMarkerHide, "overload" .. key .. "_" .. vi) end end
+        if state.texMarkerHide then for vi = 1, 4 do for _, tg in ipairs({ "", "?", "!" }) do pcall(state.texMarkerHide, "overload" .. key .. "_" .. vi .. tg) end end end
         if valid(light) then pcall(function() light:K2_DestroyActor() end) end
         if valid(n) then setOutline(n, false) end
+        overloaded[key] = nil
     end)
-    wlog("P%d Overload Mutation on %s (glowing; blows up when they die)", i, OK.nameOf(n))
+    wlog("P%d Overload Mutation on %s (glowing; blows up when they die)%s", i, OK.nameOf(n), (gen or 0) > 0 and (" [caught, link " .. gen .. "]") or "")
+end
+CAST.overload = function(i, p, pc, pawn, pressed)
+    if not pressed then return end
+    local n = aimedNPC(pc, pawn, 1600)
+    if not n then wlog("P%d Overload Mutation: nobody in front of you", i) return end
+    if not spend(p, 3) then wlog("P%d: not enough concentration", i) return end
+    state.overloadOn(i, pawn, n, 0)
 end
 
 ------------------------------------------------------------------------------------------
@@ -4057,6 +4093,7 @@ local function powersTick(i, p, pc, pawn)
     local pressed = lt and not p.ltWas
     p.ltWas = lt
     if not (pw and pw.cast and CAST[pw.cast]) or CFG.MIND_POWERS == false then return end
+    if pressed or lt then state.castCtx = { i = i, pawn = pawn, pc = pc, power = pw.name, at = now, links = 0 } end
     local ok, err = pcall(CAST[pw.cast], i, p, pc, pawn, pressed, lt, dt)
     if not ok and not p.castErr then p.castErr = true; wlog("P%d %s failed: %s", i, pw.name, tostring(err)) end
 end
@@ -4399,8 +4436,9 @@ OK.addTickJob("mindWheel", 0.0, function()
             end
             local sel = p.sel or 1
             local r, c = (sel - 1) // 4, (sel - 1) % 4
-            if edge(p, pc, "Gamepad_DPad_Up") then r = (r + 3) % 4 end
-            if edge(p, pc, "Gamepad_DPad_Down") then r = (r + 1) % 4 end
+            local rows = math.max(4, (#POWERS + 3) // 4)     -- more powers: more rows
+            if edge(p, pc, "Gamepad_DPad_Up") then r = (r + rows - 1) % rows end
+            if edge(p, pc, "Gamepad_DPad_Down") then r = (r + 1) % rows end
             if edge(p, pc, "Gamepad_DPad_Left") then c = (c + 3) % 4 end
             if edge(p, pc, "Gamepad_DPad_Right") then c = (c + 1) % 4 end
             local newSel = r * 4 + c + 1
@@ -4802,4 +4840,322 @@ end
         end
     end)
     wlog("Saucer weapon wheel ready (LB in a saucer)")
+end)()
+
+------------------------------------------------------------------------------------------
+-- Update 3: new powers (Blink, Swap Places, Weapon Shots, Call Saucer), PK costing
+-- concentration, Pox's hologram riding the drone, the game's own mind-link look and
+-- Crypto's hand pose on every power, Holobob with weapons. Helpers shared with the
+-- trainer's fun options (overkill_fun.lua) through state.wx.
+------------------------------------------------------------------------------------------
+;(function()
+    state.wx = {
+        fling = fling, hurt = hurt, kill = kill, goLimp = goLimp, playFx = playFx, gameExplosion = gameExplosion,
+        npcList = npcList, carList = carList, locOf = locOf, spawnSphere = spawnSphere, after = after,
+        moveTo = moveTo, destroy = destroy, aimedNPC = aimedNPC, isNPC = isNPC, controllers = controllers,
+        getPawn = getPawn, P = P, DOT = DOT, pkAbility = pkAbility, letGo = letGo, playerKeys = playerKeys,
+    }
+    state.pkHeldOf = function(pawn)
+        local ab = pkAbility(pawn)
+        local t = nil
+        if ab then pcall(function() local h = ab.m_pActiveTarget; if valid(h) then t = h end end) end
+        return t, ab
+    end
+
+    -- where the crosshair lands (a line from the camera)
+    local function aimHit(pc, pawn, range)
+        local from, dir = nil, nil
+        pcall(function()
+            local cm = pc.PlayerCameraManager
+            from = cm:GetCameraLocation()
+            local r = cm:GetCameraRotation()
+            local y, pt = math.rad(r.Yaw), math.rad(r.Pitch)
+            dir = { X = math.cos(pt) * math.cos(y), Y = math.cos(pt) * math.sin(y), Z = math.sin(pt) }
+        end)
+        if not (from and dir) then return nil end
+        local to = { X = from.X + dir.X * range, Y = from.Y + dir.Y * range, Z = from.Z + dir.Z * range }
+        local hit = {}
+        local okT, got = pcall(function()
+            return StaticFindObject("/Script/Engine.Default__KismetSystemLibrary"):LineTraceSingle(OK.getWorld(), from, to, 0, false, { pawn }, 0, hit, true,
+                { R = 0, G = 0, B = 0, A = 0 }, { R = 0, G = 0, B = 0, A = 0 }, 0)
+        end)
+        local at = nil
+        if okT and got then
+            pcall(function() at = hit.ImpactPoint or hit.Location end)
+            if at and type(at.X) ~= "number" then at = nil end
+        end
+        return at, dir, from, to
+    end
+    state.aimHit = aimHit
+
+    -- the new powers, at the end of the grid (a fifth row)
+    local NEW = {
+        { name = "Blink", cost = "1", ready = true, beta = true, cast = "blink",
+          desc = "LT: teleport to wherever you aim (a wall stops you just short of it)." },
+        { name = "Swap Places", cost = "1", ready = true, beta = true, cast = "swap",
+          desc = "LT on someone: you swap places with them." },
+        { name = "Weapon Shots", cost = "free", ready = true, beta = true, cast = "weaponshot",
+          desc = "LT: fires one of the game's projectiles at where you aim. Each press, the next one on the list (or the one picked in Trainer > Combat & Powers). For testing." },
+        { name = "Call Saucer", cost = "free", ready = true, beta = true, cast = "callsaucer",
+          desc = "LT: your saucer comes to you, anywhere (LT again in the saucer: back on foot). Experimental." },
+    }
+    for _, e in ipairs(NEW) do POWERS[#POWERS + 1] = e end
+    POWER_COLOR["Blink"] = { R = 0.4, G = 0.8, B = 1.0, A = 1 }
+    POWER_COLOR["Swap Places"] = { R = 0.9, G = 0.5, B = 1.0, A = 1 }
+
+    local function flash(at)
+        pcall(lightningRing, function() return at end, 5, function(f) return 60 + f * 160 end, 0.35, 0)
+    end
+
+    CAST.blink = function(i, p, pc, pawn, pressed)
+        if not pressed then return end
+        local at, dir = aimHit(pc, pawn, CFG.BLINK_RANGE or 4000)
+        local me = locOf(pawn)
+        if not (me and dir) then return end
+        if not at then
+            local r = CFG.BLINK_RANGE or 4000
+            at = { X = me.X + dir.X * r, Y = me.Y + dir.Y * r, Z = me.Z + dir.Z * r }
+        end
+        if not spend(p, 1) then wlog("P%d: not enough concentration", i) return end
+        -- just short of what was hit, a little above it
+        local dest = { X = at.X - dir.X * 90, Y = at.Y - dir.Y * 90, Z = at.Z - dir.Z * 90 + 60 }
+        flash({ X = me.X, Y = me.Y, Z = me.Z })
+        pcall(function() pawn:K2_SetActorLocation(dest, false, {}, true) end)
+        pcall(function() subObj(pawn, "CharacterMovement").Velocity = { X = 0, Y = 0, Z = 0 } end)
+        flash(dest)
+        wlog("P%d Blink: %.0f m", i, dist(me, dest) / 100)
+    end
+
+    CAST.swap = function(i, p, pc, pawn, pressed)
+        if not pressed then return end
+        local n = aimedNPC(pc, pawn, CFG.SWAP_RANGE or 3000)
+        if not n then wlog("P%d Swap Places: nobody in front of you", i) return end
+        local a, b = locOf(pawn), locOf(n)
+        if not (a and b) then return end
+        if not spend(p, 1) then wlog("P%d: not enough concentration", i) return end
+        arcTo(pawn, n, 0.4)
+        pcall(function() n:K2_SetActorLocation({ X = a.X, Y = a.Y, Z = a.Z + 20 }, false, {}, true) end)
+        pcall(function() pawn:K2_SetActorLocation({ X = b.X, Y = b.Y, Z = b.Z + 20 }, false, {}, true) end)
+        flash(a); flash(b)
+        mark(n, "Swap Places", 1.5)
+        wlog("P%d swapped places with %s", i, OK.nameOf(n))
+    end
+
+    -- every projectile the mod knows (projectiles.txt): one per press, or the one picked
+    local shotAt = 0
+    CAST.weaponshot = function(i, p, pc, pawn, pressed)
+        if not pressed or os.clock() < shotAt then return end
+        shotAt = os.clock() + 0.25
+        local names = state.projNames and state.projNames() or {}
+        if #names == 0 then wlog("Weapon Shots: no projectiles known yet") return end
+        local pick = state.weaponShotPick
+        local name
+        if pick and pick ~= "Cycle through all" then name = pick
+        else
+            p.wsIndex = (p.wsIndex or 0) % #names + 1
+            name = names[p.wsIndex]
+        end
+        local cls = state.projClassFor and state.projClassFor(name, {})
+        if not valid(cls) then wlog("Weapon Shots: %s couldn't be loaded", name) return end
+        local at, dir, from = aimHit(pc, pawn, 20000)
+        local me = locOf(pawn)
+        if not (me and dir) then return end
+        local start = { X = me.X + dir.X * 120, Y = me.Y + dir.Y * 120, Z = me.Z + 60 }
+        local to = at or { X = start.X + dir.X * 8000, Y = start.Y + dir.Y * 8000, Z = start.Z + dir.Z * 8000 }
+        local ok = pcall(fireProjectile, cls, start, to, pawn, CFG.WEAPON_SHOT_SPEED or 6000, false)
+        p.powerLabel = "Weapon Shots: " .. name
+        wlog("P%d Weapon Shots: %s (%s)", i, name, ok and "fired" or "failed")
+    end
+
+    CAST.callsaucer = function(i, p, pc, pawn, pressed)
+        if not pressed then return end
+        local fn = (i == 1) and state.trP1Saucer or state.trP2Saucer
+        if not fn then wlog("P%d Call Saucer: not available here", i) return end
+        local inSaucer = state.wheelInSaucer and state.wheelInSaucer(pawn)
+        local ok, err = pcall(fn, inSaucer and "On foot" or "Fly a saucer")
+        wlog("P%d Call Saucer: %s (%s)", i, inSaucer and "back on foot" or "saucer called", ok and "ok" or tostring(err))
+    end
+
+    ------------------------------------------------------------------------------------------
+    -- PK costs concentration (trainer): the bar drains while you hold something; when it's
+    -- empty, it's let go
+    ------------------------------------------------------------------------------------------
+    local PK_COST = { ["Off"] = 0, ["Light"] = 0.35, ["Heavy"] = 1.0 }    -- dots a second
+    OK.addTickJob("pkConcentration", 0.1, function()
+        local rate = PK_COST[state.pkCost or "Off"] or 0
+        if rate <= 0 or state.endlessConc then return end
+        for i, pc in ipairs(controllers()) do
+            local pawn = getPawn(pc)
+            local t, ab = valid(pawn) and state.pkHeldOf(pawn)
+            if t then
+                local p = P[i]
+                p.pool = math.max(0, (p.pool or 1) - rate * DOT * 0.1)
+                if p.pool <= 0.001 then letGo(ab, t); wlog("P%d: out of concentration, PK let go", i) end
+            end
+        end
+    end)
+
+    ------------------------------------------------------------------------------------------
+    -- Pox's hologram rides the Sentry drone: a small see-through copy of Crypto standing on
+    -- it, moving with Crypto's own animation
+    ------------------------------------------------------------------------------------------
+    local HOLO_MAT = "/Game/VFX/Materials/Meshes/M_Hologram_01.M_Hologram_01"
+    local function makeHolo(pawn, drone)
+        local mesh = nil
+        pcall(function() mesh = pawn.Mesh.SkeletalMesh end)
+        if not valid(mesh) then return nil end
+        local at = locOf(drone)
+        local ok, a = pcall(function() return OK.getWorld():SpawnActor(StaticFindObject("/Script/Engine.SkeletalMeshActor"), at, { Pitch = 0, Yaw = 0, Roll = 0 }) end)
+        if not (ok and valid(a)) then return nil end
+        local sk = a.SkeletalMeshComponent
+        pcall(function() sk:SetMobility(2) end)
+        pcall(function() sk:SetSkeletalMesh(mesh, true) end)
+        pcall(function() sk:SetCollisionEnabled(0) end)
+        -- Crypto's pose, live (the copy follows his animation)
+        pcall(function() sk:SetMasterPoseComponent(pawn.Mesh, true) end)
+        local sc = CFG.DRONE_HOLO_SCALE or 0.22
+        pcall(function() a:SetActorScale3D({ X = sc, Y = sc, Z = sc }) end)
+        local holo = StaticFindObject(HOLO_MAT)
+        if not valid(holo) then pcall(function() holo = LoadAsset(HOLO_MAT) end) end
+        if valid(holo) then
+            local nmat = 1
+            pcall(function() nmat = sk:GetNumMaterials() end)
+            for k = 0, math.max(0, (nmat or 1) - 1) do
+                pcall(function()
+                    local mid = sk:CreateDynamicMaterialInstance(k, holo)
+                    mid:SetVectorParameterValue(FName("Holo_TintColor"), { R = 0.1, G = 0.9, B = 1.0, A = 1 })
+                    mid:SetScalarParameterValue(FName("Hologram_Opacity"), 0.7)
+                    mid:SetScalarParameterValue(FName("Hologram_Emissive"), 12)
+                end)
+            end
+        end
+        pcall(function() a:K2_AttachToActor(drone, FName("None"), 1, 1, 0, false) end)
+        pcall(function() a:K2_SetActorRelativeLocation({ X = 0, Y = 0, Z = CFG.DRONE_HOLO_HEIGHT or 30 }, false, {}, true) end)
+        return a
+    end
+    OK.addTickJob("droneHolo", 0.25, function()
+        for i, pc in ipairs(controllers()) do
+            local p = P[i]
+            local s = p.sentry
+            if s and valid(s.drone) and CFG.DRONE_HOLO ~= false then
+                if not (s.holo and valid(s.holo)) and not s.holoTried then
+                    s.holoTried = true
+                    s.holo = makeHolo(getPawn(pc), s.drone)
+                    wlog("P%d drone hologram %s", i, s.holo and "on" or "couldn't be made")
+                end
+            end
+            -- gone with the drone
+            if p.holoLeft and valid(p.holoLeft) and not (s and s.holo == p.holoLeft) then destroy(p.holoLeft); p.holoLeft = nil end
+            if s and s.holo then p.holoLeft = s.holo end
+        end
+    end)
+
+    ------------------------------------------------------------------------------------------
+    -- The game's own mind-link look (the one Holobob and Distract draw between Crypto and
+    -- the person) and Crypto's mental-ability hand pose, on everyone a power touches: every
+    -- power marks the people it hits, so the first few marked right after a cast get it.
+    ------------------------------------------------------------------------------------------
+    local FX_LINK_SOURCE, FX_LINK_TARGET = 56, 57     -- HypnotizeDistact link source / target
+    local POSTURE_HYPNO = 4
+    local poses = {}                                  -- pawn key -> { pawn, untilT, target }
+    local function effectComp(a)
+        local c = subObj(a, "m_pEffectComponent")
+        if not c then c = subObj(a, "m_pEffectsComponent") end
+        return c
+    end
+    local function linkLook(ctx, n, power)
+        if CFG.MIND_LINK_LOOK == false then return end
+        local pawn, pc = ctx.pawn, ctx.pc
+        if not (valid(pawn) and valid(n)) then return end
+        local col = POWER_COLOR[power] or { R = 0.4, G = 0.9, B = 1, A = 1 }
+        local fc = { R = math.floor(col.R * 255), G = math.floor(col.G * 255), B = math.floor(col.B * 255), A = 255 }
+        local src, dst = effectComp(pawn), effectComp(n)
+        local okS, okT = false, false
+        for _, pair in ipairs({ { src, pawn, FX_LINK_SOURCE, n }, { dst, n, FX_LINK_TARGET, pawn } }) do
+            local comp, owner, id, other = pair[1], pair[2], pair[3], pair[4]
+            if comp then
+                pcall(function()
+                    local bb = comp:GetBlackboard()
+                    for _, key in ipairs({ "Target", "LinkTarget", "Source", "Other", "TargetActor" }) do
+                        pcall(function() bb:SetActor(FName(key), other, -1) end)
+                    end
+                    for _, key in ipairs({ "Color", "Colour", "LinkColor", "Tint" }) do
+                        pcall(function() bb:SetColor(FName(key), fc, -1) end)
+                    end
+                end)
+                local ok = pcall(function()
+                    comp:ActivateEffectAttachToActor(id, owner, FName("None"), 2, 2, 2, pc, { X = 0, Y = 0, Z = 0 }, { Pitch = 0, Yaw = 0, Roll = 0 }, false, false)
+                end)
+                if id == FX_LINK_SOURCE then okS = ok else okT = ok end
+                after(CFG.MIND_LINK_SECONDS or 0.9, function() if valid(comp) then pcall(function() comp:DeactivateEffect(id, true) end) end end)
+            end
+        end
+        poses[OK.keyOf(pawn)] = { pawn = pawn, untilT = os.clock() + (CFG.MIND_LINK_SECONDS or 0.9), target = n }
+        if not state.linkLogged then
+            state.linkLogged = true
+            wlog("Mind-link look: Crypto's effect %s, the target's %s (%s)", okS and "started" or "not started", okT and "started" or "not started", power)
+        end
+    end
+    -- the hand pose: Crypto's animation is told a mental ability is on (Hypnotize's pose)
+    OK.addTickJob("mindPose", 0.0, function()
+        local now = os.clock()
+        for k, e in pairs(poses) do
+            local v = nil
+            pcall(function() v = e.pawn.Mesh:GetAnimInstance().m_pVariables end)
+            if now > e.untilT or not valid(e.pawn) then
+                if v then pcall(function() v.m_bMentalAbilityIsActive = false end) end
+                poses[k] = nil
+            elseif v then
+                pcall(function()
+                    v.m_bMentalAbilityIsActive = true
+                    v.m_eMentalAbilityPosture = POSTURE_HYPNO
+                    if valid(e.target) then v.m_pMentalAbilityCurrentTarget = e.target end
+                end)
+            end
+        end
+    end)
+    local plainMark = mark
+    mark = function(n, power, seconds)
+        local r = plainMark(n, power, seconds)
+        local ctx = state.castCtx
+        if ctx and os.clock() - ctx.at < 0.35 and ctx.links < (CFG.MIND_LINK_MAX or 3) and power ~= "Smitten" then
+            ctx.links = ctx.links + 1
+            pcall(linkLook, ctx, n, ctx.power or power)
+        end
+        return r
+    end
+
+    ------------------------------------------------------------------------------------------
+    -- Holobob with weapons (trainer, experimental): while disguised, the weapons stay usable
+    ------------------------------------------------------------------------------------------
+    OK.addTickJob("holobobWeapons", 0.2, function()
+        if not state.holoWeapons then return end
+        for i, pc in ipairs(controllers()) do
+            local pawn = getPawn(pc)
+            if valid(pawn) then
+                local disguised = false
+                for _, ab in ipairs(FindAllOf("BP_MentalAbility_Holobob_C") or {}) do
+                    pcall(function()
+                        local u = ab.m_pUser
+                        if u and u.Get then u = u:Get() end
+                        local fake = ab.m_pFakeCharacterMesh
+                        if valid(fake) and fake:IsVisible() then disguised = true end
+                    end)
+                end
+                if disguised then
+                    local ia = subObj(pawn, "m_pInputActionsComponent")
+                    local okE = ia and pcall(function() ia.m_aLockedGroups:Empty() end)
+                    local list, cur, eq = weaponsOf(pawn)
+                    if eq and not valid(cur) and P[i].lastWeapon and valid(P[i].lastWeapon) then
+                        pcall(function() eq:RequestWeaponEquipped(P[i].lastWeapon) end)
+                    end
+                    if not P[i].holoWeapLogged then P[i].holoWeapLogged = true; wlog("P%d Holobob with weapons: locks cleared %s", i, tostring(okE)) end
+                else
+                    local _, cur = weaponsOf(pawn)
+                    if valid(cur) then P[i].lastWeapon = cur end
+                end
+            end
+        end
+    end)
+    wlog("Update 3 powers ready (%d powers on the wheel)", #POWERS)
 end)()

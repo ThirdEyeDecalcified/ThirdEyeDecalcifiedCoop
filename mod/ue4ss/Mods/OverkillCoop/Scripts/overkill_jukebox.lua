@@ -35,15 +35,45 @@ local function findMusicDir()
         local f = io.open(t .. "Music\\playlist.txt", "r")
         if f then f:close(); musicDir = t .. "Music\\"; return musicDir end
     end
+    -- no playlist.txt: the Music folder itself (found by its readme or by listing it)
+    for _, t in ipairs(tries) do
+        local okP, p = pcall(io.popen, 'dir /b "' .. t .. 'Music" 2>nul')
+        if okP and p then
+            local any = p:read("*l")
+            p:close()
+            if any then musicDir = t .. "Music\\"; return musicDir end
+        end
+    end
     return nil
 end
 local tracks = {}   -- { name, path }
+-- every song file dropped into the Music folder is picked up by itself (no list to edit);
+-- playlist.txt, if there, only sets the order of the ones it names
+local SONG_EXT = { mp3 = true, wav = true, ogg = true }
+local function folderSongs(dir)
+    local out = {}
+    local okP, p = pcall(io.popen, 'dir /b /on "' .. dir:gsub("\\$", "") .. '" 2>nul')
+    if not (okP and p) then return out end
+    for line in p:lines() do
+        local ext = (line:match("%.(%w+)$") or ""):lower()
+        if SONG_EXT[ext] then out[#out + 1] = line end
+    end
+    p:close()
+    return out
+end
 local function loadPlaylist()
     tracks = {}
     local dir = findMusicDir()
-    if not dir then jlog("no Music\\playlist.txt found"); return end
+    if not dir then jlog("no Music folder found"); return end
+    local listed = {}
     local f = io.open(dir .. "playlist.txt", "r")
-    if not f then return end
+    if not f then
+        for _, file in ipairs(folderSongs(dir)) do
+            tracks[#tracks + 1] = { name = file:gsub("%.[^.]+$", ""):gsub("_", " "), path = dir .. file }
+        end
+        jlog("%d song(s) in the Music folder", #tracks)
+        return
+    end
     for line in f:lines() do
         local file = line:gsub("^%s+", ""):gsub("%s+$", "")
         if file ~= "" and not file:find("^#") then
@@ -52,13 +82,22 @@ local function loadPlaylist()
                 probe:close()
                 local name = file:gsub("%.[^.]+$", ""):gsub("_", " ")
                 tracks[#tracks + 1] = { name = name, path = dir .. file }
+                listed[file:lower()] = true
             else
                 jlog("playlist: %s isn't in the Music folder", file)
             end
         end
     end
     f:close()
-    jlog("%d song(s) in the playlist", #tracks)
+    -- and any song in the folder the list doesn't name, after the listed ones
+    local extra = 0
+    for _, file in ipairs(folderSongs(dir)) do
+        if not listed[file:lower()] then
+            tracks[#tracks + 1] = { name = file:gsub("%.[^.]+$", ""):gsub("_", " "), path = dir .. file }
+            extra = extra + 1
+        end
+    end
+    jlog("%d song(s): %d from playlist.txt, %d more found in the folder", #tracks, #tracks - extra, extra)
 end
 loadPlaylist()
 

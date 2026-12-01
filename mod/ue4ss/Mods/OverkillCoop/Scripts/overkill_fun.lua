@@ -1,0 +1,673 @@
+--[[
+    Third Eye Decalcified Co-op - update 3 trainer options
+    Combat & Powers: PK up/down force, PK costing concentration, PK drag / flailing / heavy
+    vehicles, contagious overload, Weapon Shots pick, Holobob with weapons, the mind-link look,
+    Pox's drone hologram, brain extraction speed.
+    Players: saucer size, each player's colour.
+    World: people & traffic amount, traffic speed, explosion size, building toughness, fog and
+    sun colour.
+    Fun: what cars do, cars exploding when they hit something, raining cars, random animals
+    (overloaded if you like), brain colours worth different DNA.
+    Every option is off / normal until picked, and they all go through pcall: a missing field
+    just means that option does nothing (the log says so once).
+]]
+
+local OK = OverkillCoop
+if not OK then return end
+local state, CFG, log, valid = OK.state, OK.CFG, OK.log, OK.valid
+local subObj, getPawn = OK.subObj, OK.getPawn
+state.trainerExtras = state.trainerExtras or {}
+local function add(e) state.trainerExtras[#state.trainerExtras + 1] = e end
+local function flog(fmt, ...) log("Trainer: " .. fmt, ...) end
+local once = {}
+local function logOnce(key, fmt, ...) if not once[key] then once[key] = true; flog(fmt, ...) end end
+OK.onWorldChange(function() once = {} end)
+
+-- the page numbers (the trainer's page list: 3 Players, 4 World, 5 Spawn & travel,
+-- 10 Combat & Powers, 11 Fun, 12 Co-op)
+local P_PLAYERS, P_WORLD, P_SPAWN, P_COMBAT, P_FUN = 3, 4, 5, 10, 11
+
+local function wx() return state.wx or {} end
+local function controllers()
+    local list = { OK.player1Controller() }
+    if valid(state.p2) then list[#list + 1] = state.p2 end
+    return list
+end
+local function locOf(a)
+    local ok, l = pcall(function() return a:K2_GetActorLocation() end)
+    return ok and l or nil
+end
+local function dist2(a, b) return (a.X - b.X) ^ 2 + (a.Y - b.Y) ^ 2 + (a.Z - b.Z) ^ 2 end
+local function playerLocs()
+    local out = {}
+    for _, pc in ipairs(controllers()) do
+        local pw = valid(pc) and getPawn(pc)
+        local l = valid(pw) and locOf(pw)
+        if l then out[#out + 1] = { pawn = pw, l = l } end
+    end
+    return out
+end
+local function nearestPlayer(l)
+    local best, bd = nil, math.huge
+    for _, e in ipairs(playerLocs()) do
+        local d = dist2(e.l, l)
+        if d < bd then best, bd = e, d end
+    end
+    return best, math.sqrt(bd)
+end
+local function allOf(className)
+    local out = {}
+    pcall(function()
+        local raw = {}
+        OK.getStatics():GetAllActorsOfClass(OK.getWorld(), StaticFindObject(className), raw)
+        for _, a in ipairs(raw) do
+            local v = a
+            if type(a) == "userdata" and not valid(a) then pcall(function() v = a:get() end) end
+            if valid(v) then out[#out + 1] = v end
+        end
+    end)
+    return out
+end
+local function lin(c) return { R = c[1], G = c[2], B = c[3], A = 1 } end
+local COLOURS = {
+    ["Red"] = { 1, 0.08, 0.05 }, ["Green"] = { 0.15, 1, 0.2 }, ["Blue"] = { 0.1, 0.35, 1 }, ["Purple"] = { 0.6, 0.1, 1 },
+    ["Gold"] = { 1, 0.72, 0.1 }, ["Pink"] = { 1, 0.35, 0.75 }, ["Cyan"] = { 0.1, 0.95, 1 }, ["White"] = { 1, 1, 1 },
+    ["Black"] = { 0.02, 0.02, 0.02 }, ["Pale"] = { 0.85, 0.9, 1 },
+}
+
+------------------------------------------------------------------------------------------
+-- COMBAT & POWERS
+------------------------------------------------------------------------------------------
+add({ key = "c_pkud", page = P_COMBAT, label = "PK: R3 / L3 while holding", options = { "In / out (normal)", "Up / down force" },
+    get = function() return (state.pkConfig and state.pkConfig.UpDownForce) and "Up / down force" or "In / out (normal)" end,
+    set = function(v) if state.pkConfig then state.pkConfig.UpDownForce = (v == "Up / down force") end; flog("PK R3/L3: %s", v) end })
+add({ key = "c_pkcost", page = P_COMBAT, label = "PK costs concentration (it lets go when the bar's empty)", options = { "Off", "Light", "Heavy" },
+    get = function() return state.pkCost or "Off" end,
+    set = function(v) state.pkCost = v; flog("PK costs concentration: %s", v) end })
+
+-- PK drag, heavy vehicles, flailing
+local pkFeel = { drag = "Off", heavy = "Off", flail = "Off", touched = {} }
+local DRAG = { ["Off"] = 0, ["Light"] = 0.8, ["Heavy"] = 2.5 }
+add({ key = "c_pkdrag", page = P_COMBAT, label = "PK: air drag (what you hold and throw slows down)", options = { "Off", "Light", "Heavy" },
+    get = function() return pkFeel.drag end, set = function(v) pkFeel.drag = v end })
+add({ key = "c_pkheavy", page = P_COMBAT, label = "PK: vehicles feel heavier", options = { "Off", "On" },
+    get = function() return pkFeel.heavy end, set = function(v) pkFeel.heavy = v end })
+add({ key = "c_pkflail", page = P_COMBAT, label = "TEST  PK: people you hold flail (go limp)", options = { "Off", "On" },
+    get = function() return pkFeel.flail end, set = function(v) pkFeel.flail = v end })
+local function setDamping(a, k)
+    pcall(function() a:K2_GetRootComponent():SetLinearDamping(k) end)
+    pcall(function() a.Mesh:SetLinearDamping(k) end)
+end
+OK.onWorldChange(function() pkFeel.touched = {} end)
+OK.addTickJob("funPkFeel", 0.1, function()
+    local drag = DRAG[pkFeel.drag] or 0
+    local heavy = pkFeel.heavy == "On"
+    local flail = pkFeel.flail == "On"
+    local now = os.clock()
+    if (drag > 0 or heavy or flail) and state.pkHeldOf then
+        for _, pc in ipairs(controllers()) do
+            local pw = valid(pc) and getPawn(pc)
+            local t = valid(pw) and state.pkHeldOf(pw)
+            if t then
+                local isCar = OK.nameOf(t):find("Vehicle") ~= nil
+                local k = drag + ((heavy and isCar) and 3.0 or 0)
+                if k > 0 then setDamping(t, k) end
+                local key = OK.keyOf(t)
+                pkFeel.touched[key] = { a = t, untilT = now + 3 }
+                if flail and not isCar and wx().goLimp and not (pkFeel.limp and pkFeel.limp[key]) then
+                    pkFeel.limp = pkFeel.limp or {}
+                    pkFeel.limp[key] = true
+                    pcall(wx().goLimp, t)
+                end
+            end
+        end
+    end
+    -- thrown things keep the drag for 3 s after letting go, then back to normal
+    for key, e in pairs(pkFeel.touched) do
+        if now > e.untilT or not valid(e.a) then
+            if valid(e.a) then setDamping(e.a, 0.01) end
+            pkFeel.touched[key] = nil
+            if pkFeel.limp then pkFeel.limp[key] = nil end
+        end
+    end
+end)
+
+add({ key = "c_contagious", page = P_COMBAT, label = "Overload Mutation is contagious (people its blast catches get it too)", options = { "On", "Off" },
+    get = function() return CFG.OVERLOAD_CONTAGIOUS == false and "Off" or "On" end,
+    set = function(v) CFG.OVERLOAD_CONTAGIOUS = (v ~= "Off") end })
+add({ key = "c_wspick", page = P_COMBAT, label = "Weapon Shots power fires",
+    options = (function()
+        local o = { "Cycle through all" }
+        for _, n in ipairs(state.projNames and state.projNames() or {}) do o[#o + 1] = n end
+        return o
+    end)(),
+    get = function() return state.weaponShotPick or "Cycle through all" end,
+    set = function(v) state.weaponShotPick = v end })
+add({ key = "c_holoweap", page = P_COMBAT, label = "TEST  Holobob keeps Crypto's weapons", options = { "Off", "On" },
+    get = function() return state.holoWeapons and "On" or "Off" end,
+    set = function(v) state.holoWeapons = (v == "On"); flog("Holobob with weapons: %s", v) end })
+add({ key = "c_linklook", page = P_COMBAT, label = "Mind-link look and Crypto's hand pose on the mod's powers", options = { "On", "Off" },
+    get = function() return CFG.MIND_LINK_LOOK == false and "Off" or "On" end,
+    set = function(v) CFG.MIND_LINK_LOOK = (v ~= "Off") end })
+add({ key = "c_droneholo", page = P_COMBAT, label = "Pox's hologram rides the Sentry drone", options = { "On", "Off" },
+    get = function() return CFG.DRONE_HOLO == false and "Off" or "On" end,
+    set = function(v) CFG.DRONE_HOLO = (v ~= "Off") end })
+
+-- brain extraction speed: the ability's own timings, scaled
+local BRAIN = { ["Normal"] = 1, ["Slower"] = 2, ["Much slower"] = 4, ["Faster"] = 0.5 }
+local brainPick, brainBase = "Normal", {}
+local function applyBrain()
+    local f = BRAIN[brainPick] or 1
+    local n = 0
+    for _, pc in ipairs(controllers()) do
+        local pw = valid(pc) and getPawn(pc)
+        local mental = valid(pw) and subObj(pw, "m_pMentalAbilityComponent")
+        if mental and state.p2Abilities then
+            for _, ab in ipairs(state.p2Abilities(mental)) do
+                if valid(ab) and OK.nameOf(ab):find("ExtractBrain") then
+                    local k = OK.keyOf(ab)
+                    if not brainBase[k] then
+                        pcall(function() brainBase[k] = { ab.m_fEffectDuration, ab.m_fMentalLinkChannelTime } end)
+                    end
+                    local b = brainBase[k]
+                    if b then
+                        pcall(function() ab.m_fEffectDuration = b[1] * f end)
+                        pcall(function() ab.m_fMentalLinkChannelTime = b[2] * f end)
+                        n = n + 1
+                    end
+                end
+            end
+        end
+    end
+    return n
+end
+OK.onWorldChange(function() brainBase = {} end)
+add({ key = "c_brain", page = P_COMBAT, label = "TEST  Brain extraction speed", options = { "Normal", "Slower", "Much slower", "Faster" },
+    get = function() return brainPick end,
+    set = function(v) brainPick = v; flog("brain extraction %s (%d abilities)", v, applyBrain()) end })
+OK.addTickJob("funBrainSpeed", 3.0, function() if brainPick ~= "Normal" then applyBrain() end end)
+
+------------------------------------------------------------------------------------------
+-- PLAYERS: saucer size, each player's colour
+------------------------------------------------------------------------------------------
+local UFO_SIZES = { ["Normal"] = 1, ["Smallest (x0.25)"] = 0.25, ["Small (x0.5)"] = 0.5, ["Big (x2)"] = 2, ["Huge (x4)"] = 4, ["Colossal (x8)"] = 8 }
+local ufoPick, ufoDone = "Normal", {}
+local function springArms(a)
+    local out = {}
+    pcall(function()
+        local arr = a:K2_GetComponentsByClass(StaticFindObject("/Script/Engine.SpringArmComponent"))
+        for _, c in ipairs(arr or {}) do
+            local v = c
+            if type(c) == "userdata" and not valid(c) then pcall(function() v = c:get() end) end
+            if valid(v) then out[#out + 1] = v end
+        end
+    end)
+    return out
+end
+local function applyUfoSize()
+    local f = UFO_SIZES[ufoPick] or 1
+    for _, pc in ipairs(controllers()) do
+        local pw = valid(pc) and getPawn(pc)
+        if valid(pw) and OK.nameOf(pw):find("UFO") then
+            local k = OK.keyOf(pw)
+            local d = ufoDone[k]
+            if not d then
+                d = { arms = {} }
+                for _, sa in ipairs(springArms(pw)) do
+                    local okL, len = pcall(function() return sa.TargetArmLength end)
+                    if okL then d.arms[#d.arms + 1] = { c = sa, len = len } end
+                end
+                ufoDone[k] = d
+            end
+            if d.f ~= f then
+                d.f = f
+                pcall(function() pw:SetActorScale3D({ X = f, Y = f, Z = f }) end)
+                for _, e in ipairs(d.arms) do pcall(function() e.c.TargetArmLength = e.len * math.max(1, f ^ 0.85) end) end
+                flog("saucer size x%.2f (%d camera arm(s) moved)", f, #d.arms)
+            end
+        end
+    end
+end
+OK.onWorldChange(function() ufoDone = {} end)
+add({ key = "p_ufosize", page = P_PLAYERS, label = "Saucer size", options = { "Normal", "Smallest (x0.25)", "Small (x0.5)", "Big (x2)", "Huge (x4)", "Colossal (x8)" },
+    get = function() return ufoPick end, set = function(v) ufoPick = v; applyUfoSize() end })
+OK.addTickJob("funUfoSize", 1.0, function() if ufoPick ~= "Normal" then applyUfoSize() end end)
+
+-- each player's colour: Crypto's materials get a tint (whatever skin is on)
+local TINTS = { "Normal", "Red", "Green", "Blue", "Purple", "Gold", "Pink", "Cyan", "White", "Black" }
+local tint = { {}, {} }       -- [slot] = { pick, pawnKey, orig = { [k] = material } }
+local function colourParamNames(mat)
+    local names = {}
+    pcall(function()
+        mat.VectorParameterValues:ForEach(function(_, e)
+            local okN, n = pcall(function() return e:get().ParameterInfo.Name:ToString() end)
+            if okN and n then names[#names + 1] = n end
+        end)
+    end)
+    return names
+end
+local function applyTint(slot)
+    local t = tint[slot]
+    local pc = (slot == 1) and OK.player1Controller() or state.p2
+    local pw = valid(pc) and getPawn(pc)
+    local mesh = valid(pw) and subObj(pw, "Mesh")
+    if not mesh then return end
+    local pick = t.pick or "Normal"
+    local key = OK.keyOf(pw)
+    if t.pawnKey ~= key then t.pawnKey, t.orig, t.applied = key, {}, nil end
+    if t.applied == pick then return end
+    local nmat = 0
+    pcall(function() nmat = mesh:GetNumMaterials() end)
+    local tinted, seen = 0, {}
+    for k = 0, nmat - 1 do
+        local okM, mat = pcall(function() return mesh:GetMaterial(k) end)
+        if okM and valid(mat) then
+            if t.orig[k] == nil then t.orig[k] = mat end
+            if pick == "Normal" then
+                pcall(function() mesh:SetMaterial(k, t.orig[k]) end)
+            else
+                local names = colourParamNames(t.orig[k])
+                for _, n in ipairs(names) do seen[#seen + 1] = n end
+                local okD, mid = pcall(function() return mesh:CreateDynamicMaterialInstance(k, t.orig[k]) end)
+                if okD and valid(mid) then
+                    local col = lin(COLOURS[pick])
+                    local any = false
+                    for _, n in ipairs(names) do
+                        local l = n:lower()
+                        if l:find("colo") or l:find("tint") or l:find("albedo") or l:find("diffuse") then
+                            pcall(function() mid:SetVectorParameterValue(FName(n), col) end)
+                            any = true
+                        end
+                    end
+                    if not any then
+                        for _, n in ipairs({ "Color", "BaseColor", "Base Color", "Tint", "ColorTint", "TintColor", "EmissiveColor" }) do
+                            pcall(function() mid:SetVectorParameterValue(FName(n), col) end)
+                        end
+                    end
+                    tinted = tinted + 1
+                end
+            end
+        end
+    end
+    t.applied = pick
+    flog("Player %d colour %s (%d material(s); colour settings found: %s)", slot, pick, tinted, #seen > 0 and table.concat(seen, ", ") or "none")
+end
+for slot = 1, 2 do
+    add({ key = "p_tint" .. slot, page = P_PLAYERS, label = "Player " .. slot .. " colour (on any skin; this session)", options = TINTS,
+        p2only = slot == 2 or nil,
+        get = function() return tint[slot].pick or "Normal" end,
+        set = function(v) tint[slot].pick = v; tint[slot].applied = nil; applyTint(slot) end })
+end
+OK.addTickJob("funTint", 1.0, function()
+    for slot = 1, 2 do if tint[slot].pick and tint[slot].pick ~= "Normal" then pcall(applyTint, slot) end end
+end)
+
+------------------------------------------------------------------------------------------
+-- WORLD
+------------------------------------------------------------------------------------------
+-- people & traffic amount: the crowd manager's "how many agents" factor
+local CROWD = { ["Normal"] = 1, ["Few (x0.25)"] = 0.25, ["Fewer (x0.5)"] = 0.5, ["More (x1.5)"] = 1.5, ["Lots (x2)"] = 2, ["Packed (x3)"] = 3 }
+local crowdPick, crowdBase = "Normal", nil
+local function applyCrowd()
+    local f = CROWD[crowdPick] or 1
+    local n = 0
+    for _, a in ipairs(allOf("/Script/BFGCore.BFGCrowdManagerSettings")) do
+        pcall(function()
+            local st = a.m_settings_PC
+            if crowdBase == nil then crowdBase = st.m_fMaxAgentFactor end
+            st.m_fMaxAgentFactor = (crowdBase or 1) * f
+            a.m_settings_PC = st
+            n = n + 1
+        end)
+    end
+    return n
+end
+OK.onWorldChange(function() crowdBase = nil end)
+add({ key = "w_crowd", page = P_WORLD, label = "TEST  People & traffic amount", options = { "Normal", "Few (x0.25)", "Fewer (x0.5)", "More (x1.5)", "Lots (x2)", "Packed (x3)" },
+    get = function() return crowdPick end,
+    set = function(v) crowdPick = v; flog("people & traffic %s (%d setting(s); base %s)", v, applyCrowd(), tostring(crowdBase)) end })
+OK.addTickJob("funCrowd", 5.0, function() if crowdPick ~= "Normal" then applyCrowd() end end)
+
+-- traffic speed: every car's path speed
+local TRAFFIC = { ["Normal"] = 1, ["Slow (x0.5)"] = 0.5, ["Fast (x1.6)"] = 1.6, ["Insane (x3)"] = 3 }
+local trafficPick, trafficBase = "Normal", {}
+OK.onWorldChange(function() trafficBase = {} end)
+add({ key = "w_traffic", page = P_WORLD, label = "TEST  Traffic speed", options = { "Normal", "Slow (x0.5)", "Fast (x1.6)", "Insane (x3)" },
+    get = function() return trafficPick end, set = function(v) trafficPick = v end })
+OK.addTickJob("funTraffic", 0.5, function()
+    local f = TRAFFIC[trafficPick] or 1
+    if f == 1 and next(trafficBase) == nil then return end
+    local n = 0
+    pcall(function()
+        for _, ag in ipairs(FindAllOf("BFGNetworkPathAgent_Vehicle") or {}) do
+            if valid(ag) then
+                local k = OK.keyOf(ag)
+                if not trafficBase[k] then local okB, b = pcall(function() return ag.m_fSpeed end); if okB then trafficBase[k] = b end end
+                local b = trafficBase[k]
+                if b then pcall(function() ag.m_fSpeed = b * f end); n = n + 1 end
+            end
+        end
+    end)
+    if f == 1 then trafficBase = {} end
+    logOnce("traffic", "traffic speed working on %d car(s)", n)
+end)
+
+-- explosion size: every explosive thing's radius, push and damage
+local BOOM = { ["Normal"] = 1, ["Tiny (x0.5)"] = 0.5, ["Bigger (x1.5)"] = 1.5, ["Huge (x2.5)"] = 2.5, ["Nuke (x5)"] = 5 }
+local boomPick, boomBase = "Normal", {}
+OK.onWorldChange(function() boomBase = {} end)
+add({ key = "w_boom", page = P_WORLD, label = "TEST  Explosion size", options = { "Normal", "Tiny (x0.5)", "Bigger (x1.5)", "Huge (x2.5)", "Nuke (x5)" },
+    get = function() return boomPick end, set = function(v) boomPick = v end })
+OK.addTickJob("funBoom", 2.0, function()
+    local f = BOOM[boomPick] or 1
+    if f == 1 and next(boomBase) == nil then return end
+    local n = 0
+    pcall(function()
+        for _, c in ipairs(FindAllOf("BFGActorComponent_ExplosiveItem") or {}) do
+            if valid(c) then
+                local k = OK.keyOf(c)
+                if not boomBase[k] then
+                    pcall(function() boomBase[k] = { c.m_fExplosionRadius, c.m_fExplosionImpulse, c.m_fDamage } end)
+                end
+                local b = boomBase[k]
+                if b then
+                    pcall(function() c.m_fExplosionRadius = b[1] * f; c.m_fExplosionImpulse = b[2] * f; c.m_fDamage = b[3] * math.sqrt(f) end)
+                    n = n + 1
+                end
+            end
+        end
+    end)
+    if f == 1 then boomBase = {} end
+    logOnce("boom", "explosion size working on %d explosive thing(s)", n)
+end)
+
+-- building toughness: damage a building takes is cut down (or made worse)
+local BUILD = { ["Normal"] = 1, ["Tough (x2)"] = 2, ["Very tough (x5)"] = 5, ["Glass (x0.3)"] = 0.3 }
+local buildPick, buildLast = "Normal", {}
+OK.onWorldChange(function() buildLast = {} end)
+add({ key = "w_build", page = P_WORLD, label = "TEST  Building toughness", options = { "Normal", "Tough (x2)", "Very tough (x5)", "Glass (x0.3)" },
+    get = function() return buildPick end, set = function(v) buildPick = v; buildLast = {} end })
+OK.addTickJob("funBuild", 0.1, function()
+    local k = BUILD[buildPick] or 1
+    if k == 1 then return end
+    local players = playerLocs()
+    if #players == 0 then return end
+    state.funBuildings = (state.funBuildingsAt or 0) > os.clock() and state.funBuildings or allOf("/Script/BFGCore.BFGActorBuilding")
+    if (state.funBuildingsAt or 0) <= os.clock() then state.funBuildingsAt = os.clock() + 5 end
+    for _, b in ipairs(state.funBuildings or {}) do
+        local l = valid(b) and locOf(b)
+        local near = false
+        if l then for _, p in ipairs(players) do if dist2(p.l, l) < 20000 * 20000 then near = true break end end end
+        if near then
+            local key = OK.keyOf(b)
+            local r = OK.healthRatio(b)
+            if type(r) == "number" then
+                local last = buildLast[key]
+                if last and r < last - 0.0001 and r > 0 then
+                    local drop = last - r
+                    local nr = math.max(0.001, math.min(1, last - drop / k))
+                    pcall(function() OK.setRatio(OK.stat(b, "m_pHealthStat"), nr) end)
+                    r = nr
+                end
+                buildLast[key] = r
+            end
+        end
+    end
+end)
+
+-- fog colour and sun colour
+local fogPick, sunPick, fogOrig, sunOrig = "Normal", "Normal", {}, {}
+OK.onWorldChange(function() fogOrig, sunOrig = {}, {} end)
+local function applyFogColour()
+    local n = 0
+    pcall(function()
+        for _, c in ipairs(FindAllOf("ExponentialHeightFogComponent") or {}) do
+            if valid(c) then
+                local k = OK.keyOf(c)
+                if not fogOrig[k] then pcall(function() local o = c.FogInscatteringColor; fogOrig[k] = { R = o.R, G = o.G, B = o.B, A = o.A } end) end
+                local col = (fogPick == "Normal") and fogOrig[k] or lin(COLOURS[fogPick])
+                if col then pcall(function() c:SetFogInscatteringColor(col) end); n = n + 1 end
+            end
+        end
+    end)
+    return n
+end
+local function applySunColour()
+    local n = 0
+    pcall(function()
+        for _, c in ipairs(FindAllOf("DirectionalLightComponent") or {}) do
+            if valid(c) then
+                local k = OK.keyOf(c)
+                if not sunOrig[k] then pcall(function() local o = c.LightColor; sunOrig[k] = { R = o.R / 255, G = o.G / 255, B = o.B / 255, A = 1 } end) end
+                local col = (sunPick == "Normal") and sunOrig[k] or lin(COLOURS[sunPick])
+                if col then pcall(function() c:SetLightColor(col, true) end); n = n + 1 end
+            end
+        end
+    end)
+    return n
+end
+add({ key = "w_fogcol", page = P_WORLD, label = "Fog colour", options = { "Normal", "Green", "Red", "Purple", "Blue", "Gold", "Pink", "Black" },
+    get = function() return fogPick end, set = function(v) fogPick = v; flog("fog colour %s (%d fog(s))", v, applyFogColour()) end })
+add({ key = "w_suncol", page = P_WORLD, label = "Sun colour", options = { "Normal", "Red", "Green", "Blue", "Purple", "Gold", "Pink", "Pale" },
+    get = function() return sunPick end, set = function(v) sunPick = v; flog("sun colour %s (%d light(s))", v, applySunColour()) end })
+OK.addTickJob("funSkyColours", 5.0, function()
+    if fogPick ~= "Normal" then applyFogColour() end
+    if sunPick ~= "Normal" then applySunColour() end
+end)
+
+------------------------------------------------------------------------------------------
+-- FUN: cars
+------------------------------------------------------------------------------------------
+local cars = { mode = "Normal", explode = "Off", rain = "Off", touched = {}, speed = {}, boomed = {}, rained = {} }
+OK.onWorldChange(function() cars.touched, cars.speed, cars.boomed, cars.rained = {}, {}, {}, {} end)
+add({ key = "f_cars", page = P_FUN, label = "What cars do", options = { "Normal", "Chase you", "Magnet (pulled to Player 1)", "Float away" },
+    get = function() return cars.mode end, set = function(v) cars.mode = v; flog("cars: %s", v) end })
+add({ key = "f_carboom", page = P_FUN, label = "Cars explode when they hit something", options = { "Off", "On" },
+    get = function() return cars.explode end, set = function(v) cars.explode = v end })
+add({ key = "f_carrain", page = P_FUN, label = "Raining cars", options = { "Off", "Light", "Heavy" },
+    get = function() return cars.rain end, set = function(v) cars.rain = v end })
+local function carNear(maxD)
+    local out = {}
+    local list = wx().carList and wx().carList() or {}
+    local players = playerLocs()
+    for _, v in ipairs(list) do
+        local l = valid(v) and locOf(v)
+        if l then
+            for _, p in ipairs(players) do
+                local d = math.sqrt(dist2(p.l, l))
+                if d < maxD then out[#out + 1] = { v = v, l = l, d = d, p = p } break end
+            end
+        end
+    end
+    table.sort(out, function(a, b) return a.d < b.d end)
+    return out
+end
+OK.addTickJob("funCars", 0.1, function()
+    local W = wx()
+    if not W.fling then return end
+    local mode = cars.mode
+    if mode ~= "Normal" then
+        local list = carNear(mode == "Float away" and 5000 or 7000)
+        for idx, e in ipairs(list) do
+            if idx > 8 then break end
+            local k = OK.keyOf(e.v)
+            if mode == "Float away" then
+                if not cars.touched[k] then
+                    cars.touched[k] = e.v
+                    W.fling(e.v, { X = 0, Y = 0, Z = 150 }, true)
+                    pcall(function() e.v:K2_GetRootComponent():SetEnableGravity(false) end)
+                end
+            else
+                local target = e.p.l
+                if mode:find("Magnet") then
+                    local p1 = getPawn(OK.player1Controller())
+                    target = valid(p1) and locOf(p1) or target
+                end
+                local dx, dy = target.X - e.l.X, target.Y - e.l.Y
+                local d = math.max(1, math.sqrt(dx * dx + dy * dy))
+                local sp = mode:find("Magnet") and 2400 or 1700
+                local vz = 0
+                pcall(function() vz = e.v:GetVelocity().Z end)
+                W.fling(e.v, { X = dx / d * sp, Y = dy / d * sp, Z = math.min(vz, 200) }, true)
+                cars.touched[k] = e.v
+            end
+        end
+    else
+        -- back to normal: gravity back on for floaters
+        for k, v in pairs(cars.touched) do
+            if valid(v) then pcall(function() v:K2_GetRootComponent():SetEnableGravity(true) end) end
+            cars.touched[k] = nil
+        end
+    end
+    -- explode on a hard hit: a sudden stop at speed
+    if cars.explode == "On" and W.gameExplosion then
+        for _, e in ipairs(carNear(8000)) do
+            local k = OK.keyOf(e.v)
+            local okV, vel = pcall(function() return e.v:GetVelocity() end)
+            local sp = okV and math.sqrt(vel.X ^ 2 + vel.Y ^ 2 + vel.Z ^ 2) or 0
+            local was = cars.speed[k]
+            cars.speed[k] = sp
+            if was and was > 900 and sp < was * 0.35 and not cars.boomed[k] then
+                cars.boomed[k] = true
+                local by = e.p and e.p.pawn
+                pcall(W.gameExplosion, e.l, by)
+                logOnce("carboom", "a car hit something at speed and blew up")
+            end
+        end
+    end
+end)
+local RAIN_CARS = { ["Off"] = 0, ["Light"] = 2.0, ["Heavy"] = 0.6 }
+OK.addTickJob("funCarRain", 0.2, function()
+    local every = RAIN_CARS[cars.rain] or 0
+    if every <= 0 or os.clock() < (cars.rainAt or 0) then return end
+    cars.rainAt = os.clock() + every
+    local list = wx().carList and wx().carList() or {}
+    if #list == 0 then return end
+    local src = list[math.random(#list)]
+    local okC, cls = pcall(function() return src:GetClass() end)
+    local players = playerLocs()
+    if not (okC and valid(cls)) or #players == 0 then return end
+    local p = players[math.random(#players)]
+    local a = math.random() * 2 * math.pi
+    local r = 500 + math.random() * 2500
+    local at = { X = p.l.X + math.cos(a) * r, Y = p.l.Y + math.sin(a) * r, Z = p.l.Z + 2500 + math.random() * 1000 }
+    local okS, car = pcall(function() return OK.getWorld():SpawnActor(cls, at, { Pitch = 0, Yaw = math.random() * 360, Roll = 0 }) end)
+    if okS and valid(car) then
+        if wx().fling then pcall(wx().fling, car, { X = 0, Y = 0, Z = -600 }, true) end
+        cars.rained[#cars.rained + 1] = car
+        while #cars.rained > 25 do
+            local old = table.remove(cars.rained, 1)
+            if valid(old) then pcall(function() old:K2_DestroyActor() end) end
+        end
+    else
+        logOnce("carrain", "raining cars: a car couldn't be made (%s)", tostring(car))
+    end
+end)
+
+------------------------------------------------------------------------------------------
+-- FUN: random animals (overloaded if you like)
+------------------------------------------------------------------------------------------
+local animals = { mode = "Off", overload = "Off", list = {} }
+OK.onWorldChange(function() animals.list = {} end)
+local ANIMAL_WORDS = { "cow", "bull", "animal", "dog", "pig", "sheep", "horse", "chicken", "goat" }
+add({ key = "f_animals", page = P_FUN, label = "Random animals turn up", options = { "Off", "Some", "Lots" },
+    get = function() return animals.mode end, set = function(v) animals.mode = v end })
+add({ key = "f_animalboom", page = P_FUN, label = "...and they're overloaded (glowing, then they blow)", options = { "Off", "On" },
+    get = function() return animals.overload end, set = function(v) animals.overload = v end })
+local ANIMAL_EVERY = { ["Off"] = 0, ["Some"] = 6, ["Lots"] = 1.5 }
+OK.addTickJob("funAnimals", 0.5, function()
+    local every = ANIMAL_EVERY[animals.mode] or 0
+    if every <= 0 or os.clock() < (animals.at or 0) or not state.spawnNpcAt then return end
+    animals.at = os.clock() + every
+    local types = {}
+    for _, t in ipairs(state.npcTypes and state.npcTypes() or {}) do
+        local l = t:lower()
+        for _, w in ipairs(ANIMAL_WORDS) do if l:find(w) then types[#types + 1] = t break end end
+    end
+    if #types == 0 then logOnce("noanimals", "random animals: no animals known yet (visit a farm map once)") return end
+    local players = playerLocs()
+    if #players == 0 then return end
+    local p = players[math.random(#players)]
+    local a = math.random() * 2 * math.pi
+    local r = 1500 + math.random() * 2500
+    local at = { X = p.l.X + math.cos(a) * r, Y = p.l.Y + math.sin(a) * r, Z = p.l.Z + 200 }
+    local npc = state.spawnNpcAt(types[math.random(#types)], at, math.random() * 360)
+    if npc then
+        animals.list[#animals.list + 1] = npc
+        if animals.overload == "On" and state.overloadOn then
+            local who = p.pawn
+            OK.later(1.0, "animalOverload", function() if valid(npc) then pcall(state.overloadOn, 1, who, npc, 0) end end)
+        end
+        while #animals.list > 15 do
+            local old = table.remove(animals.list, 1)
+            if valid(old) then pcall(function() old:K2_DestroyActor() end) end
+        end
+    end
+end)
+
+------------------------------------------------------------------------------------------
+-- FUN: brain colours worth different DNA (by who the brain came from)
+------------------------------------------------------------------------------------------
+local brains = { mode = "Off", done = {} }
+OK.onWorldChange(function() brains.done = {} end)
+local BRAIN_KINDS = {
+    { words = { "majestic", "agent" }, col = "Gold", mult = 5 },
+    { words = { "scientist" }, col = "Purple", mult = 3 },
+    { words = { "soldier", "military", "army" }, col = "Green", mult = 2 },
+    { words = { "police", "cop" }, col = "Blue", mult = 1.5 },
+}
+add({ key = "f_braincol", page = P_FUN, label = "TEST  Brain colours (gold Majestic x5, purple scientists x3, green soldiers x2, blue police x1.5)", options = { "Off", "On" },
+    get = function() return brains.mode end, set = function(v) brains.mode = v end })
+OK.addTickJob("funBrains", 0.3, function()
+    if brains.mode ~= "On" then return end
+    for _, b in ipairs(FindAllOf("BP_ItemDNABrain_C") or {}) do
+        local k = valid(b) and OK.keyOf(b)
+        if k and not brains.done[k] then
+            brains.done[k] = true
+            local bl = locOf(b)
+            -- who it came from: the nearest body
+            local who, bd = nil, 600 * 600
+            for _, n in ipairs(wx().npcList and wx().npcList() or {}) do
+                local l = valid(n) and locOf(n)
+                if l and bl then
+                    local d = dist2(l, bl)
+                    if d < bd then who, bd = n, d end
+                end
+            end
+            local kind = nil
+            if who then
+                local nm = OK.nameOf(who):lower()
+                for _, e in ipairs(BRAIN_KINDS) do
+                    for _, w in ipairs(e.words) do if nm:find(w) then kind = e break end end
+                    if kind then break end
+                end
+            end
+            if kind then
+                pcall(function() b.m_fValueAmount = b.m_fValueAmount * kind.mult end)
+                local col = lin(COLOURS[kind.col])
+                pcall(function()
+                    local arr = b:K2_GetComponentsByClass(StaticFindObject("/Script/Engine.PrimitiveComponent"))
+                    for _, c in ipairs(arr or {}) do
+                        local v = c
+                        if type(c) == "userdata" and not valid(c) then pcall(function() v = c:get() end) end
+                        if valid(v) then
+                            local nmat = 0
+                            pcall(function() nmat = v:GetNumMaterials() end)
+                            for m = 0, nmat - 1 do
+                                pcall(function()
+                                    local mid = v:CreateDynamicMaterialInstance(m, v:GetMaterial(m))
+                                    for _, pn in ipairs({ "Color", "BaseColor", "Base Color", "Tint", "EmissiveColor", "Emissive Color", "GlowColor" }) do
+                                        pcall(function() mid:SetVectorParameterValue(FName(pn), col) end)
+                                    end
+                                end)
+                            end
+                        end
+                    end
+                end)
+                logOnce("braincol", "a %s brain (x%.1f DNA) from %s", kind.col, kind.mult, OK.nameOf(who))
+            end
+        end
+    end
+end)
+
+log("Update 3 trainer options loaded (Combat & Powers, Fun, World, Players)")

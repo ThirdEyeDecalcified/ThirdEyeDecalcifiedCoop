@@ -1050,6 +1050,21 @@ local function Tick(pc)
             local f = nsx / sc.X
             target:SetActorScale3D(V(sc.X * f, sc.Y * f, sc.Z * f))
         end)
+    elseif dir ~= 0 and Config.UpDownForce and not flying then
+        -- trainer: R3 throws what you hold straight up, L3 slams it down
+        if justPressed then
+            local vz = (dir > 0) and (Config.UpForceSpeed or 2800) or -(Config.DownForceSpeed or 4500)
+            pcall(function() pk:ForceStop() end)
+            local vel = V(0, 0, vz)
+            pcall(function() target:LaunchCharacter(vel, true, true) end)
+            local mesh = tryGet(target, "Mesh")
+            if valid(mesh) then pcall(function() mesh:SetAllPhysicsLinearVelocity(vel, false) end) end
+            pcall(function()
+                local root = target:K2_GetRootComponent()
+                if root:IsSimulatingPhysics(FName("None")) then root:SetPhysicsLinearVelocity(vel, false, FName("None")) end
+            end)
+            log(string.format("%s PK %s: %s", State.label, dir > 0 and "upforce" or "downforce", className(target)))
+        end
     elseif dir ~= 0 and camFwd then
         dist = pushPull(pk, target, dir, justPressed, dt, camFwd)
     elseif State.distProp then
