@@ -236,7 +236,8 @@ OK.addTickJob("funUfoSize", 1.0, function() if ufoPick ~= "Normal" then applyUfo
 ;(function()
     local STYLES = { "Normal", "Inverted", "Hue60", "Hue120", "Hue180", "Hue240", "Hue300", "NoRed", "NoGreen", "NoBlue",
         "SwapRB", "SwapRG", "SwapGB", "Grey", "XRay", "Sepia", "Neon", "Pastel", "Dark",
-        "PaletteA", "PaletteB", "PaletteC", "Thermal", "Hologram", "Gold", "Chrome", "Comic", "NightVision", "Toxic" }
+        "PaletteA", "PaletteB", "PaletteC", "Thermal", "Gold", "Chrome", "Comic",
+        "Fire", "TieDye", "Fractal", "Fifties", "RealXRay" }
     local LABEL = { Normal = "Normal", Inverted = "Inverted", Hue60 = "Hue shift +60", Hue120 = "Hue shift +120",
         Hue180 = "Hue shift +180", Hue240 = "Hue shift +240", Hue300 = "Hue shift +300",
         NoRed = "No red", NoGreen = "No green", NoBlue = "No blue", SwapRB = "Red/blue swapped",
@@ -244,7 +245,7 @@ OK.addTickJob("funUfoSize", 1.0, function() if ufoPick ~= "Normal" then applyUfo
         Sepia = "Sepia (old photo)", Neon = "Neon (extra vivid)", Pastel = "Pastel (washed out)", Dark = "Shadow (darker)",
         PaletteA = "Palette swap A (colours handed round)", PaletteB = "Palette swap B", PaletteC = "Palette swap C (flipped)",
         Thermal = "Thermal camera", Hologram = "Hologram", Gold = "Gold", Chrome = "Chrome", Comic = "Comic (flat colours)",
-        NightVision = "Night vision", Toxic = "Toxic" }
+        Fire = "Fire", TieDye = "Tie-dye", Fractal = "Fractal", Fifties = "1950s diner (polka dots)", RealXRay = "Real X-ray" }
     -- which part of Crypto a picture belongs to (by its name)
     local function partOf(texName)
         local l = (texName or ""):lower()

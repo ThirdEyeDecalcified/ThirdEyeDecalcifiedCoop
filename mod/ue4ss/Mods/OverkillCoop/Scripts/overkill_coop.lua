@@ -144,8 +144,12 @@ local CFG = {
     SPLIT_VEHICLE_LOD_MULT = 1,       -- (off: tested, made no difference to empty cars)
     ALERT_CARD_SET = true,            -- co-op: each player's "!!" card is told their own seen state (off: the game's flipping one)     -- two players: cars keep their drivers and full detail this many times further from Player 1
     SPLIT_LOD_PROFILE = true,         -- two players: keep detail further out (each half-screen view is smaller, so the game drops detail sooner)
-    SPLIT_LOD_COMMANDS = { "r.StaticMeshLODDistanceScale 0.6", "r.SkeletalMeshLODBias -1", "r.ViewDistanceScale 1.6", "foliage.LODDistanceScale 1.6" },
-    SPLIT_LOD_RESET = { "r.StaticMeshLODDistanceScale 1", "r.SkeletalMeshLODBias 0", "r.ViewDistanceScale 1", "foliage.LODDistanceScale 1" },        -- Player 2's cyan bracket uses the game's own lock when it has one
+    -- (each half-screen view is smaller, and the engine lowers detail by on-screen size: people,
+    -- particles, textures and far-off animation get the single-player amount back)
+    SPLIT_LOD_COMMANDS = { "r.StaticMeshLODDistanceScale 0.6", "r.SkeletalMeshLODBias -1", "r.ViewDistanceScale 1.6", "foliage.LODDistanceScale 1.6",
+        "r.SkeletalMeshLODRadiusScale 0.5", "r.ParticleLODBias -1", "r.Streaming.MipBias -1", "a.URO.ForceInterpolation 1" },
+    SPLIT_LOD_RESET = { "r.StaticMeshLODDistanceScale 1", "r.SkeletalMeshLODBias 0", "r.ViewDistanceScale 1", "foliage.LODDistanceScale 1",
+        "r.SkeletalMeshLODRadiusScale 1", "r.ParticleLODBias 0", "r.Streaming.MipBias 0", "a.URO.ForceInterpolation 0" },        -- Player 2's cyan bracket uses the game's own lock when it has one
     P2_PK_AIM_WIDEN = 2.0,
     P2_PK_GAP_HOLD = 0.25,
     PK_CROWD_PER_PLAYER = true,       -- (test, from Clone Carnage) the traffic/crowd system is told whose PK is holding something (it only knew Player 1's)

@@ -110,6 +110,7 @@ struct Config
                                    //     Player 2's things (effects, abilities) gets Player 2
     int PlayerContext = 1;         // 1 = the game's code asking for "the player" while working on
                                    //     Player 2's things gets Player 2 (lock-on, aiming, pickups)
+    int HangWatchMs = 6000;        // the game thread stuck this long: write where it is to the log (0 = off)
 };
 static Config g_Cfg;
 
@@ -182,6 +183,7 @@ static void LoadConfig()
         else if (key == "ForceP1Sites") { ParseSiteList(eq + 1); }
         else if (key == "StaticsContext") { g_Cfg.StaticsContext = int(v); }
         else if (key == "ScriptContext") { g_Cfg.ScriptContext = int(v); }
+        else if (key == "HangWatchMs") { g_Cfg.HangWatchMs = int(v); }
         else if (key == "AimP2X") { g_Cfg.AimP2X = fv; }
         else if (key == "AimP1Y0") { g_Cfg.AimP1Y0 = fv; }
         else if (key == "AimP2Y0") { g_Cfg.AimP2Y0 = fv; }
@@ -762,8 +764,30 @@ static void MonitorPad(DWORD userIndex, DWORD result, const XINPUT_STATE* state,
 // ============================================================================
 // Exported XInput functions
 // ============================================================================
+// Heartbeat for the hang catcher: the game asks for the pads every frame on its own thread
+// (only calls coming from the game's exe count: other programs' threads can poll too)
+static std::atomic<ULONGLONG> g_GameBeat{0};
+static std::atomic<DWORD> g_GameTid{0};
+static void GameBeat(void* caller)
+{
+    static uintptr_t exeBegin = 0, exeEnd = 0;
+    if (!exeBegin)
+    {
+        const uintptr_t b = reinterpret_cast<uintptr_t>(GetModuleHandleW(nullptr));
+        const auto* dos = reinterpret_cast<const IMAGE_DOS_HEADER*>(b);
+        const auto* nt = reinterpret_cast<const IMAGE_NT_HEADERS*>(b + dos->e_lfanew);
+        exeEnd = b + nt->OptionalHeader.SizeOfImage;
+        exeBegin = b;
+    }
+    const uintptr_t c = reinterpret_cast<uintptr_t>(caller);
+    if (c < exeBegin || c >= exeEnd) { return; }
+    g_GameBeat.store(GetTickCount64(), std::memory_order_relaxed);
+    if (!g_GameTid.load(std::memory_order_relaxed)) { g_GameTid.store(GetCurrentThreadId(), std::memory_order_relaxed); }
+}
+
 extern "C" DWORD WINAPI Proxy_XInputGetState(DWORD userIndex, XINPUT_STATE* state)
 {
+    GameBeat(_ReturnAddress());
     LoadRealXInput();
     if (!g_Real.GetState) { return ERROR_DEVICE_NOT_CONNECTED; }
     DWORD result = g_Real.GetState(userIndex, state);
@@ -869,6 +893,7 @@ extern "C" DWORD WINAPI Proxy_XInputGetState(DWORD userIndex, XINPUT_STATE* stat
 
 extern "C" DWORD WINAPI Proxy_XInputGetStateEx(DWORD userIndex, XINPUT_STATE* state)
 {
+    GameBeat(_ReturnAddress());
     LoadRealXInput();
     if (!g_Real.GetStateEx) { return Proxy_XInputGetState(userIndex, state); }
     DWORD result = g_Real.GetStateEx(userIndex, state);
@@ -2675,9 +2700,118 @@ static void StartMusic()
     if (h) { CloseHandle(h); }
 }
 
+// ============================================================================
+// Hang catcher
+// ----------------------------------------------------------------------------
+// When the game thread stops running events for HangWatchMs (picture frozen, sound still
+// going), this thread stops it for a moment, walks its call stack and writes each frame to
+// this log as module + offset, then lets it go. It never touches Lua (a second thread
+// running Lua crashed UE4SS), so it is safe to leave on. A loading screen can show up as a
+// short "hang" too; a real one stays stuck.
+// ============================================================================
+static void DescribeAddress(uintptr_t a, char* out, size_t n)
+{
+    HMODULE m = nullptr;
+    if (GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
+                           reinterpret_cast<LPCWSTR>(a), &m) && m)
+    {
+        wchar_t path[MAX_PATH]{};
+        GetModuleFileNameW(m, path, MAX_PATH);
+        const wchar_t* base = wcsrchr(path, L'\\');
+        base = base ? base + 1 : path;
+        std::snprintf(out, n, "%ls+0x%llX", base, (unsigned long long)(a - reinterpret_cast<uintptr_t>(m)));
+    }
+    else
+    {
+        std::snprintf(out, n, "0x%llX (no module)", (unsigned long long)a);
+    }
+}
+static void LogGameThreadStack(DWORD tid)
+{
+    HANDLE t = OpenThread(THREAD_SUSPEND_RESUME | THREAD_GET_CONTEXT | THREAD_QUERY_INFORMATION, FALSE, tid);
+    if (!t) { Log("Hang catcher: couldn't open the game thread"); return; }
+    if (SuspendThread(t) == DWORD(-1)) { CloseHandle(t); return; }
+    CONTEXT c{}; c.ContextFlags = CONTEXT_FULL;
+    uintptr_t frames[32]{};
+    int nf = 0;
+    if (GetThreadContext(t, &c))
+    {
+        for (int k = 0; k < 32; ++k)
+        {
+            if (!c.Rip) { break; }
+            frames[nf++] = c.Rip;
+            DWORD64 imageBase = 0;
+            PRUNTIME_FUNCTION rf = RtlLookupFunctionEntry(c.Rip, &imageBase, nullptr);
+            if (rf)
+            {
+                PVOID hd = nullptr; DWORD64 est = 0;
+                RtlVirtualUnwind(UNW_FLAG_NHANDLER, imageBase, c.Rip, rf, &c, &hd, &est, nullptr);
+            }
+            else
+            {
+                // a leaf function: the return address is on top of the stack
+                __try { c.Rip = *reinterpret_cast<DWORD64*>(c.Rsp); c.Rsp += 8; }
+                __except (EXCEPTION_EXECUTE_HANDLER) { break; }
+            }
+        }
+    }
+    ResumeThread(t);
+    CloseHandle(t);
+    char line[MAX_PATH + 64];
+    for (int k = 0; k < nf; ++k)
+    {
+        DescribeAddress(frames[k], line, sizeof(line));
+        Log("    %2d  %s", k, line);
+    }
+}
+static DWORD WINAPI HangWorker(LPVOID)
+{
+    bool stuck = false;
+    int reports = 0;
+    for (;;)
+    {
+        Sleep(1000);
+        const int limit = g_Cfg.HangWatchMs;
+        const ULONGLONG beat = g_GameBeat.load(std::memory_order_relaxed);
+        const DWORD tid = g_GameTid.load(std::memory_order_relaxed);
+        if (limit <= 0 || !beat || !tid) { continue; }
+        const ULONGLONG gap = GetTickCount64() - beat;
+        if (!stuck && gap >= ULONGLONG(limit))
+        {
+            stuck = true;
+            if (reports < 20)
+            {
+                ++reports;
+                Log("Hang catcher: the game thread hasn't run an event for %.1f s. Where it is:", gap / 1000.0);
+                LogGameThreadStack(tid);
+            }
+        }
+        else if (stuck && gap < 1000)
+        {
+            stuck = false;
+            Log("Hang catcher: the game thread is running again");
+        }
+        else if (stuck && gap >= ULONGLONG(limit) * 3 && reports < 20 && (gap / 1000) % 15 == 0)
+        {
+            // still stuck: one more look (has it moved at all?)
+            ++reports;
+            Log("Hang catcher: still stuck after %.0f s:", gap / 1000.0);
+            LogGameThreadStack(tid);
+        }
+    }
+}
+static void StartHangCatcher()
+{
+    // (in every copy of this DLL: only the one that hooked the game's events gets a heartbeat,
+    // the others never see one and stay quiet)
+    HANDLE h = CreateThread(nullptr, 0, &HangWorker, nullptr, 0, nullptr);
+    if (h) { CloseHandle(h); }
+}
+
 static void StartWorker()
 {
     StartMusic();
+    StartHangCatcher();
     HANDLE h = CreateThread(nullptr, 0, &Worker, nullptr, 0, nullptr);
     if (h) { CloseHandle(h); }
 }
