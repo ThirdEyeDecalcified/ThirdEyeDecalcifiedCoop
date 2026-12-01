@@ -230,6 +230,92 @@ add({ key = "p_ufosize", page = P_PLAYERS, label = "Saucer size", options = { "N
     get = function() return ufoPick end, set = function(v) ufoPick = v; applyUfoSize() end })
 OK.addTickJob("funUfoSize", 1.0, function() if ufoPick ~= "Normal" then applyUfoSize() end end)
 
+;(function()
+-- each player's colour: Crypto's materials get a tint (whatever skin is on)
+local TINTS = { "Normal", "Red", "Green", "Blue", "Purple", "Gold", "Pink", "Cyan", "White", "Black" }
+local tint = { { glow = "Normal", eye = "Normal" }, { glow = "Normal", eye = "Normal" } }   -- [slot] = { glow, eye, pawnKey, orig }
+local function colourParamNames(mat)
+    local names = {}
+    pcall(function()
+        mat.VectorParameterValues:ForEach(function(_, e)
+            local okN, n = pcall(function() return e:get().ParameterInfo.Name:ToString() end)
+            if okN and n then names[#names + 1] = n end
+        end)
+    end)
+    return names
+end
+local function applyTint(slot)
+    local t = tint[slot]
+    local pc = (slot == 1) and OK.player1Controller() or state.p2
+    local pw = valid(pc) and getPawn(pc)
+    local mesh = valid(pw) and subObj(pw, "Mesh")
+    if not mesh then return end
+    local pick = (t.glow or "Normal") .. "|" .. (t.eye or "Normal")
+    local key = OK.keyOf(pw)
+    if t.pawnKey ~= key then t.pawnKey, t.orig, t.applied = key, {}, nil end
+    if t.applied == pick then return end
+    local nmat = 0
+    pcall(function() nmat = mesh:GetNumMaterials() end)
+    local done = 0
+    for k = 0, nmat - 1 do
+        local okM, mat = pcall(function() return mesh:GetMaterial(k) end)
+        if okM and valid(mat) then
+            local names = colourParamNames(mat)
+            local want = {}
+            for _, n in ipairs(names) do
+                local l = n:lower()
+                if l:find("glow") or l:find("eye") or l:find("colo") then want[#want + 1] = n end
+            end
+            if #want > 0 then
+                -- the first time: keep the original values to put back
+                t.orig[k] = t.orig[k] or {}
+                local isDyn = OK.nameOf(mat):find("MaterialInstanceDynamic") ~= nil
+                local mid = mat
+                if not isDyn then
+                    local okD, m2 = pcall(function() return mesh:CreateDynamicMaterialInstance(k, mat) end)
+                    mid = (okD and valid(m2)) and m2 or nil
+                end
+                if mid then
+                    for _, n in ipairs(want) do
+                        if t.orig[k][n] == nil then
+                            pcall(function() local v = mid:K2_GetVectorParameterValue(FName(n)); t.orig[k][n] = { R = v.R, G = v.G, B = v.B, A = v.A } end)
+                        end
+                        -- the eyes have their own pick; everything else that glows (the suit lights) the other
+                        local which = n:lower():find("eye") and (t.eye or "Normal") or (t.glow or "Normal")
+                        local col = (which == "Normal") and t.orig[k][n] or lin(COLOURS[which])
+                        if col then
+                            -- glow colours read better brighter
+                            if which ~= "Normal" and n:lower():find("glow") then col = { R = col.R * 4, G = col.G * 4, B = col.B * 4, A = 1 } end
+                            pcall(function() mid:SetVectorParameterValue(FName(n), col) end)
+                        end
+                    end
+                    done = done + 1
+                end
+            end
+        end
+    end
+    t.applied = pick
+    flog("Player %d lights|eyes colour %s (%d material(s) changed)", slot, pick, done)
+end
+for slot = 1, 2 do
+    add({ key = "p_lights" .. slot, page = 13, label = "Player " .. slot .. " suit lights colour", options = TINTS,
+        p2only = slot == 2 or nil,
+        get = function() return tint[slot].glow or "Normal" end,
+        set = function(v) tint[slot].glow = v; tint[slot].applied = nil; applyTint(slot) end })
+    add({ key = "p_eyes" .. slot, page = 13, label = "Player " .. slot .. " eye colour", options = TINTS,
+        p2only = slot == 2 or nil,
+        get = function() return tint[slot].eye or "Normal" end,
+        set = function(v) tint[slot].eye = v; tint[slot].applied = nil; applyTint(slot) end })
+end
+OK.addTickJob("funTint", 1.0, function()
+    for slot = 1, 2 do
+        if (tint[slot].glow or "Normal") ~= "Normal" or (tint[slot].eye or "Normal") ~= "Normal" or tint[slot].applied ~= "Normal|Normal" then
+            if tint[slot].applied ~= nil or (tint[slot].glow ~= "Normal" or tint[slot].eye ~= "Normal") then pcall(applyTint, slot) end
+        end
+    end
+end)
+end)()
+
 -- each player's skin colours: the skin's colour pictures swapped for recoloured copies
 -- (Mods/OverkillCoop/Skins/<style>/<picture name>.jpg), loaded from disk while playing.
 -- Only skins that have pictures in that folder change; the log says which ones were found.
@@ -237,7 +323,8 @@ OK.addTickJob("funUfoSize", 1.0, function() if ufoPick ~= "Normal" then applyUfo
     local STYLES = { "Normal", "Inverted", "Hue60", "Hue120", "Hue180", "Hue240", "Hue300", "NoRed", "NoGreen", "NoBlue",
         "SwapRB", "SwapRG", "SwapGB", "Grey", "XRay", "Sepia", "Neon", "Pastel", "Dark",
         "PaletteA", "PaletteB", "PaletteC", "Thermal", "Gold", "Chrome", "Comic",
-        "Fire", "TieDye", "Fractal", "Fifties", "RealXRay" }
+        "Fire", "TieDye", "Fractal", "Fifties", "RealXRay",
+        "Nature", "Beach", "Octopus", "Arctic", "OpArt", "Anatomy" }
     local LABEL = { Normal = "Normal", Inverted = "Inverted", Hue60 = "Hue shift +60", Hue120 = "Hue shift +120",
         Hue180 = "Hue shift +180", Hue240 = "Hue shift +240", Hue300 = "Hue shift +300",
         NoRed = "No red", NoGreen = "No green", NoBlue = "No blue", SwapRB = "Red/blue swapped",
@@ -245,7 +332,9 @@ OK.addTickJob("funUfoSize", 1.0, function() if ufoPick ~= "Normal" then applyUfo
         Sepia = "Sepia (old photo)", Neon = "Neon (extra vivid)", Pastel = "Pastel (washed out)", Dark = "Shadow (darker)",
         PaletteA = "Palette swap A (colours handed round)", PaletteB = "Palette swap B", PaletteC = "Palette swap C (flipped)",
         Thermal = "Thermal camera", Hologram = "Hologram", Gold = "Gold", Chrome = "Chrome", Comic = "Comic (flat colours)",
-        Fire = "Fire", TieDye = "Tie-dye", Fractal = "Fractal", Fifties = "1950s diner (polka dots)", RealXRay = "Real X-ray" }
+        Fire = "Fire", TieDye = "Tie-dye", Fractal = "Fractal", Fifties = "1950s diner (polka dots)", RealXRay = "Real X-ray",
+        Nature = "Nature (leaves, bark, grass)", Beach = "Beach (waves and sand)", Octopus = "Octopus",
+        Arctic = "Arctic ice", OpArt = "Optical illusion", Anatomy = "Muscle and veins" }
     -- which part of Crypto a picture belongs to (by its name)
     local function partOf(texName)
         local l = (texName or ""):lower()

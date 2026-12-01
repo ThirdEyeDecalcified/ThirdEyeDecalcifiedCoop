@@ -7335,6 +7335,11 @@ end)
             for _ in pairs(banked) do n = n + 1 end
             log("Asset bank: %d things loaded in the main menu and kept for every map", n)
             if state.toast then pcall(state.toast, "Third Eye: ready", 5, { R = 0.2, G = 1, B = 0.3, A = 1 }) end
+            -- and a sound, since nothing can be drawn in the main menu: the game's victory jingle
+            if CFG.BANK_READY_SOUND ~= false then pcall(function()
+                local snd = StaticFindObject("/Game/Audio/Waves/Music/m_jingle_victory_01.m_jingle_victory_01")
+                if valid(snd) then StaticFindObject("/Script/Engine.Default__GameplayStatics"):PlaySound2D(getWorld(), snd, 0.6, 1, 0, nil, nil) end
+            end) end
         end
     end)
     onWorldChange(function() state.bankFilled = false; reported = false end)

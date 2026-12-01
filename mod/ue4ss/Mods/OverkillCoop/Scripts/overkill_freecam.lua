@@ -116,6 +116,27 @@ local function makeScreen(rt)
     return w
 end
 
+-- The free camera: split screen goes off for the moment (the engine's own "use split
+-- screen" setting) and Player 1's view is handed to a flying camera, so it fills the whole
+-- screen while both players keep their characters and keep playing. Everything comes back
+-- when it's switched off. (It used to film into a picture over the screen: that showed white,
+-- and the split stayed underneath.)
+local function splitSettings() return StaticFindObject("/Script/EngineSettings.Default__GameMapsSettings") end
+local function hideWorldBars(on)
+    if on then
+        fc.bars = fc.bars or {}
+        for _, wc in ipairs(FindAllOf("WidgetComponent") or {}) do
+            local k = valid(wc) and OK.keyOf(wc)
+            if k and not fc.bars[k] then
+                local okV, vis = pcall(function() return wc:IsVisible() end)
+                if okV and vis then fc.bars[k] = wc; pcall(function() wc:SetVisibility(false, true) end) end
+            end
+        end
+    else
+        for _, wc in pairs(fc.bars or {}) do if valid(wc) then pcall(function() wc:SetVisibility(true, true) end) end end
+        fc.bars = {}
+    end
+end
 local function start()
     local pc = OK.player1Controller()
     if not valid(pc) then return end
@@ -125,49 +146,39 @@ local function start()
         loc, rot = cm:GetCameraLocation(), cm:GetCameraRotation()
     end)
     if not loc then return end
-    -- the picture is the size of the whole window
-    local w, h = 1920, 1080
-    pcall(function()
-        local v = StaticFindObject("/Script/UMG.Default__WidgetLayoutLibrary"):GetViewportSize(OK.getWorld())
-        if v.X > 100 and v.Y > 100 then w, h = math.floor(v.X), math.floor(v.Y) end
-    end)
-    local okR, rt = pcall(function()
-        local krl = StaticFindObject("/Script/Engine.Default__KismetRenderingLibrary")
-        local black = { R = 0, G = 0, B = 0, A = 1 }
-        -- this engine wants the clear colour too (and some builds the mip-map flag)
-        local okA, r = pcall(function() return krl:CreateRenderTarget2D(OK.getWorld(), w, h, 2, black) end)
-        if okA and valid(r) then return r end
-        return krl:CreateRenderTarget2D(OK.getWorld(), w, h, 2, black, false)  -- RGBA8
-    end)
-    if not (okR and valid(rt)) then log("Free camera: couldn't make the picture (%s)", tostring(rt)) return end
-    local ok, a = pcall(function() return OK.getWorld():SpawnActor(StaticFindObject("/Script/Engine.SceneCapture2D"), loc, rot) end)
+    local ok, a = pcall(function() return OK.getWorld():SpawnActor(StaticFindObject("/Script/Engine.CameraActor"), loc, rot) end)
     if not (ok and valid(a)) then log("Free camera: couldn't be made") return end
     cam = a
-    local cc = a.CaptureComponent2D
-    pcall(function() cc.TextureTarget = rt end)
-    pcall(function() cc.CaptureSource = 2 end)          -- the finished picture, like the game's own view
-    pcall(function() cc.bCaptureEveryFrame = true end)
-    pcall(function() cc.FOVAngle = fc.fov end)
-    screen = makeScreen(rt)
-    fc.picLogged = false
-    -- the mod's split-screen HUD fixes leave this one alone
-    if screen then state.modPlacedWidgets = state.modPlacedWidgets or {}; state.modPlacedWidgets[OK.keyOf(screen) or ""] = true end
-    if not screen then log("Free camera: couldn't put the picture on screen"); pcall(function() a:K2_DestroyActor() end); cam = nil; return end
+    pcall(function() cam.CameraComponent:SetFieldOfView(fc.fov) end)
+    pcall(function() cam.CameraComponent.bConstrainAspectRatio = false end)
+    -- one view for the whole screen
+    local gms = splitSettings()
+    fc.splitWas = nil
+    pcall(function() fc.splitWas = gms.bUseSplitscreen end)
+    if fc.splitWas then pcall(function() gms.bUseSplitscreen = false end) end
+    local okV = pcall(function() pc:SetViewTargetWithBlend(cam, 0, 0, 0, false) end)
     fc.on, fc.yaw, fc.pitch = true, rot.Yaw, rot.Pitch
     state.hudAllHidden = true
     hideAll()
+    hideWorldBars(true)
     state.freecamOn = true
-    log("Free camera on, whole screen %dx%d (Ctrl+Shift+F12 to leave). NumPad 8/5/4/6 move, PgUp/PgDn up/down, mouse or NumPad 7/9/1/3 look, +/- speed, * / zoom", w, h)
+    log("Free camera on (split screen %s, view %s). NumPad 8/5/4/6 move, PgUp/PgDn up/down, mouse or NumPad 7/9/1/3 look, +/- speed, * / zoom",
+        fc.splitWas and "off for now" or "wasn't on", okV and "handed over" or "NOT handed over")
 end
 
 local function stop()
     state.hudAllHidden = fc.hudOff
     fc.on = false
     state.freecamOn = false
+    local pc = OK.player1Controller()
+    if fc.splitWas then pcall(function() splitSettings().bUseSplitscreen = true end) end
+    fc.splitWas = nil
+    if valid(pc) then pcall(function() pc:SetViewTargetWithBlend(OK.getPawn(pc), 0, 0, 0, false) end) end
     if valid(screen) then pcall(function() screen:RemoveFromParent() end) end
     screen = nil
     if valid(cam) then pcall(function() cam:K2_DestroyActor() end) end
     cam = nil
+    hideWorldBars(false)
     if not fc.hudOff then showAll() end
     log("Free camera off")
 end
@@ -363,17 +374,15 @@ OK.addTickJob("freecam", 0.0, function()
     if fc.hudOff and not fc.on and now >= rehideAt then rehideAt = now + 1.5; hideAll() end
     if not fc.on then return end
     local pc = OK.player1Controller()
-    if not (valid(pc) and valid(cam) and valid(screen)) then stop() return end
-    -- new HUD pieces (alerts, tags...) stay hidden too
+    if not (valid(pc) and valid(cam)) then stop() return end
+    -- new HUD pieces (alerts, tags, health bars) stay hidden too, and the view stays ours
+    -- (the game hands it back to Crypto after a respawn or a cutscene)
     if now >= rehideAt then
         rehideAt = now + 1.5
         hideAll()
-        -- the picture must stay over the whole screen (with two players something put it away)
-        local okI, inVp = pcall(function() return screen:IsInViewport() end)
-        local okV, vis = pcall(function() return screen:IsVisible() end)
-        if not fc.picLogged then fc.picLogged = true; log("Free camera picture: on screen %s, visible %s", tostring(okI and inVp), tostring(okV and vis)) end
-        if okI and not inVp then pcall(function() screen:AddToViewport(10000) end) end
-        if okV and not vis then pcall(function() screen:SetVisibility(4) end) end
+        hideWorldBars(true)
+        local okT, vt = pcall(function() return pc:GetViewTarget() end)
+        if okT and valid(vt) and OK.keyOf(vt) ~= OK.keyOf(cam) then pcall(function() pc:SetViewTargetWithBlend(cam, 0, 0, 0, false) end) end
     end
     -- look
     local turn = axis(pc, "MouseX") * 0.15 + ((key(pc, "NumPadNine") and 1 or 0) - (key(pc, "NumPadSeven") and 1 or 0)) * 90 * dt
@@ -383,8 +392,8 @@ OK.addTickJob("freecam", 0.0, function()
     -- speed and zoom
     if key(pc, "Add") then fc.speed = math.min(8000, fc.speed * (1 + dt)) end
     if key(pc, "Subtract") then fc.speed = math.max(50, fc.speed / (1 + dt)) end
-    if key(pc, "Multiply") then fc.fov = math.max(10, fc.fov - 30 * dt); pcall(function() cam.CaptureComponent2D.FOVAngle = fc.fov end) end
-    if key(pc, "Divide") then fc.fov = math.min(140, fc.fov + 30 * dt); pcall(function() cam.CaptureComponent2D.FOVAngle = fc.fov end) end
+    if key(pc, "Multiply") then fc.fov = math.max(10, fc.fov - 30 * dt); pcall(function() cam.CameraComponent:SetFieldOfView(fc.fov) end) end
+    if key(pc, "Divide") then fc.fov = math.min(140, fc.fov + 30 * dt); pcall(function() cam.CameraComponent:SetFieldOfView(fc.fov) end) end
     -- move (through anything)
     local f = (key(pc, "NumPadEight") and 1 or 0) - (key(pc, "NumPadFive") and 1 or 0)
     local r = (key(pc, "NumPadSix") and 1 or 0) - (key(pc, "NumPadFour") and 1 or 0)
@@ -401,6 +410,9 @@ OK.addTickJob("freecam", 0.0, function()
 end)
 
 OK.onWorldChange(function()
+    -- (a map change mid-flight: split screen comes back)
+    if fc.splitWas then pcall(function() splitSettings().bUseSplitscreen = true end); fc.splitWas = nil end
+    fc.bars = {}
     fc.on, fc.hudOff = false, false
     state.hudAllHidden = false
     state.freecamOn = false
