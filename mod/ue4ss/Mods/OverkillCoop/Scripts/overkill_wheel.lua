@@ -5045,6 +5045,7 @@ end)()
         if not pressed then return end
         local at, dir = aimHit(pc, pawn, CFG.BLINK_RANGE or 10000)
         local me = locOf(pawn)
+        wlog("P%d Blink: aim %s", i, at and string.format("hit %.0f m away", me and dist(me, at) / 100 or -1) or "hit nothing (full range)")
         if not (me and dir) then return end
         if not at then
             local r = CFG.BLINK_RANGE or 10000
@@ -5079,8 +5080,11 @@ end)()
         -- held there for a moment (people on the crowd system were pulled back next to you)
         local t0 = os.clock()
         addJob("swapHold", function()
-            if os.clock() - t0 > 0.35 or not valid(n) then return false end
-            pcall(function() n:K2_SetActorLocation(na, false, {}, true) end)
+            -- held there a while (the crowd system pulled people back next to you after a third
+            -- of a second); only moved back when it drifts, so it isn't dragged every frame
+            if os.clock() - t0 > (CFG.SWAP_HOLD or 1.5) or not valid(n) then return false end
+            local cur = locOf(n)
+            if cur and dist(cur, na) > 60 then pcall(function() n:K2_SetActorLocation(na, false, {}, true) end) end
             return true
         end)
         flash(a); flash(b)
