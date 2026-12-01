@@ -7340,7 +7340,9 @@ end)()
 -- running the jobs for 4 s it writes down which job (if any) was in the middle of running,
 -- so a frozen game still leaves a clue. Loading screens show up here too, that's normal.
 ;(function()
-    if CFG.WATCHDOG == false then return end
+    -- OFF by default: a second timer thread running Lua next to the game's is what crashes
+    -- UE4SS ("Ref was not function" after a minute in the main menu). Only for hunting a freeze.
+    if CFG.WATCHDOG ~= true then return end
     local stalled = false
     LoopAsync(1000, function()
         local at = state.lastTickAt
