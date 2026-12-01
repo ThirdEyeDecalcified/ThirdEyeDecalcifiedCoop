@@ -277,18 +277,21 @@ end
 
 -- full names are asked for many times a frame (is this body on foot? in a saucer?): each
 -- object's name is kept for 2 s, by its address
-local nameMemo, nameMemoAt = {}, 0
-local function nameOf(obj)
-    if not valid(obj) then return "<invalid>" end
-    local now = os.clock()
-    if now - nameMemoAt > 2 then nameMemo, nameMemoAt = {}, now end
-    local okA, addr = pcall(function() return obj:GetAddress() end)
-    local m = okA and nameMemo[addr]
-    if m then return m end
-    local ok, res = pcall(function() return obj:GetFullName() end)
-    local n = ok and tostring(res) or "<unnamed>"
-    if okA and ok then nameMemo[addr] = n end
-    return n
+local nameOf
+do
+    local nameMemo, nameMemoAt = {}, 0
+    nameOf = function(obj)
+        if not valid(obj) then return "<invalid>" end
+        local now = os.clock()
+        if now - nameMemoAt > 2 then nameMemo, nameMemoAt = {}, now end
+        local okA, addr = pcall(function() return obj:GetAddress() end)
+        local m = okA and nameMemo[addr]
+        if m then return m end
+        local ok, res = pcall(function() return obj:GetFullName() end)
+        local n = ok and tostring(res) or "<unnamed>"
+        if okA and ok then nameMemo[addr] = n end
+        return n
+    end
 end
 
 local function classNameOf(obj)
@@ -2759,16 +2762,16 @@ end)
 local xhair = {}  -- [1] = Player 1, [2] = Player 2: { base = {x, y}, written = {x, y} }
 
 -- Player 1's controller, kept for a quarter of a second (asked for many times a frame)
-local p1Cache, p1CacheAt = nil, -10
 local function player1Controller()
     local now = os.clock()
-    if p1Cache and now - p1CacheAt < 0.25 and valid(p1Cache) then return p1Cache end
+    local c = state.p1Cache
+    if c and now - (state.p1CacheAt or -10) < 0.25 and valid(c) then return c end
     local w, st = getWorld(), getStatics()
-    p1Cache = (w and st) and getP1(w, st) or nil
-    p1CacheAt = now
-    return p1Cache
+    c = (w and st) and getP1(w, st) or nil
+    state.p1Cache, state.p1CacheAt = c, now
+    return c
 end
-state.dropP1Cache = function() p1Cache = nil; state.worldCache = nil end
+state.dropP1Cache = function() state.p1Cache = nil; state.worldCache = nil end
 
 local function fixCrosshair(pc, slot)
     if not CFG.WRITE_CROSSHAIR_VALUE then return end
