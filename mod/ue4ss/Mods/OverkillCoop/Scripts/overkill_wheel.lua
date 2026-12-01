@@ -3685,6 +3685,16 @@ local DRONE_SHOT = "/Game/Blueprints/Projectiles/BP_ProjectileDisintegrationRay_
 -- object uses each of them for as long as the map is loaded.
 local keeper = nil
 local function preloadPowerAssets()
+    -- Loading from disk while a map is still streaming in freezes the game for good (picture
+    -- stuck, sound going): wait until the map has been up for a while, however this got called
+    local q = state.mapQuietUntil or 0
+    if q == math.huge or os.clock() < q + (CFG.ASSET_LOAD_WAIT or 15) then
+        if not state.powerAssetsWaiting then
+            state.powerAssetsWaiting = true
+            OK.later(3, "powerAssets", function() state.powerAssetsWaiting = false; preloadPowerAssets() end)
+        end
+        return
+    end
     -- (the psi mutants' attacks too, once the mod has seen them)
     local extra = {}
     for _, v in pairs(psiClasses or {}) do extra[#extra + 1] = v end
