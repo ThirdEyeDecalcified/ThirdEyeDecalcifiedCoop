@@ -625,7 +625,7 @@ end
 OK.addTickJob("loadScreen", 0.1, function()
     if loadGone or CFG.LOAD_SCREEN == false then return end
     local pr0 = state.bankProgress
-    local finished = state.bankDoneAt or (pr0 and pr0.done >= pr0.total)
+    local finished = (state.bankDoneAt or (pr0 and pr0.done >= pr0.total)) and not state.bankWarming
     -- (never stuck: 90 s at most, and a map started means it's over)
     if loadW and (os.clock() - (state.loadScreenAt or os.clock()) > (CFG.LOAD_SCREEN_MAX or 90) or state.inLiveMap) then finished = true end
     if finished and (loadW or state.bankFilled) then

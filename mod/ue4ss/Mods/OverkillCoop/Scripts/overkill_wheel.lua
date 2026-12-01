@@ -1656,7 +1656,17 @@ local function spawnSphere(at, scale, color, show)
     -- (show: a sphere meant to be seen, the deflector's dome and the kinetic ball, with the
     -- hologram look below)
     if not CFG.SHOW_SPHERES and not show then pcall(function() a:SetActorHiddenInGame(true) end) end
-    local holo = color and StaticFindObject(CFG.CLOAK_MATERIAL ~= "" and CFG.CLOAK_MATERIAL or "/Game/VFX/Materials/Meshes/M_Hologram_01.M_Hologram_01")
+    -- (an empty or missing CLOAK_MATERIAL means the game's hologram; before, a missing one
+    -- looked up nothing and every sphere came out the plain grey shape)
+    local holoPath = (type(CFG.CLOAK_MATERIAL) == "string" and CFG.CLOAK_MATERIAL ~= "") and CFG.CLOAK_MATERIAL or "/Game/VFX/Materials/Meshes/M_Hologram_01.M_Hologram_01"
+    local holo = color and StaticFindObject(holoPath)
+    if color and not valid(holo) then holo = StaticFindObject("/Game/VFX/Materials/Meshes/Instances/MI_Hologram_01_Chicken.MI_Hologram_01_Chicken") end
+    if color and not valid(holo) then
+        if not state.holoMissLogged then state.holoMissLogged = true; wlog("Spheres: the hologram material %s isn't loaded: spheres stay hidden", holoPath) end
+        -- (never the plain grey shape: hidden instead)
+        if not CFG.SHOW_SPHERES then pcall(function() a:SetActorHiddenInGame(true) end) end
+        return a
+    end
     if color and valid(holo) and CFG.GLOW_SPHERES ~= false then
         pcall(function()
             local mid = a.StaticMeshComponent:CreateDynamicMaterialInstance(0, holo)
@@ -2170,12 +2180,29 @@ CAST.pyro = function(i, p, pc, pawn, pressed)
         -- one light Disintegrator hit: they catch fire, flail and run (most of the hit's damage
         -- is given back, so it doesn't fry them on the spot); if they're still burning after
         -- PYRO_ASH_SECONDS, two more hits turn them to ash
+        -- the gun's burning and its "hit by the Disintegrator" reaction come from the weapon,
+        -- not the shot (its set-on-fire chance and the on-fire effect): the shot is given
+        -- Crypto's own Disintegrator, with its set-on-fire made certain for this hit
+        local dis = nil
+        for _, w in ipairs((weaponsOf(pawn))) do
+            if valid(w) and OK.nameOf(w):find("Disintegrat", 1, true) and not OK.nameOf(w):find("/UFO/", 1, true) then dis = w break end
+        end
+        if not state.pyroWeaponLogged then state.pyroWeaponLogged = true; wlog("Pyrokinesis: Crypto's Disintegrator %s", dis and "found (its burning is used)" or "not found (not unlocked yet?)") end
         local function shot()
             local c2 = valid(n) and locOf(n)
             if not c2 then return end
             local f2 = { X = c2.X - dx / d * 160, Y = c2.Y - dy / d * 160, Z = c2.Z + 40 }
             local t2 = { X = c2.X + dx / d * 60, Y = c2.Y + dy / d * 60, Z = c2.Z + 20 }
-            local okF, pr = pcall(fireProjectile, cls, f2, t2, pawn, 3000, 0)
+            if dis and valid(dis) then
+                local ch, th = nil, nil
+                pcall(function() ch = dis.m_fSetOnFireChance; th = dis.m_fSetOnFireHealthThreshhold end)
+                pcall(function() dis.m_fSetOnFireChance = 1.0; dis.m_fSetOnFireHealthThreshhold = 1.0 end)
+                after(1.0, function() if valid(dis) then pcall(function()
+                    if type(ch) == "number" then dis.m_fSetOnFireChance = ch end
+                    if type(th) == "number" then dis.m_fSetOnFireHealthThreshhold = th end
+                end) end end)
+            end
+            local okF, pr = pcall(fireProjectile, cls, f2, t2, pawn, 3000, 0, { weapon = dis })
             if okF and pr then state.flyShot(pr, f2, t2, 3000, pawn, nil, 1, function() end) end
         end
         -- 1:1 with the gun: a real Disintegrator hit and nothing else of the mod's (the
@@ -2194,7 +2221,7 @@ CAST.pyro = function(i, p, pc, pawn, pressed)
             end
         end
         -- the flames you can see on them while they run (a slow burn: the ash comes later)
-        if CFG.PYRO_FLAMES == true then ignite(n, pawn) end
+        if CFG.PYRO_FLAMES == true or not dis then ignite(n, pawn) end   -- (no Disintegrator yet: the game's on-fire instead)
         after(CFG.PYRO_ASH_SECONDS or 6, function()
             if valid(n) and not (state.deadChar and state.deadChar(n)) then shot(); after(0.15, shot) end
         end)
@@ -3464,6 +3491,7 @@ CAST.cloak = function(i, p, pc, pawn, pressed, held, dt)
                 -- the psi mutant boss's protective bubble, worn by Crypto while the dome is up
                 local bubble = nil
                 pcall(function()
+                    if CFG.DEFLECT_BUBBLE ~= true then return end   -- (the grey sphere people saw)
                     local cls = gameAsset(GAME_FX.psiShield)
                     if not cls then return end
                     bubble = OK.getWorld():SpawnActor(cls, locOf(pawn), { Pitch = 0, Yaw = 0, Roll = 0 })
@@ -3808,16 +3836,30 @@ CAST.psibarrage = function(i, p, pc, pawn, pressed)
                         pcall(function()
                             local tc = pr.m_pEffectTelegraphComp
                             if tc and valid(tc) then
+                                -- (it's an actor of its own, BP_R1000_GrenadePowerSuit_Indicator)
+                                pcall(function() tc:SetActorHiddenInGame(true) end)
                                 pcall(function() tc:SetVisibility(false, true) end)
                                 pcall(function() tc:SetHiddenInGame(true, true) end)
-                                pcall(function() tc:Deactivate() end)
+                                pcall(function()
+                                    for _, c in ipairs(tc:K2_GetComponentsByClass(StaticFindObject("/Script/Engine.SceneComponent")) or {}) do
+                                        local cc = c
+                                        if type(c) == "userdata" and not valid(c) then pcall(function() cc = c:get() end) end
+                                        if valid(cc) then pcall(function() cc:SetVisibility(false, false) end) end
+                                    end
+                                end)
                                 if not state.psiRingLogged then state.psiRingLogged = true; wlog("Psi-Barrage: the grenade's red ring (%s) hidden", OK.nameOf(tc)) end
                             end
                         end)
                     end
                     hideBody(); noRing()
-                    after(0.05, function() hideBody(); noRing() end)
-                    for _, t in ipairs({ 0.2, 0.5, 1.0, 1.5, 2.5 }) do after(t, noRing) end
+                    after(0.05, function() hideBody() end)
+                    -- every frame while the grenade lives (the ring is made when the fuse starts)
+                    local tEnd = os.clock() + 6
+                    addJob("psiNoRing", function()
+                        if not valid(pr) or os.clock() > tEnd then return false end
+                        noRing()
+                        return true
+                    end)
                 end
             end
             local tt = CFG.PSI_BARRAGE_SEEN_GRENADE and math.min(2.0, dist(me, l) / (CFG.PSI_SHOT_SPEED or 2200)) or 0.05
@@ -4949,7 +4991,9 @@ local function ltSet(sc, take)
                             local el = ee:get()
                             local k1 = el.m_oKey.KeyName:ToString()
                             local k2 = el.m_oKeySecondary.KeyName:ToString()
-                            if LT_KEYS[k1] or LT_KEYS[k2] then
+                            -- (only the lock-on itself: LT is also part of PK, skating's
+                            -- jump and jetpack, and the menus' back)
+                            if (LT_KEYS[k1] or LT_KEYS[k2]) and n:find("Focus", 1, true) then
                                 moved[#moved + 1] = { el = el, t0 = el.m_fMinTime }
                                 info[#info + 1] = n
                                 el.m_fMinTime = NEVER

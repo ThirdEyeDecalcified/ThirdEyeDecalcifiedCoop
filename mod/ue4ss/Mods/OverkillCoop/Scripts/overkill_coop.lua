@@ -7439,6 +7439,13 @@ end)
             local n = 0
             for _ in pairs(banked) do n = n + 1 end
             log("Asset bank: %d things loaded in the main menu and kept for every map", n)
+            -- the heavy ones (power suit, bosses) still load more of themselves when they're
+            -- made: so one of each is made here in the menu, everything it pulled in is kept,
+            -- and it's removed again (spawning them on a map froze the game)
+            if CFG.WARM_SPAWN ~= false and state.warmSpawn and not state.warmDone then
+                state.warmDone = true
+                pcall(state.warmSpawn)
+            end
             state.bankDoneAt = os.clock()
             if state.toast then pcall(state.toast, "Third Eye: ready", 5, { R = 0.2, G = 1, B = 0.3, A = 1 }) end
             -- and a sound, since nothing can be drawn in the main menu: the game's victory jingle
@@ -7453,6 +7460,92 @@ end)
         end)
     end)
     onWorldChange(function() state.bankFilled = false; reported = false end)
+
+    -- the warm-up: make one, wait for it to finish setting itself up, keep every asset it
+    -- uses (its meshes, animations, materials, effects, sounds, data, AI, weapons), remove it
+    state.warmed = state.warmed or {}
+    local WARM = CFG.WARM_SPAWN_LIST or {
+        "/Game/Blueprints/Character/Humanoids/Enemies/BP_Character_Enemy_PowerSuit_Base.BP_Character_Enemy_PowerSuit_Base_C",
+        "/Game/Blueprints/Character/Humanoids/Enemies/BP_Character_Enemy_Boss_Roboprez.BP_Character_Enemy_Boss_Roboprez_C",
+    }
+    local function isAsset(o)
+        local p0 = nameOf(o)
+        return p0:find("/Game/", 1, true) and not p0:find("PersistentLevel", 1, true) and not p0:find("/Transient", 1, true)
+    end
+    local function gather(root, out, seen, depth)
+        if depth > 2 or not valid(root) then return end
+        local cls = nil
+        pcall(function() cls = root:GetClass() end)
+        local guard = 0
+        while cls and valid(cls) and guard < 12 do
+            guard = guard + 1
+            pcall(function()
+                cls:ForEachProperty(function(prop)
+                    local nm = prop:GetFName():ToString()
+                    local okV, v = pcall(function() return root[nm] end)
+                    if okV and type(v) == "userdata" then
+                        local vv = v
+                        if not valid(vv) then pcall(function() vv = v:get() end) end
+                        if valid(vv) then
+                            local key = nameOf(vv)
+                            if not seen[key] then
+                                seen[key] = true
+                                if isAsset(vv) then out[#out + 1] = vv; gather(vv, out, seen, depth + 1)
+                                elseif depth < 2 then gather(vv, out, seen, depth + 1) end   -- (its parts: components, weapons)
+                            end
+                        end
+                    end
+                end)
+            end)
+            local okS, sup = pcall(function() return cls:GetSuperStruct() end)
+            cls = okS and valid(sup) and sup or nil
+            if cls and nameOf(cls):find("/Script/Engine.", 1, true) then cls = nil end   -- (the engine's own fields: nothing of the game's)
+        end
+    end
+    local function warmOne(path)
+        local cls = StaticFindObject(path)
+        if not valid(cls) then log("Warm-up: %s isn't loaded", path); return end
+        log("Warm-up: making %s in the menu", path:match("%.([^%.]+)$") or path)
+        local statics, world = getStatics(), getWorld()
+        local xf = { Rotation = { X = 0, Y = 0, Z = 0, W = 1 }, Translation = { X = 0, Y = 0, Z = 200000 }, Scale3D = { X = 1, Y = 1, Z = 1 } }
+        local okS, a = pcall(function()
+            local d = statics:BeginDeferredActorSpawnFromClass(world, cls, xf, 1, nil)
+            return statics:FinishSpawningActor(d, xf)
+        end)
+        if not (okS and valid(a)) then log("Warm-up: couldn't make it (%s)", tostring(a)); return end
+        pcall(function() a:SetActorHiddenInGame(true) end)
+        pcall(function() a.CharacterMovement:DisableMovement() end)
+        pcall(function() a:SpawnDefaultController() end)   -- (its AI and what that loads)
+        return a
+    end
+    state.warmSpawn = function()
+        state.bankWarming = true
+        local made = {}
+        for _, pth in ipairs(WARM) do
+            local okW, a = pcall(warmOne, pth)
+            if okW and a then made[#made + 1] = { a = a, path = pth } end
+        end
+        -- a few seconds for them to set themselves up (weapons, effects, AI), then keep it all
+        later(CFG.WARM_SECONDS or 4, "warmKeep", function()
+            ExecuteInGameThread(function()
+                for _, m in ipairs(made) do
+                    local out, seen = {}, {}
+                    pcall(gather, m.a, out, seen, 0)
+                    pcall(function()
+                        local c = m.a:GetController()
+                        if valid(c) then gather(c, out, seen, 0) end
+                    end)
+                    local kept = 0
+                    for _, o in ipairs(out) do if keep(o) then kept = kept + 1 end end
+                    state.warmed[m.path] = true
+                    log("Warm-up: %s ready (%d of its assets kept)", m.path:match("%.([^%.]+)$") or m.path, kept)
+                    pcall(function() local c = m.a:GetController(); if valid(c) then c:K2_DestroyActor() end end)
+                    pcall(function() m.a:K2_DestroyActor() end)
+                end
+                state.bankWarming = false
+            end)
+        end)
+    end
 end)()
 
 -- Freeze finder (testing): a second timer that only reads two values. If the game stops
@@ -7841,7 +7934,12 @@ log("Keys: Ctrl+Y add Player 2 | Ctrl+I remove Player 2 | Ctrl+T bring P2 to P1 
     -- rest of him from disk mid-map, and it locked up (the hang catcher's stack: inside the spawn)
     local function bossBlocked(label, c)
         if CFG.ALLOW_BOSS_SPAWN == true then return false end
-        if not (label:find("Boss", 1, true) or label:find("Roboprez", 1, true) or label:find("Armquist", 1, true) or label:find("Silhouette", 1, true)) then return false end
+        if not (label:find("Boss", 1, true) or label:find("Roboprez", 1, true) or label:find("Armquist", 1, true) or label:find("Silhouette", 1, true)
+            or label:find("PowerSuit", 1, true) or label:find("Power Suit", 1, true)) then return false end
+        -- (made once in the main menu this session: everything of it is already loaded)
+        local okP, pth = pcall(function() return (type(c) == "table" and c.path) or nameOf(c) end)
+        if okP and pth and state.warmed and (state.warmed[pth] or state.warmed[(pth:gsub("^BlueprintGeneratedClass ", ""))]) then return false end
+        if okP and pth then for wp in pairs(state.warmed or {}) do if pth:find(wp, 1, true) then return false end end end
         local here = false
         -- (one already on the map: you're in its fight, everything of it is loaded)
         pcall(function()
@@ -7858,8 +7956,8 @@ log("Keys: Ctrl+Y add Player 2 | Ctrl+I remove Player 2 | Ctrl+T bring P2 to P1 
         local _, byName = npcClasses()
         local c0 = byName[label]
         if bossBlocked(label, c0) then
-            log("Trainer: %s can only be spawned during its own fight (outside it the game froze loading the rest of the boss)", label)
-            if state.toast then pcall(state.toast, label .. ": only during its own fight (it froze the game elsewhere)", 5) end
+            log("Trainer: %s can only be spawned during its own fight, or after the main-menu warm-up made it (it froze the game elsewhere)", label)
+            if state.toast then pcall(state.toast, label .. ": not ready on this map (it froze the game). Start from the main menu to warm it up.", 5) end
             return
         end
         local c = state.npcClassFor and state.npcClassFor(byName, label) or byName[label]
@@ -9508,7 +9606,7 @@ log("Keys: Ctrl+Y add Player 2 | Ctrl+I remove Player 2 | Ctrl+T bring P2 to P1 
         { "TRAINER MENU", true },
         { "Pad 1 Select + R3 (or Ctrl+Shift+M): open / close" },
         { "D-pad up/down: pick   left/right: change   A: apply   Y: back to default   X: save / forget   B: close   LB/RB: page" },
-        { "Saved rows are green and come back every time you play (per map for time, lighting, fog and pad)" },
+        { "Saved rows are green and come back every time you play (per map for time, lighting and pad)" },
         { "PK", true },
         { "RB tap: PK on (blue)   RB hold: RELEASE TO THROW (red; LB = blue RELEASE, sets it down)" },
         { "While holding RB, LB: RELEASE (blue) - let go of RB to drop it instead of throwing" },
@@ -9774,7 +9872,7 @@ log("Keys: Ctrl+Y add Player 2 | Ctrl+I remove Player 2 | Ctrl+T bring P2 to P1 
         local foreign = { "None" }
         for _, f in ipairs(FOREIGN) do foreign[#foreign + 1] = f:match("[^/]+$") end
         row("foreign", "Load another map's sky here (experimental)", foreign, foreignLoaded and nil or "None", applyForeignSky)
-        row("fog", "Fog / weather", names(FOGS), state.trFog, applyFog)
+        if CFG.TRAINER_FOG == true then row("fog", "Fog / weather", names(FOGS), state.trFog, applyFog) end   -- (off: removed from the menu)
         row("speed", "Game speed", names(SPEEDS), state.trSpeed, applySpeed)
         row("gravity", "Gravity", names(GRAVITY), state.trGravity, applyGravity)
         local types = npcClasses()
