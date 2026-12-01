@@ -6108,9 +6108,20 @@ end)()
     if state.bankAdd then state.bankAdd(CHAIN_SRC); state.bankAdd(CHAIN_DST) end
     local POSTURE_HYPNO = 4
     local poses = {}                                  -- pawn key -> { pawn, untilT, target }
+    local effCls = nil
     local function effectComp(a)
         local c = subObj(a, "m_pEffectComponent")
         if not c then c = subObj(a, "m_pEffectsComponent") end
+        if not c then
+            -- (abilities and other actors: whichever effect part they carry)
+            pcall(function()
+                effCls = effCls or StaticFindObject("/Script/BFGCore.BFGActorComponent_Effect")
+                local list = a:K2_GetComponentsByClass(effCls) or {}
+                local x = list[1]
+                if x and not valid(x) then x = x:get() end
+                if valid(x) then c = x end
+            end)
+        end
         return c
     end
     -- what names the game itself puts on Crypto's effect blackboard (use the game's own Forget
@@ -6226,6 +6237,15 @@ end)()
         local pawn = getPawn(OK.player1Controller())
         if not valid(pawn) then return end
         probeActor(pawn, "Crypto")
+        -- the chain's start end: the game's own mental abilities are actors with their own effects
+        pcall(function()
+            local mental = subObj(pawn, "m_pMentalAbilityComponent")
+            if mental and state.p2Abilities then
+                for _, ab in ipairs(state.p2Abilities(mental)) do
+                    if valid(ab) then probeActor(ab, "ability " .. OK.shortName(ab:GetClass()):gsub("^BP_MentalAbility_", ""):gsub("_C$", "")) end
+                end
+            end
+        end)
         local me = locOf(pawn)
         if not me then return end
         local near = {}
@@ -6448,10 +6468,17 @@ end)()
     local PLAIN = CFG.NPC_GUN_PLAIN or { "majesticrevolver", "tommy", "armygrenade", "armyrifle", "airforce", "coppistol",
         "copshotgun", "gunturret", "homing", "powersuitarmgrenade", "sentrygun", "minelauncher", "bossseeking",
         "bossatomizerbeam", "bossprojectile" }
+    -- (the whole name has to be one of them, so a new boss's guns, say Armquist's, are never
+    -- caught by a word they share: only "homing", "airforce" and "tommy" go by a part)
+    local LOOSE = { homing = true, airforce = true, tommy = true }
     local function plain(n)
         local a = niceName(n):lower():gsub("[%s%-_]", "")
         local b = n:lower():gsub("[%s%-_]", "")
-        for _, w in ipairs(PLAIN) do if a:find(w, 1, true) or b:find(w, 1, true) then return true end end
+        for _, w in ipairs(PLAIN) do
+            if LOOSE[w] then
+                if (a:find(w, 1, true) or b:find(w, 1, true)) and not a:find("armquist", 1, true) and not a:find("armquest", 1, true) then return true end
+            elseif a == w or a == "boss" .. w or a == "enemy" .. w then return true end
+        end
         return false
     end
     local inList = {}        -- gun name -> the POWERS entry
