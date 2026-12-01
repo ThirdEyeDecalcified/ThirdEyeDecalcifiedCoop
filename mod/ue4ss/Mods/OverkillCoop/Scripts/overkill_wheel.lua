@@ -5262,6 +5262,7 @@ end)()
     for n in pairs(guns) do listGun(n) end
     local function num(v, d) return (type(v) == "number" and v == v) and v or d end
     OK.addTickJob("npcGunScan", 5.0, function()
+        if os.clock() < (state.mapQuietUntil or 0) + 10 then return end
         local cls = StaticFindObject("/Script/BFGCore.BFGWeapon_Enemy")
         if not valid(cls) then return end
         local raw, added = {}, 0

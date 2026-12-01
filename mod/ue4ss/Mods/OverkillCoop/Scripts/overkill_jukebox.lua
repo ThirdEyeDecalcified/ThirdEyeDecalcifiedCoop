@@ -35,14 +35,10 @@ local function findMusicDir()
         local f = io.open(t .. "Music\\playlist.txt", "r")
         if f then f:close(); musicDir = t .. "Music\\"; return musicDir end
     end
-    -- no playlist.txt: the Music folder itself (found by its readme or by listing it)
-    for _, t in ipairs(tries) do
-        local okP, p = pcall(io.popen, 'dir /b "' .. t .. 'Music" 2>nul')
-        if okP and p then
-            local any = p:read("*l")
-            p:close()
-            if any then musicDir = t .. "Music\\"; return musicDir end
-        end
+    -- no playlist.txt: the mod's own Music folder
+    if state.musicFolderFiles and #state.musicFolderFiles() > 0 then
+        musicDir = tries[#tries - 1] .. "Music\\"
+        return musicDir
     end
     return nil
 end
@@ -50,15 +46,26 @@ local tracks = {}   -- { name, path }
 -- every song file dropped into the Music folder is picked up by itself (no list to edit);
 -- playlist.txt, if there, only sets the order of the ones it names
 local SONG_EXT = { mp3 = true, wav = true, ogg = true }
+-- the folder is listed through UE4SS (no command window: listing it with a "dir" command
+-- flashed a small window open every time the game started)
+state.musicFolderFiles = function()
+    local out = {}
+    pcall(function()
+        local d = IterateGameDirectories().Game.Binaries.Win64.ue4ss.Mods.OverkillCoop.Music
+        for _, f in pairs(d.__files or {}) do
+            local n = f.__name
+            if type(n) == "string" then out[#out + 1] = n end
+        end
+    end)
+    table.sort(out)
+    return out
+end
 local function folderSongs(dir)
     local out = {}
-    local okP, p = pcall(io.popen, 'dir /b /on "' .. dir:gsub("\\$", "") .. '" 2>nul')
-    if not (okP and p) then return out end
-    for line in p:lines() do
+    for _, line in ipairs(state.musicFolderFiles()) do
         local ext = (line:match("%.(%w+)$") or ""):lower()
         if SONG_EXT[ext] then out[#out + 1] = line end
     end
-    p:close()
     return out
 end
 local function loadPlaylist()

@@ -353,6 +353,12 @@ local function runTickJobs(now)
     for _, j in ipairs(tickJobs) do
         if quiet and not state.QUIET_OK[j.name] then goto skip end
         if now - j.last >= j.interval then
+            -- after a map change, each job's first run is written down (so if the game goes
+            -- down while a map starts, the log shows what was running last)
+            if state.crumbUntil and now < state.crumbUntil and j.crumb ~= state.crumbGen then
+                j.crumb = state.crumbGen
+                log("start-up: %s", j.name)
+            end
             j.last = now
             local ok, err = pcall(j.fn)
             if not ok then
@@ -5710,6 +5716,8 @@ do
         if lastWorld and name ~= lastWorld then
             log("World changed: %s", name)
             state.mapQuietUntil = os.clock() + (CFG.MAP_QUIET_SECONDS or 3)
+            state.crumbUntil = state.mapQuietUntil + 25
+            state.crumbGen = (state.crumbGen or 0) + 1
             for _, fn in ipairs(state.worldResets) do pcall(fn) end
             if not name:find("/Menus/", 1, true) then state.trResetDone = false end
             if state.p2 ~= nil and not valid(state.p2) then state.p2 = nil end

@@ -679,6 +679,8 @@ log("Update 3 trainer options loaded (Combat & Powers, Fun, World, Players)")
 local skinLogged = {}
 OK.onWorldChange(function() skinLogged = {} end)
 OK.addTickJob("skinTextureReport", 1.5, function()
+    -- not while a map is still settling in
+    if os.clock() < (state.mapQuietUntil or 0) + 10 then return end
     for slot, pc in ipairs(controllers()) do
         local pw = valid(pc) and getPawn(pc)
         local mesh = valid(pw) and subObj(pw, "Mesh")
