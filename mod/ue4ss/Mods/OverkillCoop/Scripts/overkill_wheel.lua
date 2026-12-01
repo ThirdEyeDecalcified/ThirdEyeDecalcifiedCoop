@@ -2358,17 +2358,43 @@ local function spawnDisc(at)
     if not a then return nil end
     local sz = CFG.DISC_SIZE or 0.9
     pcall(function() a:SetActorScale3D({ X = sz, Y = sz, Z = 0.08 }) end)
-    local holo = StaticFindObject("/Game/VFX/Materials/Meshes/M_Hologram_01.M_Hologram_01")
+    -- purple: the hologram look (loaded if the game hasn't yet), or the plain shape tinted
+    local HOLO = "/Game/VFX/Materials/Meshes/M_Hologram_01.M_Hologram_01"
+    local holo = StaticFindObject(HOLO)
+    if not valid(holo) then pcall(function() holo = LoadAsset(HOLO) end) end
+    local done = false
     if valid(holo) then
-        pcall(function()
+        done = pcall(function()
             local mid = a.StaticMeshComponent:CreateDynamicMaterialInstance(0, holo)
-            mid:SetScalarParameterValue(FName("Hologram_Opacity"), 0.85)
+            mid:SetScalarParameterValue(FName("Hologram_Opacity"), 0.9)
             mid:SetScalarParameterValue(FName("HoloLine_Opacity"), 1.0)
-            mid:SetScalarParameterValue(FName("Hologram_Emissive"), 25)
+            mid:SetScalarParameterValue(FName("HoloLine_GapOpacity"), 0.9)
+            mid:SetScalarParameterValue(FName("Hologram_Emissive"), CFG.DISC_GLOW or 30)
             mid:SetVectorParameterValue(FName("Holo_TintColor"), PURPLE)
             pcall(function() mid:SetVectorParameterValue(FName("Holo_BaseColor"), PURPLE) end)
+            local plain = StaticFindObject("/Engine/EngineResources/WhiteSquareTexture.WhiteSquareTexture")
+            if valid(plain) then pcall(function() mid:SetTextureParameterValue(FName("Holo_BaseColor"), plain) end) end
         end)
     end
+    if not done then
+        pcall(function()
+            local smc = a.StaticMeshComponent
+            local parent = StaticFindObject(SHAPE_MAT)
+            if not valid(parent) then pcall(function() parent = LoadAsset(SHAPE_MAT) end) end
+            local mid = smc:CreateDynamicMaterialInstance(0, parent)
+            mid:SetVectorParameterValue(FName("Color"), PURPLE)
+        end)
+    end
+    -- and a soft purple light riding on it
+    pcall(function()
+        local light = OK.getWorld():SpawnActor(StaticFindObject("/Script/Engine.PointLight"), at, { Pitch = 0, Yaw = 0, Roll = 0 })
+        local lc = light.PointLightComponent or light.LightComponent
+        lc:SetMobility(2)
+        lc:SetLightColor(PURPLE, true)
+        lc:SetIntensity(CFG.DISC_LIGHT or 2500)
+        pcall(function() lc:SetAttenuationRadius(420) end)
+        light:K2_AttachToActor(a, FName("None"), 2, 1, 1, false)
+    end)
     return a
 end
 CAST.baller = function(i, p, pc, pawn, pressed)
@@ -4177,6 +4203,9 @@ end
 -- Tap LB (shorter than LB_TAP_TIME): swap to the weapon used before, like the game's own
 -- quick swap. Hold LB: the wheel.
 local function quickSwap(i, pawn)
+    -- one switch per tap, whatever happens
+    if os.clock() < (P[i].swapAt or 0) then return end
+    P[i].swapAt = os.clock() + (CFG.LB_SWAP_COOLDOWN or 0.3)
     local list, cur = weaponsOf(pawn)
     local curWi = nil
     for wi, e in ipairs(WEAPONS) do
@@ -4365,7 +4394,9 @@ OK.addTickJob("mindWheel", 0.0, function()
     for i, pc in ipairs(controllers()) do
         local p = P[i]
         local pawn = getPawn(pc)
-        local lb = valid(pc) and kbDown(pc, "Gamepad_LeftShoulder")
+        local lbRaw = valid(pc) and kbDown(pc, "Gamepad_LeftShoulder")
+        if lbRaw then p.lbRawAt = os.clock() end
+        local lb = lbRaw or (p.lbRawAt ~= nil and os.clock() - p.lbRawAt < (CFG.LB_DEBOUNCE or 0.09))
         if valid(pawn) then pcall(hideGameMenuOf, pawn) end
         -- the game's wheel button stays taken away on foot (per body: a new body gets it again)
         if onFoot(pawn) and OK.keyOf(pawn) == p.panelPawn and os.clock() >= (p.panelWait or math.huge) then
@@ -4805,7 +4836,9 @@ end
                 if p.ufoOverlay or p.ufoInputOff then closeUfo(p) end
                 p.ufoLbAt = nil
             else
-                local lb = valid(pc) and kbDown(pc, "Gamepad_LeftShoulder")
+                local lbRaw = valid(pc) and kbDown(pc, "Gamepad_LeftShoulder")
+                if lbRaw then p.ufoLbRawAt = os.clock() end
+                local lb = lbRaw or (p.ufoLbRawAt ~= nil and os.clock() - p.ufoLbRawAt < (CFG.LB_DEBOUNCE or 0.09))
                 local tapT = CFG.LB_TAP_TIME or 0.25
                 pcall(closeGameWheel, pawn)          -- in case the game's own wheel still opens
                 if lb then
@@ -4909,11 +4942,11 @@ end)()
 
     CAST.blink = function(i, p, pc, pawn, pressed)
         if not pressed then return end
-        local at, dir = aimHit(pc, pawn, CFG.BLINK_RANGE or 4000)
+        local at, dir = aimHit(pc, pawn, CFG.BLINK_RANGE or 10000)
         local me = locOf(pawn)
         if not (me and dir) then return end
         if not at then
-            local r = CFG.BLINK_RANGE or 4000
+            local r = CFG.BLINK_RANGE or 10000
             at = { X = me.X + dir.X * r, Y = me.Y + dir.Y * r, Z = me.Z + dir.Z * r }
         end
         if not spend(p, 1) then wlog("P%d: not enough concentration", i) return end
@@ -4934,8 +4967,21 @@ end)()
         if not (a and b) then return end
         if not spend(p, 1) then wlog("P%d: not enough concentration", i) return end
         arcTo(pawn, n, 0.4)
-        pcall(function() n:K2_SetActorLocation({ X = a.X, Y = a.Y, Z = a.Z + 20 }, false, {}, true) end)
-        pcall(function() pawn:K2_SetActorLocation({ X = b.X, Y = b.Y, Z = b.Z + 20 }, false, {}, true) end)
+        local na, pb = { X = a.X, Y = a.Y, Z = a.Z + 20 }, { X = b.X, Y = b.Y, Z = b.Z + 20 }
+        local function put()
+            pcall(function() n:K2_TeleportTo(na, n:K2_GetActorRotation()) end)
+            pcall(function() n:K2_SetActorLocation(na, false, {}, true) end)
+            pcall(function() pawn:K2_SetActorLocation(pb, false, {}, true) end)
+        end
+        pcall(function() subObj(n, "CharacterMovement"):StopMovementImmediately() end)
+        put()
+        -- held there for a moment (people on the crowd system were pulled back next to you)
+        local t0 = os.clock()
+        addJob("swapHold", function()
+            if os.clock() - t0 > 0.35 or not valid(n) then return false end
+            pcall(function() n:K2_SetActorLocation(na, false, {}, true) end)
+            return true
+        end)
         flash(a); flash(b)
         mark(n, "Swap Places", 1.5)
         wlog("P%d swapped places with %s", i, OK.nameOf(n))
@@ -4980,17 +5026,31 @@ end)()
     -- PK costs concentration (trainer): the bar drains while you hold something; when it's
     -- empty, it's let go
     ------------------------------------------------------------------------------------------
-    local PK_COST = { ["Off"] = 0, ["Light"] = 0.35, ["Heavy"] = 1.0 }    -- dots a second
+    local PK_COST = { ["Off"] = 0, ["Light"] = 0.9, ["Heavy"] = 2.0 }     -- dots a second (on top of what fills back)
     OK.addTickJob("pkConcentration", 0.1, function()
         local rate = PK_COST[state.pkCost or "Off"] or 0
         if rate <= 0 or state.endlessConc then return end
         for i, pc in ipairs(controllers()) do
             local pawn = getPawn(pc)
-            local t, ab = valid(pawn) and state.pkHeldOf(pawn)
+            local t, ab = nil, nil
+            if valid(pawn) then t, ab = state.pkHeldOf(pawn) end
+            local p = P[i]
             if t then
-                local p = P[i]
-                p.pool = math.max(0, (p.pool or 1) - rate * DOT * 0.1)
-                if p.pool <= 0.001 then letGo(ab, t); wlog("P%d: out of concentration, PK let go", i) end
+                -- the bar doesn't fill back while you hold, and drains on top
+                p.pool = math.max(0, (p.pool or 1) - (rate * DOT + DOT / CFG.POWER_DOT_SECONDS) * 0.1)
+            end
+            local empty = (p.pool or 1) < DOT * 0.5
+            if ab and empty then
+                -- empty: PK lets go, and can't start again until a dot comes back
+                pcall(function() ab.m_fCurrentCooldown = 0.5 end)
+                if t then
+                    pcall(function() ab:ForceStop() end)
+                    pcall(function() ab:OnObjectReleased() end)
+                    if isNPC(t) then pcall(function() t:OnPKDrop() end) end
+                    if not p.pkEmptyLogged then p.pkEmptyLogged = true; wlog("P%d: out of concentration, PK let go", i) end
+                end
+            elseif not empty then
+                p.pkEmptyLogged = nil
             end
         end
     end)
@@ -5037,7 +5097,7 @@ end)()
         for i, pc in ipairs(controllers()) do
             local p = P[i]
             local s = p.sentry
-            if s and valid(s.drone) and CFG.DRONE_HOLO ~= false then
+            if s and valid(s.drone) and CFG.DRONE_HOLO == true then
                 if not (s.holo and valid(s.holo)) and not s.holoTried then
                     s.holoTried = true
                     s.holo = makeHolo(getPawn(pc), s.drone)
@@ -5158,4 +5218,135 @@ end)()
         end
     end)
     wlog("Update 3 powers ready (%d powers on the wheel)", #POWERS)
+end)()
+
+------------------------------------------------------------------------------------------
+-- NPC weapons for the Weapon Shots power: every enemy gun seen is kept (npc_guns.txt) with
+-- how it fires (its projectile, shots per burst, time between shots, reload, clip, spread),
+-- so the power can fire exactly like that gun. Picked in Trainer > Combat & Powers.
+------------------------------------------------------------------------------------------
+;(function()
+    local FILE = "ue4ss/Mods/OverkillCoop/npc_guns.txt"
+    local guns = {}          -- name -> profile
+    state.npcGuns = guns
+    local function save()
+        local f = io.open(FILE, "w")
+        if not f then return end
+        f:write("# Third Eye Decalcified Co-op: enemy guns seen (name proj salvoMin salvoMax gap reload clip spread)\n")
+        local names = {}
+        for n in pairs(guns) do names[#names + 1] = n end
+        table.sort(names)
+        for _, n in ipairs(names) do
+            local g = guns[n]
+            f:write(string.format("%s %s %d %d %.3f %.3f %d %.3f\n", n, g.proj, g.salvoMin, g.salvoMax, g.gap, g.reload, g.clip, g.spread))
+        end
+        f:close()
+    end
+    local function load()
+        local f = io.open(FILE, "r")
+        if not f then return end
+        for line in f:lines() do
+            local n, proj, a, b, gap, rl, clip, sp = line:match("^(%S+)%s+(/%S+)%s+(%d+)%s+(%d+)%s+(%S+)%s+(%S+)%s+(%d+)%s+(%S+)")
+            if n then guns[n] = { proj = proj, salvoMin = tonumber(a), salvoMax = tonumber(b), gap = tonumber(gap), reload = tonumber(rl), clip = tonumber(clip), spread = tonumber(sp) } end
+        end
+        f:close()
+    end
+    load()
+    -- the trainer row's list grows as guns are found
+    state.weaponShotOptions = state.weaponShotOptions or { "Cycle through all" }
+    local function listGun(n)
+        local label = "NPC: " .. n
+        for _, o in ipairs(state.weaponShotOptions) do if o == label then return end end
+        table.insert(state.weaponShotOptions, label)
+    end
+    for n in pairs(guns) do listGun(n) end
+    local function num(v, d) return (type(v) == "number" and v == v) and v or d end
+    OK.addTickJob("npcGunScan", 5.0, function()
+        local cls = StaticFindObject("/Script/BFGCore.BFGWeapon_Enemy")
+        if not valid(cls) then return end
+        local raw, added = {}, 0
+        pcall(function() OK.getStatics():GetAllActorsOfClass(OK.getWorld(), cls, raw) end)
+        for _, a in ipairs(raw) do
+            local w = a
+            if type(a) == "userdata" and not valid(a) then pcall(function() w = a:get() end) end
+            if valid(w) then
+                local n = OK.shortName(w:GetClass()) or ""
+                n = n:gsub("_C$", "")
+                if n ~= "" and not guns[n] then
+                    local g = {}
+                    pcall(function() g.proj = OK.nameOf(w.m_pCachedProjectileClass):match("%s(/%S+)$") end)
+                    if g.proj then
+                        pcall(function() g.salvoMin = w.m_iMinimumShotsPerSalvo end)
+                        pcall(function() g.salvoMax = w.m_iMaximumShotsPerSalvo end)
+                        pcall(function() g.gap = w.m_fTimeBetweenSalvoShots end)
+                        pcall(function() g.reload = w.m_fReloadTime end)
+                        pcall(function() g.clip = w.m_iShotsPerReloadCount end)
+                        pcall(function() g.spread = w.m_fBaseInaccuracy end)
+                        g.salvoMin = math.max(1, math.floor(num(g.salvoMin, 1)))
+                        g.salvoMax = math.max(g.salvoMin, math.floor(num(g.salvoMax, g.salvoMin)))
+                        g.gap = math.max(0.03, num(g.gap, 0.15))
+                        g.reload = math.max(0, num(g.reload, 1))
+                        g.clip = math.max(1, math.floor(num(g.clip, 30)))
+                        g.spread = math.max(0, num(g.spread, 2))
+                        guns[n] = g
+                        listGun(n)
+                        added = added + 1
+                        wlog("NPC gun kept: %s (%d-%d a burst, %.2f s apart, reload %.1f s, clip %d)", n, g.salvoMin, g.salvoMax, g.gap, g.reload, g.clip)
+                    end
+                end
+            end
+        end
+        if added > 0 then save() end
+    end)
+
+    -- Weapon Shots, again: projectile list (one per press) or an NPC gun (hold LT: it fires
+    -- in bursts at that gun's own rate, reloading like it does)
+    local function aimLine(pc, pawn)
+        local at, dir = state.aimHit(pc, pawn, 20000)
+        local me = locOf(pawn)
+        if not (me and dir) then return nil end
+        local start = { X = me.X + dir.X * 120, Y = me.Y + dir.Y * 120, Z = me.Z + 60 }
+        local to = at or { X = start.X + dir.X * 8000, Y = start.Y + dir.Y * 8000, Z = start.Z + dir.Z * 8000 }
+        return start, to
+    end
+    local function spreadTo(start, to, deg)
+        if deg <= 0 then return to end
+        local dx, dy, dz = to.X - start.X, to.Y - start.Y, to.Z - start.Z
+        local d = math.sqrt(dx * dx + dy * dy + dz * dz)
+        local r = math.tan(math.rad(deg)) * d
+        return { X = to.X + (math.random() * 2 - 1) * r, Y = to.Y + (math.random() * 2 - 1) * r, Z = to.Z + (math.random() * 2 - 1) * r * 0.6 }
+    end
+    local plainShot = CAST.weaponshot
+    CAST.weaponshot = function(i, p, pc, pawn, pressed, held, dt)
+        local pick = state.weaponShotPick or "Cycle through all"
+        local gunName = pick:match("^NPC: (.+)$")
+        if not gunName then return plainShot(i, p, pc, pawn, pressed, held, dt) end
+        local g = guns[gunName]
+        if not g then return end
+        local now = os.clock()
+        local W = p.npcGun
+        if not W or W.name ~= gunName then W = { name = gunName, shots = 0, burstLeft = 0, nextAt = 0 }; p.npcGun = W end
+        p.powerLabel = string.format("%s  %d / %d", gunName, g.clip - W.shots, g.clip)
+        if not held then W.burstLeft = 0 return end
+        if now < W.nextAt then return end
+        if W.shots >= g.clip then
+            W.shots = 0
+            W.nextAt = now + g.reload
+            p.powerLabel = gunName .. "  reloading"
+            return
+        end
+        if W.burstLeft <= 0 then W.burstLeft = math.random(g.salvoMin, g.salvoMax) end
+        if not valid(W.cls) then
+            W.cls = StaticFindObject(g.proj)
+            if not valid(W.cls) and state.loadClass then W.cls = state.loadClass(g.proj) end
+            if not valid(W.cls) then wlog("Weapon Shots: %s's projectile couldn't be loaded", gunName); W.nextAt = now + 2 return end
+        end
+        local start, to = aimLine(pc, pawn)
+        if not start then return end
+        pcall(fireProjectile, W.cls, start, spreadTo(start, to, g.spread), pawn, CFG.WEAPON_SHOT_SPEED or 6000, false)
+        W.shots = W.shots + 1
+        W.burstLeft = W.burstLeft - 1
+        -- between bursts a short pause, like the enemy's own rhythm
+        W.nextAt = now + ((W.burstLeft > 0) and g.gap or math.max(g.gap * 3, 0.35))
+    end
 end)()

@@ -135,23 +135,20 @@ end)
 add({ key = "c_contagious", page = P_COMBAT, label = "Overload Mutation is contagious (people its blast catches get it too)", options = { "On", "Off" },
     get = function() return CFG.OVERLOAD_CONTAGIOUS == false and "Off" or "On" end,
     set = function(v) CFG.OVERLOAD_CONTAGIOUS = (v ~= "Off") end })
-add({ key = "c_wspick", page = P_COMBAT, label = "Weapon Shots power fires",
-    options = (function()
-        local o = { "Cycle through all" }
-        for _, n in ipairs(state.projNames and state.projNames() or {}) do o[#o + 1] = n end
-        return o
-    end)(),
+-- the list: every projectile, then every enemy gun seen (those fire like that gun: its
+-- bursts, rate and reload; the list grows as guns are found)
+state.weaponShotOptions = state.weaponShotOptions or { "Cycle through all" }
+for _, n in ipairs(state.projNames and state.projNames() or {}) do table.insert(state.weaponShotOptions, n) end
+add({ key = "c_wspick", page = P_COMBAT, label = "Weapon Shots power fires (NPC: ones fire like that enemy's gun, hold LT)",
+    options = state.weaponShotOptions,
     get = function() return state.weaponShotPick or "Cycle through all" end,
     set = function(v) state.weaponShotPick = v end })
-add({ key = "c_holoweap", page = P_COMBAT, label = "TEST  Holobob keeps Crypto's weapons", options = { "Off", "On" },
-    get = function() return state.holoWeapons and "On" or "Off" end,
-    set = function(v) state.holoWeapons = (v == "On"); flog("Holobob with weapons: %s", v) end })
 add({ key = "c_linklook", page = P_COMBAT, label = "Mind-link look and Crypto's hand pose on the mod's powers", options = { "On", "Off" },
     get = function() return CFG.MIND_LINK_LOOK == false and "Off" or "On" end,
     set = function(v) CFG.MIND_LINK_LOOK = (v ~= "Off") end })
-add({ key = "c_droneholo", page = P_COMBAT, label = "Pox's hologram rides the Sentry drone", options = { "On", "Off" },
-    get = function() return CFG.DRONE_HOLO == false and "Off" or "On" end,
-    set = function(v) CFG.DRONE_HOLO = (v ~= "Off") end })
+add({ key = "c_droneholo", page = P_COMBAT, label = "TEST  Pox's hologram rides the Sentry drone (crashed the game: off)", options = { "Off", "On" },
+    get = function() return CFG.DRONE_HOLO == true and "On" or "Off" end,
+    set = function(v) CFG.DRONE_HOLO = (v == "On") end })
 
 -- brain extraction speed: the ability's own timings, scaled
 local BRAIN = { ["Normal"] = 1, ["Slower"] = 2, ["Much slower"] = 4, ["Faster"] = 0.5 }
@@ -258,42 +255,47 @@ local function applyTint(slot)
     if t.applied == pick then return end
     local nmat = 0
     pcall(function() nmat = mesh:GetNumMaterials() end)
-    local tinted, seen = 0, {}
+    local done = 0
     for k = 0, nmat - 1 do
         local okM, mat = pcall(function() return mesh:GetMaterial(k) end)
         if okM and valid(mat) then
-            if t.orig[k] == nil then t.orig[k] = mat end
-            if pick == "Normal" then
-                pcall(function() mesh:SetMaterial(k, t.orig[k]) end)
-            else
-                local names = colourParamNames(t.orig[k])
-                for _, n in ipairs(names) do seen[#seen + 1] = n end
-                local okD, mid = pcall(function() return mesh:CreateDynamicMaterialInstance(k, t.orig[k]) end)
-                if okD and valid(mid) then
-                    local col = lin(COLOURS[pick])
-                    local any = false
-                    for _, n in ipairs(names) do
-                        local l = n:lower()
-                        if l:find("colo") or l:find("tint") or l:find("albedo") or l:find("diffuse") then
+            local names = colourParamNames(mat)
+            local want = {}
+            for _, n in ipairs(names) do
+                local l = n:lower()
+                if l:find("glow") or l:find("eye") or l:find("colo") then want[#want + 1] = n end
+            end
+            if #want > 0 then
+                -- the first time: keep the original values to put back
+                t.orig[k] = t.orig[k] or {}
+                local isDyn = OK.nameOf(mat):find("MaterialInstanceDynamic") ~= nil
+                local mid = mat
+                if not isDyn then
+                    local okD, m2 = pcall(function() return mesh:CreateDynamicMaterialInstance(k, mat) end)
+                    mid = (okD and valid(m2)) and m2 or nil
+                end
+                if mid then
+                    for _, n in ipairs(want) do
+                        if t.orig[k][n] == nil then
+                            pcall(function() local v = mid:K2_GetVectorParameterValue(FName(n)); t.orig[k][n] = { R = v.R, G = v.G, B = v.B, A = v.A } end)
+                        end
+                        local col = (pick == "Normal") and t.orig[k][n] or lin(COLOURS[pick])
+                        if col then
+                            -- glow colours read better brighter
+                            if pick ~= "Normal" and n:lower():find("glow") then col = { R = col.R * 4, G = col.G * 4, B = col.B * 4, A = 1 } end
                             pcall(function() mid:SetVectorParameterValue(FName(n), col) end)
-                            any = true
                         end
                     end
-                    if not any then
-                        for _, n in ipairs({ "Color", "BaseColor", "Base Color", "Tint", "ColorTint", "TintColor", "EmissiveColor" }) do
-                            pcall(function() mid:SetVectorParameterValue(FName(n), col) end)
-                        end
-                    end
-                    tinted = tinted + 1
+                    done = done + 1
                 end
             end
         end
     end
     t.applied = pick
-    flog("Player %d colour %s (%d material(s); colour settings found: %s)", slot, pick, tinted, #seen > 0 and table.concat(seen, ", ") or "none")
+    flog("Player %d glow & eye colour %s (%d material(s) changed)", slot, pick, done)
 end
 for slot = 1, 2 do
-    add({ key = "p_tint" .. slot, page = P_PLAYERS, label = "Player " .. slot .. " colour (on any skin; this session)", options = TINTS,
+    add({ key = "p_tint" .. slot, page = P_PLAYERS, label = "Player " .. slot .. " glow & eye colour (any skin; Crypto has no body-colour setting)", options = TINTS,
         p2only = slot == 2 or nil,
         get = function() return tint[slot].pick or "Normal" end,
         set = function(v) tint[slot].pick = v; tint[slot].applied = nil; applyTint(slot) end })
@@ -464,8 +466,6 @@ add({ key = "f_cars", page = P_FUN, label = "What cars do", options = { "Normal"
     get = function() return cars.mode end, set = function(v) cars.mode = v; flog("cars: %s", v) end })
 add({ key = "f_carboom", page = P_FUN, label = "Cars explode when they hit something", options = { "Off", "On" },
     get = function() return cars.explode end, set = function(v) cars.explode = v end })
-add({ key = "f_carrain", page = P_FUN, label = "Raining cars", options = { "Off", "Light", "Heavy" },
-    get = function() return cars.rain end, set = function(v) cars.rain = v end })
 local function carNear(maxD)
     local out = {}
     local list = wx().carList and wx().carList() or {}
@@ -486,6 +486,13 @@ OK.addTickJob("funCars", 0.1, function()
     local W = wx()
     if not W.fling then return end
     local mode = cars.mode
+    if cars.lastMode and cars.lastMode ~= mode then
+        for k, v in pairs(cars.touched) do
+            if valid(v) then pcall(function() v:K2_GetRootComponent():SetEnableGravity(true) end) end
+            cars.touched[k] = nil
+        end
+    end
+    cars.lastMode = mode
     if mode ~= "Normal" then
         local list = carNear(mode == "Float away" and 5000 or 7000)
         for idx, e in ipairs(list) do
@@ -497,23 +504,44 @@ OK.addTickJob("funCars", 0.1, function()
                     W.fling(e.v, { X = 0, Y = 0, Z = 150 }, true)
                     pcall(function() e.v:K2_GetRootComponent():SetEnableGravity(false) end)
                 end
-            else
-                local target = e.p.l
-                if mode:find("Magnet") then
-                    local p1 = getPawn(OK.player1Controller())
-                    target = valid(p1) and locOf(p1) or target
+            elseif mode:find("Magnet") then
+                -- magnet: pulled in to a ring round Player 1 and held there, floating
+                local p1 = getPawn(OK.player1Controller())
+                local c = valid(p1) and locOf(p1)
+                if c then
+                    local dx, dy = e.l.X - c.X, e.l.Y - c.Y
+                    local d = math.max(1, math.sqrt(dx * dx + dy * dy))
+                    local ring = CFG.CAR_MAGNET_RING or 1300
+                    local pull = (d - ring) * 2.2
+                    pull = math.max(-900, math.min(2200, pull))
+                    -- round and round the ring, a little above the ground
+                    local tx, ty = -dy / d, dx / d
+                    local up = ((c.Z + 250) - e.l.Z) * 2
+                    pcall(function() e.v:K2_GetRootComponent():SetEnableGravity(false) end)
+                    W.fling(e.v, { X = -dx / d * pull + tx * 500, Y = -dy / d * pull + ty * 500, Z = math.max(-400, math.min(400, up)) }, true)
+                    cars.touched[k] = e.v
                 end
+            else
+                -- chase: they drive at the nearest player and swerve past, never closer than ~6 m
+                local target = e.p.l
                 local dx, dy = target.X - e.l.X, target.Y - e.l.Y
                 local d = math.max(1, math.sqrt(dx * dx + dy * dy))
-                local sp = mode:find("Magnet") and 2400 or 1700
+                local keep = CFG.CAR_CHASE_GAP or 600
+                local vx, vy = dx / d, dy / d
+                if d < keep * 2.5 then
+                    -- close: veer round the player instead of into them
+                    local ks = tostring(OK.keyOf(e.v)); local side = (ks:byte(#ks) % 2 == 0) and 1 or -1
+                    vx, vy = vx * 0.3 + (-dy / d) * side, vy * 0.3 + (dx / d) * side
+                end
+                local sp = (d < keep) and 600 or 1700
                 local vz = 0
                 pcall(function() vz = e.v:GetVelocity().Z end)
-                W.fling(e.v, { X = dx / d * sp, Y = dy / d * sp, Z = math.min(vz, 200) }, true)
+                W.fling(e.v, { X = vx * sp, Y = vy * sp, Z = math.min(vz, 200) }, true)
                 cars.touched[k] = e.v
             end
         end
     else
-        -- back to normal: gravity back on for floaters
+        -- back to normal: gravity back on for floaters and magnet cars
         for k, v in pairs(cars.touched) do
             if valid(v) then pcall(function() v:K2_GetRootComponent():SetEnableGravity(true) end) end
             cars.touched[k] = nil
@@ -536,34 +564,6 @@ OK.addTickJob("funCars", 0.1, function()
         end
     end
 end)
-local RAIN_CARS = { ["Off"] = 0, ["Light"] = 2.0, ["Heavy"] = 0.6 }
-OK.addTickJob("funCarRain", 0.2, function()
-    local every = RAIN_CARS[cars.rain] or 0
-    if every <= 0 or os.clock() < (cars.rainAt or 0) then return end
-    cars.rainAt = os.clock() + every
-    local list = wx().carList and wx().carList() or {}
-    if #list == 0 then return end
-    local src = list[math.random(#list)]
-    local okC, cls = pcall(function() return src:GetClass() end)
-    local players = playerLocs()
-    if not (okC and valid(cls)) or #players == 0 then return end
-    local p = players[math.random(#players)]
-    local a = math.random() * 2 * math.pi
-    local r = 500 + math.random() * 2500
-    local at = { X = p.l.X + math.cos(a) * r, Y = p.l.Y + math.sin(a) * r, Z = p.l.Z + 2500 + math.random() * 1000 }
-    local okS, car = pcall(function() return OK.getWorld():SpawnActor(cls, at, { Pitch = 0, Yaw = math.random() * 360, Roll = 0 }) end)
-    if okS and valid(car) then
-        if wx().fling then pcall(wx().fling, car, { X = 0, Y = 0, Z = -600 }, true) end
-        cars.rained[#cars.rained + 1] = car
-        while #cars.rained > 25 do
-            local old = table.remove(cars.rained, 1)
-            if valid(old) then pcall(function() old:K2_DestroyActor() end) end
-        end
-    else
-        logOnce("carrain", "raining cars: a car couldn't be made (%s)", tostring(car))
-    end
-end)
-
 ------------------------------------------------------------------------------------------
 -- FUN: random animals (overloaded if you like)
 ------------------------------------------------------------------------------------------

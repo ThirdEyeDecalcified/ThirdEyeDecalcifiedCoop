@@ -342,10 +342,16 @@ end
 -- Each player's character ticks, so with two players this gets called twice a frame: the
 -- second call in the same frame (under 4 ms later) is skipped. A job that keeps failing
 -- writes its error once every 10 seconds, not every frame (a log write each frame stutters).
+state.QUIET_OK = { worldChangeGuard = true }
 local function runTickJobs(now)
     if now - (state.lastJobsAt or -1) < 0.004 then return end
     state.lastJobsAt = now
+    -- around a map change (from the moment the game starts loading until a few seconds after
+    -- the new map is there) only the map-change watcher runs: the rest touched things that
+    -- were being torn down (crashes going to the mothership right after loading in)
+    local quiet = state.mapQuietUntil and (state.mapQuietUntil == math.huge or now < state.mapQuietUntil)
     for _, j in ipairs(tickJobs) do
+        if quiet and not state.QUIET_OK[j.name] then goto skip end
         if now - j.last >= j.interval then
             j.last = now
             local ok, err = pcall(j.fn)
@@ -357,6 +363,7 @@ local function runTickJobs(now)
                 end
             end
         end
+        ::skip::
     end
 end
 state.runTickJobs = runTickJobs
@@ -5675,6 +5682,7 @@ do
     if type(RegisterLoadMapPreHook) == "function" then
         local okH, errH = pcall(function()
             RegisterLoadMapPreHook(function()
+                state.mapQuietUntil = math.huge      -- jobs wait until the new map is in
                 -- only when leaving a playable map (not again from the mothership / menus,
                 -- where there's nothing to undo and touching game objects isn't safe)
                 local wn = ""
@@ -5701,6 +5709,7 @@ do
         if not name then return end
         if lastWorld and name ~= lastWorld then
             log("World changed: %s", name)
+            state.mapQuietUntil = os.clock() + (CFG.MAP_QUIET_SECONDS or 3)
             for _, fn in ipairs(state.worldResets) do pcall(fn) end
             if not name:find("/Menus/", 1, true) then state.trResetDone = false end
             if state.p2 ~= nil and not valid(state.p2) then state.p2 = nil end
@@ -5713,6 +5722,12 @@ do
             end
         end
         lastWorld = name
+        if state.mapQuietUntil == math.huge then
+            state.mapQuietSince = state.mapQuietSince or os.clock()
+            if os.clock() - state.mapQuietSince > (CFG.MAP_QUIET_MAX or 8) then state.mapQuietUntil = os.clock() + 1; state.mapQuietSince = nil end
+        else
+            state.mapQuietSince = nil
+        end
     end)
     addTickJob("mothershipCheck", 1.0, function()
         if not (CFG.END_SPLIT_ON_MOTHERSHIP and valid(state.p2)) then return end

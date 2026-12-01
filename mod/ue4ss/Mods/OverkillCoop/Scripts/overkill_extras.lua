@@ -803,10 +803,11 @@ local function hatTick()
     end
 end
 OK.onWorldChange(function() hatWorn = {} end)
-add({ key = "x_hat", page = 3, label = "TEST  Hat (every player)", options = { "None", "Sombrero", "Antenna helmet" },
+-- (hats crashed the game in testing: the row is only there with CFG.HATS_TEST = true)
+if CFG.HATS_TEST then add({ key = "x_hat", page = 3, label = "TEST  Hat (every player)", options = { "None", "Sombrero", "Antenna helmet" },
     get = function() return hatWanted or "None" end,
     set = function(v) takeHatsOff(); hatWanted = HATS[v] and v or nil; log("Trainer: hat %s", v) end,
-    reset = function() takeHatsOff(); hatWanted = nil end })
+    reset = function() takeHatsOff(); hatWanted = nil end }) end
 OK.addTickJob("x_hats", 1.0, hatTick)
 
 ------------------------------------------------------------------------------------------
