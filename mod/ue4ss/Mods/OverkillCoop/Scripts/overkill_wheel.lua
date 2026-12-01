@@ -744,10 +744,25 @@ local function buildPanel(i, pc)
     pcall(function() local sl = top:AddChildToHorizontalBox(name); sl:SetVerticalAlignment(2) end)
     -- frame: a light violet-blue rim around a dark glass strip, like the old HUD
     -- slanted like the 2005 bar: a pale lavender rim round a dark navy strip
-    local rim = border(tree, { R = 0.36, G = 0.92, B = 1.0, A = 0.95 }, 2)
+    -- the outline is four thin strips (a filled rim showed through a see-through inside)
+    local rim = border(tree, { R = 0, G = 0, B = 0, A = 0 }, 0)
     local glass = border(tree, { R = 0.04, G = 0.05, B = 0.16, A = 0.88 }, 0)
     pcall(function() glass:SetPadding({ Left = 16, Top = 5, Right = 14, Bottom = 5 }) end)
     pcall(function() rim:SetRenderShear({ X = -CFG.WHEEL_BAR_SLANT, Y = 0 }) end)
+    local strips = {}
+    local function strip(wd, ht)
+        local im = U("Image", tree, nm("MStrip"))
+        strips[#strips + 1] = im
+        return sized(tree, im, wd, ht)
+    end
+    local frameV = U("VerticalBox", tree, nm("MFrameV"))
+    local frameH = U("HorizontalBox", tree, nm("MFrameH"))
+    pcall(function() local sl = frameV:AddChildToVerticalBox(strip(nil, 2)); sl:SetHorizontalAlignment(0) end)
+    pcall(function() local sl = frameV:AddChildToVerticalBox(frameH); sl:SetHorizontalAlignment(0) end)
+    pcall(function() local sl = frameV:AddChildToVerticalBox(strip(nil, 2)); sl:SetHorizontalAlignment(0) end)
+    pcall(function() local sl = frameH:AddChildToHorizontalBox(strip(2, nil)); sl:SetVerticalAlignment(0) end)
+    pcall(function() local sl = frameH:AddChildToHorizontalBox(glass); sl:SetVerticalAlignment(0) end)
+    pcall(function() local sl = frameH:AddChildToHorizontalBox(strip(2, nil)); sl:SetVerticalAlignment(0) end)
     local row = U("HorizontalBox", tree, nm("Pills"))
     local pills = {}
     for k = 1, PILLS do
@@ -760,7 +775,7 @@ local function buildPanel(i, pc)
     end
     pcall(function() row:SetRenderShear({ X = CFG.WHEEL_BAR_SLANT, Y = 0 }) end)   -- pills stay upright
     pcall(function() glass:SetContent(row) end)
-    pcall(function() rim:SetContent(glass) end)
+    pcall(function() rim:SetContent(frameV) end)
     local function addV(child, pad)
         local ok, sl = pcall(function() return v:AddChildToVerticalBox(child) end)
         if ok and sl then
@@ -773,7 +788,7 @@ local function buildPanel(i, pc)
     pcall(function() w:SetVisibility(4) end)
     if not pcall(function() w:AddToPlayerScreen(5) end) then return nil end
     pcall(function() w:SetAlignmentInViewport({ X = 1, Y = 1 }) end)
-    return { widget = w, lt = ltChip, name = name, icon = picon, pills = pills, lastFill = -1, glass = glass, rim = rim }
+    return { widget = w, lt = ltChip, name = name, icon = picon, pills = pills, lastFill = -1, glass = glass, rim = rim, strips = strips }
 end
 -- Like the 2005 bar: yellow pills = concentration you have; a spent pill flashes white and
 -- fades away (from the right); a refilled pill comes in pale and warms to yellow.
@@ -804,8 +819,9 @@ local function setMeter(panel, pct)
         panel.styleShown = style
         local classicS = style == "Classic yellow"
         -- (from the game's radar: rim 102,251,255; inside a see-through dark teal)
-        pcall(function() panel.glass:SetBrushColor(classicS and { R = 0.04, G = 0.05, B = 0.16, A = 0.88 } or { R = 0.008, G = 0.11, B = 0.15, A = 0.5 }) end)
-        pcall(function() panel.rim:SetBrushColor(classicS and { R = 0.36, G = 0.92, B = 1.0, A = 0.95 } or { R = 0.133, G = 0.965, B = 1.0, A = 1 }) end)
+        pcall(function() panel.glass:SetBrushColor(classicS and { R = 0.04, G = 0.05, B = 0.16, A = 0.88 } or { R = 0, G = 0, B = 0, A = 0 }) end)
+        local edge = classicS and { R = 0.36, G = 0.92, B = 1.0, A = 0.95 } or { R = 0.133, G = 0.965, B = 1.0, A = 1 }
+        for _, im in ipairs(panel.strips or {}) do pcall(function() im:SetColorAndOpacity(edge) end) end
     end
     for k, pb in ipairs(panel.pills) do
         local col, key
@@ -3702,6 +3718,9 @@ local function preloadPowerAssets()
     -- main menu (powers load what they need when used; the watchdog names any that hang)
     local wn = OK.getWorld() and OK.nameOf(OK.getWorld()) or ""
     local inMenu = wn:find("/Menus/", 1, true) ~= nil
+    -- never inside a live map: the big maps keep streaming in, and a load from disk then can
+    -- lock the game up for good (the drone's model did, 15 s into Santa Modesta)
+    if not inMenu and not CFG.PRELOAD_IN_MAP then return end
     local q = state.mapQuietUntil or 0
     if q == math.huge or os.clock() < q + (CFG.ASSET_LOAD_WAIT or 15) then
         if not state.powerAssetsWaiting then
@@ -3822,6 +3841,19 @@ CAST.sentry = function(i, p, pc, pawn, pressed, held, dt)
     end)
     if not state.droneMeshLogged then state.droneMeshLogged = true; wlog("Sentry drone: %s", drone and "Orthopox model" or "model not found, using the cyan ball") end
     if not drone then drone = spawnSphere(me, 0.3, CYANC) end
+    -- no model in memory (nothing is loaded from disk in a live map): a glowing cyan light
+    if not drone then
+        pcall(function()
+            local light = OK.getWorld():SpawnActor(StaticFindObject("/Script/Engine.PointLight"), me, { Pitch = 0, Yaw = 0, Roll = 0 })
+            local lc = light.PointLightComponent or light.LightComponent
+            lc:SetMobility(2)
+            lc:SetLightColor({ R = 0.13, G = 0.96, B = 1.0, A = 1 }, true)
+            lc:SetIntensity(CFG.SENTRY_LIGHT or 4000)
+            pcall(function() lc:SetAttenuationRadius(260) end)
+            drone = light
+        end)
+        if not state.droneLightLogged then state.droneLightLogged = true; wlog("Sentry drone: no model in memory, shown as a cyan light") end
+    end
     -- Pox's drone engine glow from the game's own effects, stuck to the drone
     if drone then
         pcall(function()
