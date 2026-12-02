@@ -8784,10 +8784,29 @@ log("Keys: Ctrl+Y add Player 2 | Ctrl+I remove Player 2 | Ctrl+T bring P2 to P1 
             options = { "Off", "On" },
             get = function() return state.trFF or "Off" end,
             set = function(v) state.trFF = v; log("Trainer: enemy friendly fire %s", v) end }
+        -- PVP (TEST): players' shots hurt the other players. Deathless: never below a tenth of
+        -- their health, so nobody goes down
+        state.trainerExtras[#state.trainerExtras + 1] = { key = "x_pvp", page = 12,
+            label = "PVP: players' shots hurt each other (TEST)",
+            options = { "Off", "On", "Deathless" },
+            get = function() return state.trPVP or "Off" end,
+            set = function(v) state.trPVP = v; log("Trainer: PVP %s", v) end }
+        local function playerPawnsAll()
+            local out = {}
+            for _, pc in ipairs({ player1Controller(), state.p2, state.extraPlayers and state.extraPlayers[3], state.extraPlayers and state.extraPlayers[4] }) do
+                local pw = valid(pc) and getPawn(pc)
+                if valid(pw) then out[#out + 1] = pw end
+            end
+            return out
+        end
         addTickJob("footWreck", 0.1, function()
             local wreckOn = state.trWreck and state.trWreck ~= "Off"
-            if not wreckOn and state.trFF ~= "On" then return end
+            local pvpOn = state.trPVP and state.trPVP ~= "Off"
+            if not wreckOn and state.trFF ~= "On" and not pvpOn then return end
             local p1, p2 = getPawn(player1Controller()), valid(state.p2) and getPawn(state.p2) or nil
+            local allP = playerPawnsAll()
+            local isP = {}
+            for _, pw in ipairs(allP) do isP[keyOf(pw)] = pw end
             local seenNow = {}
             pcall(function()
                 local arr = {}
@@ -8807,7 +8826,7 @@ log("Keys: Ctrl+Y add Player 2 | Ctrl+I remove Player 2 | Ctrl+T bring P2 to P1 
                             local e = live[k]
                             if not e then
                                 local okI, inst = pcall(function() return v:GetInstigator() end)
-                                local mine = okI and valid(inst) and ((valid(p1) and keyOf(inst) == keyOf(p1)) or (p2 and keyOf(inst) == keyOf(p2)))
+                                local mine = okI and valid(inst) and (isP[keyOf(inst)] ~= nil)
                                 e = { n = shortName(v), mine = mine, by = mine and inst or p1, shooter = okI and inst or nil }
                                 live[k] = e
                             end
@@ -8870,6 +8889,30 @@ log("Keys: Ctrl+Y add Player 2 | Ctrl+I remove Player 2 | Ctrl+T bring P2 to P1 
                     -- where it most likely ended: one more step along its last movement
                     if e.at and e.prev then
                         e.at = { X = e.at.X + (e.at.X - e.prev.X), Y = e.at.Y + (e.at.Y - e.prev.Y), Z = e.at.Z + (e.at.Z - e.prev.Z) }
+                    end
+                    -- PVP: a player's shot that ended at another player
+                    if pvpOn and e.at and e.mine and valid(e.shooter) then
+                        for _, pw in ipairs(allP) do
+                            if keyOf(pw) ~= keyOf(e.shooter) then
+                                local okL, pl = pcall(function() return pw:K2_GetActorLocation() end)
+                                if okL and pl and math.abs(pl.X - e.at.X) + math.abs(pl.Y - e.at.Y) + math.abs(pl.Z - e.at.Z) < 260 then
+                                    local amount = 2.0 * powerOf(e.n)
+                                    local hs = stat(pw, "m_pHealthStat")
+                                    local r0 = hs and healthRatio(pw)
+                                    pcall(gameDamage, pw, amount, e.shooter)
+                                    -- (the game may not let a player hurt a player: then straight off their health)
+                                    local r1 = hs and healthRatio(pw)
+                                    if type(r0) == "number" and type(r1) == "number" and r1 >= r0 - 0.0001 then
+                                        local mx = nil
+                                        pcall(function() mx = hs.m_fMaxValue end)
+                                        r1 = r0 - amount / ((type(mx) == "number" and mx > 0) and mx or 100)
+                                        pcall(setRatio, hs, math.max(0, r1))
+                                    end
+                                    if state.trPVP == "Deathless" and type(r1) == "number" and r1 < 0.1 then pcall(setRatio, hs, 0.1) end
+                                    if (state.pvpLogs or 0) < 6 then state.pvpLogs = (state.pvpLogs or 0) + 1; log("PVP: %s hit a player", e.n) end
+                                end
+                            end
+                        end
                     end
                     -- friendly fire: an NPC's shot that ended at another NPC hurts them
                     if state.trFF == "On" and e.at and not e.mine then
