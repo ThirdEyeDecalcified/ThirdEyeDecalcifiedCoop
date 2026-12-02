@@ -946,3 +946,73 @@ feature("f_join", "Player 2 can join (Start on pad 2)", { "PAD_SPAWN_ON_START" }
 feature("f_coop", "Co-op extras (revive, shared pickups, tags, own shield bars, P2 zap chain and more)",
     { "DOWNED_SYSTEM", "P2_PICKUPS", "PARTNER_MARKERS", "TAG_SKIN_ICON", "PLAYER_BARS", "OWN_DAMAGE_VIGNETTE", "SPLIT_LOD_PROFILE",
       "P2_ZAP_CHAIN", "P2_ZAP_BRACKET", "P2_ZAP_ARCS", "P2_TARGET_HEALTH", "P2_SKIN_COMBO", "PK_CROWD_PER_PLAYER" }, true)
+
+------------------------------------------------------------------------------------------
+-- SKINS for Players 2-4 by name (the keyboard keys and pad combos still step through them),
+-- and the MENU LOOK page: the trainer's own colours
+------------------------------------------------------------------------------------------
+;(function()
+    local NOW = "(as now)"
+    for slot = 2, 4 do
+        add({ key = "x_skinpick" .. slot, page = 13, label = "Player " .. slot .. " skin",
+            options = function()
+                local o = { NOW }
+                for _, n in ipairs(state.skinList and state.skinList() or {}) do o[#o + 1] = n end
+                return o
+            end,
+            show = function() return slot == 2 and valid(state.p2) or (slot >= 3 and state.extraPlayers and valid(state.extraPlayers[slot])) end,
+            get = function() return (state.skinOf and state.skinOf(slot)) or NOW end,
+            set = function(v) if v ~= NOW and state.setSkinFor then state.setSkinFor(slot, v) end end })
+    end
+
+    local function C(r, g, b, a) return { R = r, G = g, B = b, A = a or 1 } end
+    local ACCENTS = {
+        ["Cyan (standard)"] = { C(0.36, 0.92, 1), C(0.25, 0.6, 0.68) },
+        ["Green"]  = { C(0.4, 1, 0.45), C(0.25, 0.62, 0.3) },
+        ["Purple"] = { C(0.78, 0.5, 1), C(0.5, 0.32, 0.68) },
+        ["Red"]    = { C(1, 0.4, 0.38), C(0.68, 0.26, 0.25) },
+        ["Orange"] = { C(1, 0.65, 0.25), C(0.68, 0.43, 0.17) },
+        ["Pink"]   = { C(1, 0.5, 0.82), C(0.68, 0.33, 0.55) },
+        ["White"]  = { C(0.92, 0.94, 0.96), C(0.6, 0.62, 0.65) },
+    }
+    local HIGHS = {
+        ["Yellow (standard)"] = { C(1, 0.8, 0.2), C(1, 0.9, 0.55) },
+        ["Green"] = { C(0.45, 1, 0.4), C(0.7, 1, 0.65) },
+        ["Cyan"]  = { C(0.36, 0.92, 1), C(0.65, 0.96, 1) },
+        ["Red"]   = { C(1, 0.35, 0.3), C(1, 0.62, 0.58) },
+        ["Pink"]  = { C(1, 0.45, 0.8), C(1, 0.7, 0.9) },
+        ["White"] = { C(1, 1, 1), C(0.9, 0.9, 0.9) },
+    }
+    local BGS = {
+        ["Deep teal (standard)"] = { 0.0, 0.075, 0.095 },
+        ["Black"] = { 0.0, 0.0, 0.0 },
+        ["Navy"] = { 0.02, 0.03, 0.12 },
+        ["Deep purple"] = { 0.07, 0.02, 0.1 },
+        ["Dark green"] = { 0.01, 0.07, 0.03 },
+        ["Dark red"] = { 0.1, 0.01, 0.01 },
+    }
+    local OPS = { ["Solid"] = 0.98, ["Standard"] = 0.93, ["See-through"] = 0.8, ["Very see-through"] = 0.65 }
+    local look = { accent = "Cyan (standard)", hi = "Yellow (standard)", bg = "Deep teal (standard)", op = "Standard" }
+    local function apply()
+        local a, h, b = ACCENTS[look.accent], HIGHS[look.hi], BGS[look.bg]
+        state.trTheme = {
+            accent = a[1], dim = a[2], hi = h[1], hiPale = h[2],
+            bg = { R = b[1], G = b[2], B = b[3], A = OPS[look.op] or 0.93 },
+        }
+        log("Trainer: menu look %s / %s / %s / %s (shows on the next page turn)", look.accent, look.hi, look.bg, look.op)
+    end
+    local function keys(t, first)
+        local o = { first }
+        for k in pairs(t) do if k ~= first then o[#o + 1] = k end end
+        table.sort(o, function(x, y) if x == first then return true elseif y == first then return false end return x < y end)
+        return o
+    end
+    add({ key = "x_look_accent", page = 14, label = "Menu colour (edges, list, tabs)", options = keys(ACCENTS, "Cyan (standard)"),
+        get = function() return look.accent end, set = function(v) look.accent = v; apply() end })
+    add({ key = "x_look_hi", page = 14, label = "Highlight colour (title, page tab)", options = keys(HIGHS, "Yellow (standard)"),
+        get = function() return look.hi end, set = function(v) look.hi = v; apply() end })
+    add({ key = "x_look_bg", page = 14, label = "Background", options = keys(BGS, "Deep teal (standard)"),
+        get = function() return look.bg end, set = function(v) look.bg = v; apply() end })
+    add({ key = "x_look_op", page = 14, label = "Background see-through", options = { "Standard", "Solid", "See-through", "Very see-through" },
+        get = function() return look.op end, set = function(v) look.op = v; apply() end })
+end)()

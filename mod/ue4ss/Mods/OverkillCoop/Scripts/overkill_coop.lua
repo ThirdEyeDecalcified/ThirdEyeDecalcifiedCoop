@@ -314,12 +314,15 @@ do
         "M+CS",                                          -- trainer menu
         "K+CS",                                          -- lock-on marker report (temporary)
         "DEL", "DELETE", "END", "F7+C", "F8+C",          -- Player 2 skin
+        "INSERT", "INS",                                 -- Player 4 skin (was missing: Insert never reached the game)
+        "END+S", "DEL+S", "DELETE+S", "INSERT+S", "INS+S", -- Shift = previous skin
     }
     local allowed = {}
     for _, k in ipairs(keep) do allowed[k] = true end
     local nameOfKey = {}
     for name, v in pairs(Key) do if type(v) == "number" or type(v) == "userdata" then nameOfKey[tostring(v)] = name end end
     local realBind = RegisterKeyBind
+    state.realBind = realBind   -- (for binds that must always go through, like the trainer's keys)
     RegisterKeyBind = function(key, a, b)
         if CFG.ALL_DEV_KEYS then return realBind(key, a, b) end
         local mods, fn = a, b
@@ -3246,6 +3249,42 @@ local skinKeys = {
     { { "END" },            function() state.extraSkin(3) end },
     { { "INSERT", "INS" },  function() state.extraSkin(4) end },
 }
+-- Shift + the same key: the skin before
+for _, e in ipairs({ { { "DEL", "DELETE" }, function() cycleSkin(state.p2, -1, "P2") end },
+                     { { "END" }, function() state.extraSkin(3, -1) end },
+                     { { "INSERT", "INS" }, function() state.extraSkin(4, -1) end } }) do
+    for _, kn in ipairs(e[1]) do
+        if Key[kn] then
+            local okB = pcall(RegisterKeyBind, Key[kn], { ModifierKey.SHIFT }, function() runGame("skin", e[2]) end)
+            if okB then break end
+        end
+    end
+end
+-- a chosen skin by name, for any player (the trainer's skin rows): 1 = Player 1's look only
+state.skinList = function() return loadSkinList() end
+state.setSkinFor = function(slot, tag)
+    local pc = slot == 2 and state.p2 or (slot >= 3 and state.extraPlayers and state.extraPlayers[slot]) or nil
+    local label = "P" .. slot
+    if not valid(pc) then log("Skins: Player %d isn't in the game", slot) return end
+    local list = loadSkinList()
+    local want = nil
+    for i, n in ipairs(list) do if n == tag then want = i end end
+    if not want then return end
+    state.skinIdx = state.skinIdx or {}
+    local idx = state.skinIdx[label]
+    if not idx then
+        local ps = subObj(pc, "PlayerState")
+        local cur = ps and tagNameOf(ps, "m_oSelectedSkinTag") or ""
+        for i, n in ipairs(list) do if n == cur then idx = i end end
+    end
+    idx = idx or 1
+    if idx ~= want then runGame("skin", function() cycleSkin(pc, want - idx, label) end) end
+end
+state.skinOf = function(slot)
+    local list = loadSkinList()
+    local idx = state.skinIdx and state.skinIdx["P" .. slot]
+    return idx and list[idx] or nil
+end
 local boundNames = {}
 for _, entry in ipairs(skinKeys) do
     local action = entry[2]
@@ -9580,12 +9619,16 @@ log("Keys: Ctrl+Y add Player 2 | Ctrl+I remove Player 2 | Ctrl+T bring P2 to P1 
             local on = (menu.pad or menu.kb) and i == menu.cursor
             local kept = state.trIsSaved and state.trIsSaved(key)
             pcall(function() t:SetText(FText(menu.titles[key] .. (kept and "   (saved)" or ""))) end)
-            local tc = on and { R = 1, G = 1, B = 1, A = 1 } or (kept and { R = 0.45, G = 1, B = 0.45, A = 1 } or { R = 0.36, G = 0.92, B = 1, A = 1 })
+            local TH = state.trTheme or {}
+            local tc = on and { R = 1, G = 1, B = 1, A = 1 } or (kept and { R = 0.45, G = 1, B = 0.45, A = 1 } or (TH.accent or { R = 0.36, G = 0.92, B = 1, A = 1 }))
             pcall(function() t:SetColorAndOpacity({ SpecifiedColor = tc, ColorUseRule = 0 }) end)
             local bar = menu.bars and menu.bars[key]
             local bc
             if kept then bc = on and { R = 0.15, G = 0.65, B = 0.2, A = 0.65 } or { R = 0.08, G = 0.4, B = 0.1, A = 0.45 }
-            else bc = on and { R = 0.1, G = 0.5, B = 0.58, A = 0.55 } or { R = 0, G = 0, B = 0, A = 0 } end
+            else
+                local a0 = TH.accent
+                bc = on and (a0 and { R = a0.R * 0.35, G = a0.G * 0.35, B = a0.B * 0.35, A = 0.55 } or { R = 0.1, G = 0.5, B = 0.58, A = 0.55 }) or { R = 0, G = 0, B = 0, A = 0 }
+            end
             if bar then pcall(function() bar:SetBrushColor(bc) end) end
             local vt = menu.values and menu.values[key]
             local c = menu.combos[key]
@@ -9607,9 +9650,9 @@ log("Keys: Ctrl+Y add Player 2 | Ctrl+I remove Player 2 | Ctrl+T bring P2 to P1 
     end
 
     local PAGES = { "Welcome", "Controls", "Players", "World", "Spawn & travel", "Active", "Known issues", "Projectiles", "Upgrades",
-        "Combat & Powers", "Fun", "Co-op", "Skins" }
+        "Combat & Powers", "Fun", "Co-op", "Skins", "Menu look" }
     -- the order the tabs are shown and stepped through (page numbers stay as they are)
-    local TAB_ORDER = { 1, 6, 3, 13, 10, 4, 11, 12, 8, 9, 2, 7 }   -- (Spawn & travel's rows went to World and Fun)
+    local TAB_ORDER = { 1, 6, 3, 13, 10, 4, 11, 12, 8, 9, 2, 7, 14 }   -- (Spawn & travel's rows went to World and Fun; Menu look last)
     local function tabStep(page, dir)
         local at = 1
         for k, pg in ipairs(TAB_ORDER) do if pg == page then at = k end end
@@ -9711,8 +9754,11 @@ log("Keys: Ctrl+Y add Player 2 | Ctrl+I remove Player 2 | Ctrl+T bring P2 to P1 
         if not tree then return end
         -- looks like the game's pause / mothership menus: deep teal glass, thin cyan edges,
         -- a yellow title with a yellow rule under it, cyan list, a button bar at the bottom
-        local CY, CYD = { R = 0.36, G = 0.92, B = 1, A = 1 }, { R = 0.25, G = 0.6, B = 0.68, A = 1 }
-        local YE, YEP = { R = 1, G = 0.8, B = 0.2, A = 1 }, { R = 1, G = 0.9, B = 0.55, A = 1 }
+        -- the colours come from the Menu look page (state.trTheme), cyan and yellow as standard
+        local TH = state.trTheme or {}
+        local CY, CYD = TH.accent or { R = 0.36, G = 0.92, B = 1, A = 1 }, TH.dim or { R = 0.25, G = 0.6, B = 0.68, A = 1 }
+        local YE, YEP = TH.hi or { R = 1, G = 0.8, B = 0.2, A = 1 }, TH.hiPale or { R = 1, G = 0.9, B = 0.55, A = 1 }
+        local BG = TH.bg or { R = 0.0, G = 0.075, B = 0.095, A = 0.93 }
         local border = U("Border", tree, "DAH2P_TrainerEdge")      -- the cyan edge (top and right)
         local inner = U("Border", tree, "DAH2P_TrainerBg")
         local box = U("VerticalBox", tree, "DAH2P_TrainerBox")
@@ -9752,9 +9798,9 @@ log("Keys: Ctrl+Y add Player 2 | Ctrl+I remove Player 2 | Ctrl+T bring P2 to P1 
             local ok, sl = pcall(function() return listBox:AddChildToVerticalBox(w) end)
             return ok and sl or nil
         end
-        pcall(function() border:SetBrushColor({ R = 0.36, G = 0.92, B = 1, A = 0.85 }) end)
+        pcall(function() border:SetBrushColor({ R = CY.R, G = CY.G, B = CY.B, A = 0.85 }) end)
         pcall(function() border:SetPadding({ Left = 0, Top = 2, Right = 2, Bottom = 0 }) end)
-        pcall(function() inner:SetBrushColor({ R = 0.0, G = 0.075, B = 0.095, A = 0.93 }) end)
+        pcall(function() inner:SetBrushColor(BG) end)
         pcall(function() inner:SetPadding({ Left = 30, Top = 22, Right = 30, Bottom = 18 }) end)
         pcall(function() border:SetContent(inner) end)
         pcall(function() inner:SetContent(box) end)
@@ -9804,7 +9850,7 @@ log("Keys: Ctrl+Y add Player 2 | Ctrl+I remove Player 2 | Ctrl+T bring P2 to P1 
             pcall(function() local sl = head:AddChildToHorizontalBox(t2); sl:SetVerticalAlignment(2) end)
             pcall(function() box:AddChildToVerticalBox(head) end)
             pcall(function()
-                local sl = box:AddChildToVerticalBox(line("OK_TrainerRule", { R = 1, G = 0.78, B = 0.2, A = 0.85 }, 2))
+                local sl = box:AddChildToVerticalBox(line("OK_TrainerRule", { R = YE.R, G = YE.G, B = YE.B, A = 0.85 }, 2))
                 sl:SetPadding({ Left = 0, Top = 4, Right = 0, Bottom = 8 })
             end)
             -- page tabs, like the mothership's  Q  MISSION SELECTION  POX'S LAB  ARCHIVES  E
@@ -9825,7 +9871,7 @@ log("Keys: Ctrl+Y add Player 2 | Ctrl+I remove Player 2 | Ctrl+T bring P2 to P1 
                 if pi == page then
                     -- the page you're on: dark letters on a yellow tab
                     t = U("Border", tree, "OK_TabOn" .. pi)
-                    pcall(function() t:SetBrushColor({ R = 1, G = 0.8, B = 0.15, A = 1 }) end)
+                    pcall(function() t:SetBrushColor(YE) end)
                     pcall(function() t:SetPadding({ Left = 0, Top = 1, Right = 0, Bottom = 1 }) end)
                     pcall(function() t:SetContent(text("OK_Tab" .. pi, " " .. string.upper(pn) .. " ", 14, { R = 0.05, G = 0.05, B = 0.02, A = 1 })) end)
                 else
@@ -9978,7 +10024,10 @@ log("Keys: Ctrl+Y add Player 2 | Ctrl+I remove Player 2 | Ctrl+T bring P2 to P1 
             PAGE_OF[e.key] = PAGE_REMAP[e.key] or e.page
             if (not e.p2only or valid(state.p2)) and (not e.show or e.show()) then
                 local okG, cur = pcall(e.get)
-                row(e.key, e.label, e.options, okG and cur or e.options[1], function(v)
+                -- (options may be worked out when the menu opens: the skin list)
+                local opts = e.options
+                if type(opts) == "function" then local okO, o = pcall(opts); opts = okO and type(o) == "table" and #o > 0 and o or { "(none)" } end
+                row(e.key, e.label, opts, okG and cur or opts[1], function(v)
                     local ok, err = pcall(e.set, v)
                     if not ok then log("Trainer: %s failed: %s", e.key, tostring(err)) end
                 end)
@@ -9991,7 +10040,7 @@ log("Keys: Ctrl+Y add Player 2 | Ctrl+I remove Player 2 | Ctrl+T bring P2 to P1 
         for i = 2, #pads do starts[#starts + 1] = pads[i] end
         row("start", "Start at this landing pad next time the map loads (experimental)", starts, starts[1], setStartSite)
         pcall(function()
-            local sl = box:AddChildToVerticalBox(line("OK_TrainerFoot", { R = 0.36, G = 0.92, B = 1, A = 0.6 }, 1))
+            local sl = box:AddChildToVerticalBox(line("OK_TrainerFoot", { R = CY.R, G = CY.G, B = CY.B, A = 0.6 }, 1))
             sl:SetPadding({ Left = 0, Top = 14, Right = 0, Bottom = 6 })
         end)
         pcall(function()
@@ -10278,7 +10327,7 @@ log("Keys: Ctrl+Y add Player 2 | Ctrl+I remove Player 2 | Ctrl+T bring P2 to P1 
         }
         for kname, padKey in pairs(BINDS) do
             if Key[kname] then
-                pcall(RegisterKeyBind, Key[kname], function()
+                pcall(state.realBind or RegisterKeyBind, Key[kname], function()
                     if menu and not menu.pad then virt[padKey] = os.clock(); menu.kb = true end
                 end)
             end
