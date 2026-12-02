@@ -7953,6 +7953,16 @@ log("Keys: Ctrl+Y add Player 2 | Ctrl+I remove Player 2 | Ctrl+T bring P2 to P1 
                 seen[short] = setmetatable({}, { __index = { path = path } })
             end
         end
+        -- the spawn list: people, animals and bosses only (not turrets, mines, gates, crates,
+        -- fences or planes, which were in it because the game builds them as characters).
+        -- Everything stays in npcs.txt, so it's still loaded in the main menu
+        if CFG.SPAWN_ALL_KINDS ~= true then
+            local keepL = {}
+            for _, short in ipairs(list) do
+                if short:find("^BP_Character_") or short:find("^BP_Animal_") then keepL[#keepL + 1] = short end
+            end
+            list = keepL
+        end
         table.sort(list)
         return list, seen
     end
@@ -8001,7 +8011,7 @@ log("Keys: Ctrl+Y add Player 2 | Ctrl+I remove Player 2 | Ctrl+T bring P2 to P1 
         local okL, loc = pcall(function() return pawn:K2_GetActorLocation() end)
         local okF, fwd = pcall(function() return pawn:GetActorForwardVector() end)
         if not (okL and okF) then return end
-        local n = tonumber(state.trSpawnCount or "3") or 3
+        local n = tonumber(state.trSpawnCount or "1") or 1
         local statics, world = getStatics(), getWorld()
         local made = 0
         log("Trainer: spawning %d x %s ...", n, label)   -- (if the game freezes, this is the last line)
@@ -9925,7 +9935,7 @@ log("Keys: Ctrl+Y add Player 2 | Ctrl+I remove Player 2 | Ctrl+T bring P2 to P1 
         if #types > 0 then
             local list = { "(pick who to spawn)" }
             for _, t in ipairs(types) do list[#list + 1] = t end
-            row("spawncount", "How many to spawn", { "1", "3", "5", "10" }, state.trSpawnCount or "3", function(v) state.trSpawnCount = v end)
+            row("spawncount", "How many to spawn", { "1", "2", "3", "4", "5", "10" }, state.trSpawnCount or "1", function(v) state.trSpawnCount = v end)
             row("spawn", "Spawn in front of Player 1 (every kind seen on any map)", list, list[1], spawnNpc)
             row("despawn", "Spawned NPCs", { "(keep them)", "Remove the ones I spawned" }, "(keep them)", despawnAll)
         end
