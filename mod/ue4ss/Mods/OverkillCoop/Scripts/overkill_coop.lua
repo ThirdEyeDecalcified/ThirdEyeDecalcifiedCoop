@@ -7498,6 +7498,11 @@ end)
             guard = guard + 1
             pcall(function()
                 cls:ForEachProperty(function(prop)
+                    -- (only plain object / class links: reading other kinds of fields off a
+                    -- live boss is how the warm-up can take the game down)
+                    local pk = ""
+                    pcall(function() pk = prop:GetClass():GetFName():ToString() end)
+                    if pk ~= "ObjectProperty" and pk ~= "ClassProperty" then return end
                     local nm = prop:GetFName():ToString()
                     local okV, v = pcall(function() return root[nm] end)
                     if okV and type(v) == "userdata" then
@@ -7533,6 +7538,8 @@ end)
         pcall(function() a:SetActorHiddenInGame(true) end)
         pcall(function() a.CharacterMovement:DisableMovement() end)
         pcall(function() a:SpawnDefaultController() end)   -- (its AI and what that loads)
+        -- its AI stopped at once (a boss left running fired at nothing in the menu)
+        pcall(function() a:GetController().BrainComponent:StopLogic("warm-up") end)
         return a
     end
     state.warmSpawn = function()
@@ -7546,6 +7553,8 @@ end)
         later(CFG.WARM_SECONDS or 4, "warmKeep", function()
             ExecuteInGameThread(function()
                 for _, m in ipairs(made) do
+                  log("Warm-up: keeping what %s uses ...", m.path:match("%.([^%.]+)$") or m.path)   -- (the last line if it goes down)
+                  if valid(m.a) then
                     local out, seen = {}, {}
                     pcall(gather, m.a, out, seen, 0)
                     -- every part of it too (meshes, animation, effects on its components)
@@ -7573,8 +7582,12 @@ end)
                     for _, o in ipairs(out) do if keep(o) then kept = kept + 1 end end
                     state.warmed[m.path] = true
                     log("Warm-up: %s ready (%d of its assets kept)", m.path:match("%.([^%.]+)$") or m.path, kept)
-                    pcall(function() local c = m.a:GetController(); if valid(c) then c:K2_DestroyActor() end end)
-                    pcall(function() m.a:K2_DestroyActor() end)
+                    -- left hidden and frozen in the menu (the menu is cleared with everything in
+                    -- it when a game loads): removing a boss by hand is a crash risk
+                    pcall(function() m.a.CustomTimeDilation = 0.0 end)
+                    pcall(function() m.a:SetActorTickEnabled(false) end)
+                    pcall(function() m.a:SetActorEnableCollision(false) end)
+                  end
                 end
                 state.bankWarming = false
             end)
