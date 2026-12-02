@@ -544,6 +544,12 @@ for k, e in ipairs(POWERS) do
     if e.name == "Body Snatch" then POWERS[k] = PUPPET; replaced = true; break end
 end
 if not replaced then POWERS[#POWERS + 1] = PUPPET end
+-- retired powers (Mutant Shockwave's throw lives on in Psi-Barrage's blast)
+if CFG.KEEP_RETIRED_POWERS ~= true then
+    local GONE = { ["Mutant Shockwave"] = true, ["Zero-G Cone"] = true }
+    for k = #POWERS, 1, -1 do if GONE[POWERS[k].name] then table.remove(POWERS, k) end end
+    for _, p0 in pairs(state.wheelP or {}) do if p0.power and p0.power > #POWERS then p0.power = 1 end end
+end
 state.puppetBusy = function(i) return active[i] ~= nil end
 
 -- Bosses on foot: the game only lets a saucer hurt Robo-Prez. Crypto's own guns on foot now

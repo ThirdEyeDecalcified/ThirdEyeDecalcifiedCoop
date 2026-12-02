@@ -1708,6 +1708,16 @@ local function spawnSphere(at, scale, color, show)
     end
     return a
 end
+-- a shown sphere's see-through amount (0 clear .. 1 solid), on its hologram material
+state.sphereOpacity = function(a, op)
+    if not valid(a) then return end
+    local mid = nil
+    pcall(function() mid = a.StaticMeshComponent:GetMaterial(0) end)
+    if not valid(mid) then return end
+    pcall(function() mid:SetScalarParameterValue(FName("Hologram_Opacity"), op) end)
+    pcall(function() mid:SetScalarParameterValue(FName("HoloLine_GapOpacity"), op) end)
+    pcall(function() mid:SetScalarParameterValue(FName("HoloLine_Opacity"), math.min(1, op + 0.3)) end)
+end
 local function scaleTo(a, s) if valid(a) then pcall(function() a:SetActorScale3D({ X = s, Y = s, Z = s }) end) end end
 local function moveTo(a, l) if valid(a) and l then pcall(function() a:K2_SetActorLocation(l, false, {}, true) end) end end
 local function destroy(a) if valid(a) then pcall(function() a:K2_DestroyActor() end) end end
@@ -2329,7 +2339,11 @@ CAST.kinetic = function(i, p, pc, pawn, pressed, held, dt)
                 if valid(k.ball) then k.ballFx = playFx(CFG.KINETIC_CHARGE_FX or "/Game/VFX/PFX/Gameplay/MentalAbilities/BrainExtract/PFX_BrainExtract_ripple_chargeUp.PFX_BrainExtract_ripple_chargeUp", nil, 1, k.ball:K2_GetRootComponent()) end
             end
             moveTo(k.ball, at); scaleTo(k.ball, size)
-            p.powerLabel = string.format("Kinetic Overload  %s", string.rep("|", math.floor(size / CFG.BALL_SIZE * 6 + 0.5)))
+            -- see-through while it grows, solid once it's full size (ready to roll)
+            local full = CFG.BALL_SIZE * (CFG.KINETIC_BIG or 1.6)
+            local op = size >= full - 0.01 and (CFG.KINETIC_FULL_OPACITY or 0.9) or (0.12 + 0.3 * size / full)
+            if k.opLast ~= op then k.opLast = op; pcall(state.sphereOpacity, k.ball, op) end
+            p.powerLabel = string.format("Kinetic Overload  %s%s", string.rep("|", math.floor(size / CFG.BALL_SIZE * 6 + 0.5)), size >= full - 0.01 and "  READY" or "")
         end
         return
     end
@@ -2924,7 +2938,11 @@ local function hidePlayersForHysteria(on)
     end
 end
 OK.onWorldChange(function() berserk = {}; playersHidden = false end)
-if state.bankAdd then state.bankAdd(CFG.HYSTERIA_SWING or "/Game/Animation/Characters/_human_animations/male/pistol_01/M_pistol_aim_melee_close.M_pistol_aim_melee_close") end
+if state.bankAdd then
+    state.bankAdd(CFG.HYSTERIA_SWING or "/Game/Animation/Characters/_human_animations/male/pistol_01/M_pistol_aim_melee_close.M_pistol_aim_melee_close")
+    -- (the women's skeleton can't play the men's swing: their closest move, a shove forward)
+    state.bankAdd(CFG.HYSTERIA_SWING_F or "/Game/Animation/Characters/_human_animations/female/generic_actions/F_bump_F_01.F_bump_F_01")
+end
 local function goBerserk(n, by, depth)
     local key = OK.keyOf(n)
     if berserk[key] then return end
@@ -2969,21 +2987,25 @@ local function goBerserk(n, by, depth)
             local v = c and nearestNPC(c, 900, skip)
             if v then
                 link(n, v, 0.3, "Riot Hysteria")
-                -- a real swing: run at them and throw the pistol men's close-up melee strike
-                -- go at them: pushed toward the target for a moment (their AI is switched off)
-                -- (the brawl parts crashed the game in testing: off until fixed, HYSTERIA_BRAWL)
-                if brawl then pcall(function()
-                    local vl, nl2 = locOf(v), locOf(n)
-                    if vl and nl2 and dist(vl, nl2) > 120 then
-                        runAway(n, { X = nl2.X - (vl.X - nl2.X), Y = nl2.Y - (vl.Y - nl2.Y), Z = nl2.Z }, 0.6)
-                    end
+                -- close the gap first; the swing only when they're within reach (they swung at
+                -- the air from metres away)
+                local vl, nl2 = locOf(v), locOf(n)
+                local gap = (vl and nl2) and dist(vl, nl2) or 9999
+                local reach = CFG.HYSTERIA_REACH or 170
+                if brawl and gap > reach then pcall(function()
+                    runAway(n, { X = nl2.X - (vl.X - nl2.X), Y = nl2.Y - (vl.Y - nl2.Y), Z = nl2.Z }, 0.6)
                 end) end
                 local mp = CFG.HYSTERIA_SWING or "/Game/Animation/Characters/_human_animations/male/pistol_01/M_pistol_aim_melee_close.M_pistol_aim_melee_close"
                 local swing = brawl and StaticFindObject(mp) or nil
+                if brawl and not (valid(swing) and animFits(n, swing)) then
+                    local f2 = StaticFindObject(CFG.HYSTERIA_SWING_F or "/Game/Animation/Characters/_human_animations/female/generic_actions/F_bump_F_01.F_bump_F_01")
+                    if valid(f2) and animFits(n, f2) then swing = f2 end
+                end
                 -- (no loading in a map: the swing is loaded in the main menu)
                 local alive = function(a) return valid(a) and not (state.deadChar and state.deadChar(a)) and not isLimp(a) end
                 state.swinging = state.swinging or {}
-                if brawl and valid(swing) and alive(n) and not state.swinging[key] and animFits(n, swing) then
+                local inReach = gap <= reach
+                if brawl and inReach and valid(swing) and alive(n) and not state.swinging[key] and animFits(n, swing) then
                     state.swinging[key] = true
                     pcall(function() n.Mesh:PlayAnimation(swing, false) end)
                     after(0.6, function()
@@ -2994,7 +3016,14 @@ local function goBerserk(n, by, depth)
                     end)
                 end
                 if not state.swingLogged then state.swingLogged = true; wlog("Riot Hysteria: melee swing %s", valid(swing) and "on" or "not found") end
-                hurt(v, CFG.HYSTERIA_HIT or 8, by)   -- a punch, not a killing blow
+                -- a punch when it lands (in reach), never a killing blow: nobody drops below a
+                -- third of their health from the brawling
+                if inReach or not brawl then
+                    local hv = OK.healthRatio(v)
+                    if type(hv) == "number" and hv > (CFG.HYSTERIA_FLOOR or 0.35) then
+                        pcall(function() OK.setRatio(OK.stat(v, "m_pHealthStat"), math.max(CFG.HYSTERIA_FLOOR or 0.35, hv - (CFG.HYSTERIA_HIT_SHARE or 0.06))) end)
+                    end
+                end
                 if depth < 4 and valid(v) and not (state.deadChar and state.deadChar(v)) then goBerserk(v, by, depth + 1) end
             end
         end
@@ -3510,9 +3539,10 @@ CAST.cloak = function(i, p, pc, pawn, pressed, held, dt)
                 -- effects and the borrowed bubble didn't show)
                 if CFG.DEFLECT_SPHERE ~= false then
                     -- (a soft, steady see-through dome while the shield is up: faint, not a flash)
+                    -- (the kinetic ball's look, in clear blue, around Crypto)
                     local sph = spawnSphere(locOf(pawn), CFG.DEFLECT_SPHERE_SIZE or 2.6,
-                        { R = 0.3, G = 0.6, B = 1.0, A = 1, op = CFG.DEFLECT_OPACITY or 0.18, glow = CFG.DEFLECT_GLOW or 2.5, lines = 0.5 },
-                        CFG.DEFLECT_SHOW_SPHERE == true)
+                        { R = 0.2, G = 0.55, B = 1.0, A = 1, op = CFG.DEFLECT_OPACITY or 0.22, glow = CFG.DEFLECT_GLOW or 6, lines = 0.6 },
+                        CFG.DEFLECT_SHOW_SPHERE ~= false)
                     if sph then
                         pcall(function() sph:SetActorEnableCollision(false) end)
                         pcall(function() sph:K2_AttachToActor(pawn, FName("None"), 2, 2, 1, false) end)
@@ -3536,7 +3566,7 @@ CAST.cloak = function(i, p, pc, pawn, pressed, held, dt)
                         ffComp:ActivateEffectAttachToActor(FF_ID, pawn, FName("None"), 2, 2, 2, pc, { X = 0, Y = 0, Z = 0 }, { Pitch = 0, Yaw = 0, Roll = 0 }, false, false)
                     end) end
                 end
-                if CFG.DEFLECT_FORCEFIELD ~= false then ffUp(); dome.ffUp = ffUp; dome.ffComp = ffComp end
+                if CFG.DEFLECT_FORCEFIELD == true then ffUp(); dome.ffUp = ffUp; dome.ffComp = ffComp end
                 -- the Holobob look on Crypto while the dome is up (the game's own effect 61,
                 -- MentalAbility_Holobob), with its swirl when it goes up (off: it read as a flash)
                 if CFG.DEFLECT_HOLOBOB == true then
@@ -3920,15 +3950,45 @@ CAST.psibarrage = function(i, p, pc, pawn, pressed)
                     after(0.05, function() hideBody() end)
                     -- every frame while the grenade lives (the ring is made when the fuse starts)
                     local tEnd = os.clock() + 6
+                    local lastAt = nil
+                    -- when it goes off: what Mutant Shockwave did, on the spot (people and cars
+                    -- around it thrown up and out, people hurt)
+                    local function blast()
+                        if CFG.PSI_BARRAGE_SHOCK == false then return end
+                        local c = lastAt or (valid(n) and locOf(n))
+                        if not c then return end
+                        local R, up = CFG.PSI_BARRAGE_SHOCK_RADIUS or 450, CFG.PSI_BARRAGE_SHOCK_UP or 1000
+                        local skip = playerKeys()
+                        local function hitIt(a, car)
+                            local key = OK.keyOf(a)
+                            if skip[key] then return end
+                            local l = locOf(a)
+                            if not l then return end
+                            local dx, dy = l.X - c.X, l.Y - c.Y
+                            local d = math.sqrt(dx * dx + dy * dy)
+                            if d > R or math.abs(l.Z - c.Z) > 350 then return end
+                            d = math.max(d, 1)
+                            fling(a, { X = dx / d * 300, Y = dy / d * 300, Z = car and up * 0.7 or up }, car)
+                            if not car then hurt(a, CFG.PSI_BARRAGE_SHOCK_DAMAGE or 30, pawn) end
+                        end
+                        for _, a in ipairs(npcList()) do if valid(a) then hitIt(a, false) end end
+                        for _, v in ipairs(carList()) do if valid(v) then hitIt(v, true) end end
+                    end
                     addJob("psiNoRing", function()
-                        if not valid(pr) or os.clock() > tEnd then return false end
+                        if not valid(pr) then blast() return false end
+                        if os.clock() > tEnd then blast() return false end
+                        pcall(function() local l = pr:K2_GetActorLocation(); if type(l.X) == "number" then lastAt = { X = l.X, Y = l.Y, Z = l.Z } end end)
                         noRing()
                         return true
                     end)
                 end
             end
             local tt = CFG.PSI_BARRAGE_SEEN_GRENADE and math.min(2.0, dist(me, l) / (CFG.PSI_SHOT_SPEED or 2200)) or 0.05
-            after(tt, function() if valid(n) then sliceHurt(n, CFG.PSI_BARRAGE_SLICE or 0.4, pawn) end end)
+            -- (the seen-grenade version: a share of health on landing; the hidden one hurts
+            -- when it goes off, the Mutant Shockwave way)
+            if CFG.PSI_BARRAGE_SEEN_GRENADE or CFG.PSI_BARRAGE_SHOCK == false then
+                after(tt, function() if valid(n) then sliceHurt(n, CFG.PSI_BARRAGE_SLICE or 0.4, pawn) end end)
+            end
             if not state.psiLogged then state.psiLogged = true; wlog("Psi-Barrage: grenade %s", pr and "thrown" or "couldn't be made") end
         end)
     end
@@ -4014,10 +4074,13 @@ CAST.tether = function(i, p, pc, pawn, pressed)
     if not at then wlog("P%d Psychic Tether: nothing to grab within reach", i) return end
     -- caught a person: they're yanked to you (PK the other way round); whoever is under the
     -- crosshair counts too (the aim point alone missed people)
-    local caught, bestD = nil, CFG.TETHER_CATCH or 300
+    -- (a person only when the crosshair is really on them: aiming at a building near people
+    -- grabbed one of them instead of pulling Crypto to the building)
+    local caught, bestD = nil, CFG.TETHER_CATCH or 220
     do
         local n0 = aimedNPC(pc, pawn, math.min(range, CFG.TETHER_PERSON_RANGE or 6000))
-        if n0 then caught, bestD = n0, 0 end
+        local l0 = n0 and locOf(n0)
+        if l0 and dist(l0, at) < (CFG.TETHER_ON_PERSON or 350) then caught, bestD = n0, 0 end
     end
     for _, n in ipairs(npcList()) do
         local l = valid(n) and locOf(n)
@@ -6470,11 +6533,12 @@ end)()
     -- every gun met so far
     CFG.NPC_GUN_POWERS = CFG.NPC_GUN_POWERS or "The good ones"
     local PLAIN = CFG.NPC_GUN_PLAIN or { "majesticrevolver", "tommy", "armygrenade", "armyrifle", "airforce", "coppistol",
-        "copshotgun", "gunturret", "homing", "powersuitarmgrenade", "sentrygun", "minelauncher", "bossseeking",
-        "bossatomizerbeam", "bossprojectile" }
+        "copshotgun", "gunturret", "homing", "powersuitarmgrenades", "sentrygun", "minelauncher", "bossseeking",
+        "bossatomizerbeam", "bossprojectile",
+        "farmershotgun", "mutantpsigrenade", "mutantpulsefield", "powersuitarmcannon", "sammissiles" }
     -- (the whole name has to be one of them, so a new boss's guns, say Armquist's, are never
     -- caught by a word they share: only "homing", "airforce" and "tommy" go by a part)
-    local LOOSE = { homing = true, airforce = true, tommy = true }
+    local LOOSE = { homing = true, airforce = true, tommy = true, minelauncher = true }
     local function plain(n)
         local a = niceName(n):lower():gsub("[%s%-_]", "")
         local b = n:lower():gsub("[%s%-_]", "")

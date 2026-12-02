@@ -984,5 +984,63 @@ OK.addTickJob("funBrains", 0.3, function()
     end
 end)
 
+;(function()
+    -- Car horns: as they are, muted (the horn sounds turned to nothing), or a car that honks
+    -- gets thrown into the air (once every few seconds per car)
+    local horn = { mode = "Normal", hooked = false, last = {}, cues = nil, vol = {} }
+    local function hornCues()
+        if horn.cues then return horn.cues end
+        horn.cues = {}
+        pcall(function()
+            for _, c in ipairs(FindAllOf("SoundCue") or {}) do
+                if valid(c) and OK.nameOf(c):lower():find("vehicle_horn", 1, true) then horn.cues[#horn.cues + 1] = c end
+            end
+        end)
+        return horn.cues
+    end
+    local function applyMute(on)
+        horn.cues = nil
+        for _, c in ipairs(hornCues()) do
+            local k = OK.keyOf(c)
+            if horn.vol[k] == nil then pcall(function() horn.vol[k] = c.VolumeMultiplier end) end
+            pcall(function() c.VolumeMultiplier = on and 0.0 or (horn.vol[k] or 1.0) end)
+        end
+        flog("car horns %s (%d horn sounds)", on and "muted" or "back", #hornCues())
+    end
+    local function hookHonk()
+        if horn.hooked then return end
+        horn.hooked = true
+        for _, fn in ipairs({ "/Script/BFGCore.BFGBasicVehicle:HonkAtObstacleInFront", "/Script/BFGCore.BFGWheeledVehicle:HonkAtObstacleInFront" }) do
+            local okH, err = pcall(RegisterHook, fn, function(ctx)
+                if horn.mode ~= "Honk and get thrown" then return end
+                local v = nil
+                pcall(function() v = ctx:get() end)
+                if not valid(v) then return end
+                local k = OK.keyOf(v)
+                if os.clock() < (horn.last[k] or 0) then return end
+                horn.last[k] = os.clock() + (CFG.HONK_THROW_COOLDOWN or 6)
+                OK.later(0, "honkThrow", function()
+                    if valid(v) and wx().fling then
+                        pcall(wx().fling, v, { X = math.random(-300, 300), Y = math.random(-300, 300), Z = CFG.HONK_THROW_UP or 1800 }, true)
+                    end
+                end)
+            end)
+            flog("car horns: watching %s %s", fn:match(":(.+)$"), okH and "" or ("(couldn't: " .. tostring(err) .. ")"))
+        end
+    end
+    OK.onWorldChange(function()
+        horn.last = {}
+        if horn.mode == "Muted" then OK.later(6, "hornMute", function() applyMute(true) end) end
+    end)
+    add({ key = "f_horns", page = P_FUN, label = "Car horns", options = { "Normal", "Muted", "Honk and get thrown" },
+        get = function() return horn.mode end,
+        set = function(v)
+            local was = horn.mode
+            horn.mode = v
+            if v == "Muted" then applyMute(true) elseif was == "Muted" then applyMute(false) end
+            if v == "Honk and get thrown" then hookHonk() end
+        end })
+end)()
+
 log("Update 3 trainer options loaded (Combat & Powers, Fun, World, Players)")
 
