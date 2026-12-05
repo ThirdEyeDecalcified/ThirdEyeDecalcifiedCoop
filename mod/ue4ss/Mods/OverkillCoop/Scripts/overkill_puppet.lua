@@ -212,6 +212,75 @@ local function stopTheirAnim(n)
     pcall(function() n.Mesh:GetAnimInstance():Montage_Stop(0.15, nil) end)
     pcall(function() n.Mesh:GetAnimInstance():StopAllMontages(0.15) end)
 end
+-- THEIR OWN ATTACKS (D-pad left): the game's own attack routine for that kind of character
+-- (from its behaviour trees), run for a few seconds at whoever is under the crosshair, then
+-- control comes back. Bosses step through their moves: charge, leap, stomp, beam, probe...
+local BTP = "/Game/Blueprints/Behaviour/BehaviorTrees/"
+local function bt(sub, name) return BTP .. sub .. name .. "." .. name end
+local MOVES = {
+    { match = "Armquist", moves = {
+        { "Charge", bt("Enemy/Boss/Armquist/", "BT_Boss_Armquist_Charge") },
+        { "Leap", bt("Enemy/Boss/Armquist/", "BT_Boss_Armquist_LeapAtTarget") },
+        { "Stomp", bt("Enemy/Boss/Armquist/", "BT_Boss_Armquist_Stomp") },
+        { "Burst fire", bt("Enemy/Boss/Armquist/", "BT_Boss_Armquist_Fire_3") },
+        { "Air support", bt("Enemy/Boss/Armquist/", "BT_Boss_Armquist_CallSupport_Fire") } } },
+    { match = "Silhouette", moves = {
+        { "Beam", bt("Enemy/Boss/Silhouette/", "BT_Boss_Silhouette_FireBeam") },
+        { "Nasal probe", bt("Enemy/Boss/Silhouette/", "BT_Boss_Silhouette_NasalProbe") },
+        { "Strafe and fire", bt("Enemy/Boss/Silhouette/", "BT_Boss_Silhouette_Strafe_Fire_Run") },
+        { "Stand and fire", bt("Enemy/Boss/Silhouette/", "BT_Boss_Silhouette_Stand_Fire") } } },
+    { match = "Roboprez", moves = {
+        { "Attack", bt("Enemy/Boss/Roboprez/", "BT_Boss_Roboprez_SpawnFire") },
+        { "Full fight", bt("Enemy/Boss/Roboprez/", "BT_Boss_Roboprez") } } },
+    { match = "PowerSuit", moves = {
+        { "Attack (stomps up close)", bt("PowersuitSoldier/", "BT_PowersuitSoldier_Combat") } } },
+    { match = "PsiMutant", moves = { { "Attack", bt("PsiMutant/", "BT_PsiMutant_Combat") } } },
+    { match = "Psi_Mutant", moves = { { "Attack", bt("PsiMutant/", "BT_PsiMutant_Combat") } } },
+    { match = "", moves = { { "Attack", bt("Enemy/", "BT_Enemy_Combat_Attack") } } },
+}
+for _, m in ipairs(MOVES) do for _, mv in ipairs(m.moves) do if state.bankAdd then state.bankAdd(mv[2]) end end end
+local function movesFor(n)
+    local nm = OK.nameOf(n)
+    for _, m in ipairs(MOVES) do if m.match == "" or nm:find(m.match, 1, true) then return m.moves end end
+end
+local function ownAttack(i, pp, pc, n)
+    local moves = movesFor(n)
+    if not moves then return end
+    pp.mi = (pp.mi or 0) % #moves + 1
+    local mv = moves[pp.mi]
+    local tree = StaticFindObject(mv[2])
+    if not valid(tree) then plog("own attack %s: its routine isn't loaded (start from the main menu)", mv[1]) return end
+    -- who: the person under the crosshair, or the nearest one to where it points
+    local target = state.wheelAimedNPC and state.wheelAimedNPC(pc, n, 8000) or nil
+    if not valid(target) and state.aimHit then
+        local at = state.aimHit(pc, n, 20000)
+        local best, bd = nil, CFG.PUPPET_ATTACK_PICK or 900
+        for _, m in ipairs(at and state.wheelNpcs and state.wheelNpcs() or {}) do
+            local ml = valid(m) and OK.keyOf(m) ~= OK.keyOf(n) and locOf(m)
+            if ml then local d = dist(ml, at); if d < bd then best, bd = m, d end end
+        end
+        target = best
+    end
+    if not valid(target) then
+        if state.toast then pcall(state.toast, "Own attack: nobody near the crosshair", 2) end
+        return
+    end
+    local c = nil
+    pcall(function() c = n:GetController() end)
+    if not valid(c) then plog("own attack: no AI controller") return end
+    local okR = pcall(function() c:RunBehaviorTree(tree) end)
+    pcall(function()
+        local bb = c:GetBlackboardComponent()
+        bb:SetValueAsObject(FName("AttackTarget"), target)
+        bb:SetValueAsVector(FName("AttackTargetLocation"), target:K2_GetActorLocation())
+        bb:SetValueAsObject(FName("SelfActor"), n)
+        bb:SetValueAsBool(FName("PSS_ShouldGroundstomp"), true)
+    end)
+    pcall(function() n:SetCurrentTarget(target) end)
+    pp.aiUntil = os.clock() + (CFG.PUPPET_ATTACK_TIME or 4)
+    plog("P%d own attack: %s at %s (%s)", i, mv[1], short(target), okR and "running" or "couldn't start")
+    if state.toast then pcall(state.toast, "Own attack: " .. mv[1] .. (#moves > 1 and ("   (next: " .. moves[pp.mi % #moves + 1][1] .. ")") or ""), 3) end
+end
 local function start(i, p, pc, pawn, n)
     local h, r = sizeOf(n)
     local cam
@@ -384,10 +453,18 @@ OK.addTickJob("puppet", 0.0, function()
                 local lx, ly = axis(pc, "Gamepad_LeftX"), axis(pc, "Gamepad_LeftY")
                 local mag = math.min(1, math.sqrt(lx * lx + ly * ly))
                 -- (their old act can start again from their animation: stopped while they move)
-                if (mag > 0.18 or down(pc, "Gamepad_RightTrigger")) and now >= (pp.animStopAt or 0) then
+                if not pp.aiUntil and (mag > 0.18 or down(pc, "Gamepad_RightTrigger")) and now >= (pp.animStopAt or 0) then
                     pp.animStopAt = now + 0.5
                     stopTheirAnim(n)
                 end
+                -- D-pad left: their own attack; while it runs the game drives them
+                if edge("Gamepad_DPad_Left") and not pp.aiUntil then pcall(ownAttack, i, pp, pc, n) end
+                if pp.aiUntil and now >= pp.aiUntil then
+                    pp.aiUntil = nil
+                    brain(n, false)
+                    pcall(function() n:GetController():StopMovement() end)
+                end
+                if pp.aiUntil then mag = 0 end
                 if mag > 0.18 then
                     local fx, fy = math.cos(y), math.sin(y)
                     local wx, wy = fx * ly - fy * lx, fy * ly + fx * lx
@@ -521,7 +598,7 @@ OK.addTickJob("puppet", 0.0, function()
                 -- the controls, at the top of the screen
                 if i == 1 and state.toast and now >= (pp.helpAt or 0) then
                     pp.helpAt = now + 3
-                    pcall(state.toast, "PUPPET  LS walk  RB run  A jump  RT fire  X next gun  Y ragdoll  D-right stand up  D-down kick / slam (air) / stomp (mech)  D-up grenade  B let go"
+                    pcall(state.toast, "PUPPET  LS walk  RB run  A jump  RT fire  X next gun  Y ragdoll  D-left their own attack  D-right stand up  D-down kick / slam / stomp  D-up grenade  B let go"
                         .. (pp.fake.powerLabel and ("   |   " .. pp.fake.powerLabel) or ""), 3.5)
                 end
                 if p then

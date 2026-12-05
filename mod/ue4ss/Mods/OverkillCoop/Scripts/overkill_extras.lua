@@ -1050,3 +1050,120 @@ feature("f_coop", "Co-op extras (revive, shared pickups, tags, own shield bars, 
     add({ key = "x_look_op", page = 14, label = "Background see-through", options = { "Standard", "Solid", "See-through", "Very see-through" },
         get = function() return look.op end, set = function(v) look.op = v; apply() end })
 end)()
+
+-- bodyguards: their routine loaded in the main menu; kept on the player's side
+if state.bankAdd and state.guardRoutine then state.bankAdd(state.guardRoutine) end
+OK.addTickJob("guardKeep", 5.0, function()
+    for k, g in pairs(state.guards or {}) do
+        if not valid(g.a) or (state.deadChar and state.deadChar(g.a)) then state.guards[k] = nil
+        elseif valid(g.owner) then pcall(function() if g.a.m_faction ~= g.owner.m_faction then g.a.m_faction = g.owner.m_faction end end) end
+    end
+end)
+OK.onWorldChange(function() state.guards = {} end)
+
+------------------------------------------------------------------------------------------
+-- PK extras (TEST): a held thing bobs and turns slowly; how hard a held thing hurts what
+-- it's swept into
+------------------------------------------------------------------------------------------
+;(function()
+    local bob = { mode = "Off", t = 0 }
+    add({ key = "x_pkbob", page = 10, label = "PK: held things bob and turn slowly (TEST)", options = { "Off", "On", "Lots" },
+        get = function() return bob.mode end, set = function(v) bob.mode = v end, reset = function() bob.mode = "Off" end })
+    OK.addTickJob("x_pkBob", 0.0, function()
+        if bob.mode == "Off" then return end
+        bob.t = bob.t + 0.016
+        local lots = bob.mode == "Lots"
+        for _, a in pairs(state.pkHeld or {}) do
+            if valid(a) then
+                pcall(function()
+                    local root = a:K2_GetRootComponent()
+                    if root:IsSimulatingPhysics(FName("None")) then
+                        root:SetPhysicsAngularVelocityInDegrees({ X = 0, Y = 0, Z = lots and 90 or 35 }, true, FName("None"))
+                        root:SetPhysicsLinearVelocity({ X = 0, Y = 0, Z = math.sin(bob.t * 3) * (lots and 60 or 25) }, true, FName("None"))
+                    else
+                        local r = a:K2_GetActorRotation()
+                        a:K2_SetActorRotation({ Pitch = r.Pitch, Yaw = r.Yaw + (lots and 1.5 or 0.6), Roll = r.Roll }, false)
+                        a:K2_AddActorWorldOffset({ X = 0, Y = 0, Z = math.sin(bob.t * 3) * (lots and 1.2 or 0.5) }, false, {}, true)
+                    end
+                end)
+            end
+        end
+    end)
+    local HURTS = { ["Standard"] = 0.35, ["None"] = 0.0, ["Light"] = 0.15, ["Full"] = 1.0, ["Double"] = 2.0, ["Brutal (x4)"] = 4.0 }
+    local hurt = "Standard"
+    add({ key = "x_pkheldhurt", page = 10, label = "PK: damage when a held thing hits people (TEST)",
+        options = { "Standard", "None", "Light", "Full", "Double", "Brutal (x4)" },
+        get = function() return hurt end,
+        set = function(v)
+            hurt = v
+            local C = state.pkConfig
+            if C and C.Damage and C.Damage.Modes and C.Damage.Modes.held then
+                C.Damage.Modes.held.Scale = HURTS[v] or 0.35
+                C.Damage.Modes.held.KeepHealth = (HURTS[v] or 0.35) >= 1.0 and 0.0 or 0.15
+            end
+            log("Trainer: PK held-hit damage %s", v)
+        end })
+end)()
+
+------------------------------------------------------------------------------------------
+-- Brain mode (TEST): every brain extracted makes that player bigger; with no brain for a
+-- while they shrink back to normal
+------------------------------------------------------------------------------------------
+;(function()
+    local bm = { mode = "Off", size = {}, last = {} }
+    local function players()
+        local out = {}
+        for slot, pc in ipairs({ OK.player1Controller(), state.p2, state.extraPlayers and state.extraPlayers[3], state.extraPlayers and state.extraPlayers[4] }) do
+            local pw = valid(pc) and OK.getPawn(pc)
+            if valid(pw) then out[#out + 1] = { slot = slot, pawn = pw } end
+        end
+        return out
+    end
+    local function setSize(pw, s) pcall(function() pw:SetActorScale3D({ X = s, Y = s, Z = s }) end) end
+    local hooked = false
+    local function hook()
+        if hooked then return end
+        hooked = true
+        local okH = pcall(RegisterHook, "/Script/BFGCore.BFGMentalAbility_Holobob:OnBrainExtracted", function(ctx, target)
+            if bm.mode == "Off" then return end
+            OK.runGame("brainGrow", function()
+                local at = nil
+                pcall(function() at = target:get():K2_GetActorLocation() end)
+                -- (the brain goes to whoever is nearest the person it came from)
+                local best, bd = nil, nil
+                for _, p in ipairs(players()) do
+                    local l = OK.locOf and OK.locOf(p.pawn) or p.pawn:K2_GetActorLocation()
+                    local d = at and l and ((l.X - at.X) ^ 2 + (l.Y - at.Y) ^ 2) or 0
+                    if not bd or d < bd then best, bd = p, d end
+                end
+                if not best then return end
+                local s = math.min(CFG.BRAIN_MAX_SIZE or 3.0, (bm.size[best.slot] or 1.0) + (bm.mode == "Big gains" and 0.3 or 0.12))
+                bm.size[best.slot] = s
+                bm.last[best.slot] = os.clock()
+                setSize(best.pawn, s)
+                log("Brain mode: Player %d is now x%.2f", best.slot, s)
+            end)
+        end)
+        log("Brain mode: %s", okH and "watching brain extractions" or "couldn't watch brain extractions")
+    end
+    add({ key = "x_brainmode", page = 11, label = "Brains make you bigger, you shrink without them (TEST)", options = { "Off", "On", "Big gains" },
+        get = function() return bm.mode end,
+        set = function(v)
+            bm.mode = v
+            if v ~= "Off" then hook() else
+                for _, p in ipairs(players()) do if bm.size[p.slot] then setSize(p.pawn, 1.0) end end
+                bm.size = {}
+            end
+        end })
+    OK.addTickJob("x_brainShrink", 2.0, function()
+        if bm.mode == "Off" then return end
+        for _, p in ipairs(players()) do
+            local s = bm.size[p.slot]
+            if s and s > 1.0 and os.clock() - (bm.last[p.slot] or 0) > (CFG.BRAIN_SHRINK_AFTER or 20) then
+                s = math.max(1.0, s - 0.03)
+                bm.size[p.slot] = s
+                setSize(p.pawn, s)
+            elseif s then setSize(p.pawn, s) end   -- (kept, as a new body after a map change starts at x1)
+        end
+    end)
+end)()

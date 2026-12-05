@@ -3262,6 +3262,28 @@ for _, e in ipairs({ { { "DEL", "DELETE" }, function() cycleSkin(state.p2, -1, "
 end
 -- a chosen skin by name, for any player (the trainer's skin rows): 1 = Player 1's look only
 state.skinList = function() return loadSkinList() end
+-- a bodyguard: on the player's side, running the game's own "hypnotized and following"
+-- routine (BT_HypnotizeFollow: defends the player, attacks what threatens them), kept up
+state.guardRoutine = "/Game/Blueprints/Behaviour/BehaviorTrees/BT_HypnotizeFollow.BT_HypnotizeFollow"
+state.guards = state.guards or {}
+state.makeGuard = function(a, owner)
+    if not (valid(a) and valid(owner)) then return end
+    pcall(function() a.m_faction = owner.m_faction end)
+    local tree = StaticFindObject(state.guardRoutine)
+    local c = nil
+    pcall(function() c = a:GetController() end)
+    if valid(tree) and valid(c) then
+        pcall(function() c:RunBehaviorTree(tree) end)
+        pcall(function()
+            local bb = c:GetBlackboardComponent()
+            bb:SetValueAsObject(FName("DefendTarget"), owner)
+            bb:SetValueAsObject(FName("SelfActor"), a)
+            bb:SetValueAsBool(FName("ShouldAttack"), true)
+        end)
+    end
+    state.guards[keyOf(a)] = { a = a, owner = owner }
+    log("Bodyguard: %s follows %s (%s)", shortName(a), shortName(owner), valid(tree) and "its follow routine" or "routine not loaded: side only")
+end
 state.setSkinFor = function(slot, tag)
     -- (Player 1: the look only, never written to the save - the game still thinks they wear
     -- what they picked at the mothership)
@@ -8134,6 +8156,7 @@ log("Keys: Ctrl+Y add Player 2 | Ctrl+I remove Player 2 | Ctrl+T bring P2 to P1 
                 spawned[#spawned + 1] = a
                 state.modSpawned = state.modSpawned or {}; state.modSpawned[keyOf(a)] = true
                 made = made + 1
+                if state.trGuards == "On" and state.makeGuard then pcall(state.makeGuard, a, pawn) end
             elseif i == 1 then
                 log("Trainer: spawning %s failed: %s", label, tostring(a))
             end
@@ -9765,7 +9788,7 @@ log("Keys: Ctrl+Y add Player 2 | Ctrl+I remove Player 2 | Ctrl+T bring P2 to P1 
     -- the pages sorted by what they're for (every option kept): rows moved off the old pages
     local PAGE_REMAP = {
         -- the old Spawn & travel page: travel on World, spawning on Fun
-        tp = 4, start = 4, spawncount = 11, spawn = 11, despawn = 11,
+        tp = 4, start = 4, spawncount = 11, spawn = 11, despawn = 11, guards = 11,
         -- Skins: looks, colours and the skin scan
         p1look = 13, x_aura1 = 13, x_aura2 = 13, x_aura3 = 13, x_aura4 = 13,
         p_skinstyle1 = 13, p_skinstyle2 = 13, p_skinbody1 = 13, p_skinbody2 = 13,
@@ -10096,6 +10119,7 @@ log("Keys: Ctrl+Y add Player 2 | Ctrl+I remove Player 2 | Ctrl+T bring P2 to P1 
             local list = { "(pick who to spawn)" }
             for _, t in ipairs(types) do list[#list + 1] = t end
             row("spawncount", "How many to spawn", { "1", "2", "3", "4", "5", "10" }, state.trSpawnCount or "1", function(v) state.trSpawnCount = v end)
+            row("guards", "Spawned people are bodyguards (on your side, follow and fight for you) (TEST)", { "Off", "On" }, state.trGuards or "Off", function(v) state.trGuards = v end)
             row("spawn", "Spawn in front of Player 1 (every kind seen on any map)", list, list[1], spawnNpc)
             row("despawn", "Spawned NPCs", { "(keep them)", "Remove the ones I spawned" }, "(keep them)", despawnAll)
         end

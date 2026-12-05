@@ -1201,6 +1201,8 @@ local function runTick()
         if OverkillCoop and OverkillCoop.state then
             OverkillCoop.state.pkHolding = OverkillCoop.state.pkHolding or {}
             OverkillCoop.state.pkHolding[i] = State.holdingRB and true or false
+            OverkillCoop.state.pkHeld = OverkillCoop.state.pkHeld or {}
+            OverkillCoop.state.pkHeld[i] = (State.holdingRB and State.target) or nil
         end
     end
     State = States[1]

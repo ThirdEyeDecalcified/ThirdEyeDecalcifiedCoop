@@ -4618,7 +4618,16 @@ CAST.sentry = function(i, p, pc, pawn, pressed, held, dt)
                 -- a bolt you can see, Zap-O-Matic style: a blue streak (the Ion Detonator's trail,
                 -- catalog 145) flies from the drone to them on an invisible carrier
                 s.boltN = (s.boltN or 0) + 1
-                if CFG.SENTRY_BOLT ~= false and (not rapid or s.boltN % 3 == 1) then pcall(function()
+                -- (trainer > Combat: the drone can fire one of the collected guns' shots instead)
+                local dg = state.droneGunPick and state.npcGuns and state.npcGuns[state.droneGunPick]
+                if dg and (not rapid or s.boltN % 2 == 1) then pcall(function()
+                    local cls = StaticFindObject(dg.proj)
+                    local bl = locOf(best)
+                    if valid(cls) and bl and pos then
+                        fireProjectile(cls, pos, { X = bl.X, Y = bl.Y, Z = bl.Z + 50 }, myPawn, projSpeed and projSpeed(cls, dg.proj) or 4000, 0)
+                        if dg.sound then playSound(dg.sound, pos, 0.6) end
+                    end
+                end) elseif CFG.SENTRY_BOLT ~= false and (not rapid or s.boltN % 3 == 1) then pcall(function()
                     local bl = locOf(best)
                     if not (bl and pos) then return end
                     local carrier = spawnSphere(pos, 0.1, nil)
@@ -6164,6 +6173,22 @@ end)()
         return a
     end
     state.trainerExtras = state.trainerExtras or {}
+    state.trainerExtras[#state.trainerExtras + 1] = { key = "x_dronegun", page = 10,
+        label = "Sentry drone shoots (TEST)",
+        options = function()
+            local o = { "Blue zap bolts" }
+            local names = {}
+            for n, g in pairs(state.npcGuns or {}) do if g.proj then names[#names + 1] = n end end
+            table.sort(names)
+            for _, n in ipairs(names) do o[#o + 1] = state.gunNice and state.gunNice(n) or n end
+            return o
+        end,
+        get = function() return state.droneGunPick and (state.gunNice and state.gunNice(state.droneGunPick) or state.droneGunPick) or "Blue zap bolts" end,
+        set = function(v)
+            state.droneGunPick = nil
+            for n in pairs(state.npcGuns or {}) do if (state.gunNice and state.gunNice(n) or n) == v then state.droneGunPick = n end end
+            wlog("Trainer: drone shoots %s", state.droneGunPick or "blue zap bolts")
+        end }
     state.trainerExtras[#state.trainerExtras + 1] = { key = "x_droneholo", page = 10,
         label = "Sentry drone hologram (TEST)", options = { "Off", "Pox", "Cow", "Chicken", "Crypto", "Psi mutant" },
         get = function() return state.droneHoloPick or "Off" end,
