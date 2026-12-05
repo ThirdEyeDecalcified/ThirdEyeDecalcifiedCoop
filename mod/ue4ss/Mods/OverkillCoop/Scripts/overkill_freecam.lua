@@ -611,7 +611,24 @@ local function buildLoadScreen()
     pcall(function() tb:SetColorAndOpacity({ SpecifiedColor = { R = 0.55, G = 1, B = 0.55, A = 1 }, ColorUseRule = 0 }) end)
     pcall(function() tb:SetJustification(1) end)
     pcall(function() local slot = box:AddChildToVerticalBox(tb); slot:SetHorizontalAlignment(2); slot:SetPadding({ Left = 0, Top = 24, Right = 0, Bottom = 0 }) end)
-    pcall(function() tree.RootWidget = border end)
+    -- the credit, small, in the bottom-right corner (over the black: an overlay holds both)
+    local rooted = false
+    pcall(function()
+        local ov = make("Overlay", "OK_LoadRoot")
+        local credit = make("TextBlock", "OK_LoadCredit")
+        if not (valid(ov) and valid(credit)) then return end
+        local bs = ov:AddChildToOverlay(border)
+        bs:SetHorizontalAlignment(0); bs:SetVerticalAlignment(0)
+        credit:SetText(FText(CFG.LOAD_SCREEN_CREDIT or "Mod created by Keaton"))
+        pcall(function() local f = credit.Font; f.Size = 14; credit:SetFont(f) end)
+        pcall(function() credit:SetColorAndOpacity({ SpecifiedColor = { R = 0.7, G = 0.7, B = 0.7, A = 0.8 }, ColorUseRule = 0 }) end)
+        local cs = ov:AddChildToOverlay(credit)
+        cs:SetHorizontalAlignment(3); cs:SetVerticalAlignment(3)
+        pcall(function() cs:SetPadding({ Left = 0, Top = 0, Right = 28, Bottom = 20 }) end)
+        tree.RootWidget = ov
+        rooted = true
+    end)
+    if not rooted then pcall(function() tree.RootWidget = border end) end
     -- (Visible: it takes the mouse, so the menu underneath can't be clicked through)
     pcall(function() w:AddToViewport(2000) end)
     pcall(function() w:SetVisibility(0) end)
