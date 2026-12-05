@@ -1352,7 +1352,8 @@ end)()
         local list = controllers()
         if #list < 2 then return end
         for _, me in ipairs(list) do
-            local holding = state.pkHolding and state.pkHolding[me.i]
+            -- (RB itself: PK's own "holding" was only true with something picked up)
+            local holding = (state.pkRB and state.pkRB[me.i]) or (state.pkHolding and state.pkHolding[me.i])
             pkp.was = pkp.was or {}
             local wasHeld = pkp.was[me.i]
             pkp.was[me.i] = holding
@@ -1360,6 +1361,15 @@ end)()
             if g then
                 if not holding or not valid(g.v.pw) then letGo(me.i, true)
                 else
+                    -- the game's PK stays off while a player is held (it took whatever was near too)
+                    pcall(function()
+                        local ab = state.pkAbility and state.pkAbility[me.i]
+                        if valid(ab) and ab.m_eAbilityState ~= 0 then
+                            pcall(function() ab:OnAbilityEnd() end)
+                            pcall(function() ab:SetState(0, true) end)
+                            if not pkp.endLogged then pkp.endLogged = true; flog("PK: the game's own PK stopped while Player %d holds a player", me.i) end
+                        end
+                    end)
                     -- they float where you look, at the distance you grabbed them from
                     local cl, fwd = camOf(me.pc)
                     local l = locOf(g.v.pw)
@@ -1390,8 +1400,7 @@ end)()
                     if cl and l then
                         local d = math.sqrt((l.X - cl.X) ^ 2 + (l.Y - cl.Y) ^ 2 + (l.Z - cl.Z) ^ 2)
                         pkp.grab[me.i] = { v = v, dist = math.max(500, math.min(d, CFG.PVP_PK_HOLD or 1200)) }
-                        -- (PK lets go of whatever it took at the same time)
-                        if state.pkHeld and valid(state.pkHeld[me.i]) and state.pkDrop then pcall(state.pkDrop, me.i) end
+
                         flog("PK: Player %d grabbed Player %d", me.i, v.i)
                     end
                 end

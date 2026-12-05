@@ -862,6 +862,8 @@ local function Tick(pc)
     -- Holding RB with something grabbed: "HOLD TO THROW" (red). LB turns it blue: let go of
     -- RB and it's dropped where it is instead of thrown. Tap RB (the game's blue PK) as before.
     State.holdingRB = rbDown and valid(target)
+    State.rbRaw = rbDown
+    State.pkAbility = pk
     local lbDown = isDown(pc, "Gamepad_LeftShoulder")
     if State.holdingRB and lbDown and not State.lbWasDown then
         State.dropMode = not State.dropMode
@@ -1204,6 +1206,11 @@ local function runTick()
             OverkillCoop.state.pkHolding[i] = State.holdingRB and true or false
             OverkillCoop.state.pkHeld = OverkillCoop.state.pkHeld or {}
             OverkillCoop.state.pkHeld[i] = (State.holdingRB and State.target) or nil
+            -- (RB itself, held or not, and the game's PK ability: co-op lifting needs both)
+            OverkillCoop.state.pkRB = OverkillCoop.state.pkRB or {}
+            OverkillCoop.state.pkRB[i] = State.rbRaw and true or false
+            OverkillCoop.state.pkAbility = OverkillCoop.state.pkAbility or {}
+            OverkillCoop.state.pkAbility[i] = State.pkAbility
         end
     end
     State = States[1]

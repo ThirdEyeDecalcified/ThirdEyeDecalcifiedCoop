@@ -7449,6 +7449,13 @@ end)()
             local at = { X = 0, Y = 0, Z = 180000 + math.random(0, 2000) }
             local ma, sk = spawnModel(mesh, at)
             if not ma then error("no model") end
+            -- (side on: a gun whose barrel runs along its Y was photographed end-on)
+            pcall(function()
+                local muz = muzzleSocketOf(sk)
+                if not muz then return end
+                local t = sk:GetSocketTransform(FName(muz), 2).Translation
+                if math.abs(t.Y) > math.abs(t.X) then ma:K2_SetActorRotation({ Pitch = 0, Yaw = t.Y > 0 and -90 or 90, Roll = 0 }, false) end
+            end)
             -- (how far back to stand: by the model's size)
             local ext = 40
             pcall(function()
@@ -7479,7 +7486,7 @@ end)()
             -- photo's own see-through values can't hide it)
             local card = krl:CreateRenderTarget2D(world, 384, 192, 2, CFG.GUN_PREVIEW_BG or { R = 0.02, G = 0.05, B = 0.08, A = 1 })
             if state.keepObj and valid(card) then pcall(state.keepObj, card) end
-            previews[n].rt = valid(card) and card or rt
+            previews[n].rt = (CFG.GUN_PREVIEW_CARD == true and valid(card)) and card or rt
             OK.later(0.3, "gunPreviewShoot", function() pcall(function() cc.bCaptureEveryFrame = true end) end)
             OK.later(0.9, "gunPreviewShoot2", function() pcall(function() cc:CaptureScene(); cc.bCaptureEveryFrame = false end) end)
             OK.later(1.2, "gunPreviewCard", function()
@@ -7492,7 +7499,7 @@ end)()
                     end)
                 end
                 local how = "not tried"
-                if valid(card) then
+                if valid(card) and CFG.GUN_PREVIEW_CARD == true then
                     local okC, errC = pcall(function()
                         local cv, sz, ctx = {}, {}, {}
                         krl:BeginDrawCanvasToRenderTarget(OK.getWorld(), card, cv, sz, ctx)
@@ -7801,15 +7808,38 @@ end)()
                         local rt = state.gunPreview and state.gunPreview(p.gunPick)
                         if not rt then return end
                         h.big = h.big or {}
+                        if not state.gunBigVisLogged then
+                            state.gunBigVisLogged = true
+                            local vs = {}
+                            pcall(function() slotW.BigWeaponIconCanvasPanels:ForEach(function(_, e)
+                                local pn = e:get()
+                                vs[#vs + 1] = (OK.nameOf(pn):match("([%w_]+)$") or "?") .. "=" .. tostring(pn:GetVisibility())
+                            end) end)
+                            wlog("Gun slot HUD: big icon panels: %s", #vs > 0 and table.concat(vs, " ") or "none")
+                        end
                         slotW.BigWeaponIconCanvasPanels:ForEach(function(_, e)
                             local pan = e:get()
                             if not valid(pan) then return end
                             local v = pan:GetVisibility()
                             if v == 1 or v == 2 then return end
-                            local nch = pan:GetChildrenCount()
-                            for k = 0, nch - 1 do
-                                local ch = pan:GetChildAt(k)
-                                if valid(ch) and OK.nameOf(ch:GetClass()):find("Image", 1, true) then
+                            -- (every picture inside, however deep; the tree logged once)
+                            local pkey = OK.keyOf(pan)
+                            h.bigFound = h.bigFound or {}
+                            local found, tree = h.bigFound[pkey], {}
+                            local function walk(w, depth)
+                                if not valid(w) or depth > 5 then return end
+                                local cn = OK.nameOf(w:GetClass()):match("([%w_]+)$") or "?"
+                                tree[#tree + 1] = string.rep(".", depth) .. (OK.nameOf(w):match("([%w_]+)$") or "?") .. "(" .. cn .. ")"
+                                if cn == "Image" then found[#found + 1] = w end
+                                pcall(function()
+                                    for k = 0, w:GetChildrenCount() - 1 do walk(w:GetChildAt(k), depth + 1) end
+                                end)
+                                pcall(function() local root = w.WidgetTree.RootWidget; if valid(root) then walk(root, depth + 1) end end)
+                            end
+                            if not found then found = {}; walk(pan, 0); h.bigFound[pkey] = found end
+                            if #tree > 0 and not state.gunBigTreeLogged then state.gunBigTreeLogged = true; wlog("Gun slot HUD: big icon panel: %s", table.concat(tree, " ")) end
+                            for _, ch in ipairs(found) do
+                                if valid(ch) and not (OK.nameOf(ch):lower():find("scanline") or OK.nameOf(ch):lower():find("glow") or OK.nameOf(ch):lower():find("bg")) then
                                     local key = OK.keyOf(ch)
                                     if not h.big[key] then
                                         local old = nil
