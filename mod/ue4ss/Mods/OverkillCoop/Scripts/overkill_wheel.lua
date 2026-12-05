@@ -6985,6 +6985,11 @@ end)()
         end
         local start, to = aimLine(pc, opt and opt.aimPawn or pawn, opt and opt.origin, opt and opt.clear)
         if not start then return end
+        -- (the gun in Crypto's hand: the shot leaves its barrel)
+        if not opt and state.handGunMuzzle then
+            local mz = state.handGunMuzzle(i)
+            if mz then start = mz end
+        end
         local owner = opt and opt.owner or pawn
         state.gunSkipKey = opt and opt.aimPawn and OK.keyOf(opt.aimPawn) or nil
         -- (a shotgun whose burst is near-instant already fires its pellets that way)
@@ -7009,6 +7014,125 @@ end)()
         W.nextAt = now + ((W.burstLeft > 0) and g.gap or math.max(g.gap * 3, 0.35))
     end
     state.gunFire = fireGun
+
+    -- THE GUN IN CRYPTO'S HAND (TEST): while an enemy gun power is picked on the wheel, Crypto
+    -- holds that gun's own model (from the enemies' weapon blueprints) in his right hand, his
+    -- own gun hidden, and the shots leave its barrel. His own gun stays equipped underneath,
+    -- so his arms aim the way they always do. CFG.HAND_GUNS = false turns it off.
+    local HAND_MESH = {   -- (name fragment -> /Game/Meshes/Weapons/<mesh>)
+        { "AlienTechPistol", "majestic_pistol" }, { "AlienTechRifle", "Majestic_rifle" },
+        { "Tommy", "Thompson_M1A1_skeletal_mesh" }, { "MajesticRevolver", "revolver_skeletal_mesh" },
+        { "Shotgun_Cop", "Policeman_Shotgun_skeletal_mesh" }, { "ShotgunCop", "Policeman_Shotgun_skeletal_mesh" },
+        { "Shotgun", "double_barrel_shotgun" }, { "SemiAutoRifle", "M1_Garand_skeletal_mesh" },
+        { "ArmyRifle", "M1_Garand_skeletal_mesh" }, { "Rifle", "M1_Garand_skeletal_mesh" },
+        { "HomingMissile", "Bazooka_skeletal_mesh" }, { "Bazooka", "Bazooka_skeletal_mesh" },
+        { "Pistol", "revolver_skeletal_mesh" }, { "Revolver", "revolver_skeletal_mesh" },
+    }
+    local function meshPathFor(n)
+        for _, e in ipairs(HAND_MESH) do
+            if n:find(e[1], 1, true) then return "/Game/Meshes/Weapons/" .. e[2] .. "." .. e[2] end
+        end
+        return nil
+    end
+    for _, e in ipairs(HAND_MESH) do if state.bankAdd then state.bankAdd("/Game/Meshes/Weapons/" .. e[2] .. "." .. e[2]) end end
+    local HAND_SOCKETS = { "weapon_r", "Weapon_R", "WeaponSocket_R", "RightHandSocket", "hand_r_weapon", "hand_r" }
+    local handSock = nil
+    local function handSocketOf(mesh)
+        if handSock then return handSock end
+        for _, sn in ipairs(CFG.HAND_GUN_SOCKETS or HAND_SOCKETS) do
+            local ok, has = pcall(function() return mesh:DoesSocketExist(FName(sn)) end)
+            if ok and has then handSock = sn; wlog("Hand guns: Crypto's hand socket is %s", sn) return sn end
+        end
+        return "hand_r"
+    end
+    local function muzzleSocketOf(sk)
+        local names = {}
+        pcall(function()
+            for _, nm in ipairs(sk:GetAllSocketNames() or {}) do
+                local str = nm
+                pcall(function() str = nm:ToString() end)
+                pcall(function() if type(str) ~= "string" then str = nm:get():ToString() end end)
+                if type(str) == "string" then names[#names + 1] = str end
+            end
+        end)
+        for _, str in ipairs(names) do if str:lower():find("muzzle", 1, true) then return str, names end end
+        for _, str in ipairs(names) do if str:lower():find("barrel", 1, true) or str:lower():find("fire", 1, true) then return str, names end end
+        return nil, names
+    end
+    local hand = {}   -- [slot] = { actor, sk, gun, muzzle, hidden = { weapon actors } }
+    local function dropHandGun(i)
+        local h = hand[i]
+        hand[i] = nil
+        if not h then return end
+        if valid(h.actor) then pcall(function() h.actor:K2_DestroyActor() end) end
+        for _, w in ipairs(h.hidden or {}) do if valid(w) then pcall(function() w:SetActorHiddenInGame(false) end) end end
+    end
+    state.handGunMuzzle = function(i)
+        local h = hand[i]
+        if not (h and valid(h.sk)) then return nil end
+        local ok, l = pcall(function() return h.sk:GetSocketLocation(FName(h.muzzle or "None")) end)
+        if ok and l and type(l.X) == "number" and h.muzzle then return { X = l.X, Y = l.Y, Z = l.Z } end
+        -- (no muzzle socket: the far end of the model)
+        local okB, o, e = pcall(function()
+            local oo, ee, rr = {}, {}, {}
+            StaticFindObject("/Script/Engine.Default__KismetSystemLibrary"):GetComponentBounds(h.sk, oo, ee, rr)
+            return oo, ee
+        end)
+        if okB and o and o.X then
+            local fwd = nil
+            pcall(function() fwd = h.sk:GetForwardVector() end)
+            local len = math.max(e.X or 0, e.Y or 0, e.Z or 0)
+            if fwd then return { X = o.X + fwd.X * len, Y = o.Y + fwd.Y * len, Z = o.Z + fwd.Z * len } end
+            return { X = o.X, Y = o.Y, Z = o.Z }
+        end
+        return nil
+    end
+    OK.onWorldChange(function() hand = {} end)
+    OK.addTickJob("handGuns", 0.15, function()
+        for i, pc in ipairs(controllers()) do
+            local p = P[i]
+            local pawn = getPawn(pc)
+            local pw = p and p.power and POWERS[p.power]
+            local want = CFG.HAND_GUNS ~= false and pw and pw.npcGun and valid(pawn) and not (state.wheelInSaucer and state.wheelInSaucer(pc)) and meshPathFor(pw.npcGun) or nil
+            local h = hand[i]
+            if h and (not want or h.gun ~= pw.npcGun or not valid(h.actor)) then dropHandGun(i); h = nil end
+            if want and not h then
+                local mesh = StaticFindObject(want)
+                if valid(mesh) then
+                    local okA, a = pcall(function() return OK.getWorld():SpawnActor(StaticFindObject("/Script/Engine.SkeletalMeshActor"), locOf(pawn), { Pitch = 0, Yaw = 0, Roll = 0 }) end)
+                    if okA and valid(a) then
+                        local sk = a.SkeletalMeshComponent
+                        pcall(function() sk:SetMobility(2) end)
+                        pcall(function() sk:SetSkeletalMesh(mesh, true) end)
+                        pcall(function() sk:SetCollisionEnabled(0) end)
+                        pcall(function() a:SetActorEnableCollision(false) end)
+                        local sock = handSocketOf(pawn.Mesh)
+                        pcall(function() a:K2_AttachToComponent(pawn.Mesh, FName(sock), 2, 2, 2, false) end)
+                        local off = CFG.HAND_GUN_OFFSET or { X = 0, Y = 0, Z = 0 }
+                        local rot = CFG.HAND_GUN_ROT or { Pitch = 0, Yaw = 0, Roll = 0 }
+                        pcall(function() a:K2_SetActorRelativeLocation(off, false, {}, true) end)
+                        pcall(function() a:K2_SetActorRelativeRotation(rot, false, {}, true) end)
+                        local muz, names = muzzleSocketOf(sk)
+                        -- Crypto's own gun hidden while he holds theirs
+                        local hidden = {}
+                        for _, w in ipairs((weaponsOf(pawn))) do
+                            if valid(w) then pcall(function() w:SetActorHiddenInGame(true) end); hidden[#hidden + 1] = w end
+                        end
+                        hand[i] = { actor = a, sk = sk, gun = pw.npcGun, muzzle = muz, hidden = hidden }
+                        if not state.handGunLogged then
+                            state.handGunLogged = true
+                            wlog("Hand guns: P%d holds %s (muzzle socket %s; its sockets: %s)", i, want:match("[^/]+$"), tostring(muz), table.concat(names, ", "))
+                        end
+                    end
+                elseif not p.handMissLogged then
+                    p.handMissLogged = true
+                    wlog("Hand guns: %s isn't loaded (start from the main menu)", want)
+                end
+            end
+            -- (the game may show his own gun again on a switch: kept hidden)
+            if hand[i] then for _, w in ipairs((weaponsOf(pawn))) do if valid(w) then pcall(function() if not w.bHidden then w:SetActorHiddenInGame(true); table.insert(hand[i].hidden, w) end end) end end end
+        end
+    end)
     setmetatable(CAST, { __index = function(_, k)
         local n = type(k) == "string" and k:match("^gun_(.+)$")
         if n and guns[n] then
