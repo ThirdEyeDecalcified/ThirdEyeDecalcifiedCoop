@@ -1407,7 +1407,9 @@ runDump = function(pc)
     end
 end
 -- The key callback runs off the game thread, so it only sets a flag; the dump runs in the tick.
-RegisterKeyBind(Key.F9, function() DumpRequested = true end)
+-- (developer keys, off by default: the plain F keys are the mod's shortcuts now)
+local PK_DEV_KEYS = OverkillCoop and OverkillCoop.CFG and OverkillCoop.CFG.PK_DEV_KEYS == true
+if PK_DEV_KEYS then RegisterKeyBind(Key.F9, function() DumpRequested = true end) end
 
 
 -- the trainer's "Mod features" row turns the PK overhaul off / on
@@ -1415,15 +1417,15 @@ if OverkillCoop and OverkillCoop.state then
     OverkillCoop.state.pkSetEnabled = function(on) ModEnabled = on and true or false; log("Enabled = " .. tostring(ModEnabled)) end
     OverkillCoop.state.pkIsEnabled = function() return ModEnabled end
 end
--- F6 toggle (F10 is the console key in ConsoleEnablerMod)
-RegisterKeyBind(Key.F6, function()
-    ModEnabled = not ModEnabled
-    log("Enabled = " .. tostring(ModEnabled))
-end)
+-- (developer keys: F6 toggle, F5 input mappings; the trainer's Mod features row toggles PK)
+if PK_DEV_KEYS then
+    RegisterKeyBind(Key.F6, function()
+        ModEnabled = not ModEnabled
+        log("Enabled = " .. tostring(ModEnabled))
+    end)
+    RegisterKeyBind(Key.F5, function()
+        ExecuteInGameThread(InputGate.DumpMappings)
+    end)
+end
 
--- F5 input mapping list (F7/F8 are used with Ctrl by DAH2P)
-RegisterKeyBind(Key.F5, function()
-    ExecuteInGameThread(InputGate.DumpMappings)
-end)
-
-log("Loaded. F5 = input mappings, F6 = toggle, F9 = discovery dump.")
+log("Loaded." .. (PK_DEV_KEYS and " F5 = input mappings, F6 = toggle, F9 = discovery dump." or ""))

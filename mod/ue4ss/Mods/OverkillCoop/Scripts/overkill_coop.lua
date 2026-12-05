@@ -931,7 +931,7 @@ end
 -- Keybinds
 ------------------------------------------------------------------------------------------
 -- Ctrl+Y: the next player (2, then 3, then 4); Ctrl+I: the last one goes (4, then 3, then 2)
-RegisterKeyBind(Key.Y, { ModifierKey.CONTROL }, function()
+state.addNextPlayer = function()
     runGame("spawnPlayer2", function()
         if valid(state.p2) and state.partyAdd then
             local ex = state.extraPlayers or {}
@@ -941,23 +941,25 @@ RegisterKeyBind(Key.Y, { ModifierKey.CONTROL }, function()
         end
         spawnPlayer2()
     end)
-end)
+end
+RegisterKeyBind(Key.Y, { ModifierKey.CONTROL }, function() state.addNextPlayer() end)
 
-RegisterKeyBind(Key.T, { ModifierKey.CONTROL }, function()
-    runGame("teleportP2ToP1", teleportP2ToP1)
-end)
+state.teleportToP1 = function() runGame("teleportP2ToP1", teleportP2ToP1) end
+state.teleportToP2 = function() runGame("teleportP1ToP2", teleportP1ToP2) end
+RegisterKeyBind(Key.T, { ModifierKey.CONTROL }, function() state.teleportToP1() end)
 
-RegisterKeyBind(Key.T, { ModifierKey.CONTROL, ModifierKey.SHIFT }, function()
-    runGame("teleportP1ToP2", teleportP1ToP2)
-end)
+RegisterKeyBind(Key.T, { ModifierKey.CONTROL, ModifierKey.SHIFT }, function() state.teleportToP2() end)
 
-RegisterKeyBind(Key.I, { ModifierKey.CONTROL }, function()
+state.removeLastPlayer = function()
     runGame("removePlayer2", function()
         local ex = state.extraPlayers or {}
         if state.partyRemove and valid(ex[4]) then state.partyRemove(4) return end
         if state.partyRemove and valid(ex[3]) then state.partyRemove(3) return end
         removePlayer2()
     end)
+end
+RegisterKeyBind(Key.I, { ModifierKey.CONTROL }, function()
+    state.removeLastPlayer()
 end)
 
 ------------------------------------------------------------------------------------------
@@ -2122,6 +2124,8 @@ local function startKeyboardDriver()
 end
 
 local function toggleKeyboardP2()
+    -- (retired: Player 2 always plays on a pad now; CFG.P2_KEYBOARD = true brings it back)
+    if not state.kbOn and CFG.P2_KEYBOARD ~= true then log("Keyboard control of Player 2 is retired (pads only)") return end
     if state.kbOn then
         state.kbOn = false
         pcall(function()
@@ -9841,19 +9845,21 @@ log("Keys: Ctrl+Y add Player 2 | Ctrl+I remove Player 2 | Ctrl+T bring P2 to P1 
     }
     local HELP = {
         { "SPLIT SCREEN", true },
-        { "Start on pad 2: Player 2 joins     Hold Start on pad 2 (2 s): Player 2 leaves     Ctrl+Y / Ctrl+I: keyboard" },
-        { "Ctrl+T: Player 2 to Player 1            Ctrl+Shift+T: Player 1 to Player 2" },
+        { "Start on pad 2: Player 2 joins     Hold Start on pad 2 (2 s): Player 2 leaves" },
+        { "F2: add the next player     F3: remove the last player     F4: everyone to Player 1     F5: Player 1 to Player 2" },
         { "Pad 2 Select + D-pad left/right: Player 2 skin       Keyboard skins: Delete = P2, End = P3, Insert = P4" },
         { "Partner down: stand next to them for 3 s to revive (they get up on their own after 45 s)" },
         { "TRAINER MENU", true },
-        { "Pad 1 Select + R3 (or Ctrl+Shift+M): open / close" },
+        { "Pad 1 Select + R3 (or F1): open / close" },
         { "D-pad up/down: pick   left/right: change   A: apply   Y: back to default   X: save / forget   B: close   LB/RB: page" },
         { "Saved rows are green and come back every time you play (per map for time, lighting and pad)" },
         { "PK", true },
         { "RB tap: PK on (blue)   RB hold: RELEASE TO THROW (red; LB = blue RELEASE, sets it down)" },
         { "While holding RB, LB: RELEASE (blue) - let go of RB to drop it instead of throwing" },
         { "L3 pull in   R3 push out (or shrink / grow in blue, Players page)   (mouse wheel on keyboard)" },
-        { "F6: PK changes on / off" },
+        { "PK changes on / off: Players page > Mod features" },
+        { "KEYBOARD", true },
+        { "F1 trainer   F2 add player   F3 remove player   F4 all to P1   F5 P1 to P2   F6 shuffle looks   F7 free camera   F8 mark a bug in the log" },
         { "MIND & WEAPONS WHEEL", true },
         { "Hold LB: A / B / X / Y pick a weapon, D-pad picks a mind power (LT uses it), let go of LB to switch" },
         { "SAUCER WEAPONS ON FOOT (Players page)", true },
@@ -9960,7 +9966,7 @@ log("Keys: Ctrl+Y add Player 2 | Ctrl+I remove Player 2 | Ctrl+T bring P2 to P1 
             return t
         end
         local hint = padMode and "D-pad: pick / change     A: apply     Y: default     X: save (green) / forget     LB / RB: page     B: back"
-            or "Click a list to change it.     Ctrl+Shift+M: close"
+            or "Click a list to change it.     F1: close"
         do
             -- the mod's logo on the Welcome page (Mods/OverkillCoop/logo.png)
             if page == 1 and CFG.TRAINER_LOGO ~= false then
@@ -10432,9 +10438,10 @@ log("Keys: Ctrl+Y add Player 2 | Ctrl+I remove Player 2 | Ctrl+T bring P2 to P1 
         end)
     end
 
-    RegisterKeyBind(Key.M, { ModifierKey.CONTROL, ModifierKey.SHIFT }, function()
+    state.trainerToggle = function()
         runGame("trainerMenu", function() if menu then closeMenu() else openMenu(false) end end)
-    end)
+    end
+    RegisterKeyBind(Key.M, { ModifierKey.CONTROL, ModifierKey.SHIFT }, function() state.trainerToggle() end)
 
     -- Player 1's controller: Select + R3 together opens/closes; D-pad + A drives it.
     local held = {}
@@ -11855,3 +11862,46 @@ end)()
         if look.pick ~= GAME_LOOK and os.clock() > (state.mapQuietUntil or 0) + 2 then pcall(applyLook, false) end
     end)
 end)()
+
+
+------------------------------------------------------------------------------------------
+-- The F keys: one press each for the shortcuts that used to need two or three keys (those
+-- still work too). F10 is the console, F12 is Steam's screenshot: left alone.
+--   F1 trainer   F2 add the next player   F3 remove the last player   F4 everyone to Player 1
+--   F5 Player 1 to Player 2   F6 shuffle everyone's look   F7 free camera
+--   F8 mark a bug: the last 12 seconds go into the log with a numbered marker
+------------------------------------------------------------------------------------------
+if CFG.F_KEYS ~= false then
+    local bind = state.realBind or RegisterKeyBind
+    local F = {
+        { "F1", "trainer", function() if state.trainerToggle then state.trainerToggle() end end },
+        { "F2", "add player", function() if state.addNextPlayer then state.addNextPlayer() end end },
+        { "F3", "remove player", function() if state.removeLastPlayer then state.removeLastPlayer() end end },
+        { "F4", "everyone to Player 1", function() if state.teleportToP1 then state.teleportToP1() end end },
+        { "F5", "Player 1 to Player 2", function() if state.teleportToP2 then state.teleportToP2() end end },
+        { "F6", "shuffle looks", function() runGame("shuffle", function() if state.shuffleLooks then pcall(state.shuffleLooks) end end) end },
+        { "F7", "free camera", function() if state.freecamToggle then state.freecamToggle() end end },
+        { "F8", "bug marker", function()
+            if state.snapshot then pcall(state.snapshot, "F8 bug marker") end
+            if state.toast then pcall(state.toast, string.format("Bug marked in the log (#%d)", state.snapN or 0), 3) end
+        end },
+    }
+    local names = {}
+    for _, e in ipairs(F) do
+        if Key[e[1]] ~= nil then
+            -- (not with Ctrl / Shift / Alt held: those chords are other shortcuts, like
+            -- Ctrl+Shift+F3 for Player 3)
+            local ok = pcall(bind, Key[e[1]], function()
+                runGame("fkey" .. e[1], function()
+                    local pc = player1Controller()
+                    for _, m in ipairs({ "LeftControl", "RightControl", "LeftShift", "RightShift", "LeftAlt", "RightAlt" }) do
+                        if valid(pc) and kbDown(pc, m) then return end
+                    end
+                    e[3]()
+                end)
+            end)
+            if ok then names[#names + 1] = e[1] .. " " .. e[2] end
+        end
+    end
+    log("F keys: %s", table.concat(names, " | "))
+end

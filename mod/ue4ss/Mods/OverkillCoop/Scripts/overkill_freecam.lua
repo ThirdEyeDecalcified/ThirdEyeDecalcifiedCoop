@@ -431,9 +431,8 @@ OK.onWorldChange(function()
     fc.hidden, fc.texts = {}, {}
 end)
 
-RegisterKeyBind(Key.F12, { ModifierKey.CONTROL, ModifierKey.SHIFT }, function()
-    OK.runGame("freecam", function() if fc.on then stop() else start() end end)
-end)
+state.freecamToggle = function() OK.runGame("freecam", function() if fc.on then stop() else start() end end) end
+RegisterKeyBind(Key.F12, { ModifierKey.CONTROL, ModifierKey.SHIFT }, function() state.freecamToggle() end)
 -- NumPad . also turns it on and off (except while Player 2 plays on the keyboard: it's their dash)
 RegisterKeyBind(Key.DECIMAL, function()
     if state.kbOn then return end
