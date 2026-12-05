@@ -1265,8 +1265,14 @@ local function setFrozen(n, on)
             for slot = 0, (okN and cnt or 1) - 1 do
                 local okM, m = pcall(function() return mesh:GetMaterial(slot) end)
                 saved[slot] = okM and m or nil
-                local okD, mid = pcall(function() return mesh:CreateDynamicMaterialInstance(slot, holo) end)
+                -- (the ice itself first, so they look frozen even if a coloured copy can't be made)
+                pcall(function() mesh:SetMaterial(slot, holo) end)
+                local okD, mid = pcall(function() return mesh:CreateDynamicMaterialInstance(slot, holo, FName("None")) end)
+                if not (okD and valid(mid)) then okD, mid = pcall(function() return mesh:CreateDynamicMaterialInstance(slot, holo) end) end
                 if okD and valid(mid) then
+                    for _, vn in ipairs(state.holoParamNames and state.holoParamNames().vec or {}) do
+                        pcall(function() mid:SetVectorParameterValue(FName(vn), { R = 0.6, G = 0.9, B = 1.0, A = 1 }) end)
+                    end
                     pcall(function() mid:SetScalarParameterValue(FName("Hologram_Opacity"), CFG.ICE_OPACITY or 0.85) end)
                     pcall(function() mid:SetScalarParameterValue(FName("HoloLine_Opacity"), 0.3) end)
                     pcall(function() mid:SetScalarParameterValue(FName("HoloLine_GapOpacity"), CFG.ICE_OPACITY or 0.85) end)
@@ -1322,11 +1328,12 @@ CAST.cryo = function(i, p, pc, pawn, pressed, held, dt)
             pcall(function() e.n.CustomTimeDilation = math.max(dil, 0.05) end)
             if dil <= 0 then
                 setFrozen(e.n, true)
-                mark(e.n, "Cryokinesis", 8)
+                mark(e.n, "Cryokinesis", CFG.CRYO_SECONDS or 99999)
                 wlog("P%d Cryokinesis froze %s", i, OK.nameOf(e.n))
                 local realHp = OK.healthRatio(e.n)
                 pcall(function() OK.setRatio(OK.stat(e.n, "m_pHealthStat"), 0.02) end)
-                frozen[k] = { n = e.n, untilT = os.clock() + 8.0, hp = OK.healthRatio(e.n) or 0.02, realHp = realHp, by = pawn }
+                -- frozen for good: a death sentence, until a hit shatters them (CRYO_SECONDS to thaw)
+                frozen[k] = { n = e.n, untilT = CFG.CRYO_SECONDS and (os.clock() + CFG.CRYO_SECONDS) or math.huge, hp = OK.healthRatio(e.n) or 0.02, realHp = realHp, by = pawn }
             end
         end
     end
@@ -2969,6 +2976,18 @@ local function goBerserk(n, by, depth)
         if em and (em.m_aWeaponList:GetArrayNum() > 0 or em.m_apCurrentlyEquipWeapons:GetArrayNum() > 0) then armed = true end
     end)
     local brawl = CFG.HYSTERIA_BRAWL or (not armed and CFG.HYSTERIA_BRAWL_UNARMED ~= false)
+    -- (TEST) unarmed people pull a pistol: they still brawl up close, and shoot the cop pistol's
+    -- own shot at whoever they're after from further away (once the cop pistol is collected)
+    local pistol = nil
+    if not armed and CFG.HYSTERIA_PISTOL ~= false and state.npcGuns then
+        for _, nm in ipairs(CFG.HYSTERIA_PISTOL_GUNS or { "BP_Weapon_CopPistol", "BP_Weapon_EnemyCopPistol", "BP_Weapon_EnemyMajesticRevolver" }) do
+            if state.npcGuns[nm] and state.npcGuns[nm].proj then pistol = state.npcGuns[nm]; break end
+        end
+        if not pistol then for nm, g in pairs(state.npcGuns) do
+            if g.proj and nm:lower():find("pistol", 1, true) and not nm:find("AlienTech", 1, true) then pistol = g; break end
+        end end
+        if not state.hystPistolLogged then state.hystPistolLogged = true; wlog("Riot Hysteria: unarmed people's pistol %s", pistol and "found" or "not collected yet") end
+    end
     hidePlayersForHysteria(true)
     setOutline(n, true)
     mark(n, "Riot Hysteria", 8)
@@ -2992,7 +3011,17 @@ local function goBerserk(n, by, depth)
                 local vl, nl2 = locOf(v), locOf(n)
                 local gap = (vl and nl2) and dist(vl, nl2) or 9999
                 local reach = CFG.HYSTERIA_REACH or 170
-                if brawl and gap > reach then pcall(function()
+                if pistol and gap > reach and gap < 1500 and math.random() < 0.7 then pcall(function()
+                    local cls = StaticFindObject(pistol.proj)
+                    local nl3, vl3 = locOf(n), locOf(v)
+                    if valid(cls) and nl3 and vl3 then
+                        local from = { X = nl3.X, Y = nl3.Y, Z = nl3.Z + 60 }
+                        local to = { X = vl3.X + math.random(-40, 40), Y = vl3.Y + math.random(-40, 40), Z = vl3.Z + 40 }
+                        fireProjectile(cls, from, to, n, state.gunProjSpeed and state.gunProjSpeed(cls, pistol.proj) or 4000, 0)
+                        if pistol.sound then playSound(pistol.sound, from, 0.6) end
+                    end
+                end) end
+                if brawl and gap > reach and not (pistol and gap < 900) then pcall(function()
                     runAway(n, { X = nl2.X - (vl.X - nl2.X), Y = nl2.Y - (vl.Y - nl2.Y), Z = nl2.Z }, 0.6)
                 end) end
                 local mp = CFG.HYSTERIA_SWING or "/Game/Animation/Characters/_human_animations/male/pistol_01/M_pistol_aim_melee_close.M_pistol_aim_melee_close"
@@ -6524,6 +6553,40 @@ end)()
         end
     end)
     wlog("Update 3 powers ready (%d powers on the wheel)", #POWERS)
+end)()
+
+------------------------------------------------------------------------------------------
+-- (TEST) Probed people stink: whoever an anal probe connects with gets the flies that buzz
+-- over Rockwell's cow pats (PFX_flies_01_cowdung), stuck to them for good. Loaded in the main
+-- menu with the asset bank; CFG.PROBE_FLIES = false turns it off.
+------------------------------------------------------------------------------------------
+;(function()
+    local FLIES = CFG.PROBE_FLIES_FX or "/Game/VFX/PFX/Environmental/Misc/PFX_flies_01_cowdung.PFX_flies_01_cowdung"
+    if state.bankAdd then pcall(state.bankAdd, FLIES) end
+    local stinky = {}
+    OK.onWorldChange(function() stinky = {} end)
+    OK.addTickJob("probeFlies", 0.3, function()
+        if CFG.PROBE_FLIES == false then return end
+        for _, pr in ipairs(FindAllOf("BP_ProjectileAnalProbe_C") or {}) do
+            local t = nil
+            pcall(function() t = pr.m_pTargetActor end)
+            if valid(t) then
+                local k = OK.keyOf(t)
+                if k and not stinky[k] then
+                    stinky[k] = true
+                    local tpl = StaticFindObject(FLIES)
+                    if valid(tpl) then
+                        local mesh = nil
+                        pcall(function() mesh = t.Mesh end)
+                        local c = playFx(tpl, nil, CFG.PROBE_FLIES_SCALE or 1.5, valid(mesh) and mesh or t:K2_GetRootComponent())
+                        wlog("Probe flies on %s: %s", OK.nameOf(t), c and "on" or "failed")
+                    elseif not state.fliesMissLogged then
+                        state.fliesMissLogged = true; wlog("Probe flies: effect not loaded (start from the main menu)")
+                    end
+                end
+            end
+        end
+    end)
 end)()
 
 ------------------------------------------------------------------------------------------

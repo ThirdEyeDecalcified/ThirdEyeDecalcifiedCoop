@@ -1086,7 +1086,7 @@ log("Update 3 trainer options loaded (Combat & Powers, Fun, World, Players)")
     }
     for _, a in ipairs(AGENTS) do if state.bankAdd then state.bankAdd(a) end end
     local mx = { mode = "Off", n = 0, done = {} }
-    add({ key = "f_matrix", page = P_FUN, label = "Matrix mode: whoever comes after you becomes a Majestic agent (TEST)", options = { "Off", "On" },
+    add({ key = "f_matrix", page = P_FUN, label = "Matrix mode: anyone on full alert or after you becomes a Majestic agent (TEST)", options = { "Off", "On" },
         get = function() return mx.mode end, set = function(v) mx.mode = v; flog("Matrix mode %s", v) end })
     OK.onWorldChange(function() mx.n, mx.done = 0, {} end)
     OK.addTickJob("f_matrix", 0.7, function()
@@ -1102,9 +1102,25 @@ log("Update 3 trainer options loaded (Combat & Powers, Fun, World, Players)")
             if k then pcall(function() nm = OK.nameOf(n:GetClass()) end) end
             if k and not mx.done[k] and not nm:find("Majestic", 1, true) and not nm:find("Boss", 1, true) and not nm:find("PowerSuit", 1, true)
                 and nm:find("Humanoids", 1, true) and not (state.deadChar and state.deadChar(n)) then
-                local tgt = nil
+                local tgt, st = nil, nil
                 pcall(function() tgt = n:GetController():GetBlackboardComponent():GetValueAsObject(FName("AttackTarget")) end)
-                if tgt and valid(tgt) and players[OK.keyOf(tgt)] then
+                -- (the NPC's own state: the voice component keeps m_currentAIState; 3 = Alert, 7 = Coward/panicking)
+                pcall(function()
+                    local c = n:GetComponentByClass(StaticFindObject("/Script/BFGCore.BFGActorComponent_NPCBehaviorVO"))
+                    if valid(c) then st = c.m_currentAIState end
+                end)
+                if st == nil then pcall(function() st = n.m_eBehaviourState end) end
+                local alerted = (st == 3 or st == 7)
+                local unarmed = true
+                if alerted then pcall(function()
+                    local eq = n.m_pEquipmentManagerComponent
+                    if valid(eq) then
+                        local w = eq:GetCurrentWeapon()
+                        if valid(w) then unarmed = false end
+                    end
+                end) end
+                if (tgt and valid(tgt) and players[OK.keyOf(tgt)]) or (alerted and unarmed and CFG.MATRIX_ON_ALERT ~= false) then
+                    flog("Matrix mode: %s -> agent (state %s, unarmed %s)", nm, tostring(st), tostring(unarmed))
                     mx.done[k] = true
                     local cls = nil
                     for _ = 1, 3 do local c0 = StaticFindObject(AGENTS[math.random(#AGENTS)]); if valid(c0) then cls = c0 break end end
@@ -1127,5 +1143,76 @@ log("Update 3 trainer options loaded (Combat & Powers, Fun, World, Players)")
                 end
             end
         end
+    end)
+end)()
+
+------------------------------------------------------------------------------------------
+-- (TEST) Weapon damage sliders. The game's damage table (DT_DamageModifiers) is kept in the
+-- game state as a cache: weapon type -> armour type -> multiplier. The trainer scales a
+-- weapon type's multipliers (only the ones that already do damage, so a gun that can't hurt
+-- buildings still can't), or lets every weapon hurt buildings. The original values are kept
+-- and put back at 1x. The weapon types are in the table's row order (Keaton's export).
+------------------------------------------------------------------------------------------
+;(function()
+    local TYPES = {   -- (row order = the enum's numbers)
+        { n = 2, label = "Zap-O-Matic" }, { n = 3, label = "Disintegrator Ray" }, { n = 4, label = "Ion Detonator" },
+        { n = 6, label = "Saucer Death Ray" }, { n = 7, label = "Saucer Sonic Boom" }, { n = 8, label = "Saucer Quantum Deconstructor" },
+        { n = 18, label = "Anal Probe" }, { n = 1, label = "Everything else (enemy guns, Crypto's shots)" },
+    }
+    local BUILDING = { 6, 7 }
+    local OPTS = { "0.25x", "0.5x", "1x", "1.5x", "2x", "3x", "5x", "10x" }
+    local dm = { scale = {}, base = {}, buildings = "Off", logged = false }
+    local function cache()
+        local c = nil
+        pcall(function() c = OK.getWorld().GameState.m_pDamageModifiers end)
+        return valid(c) and c or nil
+    end
+    local function apply()
+        local c = cache()
+        if not c then return false end
+        local ok, err = pcall(function()
+            c.m_aModifiersByWeapon:ForEach(function(k, e)
+                local w = k:get()
+                local entry = e:get()
+                if not valid(entry) then return end
+                entry.m_aModifersByArmorType:ForEach(function(k2, v)
+                    local a, id = k2:get(), nil
+                    id = w .. ":" .. a
+                    if dm.base[id] == nil then dm.base[id] = v:get() end
+                    local base = dm.base[id]
+                    local s = tonumber((dm.scale[w] or "1x"):match("[%d%.]+")) or 1
+                    local val = base * s
+                    if dm.buildings == "On" and base == 0 and (a == BUILDING[1] or a == BUILDING[2]) and w >= 2 and w ~= 5 then val = s end
+                    if v:get() ~= val then v:set(val) end
+                end)
+            end)
+        end)
+        if not dm.logged then
+            dm.logged = true
+            local lines = {}
+            pcall(function()
+                c.m_aModifiersByWeapon:ForEach(function(k, e)
+                    local parts = {}
+                    pcall(function() e:get().m_aModifersByArmorType:ForEach(function(k2, v) parts[#parts + 1] = k2:get() .. "=" .. v:get() end) end)
+                    lines[#lines + 1] = k:get() .. ": " .. table.concat(parts, " ")
+                end)
+            end)
+            flog("Damage table %s (%d weapon types): %s", ok and "read" or ("failed: " .. tostring(err)), #lines, table.concat(lines, " | "))
+        end
+        return ok
+    end
+    for _, t in ipairs(TYPES) do
+        add({ key = "x_dmg" .. t.n, page = P_COMBAT, label = "Damage: " .. t.label .. " (TEST)", options = OPTS,
+            get = function() return dm.scale[t.n] or "1x" end,
+            set = function(v) dm.scale[t.n] = v; apply(); flog("Damage %s %s", t.label, v) end })
+    end
+    add({ key = "x_dmgbuild", page = P_COMBAT, label = "Every weapon hurts buildings (TEST)", options = { "Off", "On" },
+        get = function() return dm.buildings end, set = function(v) dm.buildings = v; apply() end })
+    OK.onWorldChange(function() dm.base, dm.logged = {}, false end)
+    -- (re-applied now and then: a new map brings a new game state)
+    OK.addTickJob("dmgSliders", 3.0, function()
+        local any = dm.buildings == "On"
+        for _, v in pairs(dm.scale) do if v ~= "1x" then any = true end end
+        if any or not dm.logged then apply() end
     end)
 end)()

@@ -619,14 +619,13 @@ local function buildLoadScreen()
     loadW, loadText = w, tb
     -- the joke: you've been hit with Free Love before you even start (its pool-party song)
     if CFG.LOAD_SCREEN_LOVE ~= false then
-        pcall(function()
-            local snd = StaticFindObject("/Game/Audio/Waves/Music/m_mm04_poolparty_loop.m_mm04_poolparty_loop")
-            if valid(snd) then
-                state.loadLoveSong = OK.getStatics():SpawnSound2D(OK.getWorld(), snd, CFG.LOAD_SCREEN_LOVE_VOLUME or 0.6, 1, 0, nil, false, true)
-            end
-        end)
         pcall(function() tb:SetColorAndOpacity({ SpecifiedColor = { R = 1, G = 0.45, B = 0.75, A = 1 }, ColorUseRule = 0 }) end)
     end
+    -- the menu can't be used until the mod has loaded: the loading screen takes the keyboard
+    -- and pad as well as the mouse (nobody can start a game too early and miss the mod)
+    pcall(function() w:SetIsFocusable(true) end)
+    pcall(function() StaticFindObject("/Script/UMG.Default__WidgetBlueprintLibrary"):SetInputMode_UIOnlyEx(OK.player1Controller(), w, 0) end)
+    pcall(function() w:SetKeyboardFocus() end)
     state.loadScreenUp = true
     state.loadScreenAt = os.clock()
     log("Loading screen: up")
@@ -642,8 +641,34 @@ OK.addTickJob("loadScreen", 0.1, function()
         loadGone = true
         if valid(loadW) then pcall(function() loadW:RemoveFromParent() end) end
         loadW, loadText, state.loadScreenUp = nil, nil, false
-        if state.loadLoveSong and valid(state.loadLoveSong) then pcall(function() state.loadLoveSong:FadeOut(1.5, 0) end) end
-        state.loadLoveSong = nil
+        -- the menu gets the keyboard and pad back
+        pcall(function()
+            local pc = OK.player1Controller()
+            local wbl = StaticFindObject("/Script/UMG.Default__WidgetBlueprintLibrary")
+            local menuW = nil
+            for _, uw in ipairs(FindAllOf("UserWidget") or {}) do
+                local nm = valid(uw) and OK.nameOf(uw) or ""
+                if nm:find("MainMenu", 1, true) and uw:IsVisible() then menuW = uw break end
+            end
+            if menuW then
+                wbl:SetInputMode_UIOnlyEx(pc, menuW, 0)
+                pcall(function() menuW:SetKeyboardFocus() end)
+                log("Loading screen: the menu (%s) has the controls again", OK.shortName(menuW:GetClass()))
+            else
+                wbl:SetInputMode_GameAndUIEx(pc, nil, 0, false)
+                log("Loading screen: controls handed back (no menu widget found)")
+            end
+        end)
+        -- the joke lands at the end: a few seconds of Free Love's song as the mod finishes
+        if CFG.LOAD_SCREEN_LOVE ~= false then
+            pcall(function()
+                local snd = StaticFindObject("/Game/Audio/Waves/Music/m_mm04_poolparty_loop.m_mm04_poolparty_loop")
+                if valid(snd) then
+                    local song = OK.getStatics():SpawnSound2D(OK.getWorld(), snd, CFG.LOAD_SCREEN_LOVE_VOLUME or 0.6, 1, 0, nil, false, true)
+                    if valid(song) then OK.later(CFG.LOAD_SCREEN_LOVE_SECONDS or 6, "loveSongEnd", function() if valid(song) then pcall(function() song:FadeOut(2.0, 0) end) end end) end
+                end
+            end)
+        end
         log("Loading screen: done")
         return
     end
@@ -656,17 +681,22 @@ OK.addTickJob("loadScreen", 0.1, function()
     local txt = "Third Eye Decalcified Co-op 3.5\n" .. (love and (hearts .. "you've been hit with FREE LOVE " .. hearts .. "\n") or "")
         .. "loading the mod  " .. (pr and string.format("%d / %d", pr.done, pr.total) or "...")
     pcall(function() loadText:SetText(FText(txt)) end)
-    -- (the song may only be loaded partway through the mod's loading)
-    if love and not (state.loadLoveSong and valid(state.loadLoveSong)) and os.clock() >= (state.loveTryAt or 0) then
-        state.loveTryAt = os.clock() + 1
-        pcall(function()
-            local snd = StaticFindObject("/Game/Audio/Waves/Music/m_mm04_poolparty_loop.m_mm04_poolparty_loop")
-            if valid(snd) then state.loadLoveSong = OK.getStatics():SpawnSound2D(OK.getWorld(), snd, CFG.LOAD_SCREEN_LOVE_VOLUME or 0.6, 1, 0, nil, false, true) end
-        end)
-    end
+    -- (the menu may try to take the controls back: the loading screen keeps them till done)
+    pcall(function() if not loadW:HasKeyboardFocus() then loadW:SetKeyboardFocus() end end)
 end)
 OK.addTickJob("toast", 0.1, function()
     if not valid(toastW) then return end
     if os.clock() > toastUntil then pcall(function() toastW:SetVisibility(2) end)
     else pcall(function() if not toastW:IsVisible() then toastW:SetVisibility(4) end; toastW:SetRenderOpacity(1.0) end) end
 end)
+
+-- a game started before the mod had finished loading (the loading screen should prevent it):
+-- written down so it can be told apart from other trouble
+for _, fn in ipairs({ "/Script/BFGCore.BFGGameFlowState_LoadGame:StartLoadGame", "/Script/BFGCore.BFGGameFlowState_LoadMap:StartMapLoad" }) do
+    pcall(RegisterHook, fn, function()
+        local pr = state.bankProgress
+        local early = state.loadScreenUp or not state.bankDoneAt
+        log("Game start (%s)%s", fn:match(":(.+)$"),
+            early and string.format(": the mod hadn't finished loading (%s)", pr and (pr.done .. " / " .. pr.total) or "not begun") or ": the mod was ready")
+    end)
+end
