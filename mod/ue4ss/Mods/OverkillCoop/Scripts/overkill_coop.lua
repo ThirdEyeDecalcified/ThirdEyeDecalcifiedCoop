@@ -7536,6 +7536,7 @@ end)
         end
         return grew
     end
+    state.keepObj = keep   -- (other parts keep things alive the same way: the gun previews)
     local reported = false
     local total = 0
     addTickJob("assetBank", 0, function()

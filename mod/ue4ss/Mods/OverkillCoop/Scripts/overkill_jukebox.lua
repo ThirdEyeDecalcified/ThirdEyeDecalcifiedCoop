@@ -204,12 +204,16 @@ state.loadingSong = function(on)
         if #tracks == 0 then return false end
         juke.track = math.random(#tracks)
         juke.loadingPlay = true
+        -- (half volume under the loading screen; the station's own volume comes back after)
+        juke.volumeWas = juke.volume
+        juke.volume = CFG.LOAD_SCREEN_SONG_VOLUME or 50
         juke.pickAt = os.clock()
         bump()
         jlog("loading song: %s", tracks[juke.track].name)
         return tracks[juke.track].name
     elseif juke.loadingPlay then
         juke.loadingPlay = false
+        if juke.volumeWas then juke.volume = juke.volumeWas; juke.volumeWas = nil end
         bump()
     end
     return true

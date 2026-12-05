@@ -239,14 +239,24 @@ function HUD.build(i, pp)
         pcall(function() local sl = top:AddChildToHorizontalBox(name); sl:SetVerticalAlignment(2) end)
         pcall(function() local sl = v:AddChildToVerticalBox(top); sl:SetHorizontalAlignment(0) end)
         -- health: a cyan bar on a dark track (the game's HUD colours)
+        -- health in the game HUD's own style: a slanted row of cyan pills in a thin cyan rim
+        -- (like the concentration meter), spent pills dark
         local BAR = CFG.PUPPET_HUD_BAR or 230
-        local track = ui.border(tree, { R = 0.02, G = 0.15, B = 0.18, A = 0.9 }, 0)
-        local fill = ui.border(tree, COL.cyan, 0)
-        local fillBox = ui.sized(tree, fill, BAR, 9)
+        local PILLS = CFG.PUPPET_HUD_PILLS or 20
+        local rim = ui.border(tree, COL.cyan, 1)
+        local glass = ui.border(tree, { R = 0.0, G = 0.05, B = 0.07, A = 0.85 }, 3)
         local row = U("HorizontalBox", tree, nm("PupHp"))
-        pcall(function() local sl = row:AddChildToHorizontalBox(fillBox); sl:SetVerticalAlignment(0) end)
-        pcall(function() track:SetContent(row) end)
-        pcall(function() local sl = v:AddChildToVerticalBox(ui.sized(tree, track, BAR, 9)); sl:SetHorizontalAlignment(0); sl:SetPadding({ Left = 0, Top = 5, Right = 0, Bottom = 6 }) end)
+        local pills = {}
+        for k = 1, PILLS do
+            local pb = ui.border(tree, COL.cyan, 0)
+            pills[k] = pb
+            pcall(function() local sl = row:AddChildToHorizontalBox(ui.sized(tree, pb, 7, 14)); sl:SetPadding({ Left = 2, Top = 0, Right = 2, Bottom = 0 }) end)
+        end
+        pcall(function() glass:SetContent(row) end)
+        pcall(function() rim:SetContent(glass) end)
+        pcall(function() rim:SetRenderShear({ X = -12, Y = 0 }) end)
+        pcall(function() local sl = v:AddChildToVerticalBox(rim); sl:SetHorizontalAlignment(0); sl:SetPadding({ Left = 6, Top = 6, Right = 0, Bottom = 6 }) end)
+        local fillBox = nil
         local gun = line("", 14, COL.white)
         local status = line("", 14, COL.yellow)
         local ctl = line("", 13, COL.cyanDim or COL.grey)
@@ -255,7 +265,7 @@ function HUD.build(i, pp)
         pcall(function() w:SetVisibility(4) end)          -- (never takes clicks)
         if not pcall(function() w:AddToPlayerScreen(6) end) then plog("P%d puppet HUD: couldn't put it on screen", i) return end
         pcall(function() w:SetAlignmentInViewport({ X = 0, Y = 1 }) end)
-        HUD[i] = { w = w, gun = gun, status = status, ctl = ctl, fillBox = fillBox, bar = BAR, shown = {}, nextAt = 0, placeAt = 0 }
+        HUD[i] = { w = w, gun = gun, status = status, ctl = ctl, pills = pills, bar = BAR, shown = {}, nextAt = 0, placeAt = 0 }
         plog("P%d puppet HUD up for %s", i, niceBody(pp.n))
     end)
     if not okB then plog("P%d puppet HUD failed: %s", i, tostring(err)) end
@@ -274,7 +284,9 @@ function HUD.update(i, pp, now)
     h.nextAt = now + 0.2
     if not valid(h.w) then HUD[i] = nil return end
     -- (hiding Crypto's HUD must not hide this card)
-    pcall(function() if h.w:GetVisibility() == 2 then h.w:SetVisibility(4) end end)
+    -- (the borrowed widget class collapses itself now and then: the log showed visibility 1)
+    pcall(function() local v = h.w:GetVisibility(); if v == 1 or v == 2 then h.w:SetVisibility(4) end end)
+    pcall(function() if h.w:GetRenderOpacity() < 1 then h.w:SetRenderOpacity(1.0) end end)
     -- (bottom left of this player's part of the screen)
     if now >= h.placeAt then
         h.placeAt = now + 2
@@ -300,7 +312,15 @@ function HUD.update(i, pp, now)
     local hp = OK.healthRatio(n)
     if type(hp) == "number" then
         local wd = math.floor(math.max(0, math.min(1, hp)) * h.bar + 0.5)
-        if h.shown.hp ~= wd then h.shown.hp = wd; pcall(function() h.fillBox:SetWidthOverride(math.max(1, wd)) end) end
+        local on = math.floor(math.max(0, math.min(1, hp)) * #h.pills + 0.5)
+        if h.shown.hp ~= on then
+            h.shown.hp = on
+            local low = hp < 0.3
+            for k, pb in ipairs(h.pills) do
+                local col = k <= on and (low and { R = 1, G = 0.35, B = 0.25, A = 1 } or state.wheelUI.COL.cyan) or { R = 0.05, G = 0.18, B = 0.22, A = 0.7 }
+                pcall(function() pb:SetBrushColor(col) end)
+            end
+        end
     end
     -- gun
     local g = pp.guns[pp.gi]
@@ -316,7 +336,11 @@ function HUD.update(i, pp, now)
     local nextMove = moves and moves[(pp.mi or 0) % #moves + 1][1] or nil
     local stomper = OK.nameOf(n):find("PowerSuit", 1, true) ~= nil
     local lines = {}
-    if nextMove then lines[#lines + 1] = "D-pad left   " .. nextMove .. ((moves and #moves > 1) and "  (steps through their moves)" or "") end
+    if moves then
+        for mi, k in ipairs(HUD.moveKeysFor(n)) do
+            if moves[mi] then lines[#lines + 1] = string.format("%-12s %s", k[2], moves[mi][1]) end
+        end
+    end
     lines[#lines + 1] = "D-pad down   " .. (stomper and "Stomp" or "Kick  (in the air: slam)")
     if canGrenade(n) then lines[#lines + 1] = "D-pad up     Grenade" end
     lines[#lines + 1] = "D-pad right  Stand up"
@@ -353,6 +377,7 @@ local function stop(i, why)
         if pp.faction0 ~= nil then pcall(function() n.m_faction = pp.faction0 end) end
         if pp.ctrlYaw0 ~= nil then pcall(function() n.bUseControllerRotationYaw = pp.ctrlYaw0 end) end
         if pp.orient ~= nil then pcall(function() n.CharacterMovement.bOrientRotationToMovement = pp.orient end) end
+        if pp.rotRate0 then pcall(function() n.CharacterMovement.RotationRate = pp.rotRate0 end) end
         if CFG.PUPPET_MIND_BACK ~= false then brain(n, true) end
     end
     local p = state.wheelP and state.wheelP[i]
@@ -400,11 +425,26 @@ local function movesFor(n)
     for _, m in ipairs(MOVES) do if m.match == "" or nm:find(m.match, 1, true) then return m.moves end end
 end
 HUD.movesFor = movesFor
-local function ownAttack(i, pp, pc, n)
+-- each of their moves on its own button, any time: D-pad left, LB, R3, L3, and D-pad up for
+-- bodies that don't throw grenades (Armquist's five all fit)
+local MOVE_KEYS = {
+    { "Gamepad_DPad_Left", "D-pad left" }, { "Gamepad_LeftShoulder", "LB" }, { "Gamepad_RightThumbstick", "R3" },
+    { "Gamepad_LeftThumbstick", "L3" }, { "Gamepad_DPad_Up", "D-pad up" },
+}
+local function moveKeysFor(n)
+    local out = {}
+    for _, k in ipairs(MOVE_KEYS) do
+        if not (k[1] == "Gamepad_DPad_Up" and canGrenade(n)) then out[#out + 1] = k end
+    end
+    return out
+end
+HUD.moveKeysFor = moveKeysFor
+local function ownAttack(i, pp, pc, n, which)
     local moves = movesFor(n)
     if not moves then return end
-    pp.mi = (pp.mi or 0) % #moves + 1
+    pp.mi = which or ((pp.mi or 0) % #moves + 1)
     local mv = moves[pp.mi]
+    if not mv then return end
     local tree = StaticFindObject(mv[2])
     if not valid(tree) then plog("own attack %s: its routine isn't loaded (start from the main menu)", mv[1]) return end
     -- who: the person under the crosshair, or the nearest one to where it points
@@ -463,6 +503,13 @@ local function start(i, p, pc, pawn, n)
     pcall(function() pp.ctrlYaw0 = n.bUseControllerRotationYaw; n.bUseControllerRotationYaw = false end)
     pcall(function() local em = equipOf(n); if em then em:RequestFirstWeaponEquipped(0, false) end end)
     pcall(function() pp.orient = n.CharacterMovement.bOrientRotationToMovement; n.CharacterMovement.bOrientRotationToMovement = true end)
+    -- (some bodies turn very slowly or not at all on their own: a boss's turn rate is raised
+    -- while driven, put back after)
+    pcall(function()
+        local rr = n.CharacterMovement.RotationRate
+        pp.rotRate0 = { Pitch = rr.Pitch, Yaw = rr.Yaw, Roll = rr.Roll }
+        if (rr.Yaw or 0) < (CFG.PUPPET_TURN_RATE or 360) then n.CharacterMovement.RotationRate = { Pitch = rr.Pitch, Yaw = CFG.PUPPET_TURN_RATE or 360, Roll = rr.Roll } end
+    end)
     pcall(function() pawn:DisableInput(pc) end)
     pcall(function() pawn:SetActorHiddenInGame(true) end)
     pcall(function() pawn:SetActorEnableCollision(false) end)
@@ -563,6 +610,8 @@ OK.addTickJob("puppet", 0.0, function()
                 -- (their mind stays off; Crypto's own buttons stay off: the wheel turns them back on)
                 if now >= pp.stopAt then
                     pp.stopAt = now + 0.25
+                    -- (no target or focus held while you walk them: they turn the way you go)
+                    if not pp.aiUntil then pcall(function() n:GetController():K2_ClearFocus() end) end
                     -- (not while their own attack runs: stopping their mind every quarter second
                     -- cut the attack routine off before it got going)
                     if not pp.aiUntil then brain(n, false) end
@@ -619,12 +668,21 @@ OK.addTickJob("puppet", 0.0, function()
                     pp.animStopAt = now + 0.5
                     stopTheirAnim(n)
                 end
-                -- D-pad left: their own attack; while it runs the game drives them
-                if edge("Gamepad_DPad_Left") and not pp.aiUntil then pcall(ownAttack, i, pp, pc, n) end
+                -- their own attacks, each on its own button (another press starts another one)
+                do
+                    local moves = movesFor(n) or {}
+                    for mi, k in ipairs(moveKeysFor(n)) do
+                        if edge(k[1]) and moves[mi] then pcall(ownAttack, i, pp, pc, n, mi) end
+                    end
+                end
                 if pp.aiUntil and now >= pp.aiUntil then
                     pp.aiUntil = nil
                     brain(n, false)
-                    pcall(function() n:GetController():StopMovement() end)
+                    -- (their focus let go too: Armquist stayed facing his last target and
+                    -- couldn't be turned)
+                    pcall(function() local c = n:GetController(); c:StopMovement(); c:K2_ClearFocus() end)
+                    pcall(function() n:SetCurrentTarget(nil) end)
+                    pcall(function() n:GetController():GetBlackboardComponent():ClearValue(FName("AttackTarget")) end)
                 end
                 if pp.aiUntil then mag = 0 end
                 if mag > 0.18 then
@@ -706,7 +764,7 @@ OK.addTickJob("puppet", 0.0, function()
                     end
                 end
                 -- D-pad up: an army grenade, for the ones who carry them (when the mod knows that gun)
-                if edge("Gamepad_DPad_Up") and canGrenade(n) and state.gunFire and state.npcGuns and state.npcGuns["BP_Weapon_Grenade"] then
+                if canGrenade(n) and edge("Gamepad_DPad_Up") and state.gunFire and state.npcGuns and state.npcGuns["BP_Weapon_Grenade"] then
                     pp.nade = pp.nade or {}
                     pcall(state.gunFire, "BP_Weapon_Grenade", i, pp.nade, pc, pawn, false, true,
                         { aimPawn = n, origin = n, clear = pp.r + 120, owner = pawn })

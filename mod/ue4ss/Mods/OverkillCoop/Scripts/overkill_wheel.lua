@@ -596,6 +596,33 @@ local function buildOverlay(i, pc)
         s:SetVerticalAlignment(2)
         s:SetPadding({ Left = 0, Top = 0, Right = 28, Bottom = 0 })
     end)
+    -- the enemy gun slot (RB): a picture of the gun picked and its name
+    local gunCard = nil
+    if #(state.gunSlot or {}) > 0 then pcall(function()
+        local gv = U("VerticalBox", tree, nm("GunSlot"))
+        local head = U("HorizontalBox", tree, nm("GunHead"))
+        local rbSp = findSprite("button rb", { { "durango_rb_png" }, { "durango_rb" } })
+        if rbSp then
+            local bi = U("Image", tree, nm("RbImg"))
+            setSprite(bi, rbSp)
+            pcall(function() local sl = head:AddChildToHorizontalBox(sized(tree, bi, 30, 30)); sl:SetVerticalAlignment(2) end)
+        else
+            pcall(function() local sl = head:AddChildToHorizontalBox(textBlock(tree, "RB", 18, COL.yellow)); sl:SetVerticalAlignment(2) end)
+        end
+        pcall(function() local sl = head:AddChildToHorizontalBox(textBlock(tree, "  HUMAN GUN", 12, COL.cyan)); sl:SetVerticalAlignment(2) end)
+        addV(gv, head)
+        local frame = border(tree, { R = 0.02, G = 0.12, B = 0.15, A = 0.6 }, 2)
+        local img = U("Image", tree, nm("GunImg"))
+        pcall(function() frame:SetContent(img) end)
+        addV(gv, sized(tree, frame, 192, 96), 3)
+        local name = textBlock(tree, "Crypto's own", 13, COL.white)
+        addV(gv, name)
+        addV(gv, textBlock(tree, "hold RB, D-pad left / right", 10, COL.cyanDim))
+        local s = row:AddChildToHorizontalBox(gv)
+        s:SetVerticalAlignment(2)
+        s:SetPadding({ Left = 0, Top = 0, Right = 28, Bottom = 0 })
+        gunCard = { img = img, name = name, frame = frame }
+    end) end
 
     -- mind powers: 4 x 4
     local grid = U("UniformGridPanel", tree, nm("Grid"))
@@ -703,7 +730,7 @@ local function buildOverlay(i, pc)
     end)
     local okA = pcall(function() w:AddToPlayerScreen(150) end)
     if not okA then return nil end
-    return { widget = w, cards = cards, cells = cells, bName = bName, bCost = bCost, bDesc = bDesc }
+    return { widget = w, cards = cards, cells = cells, bName = bName, bCost = bCost, bDesc = bDesc, gunCard = gunCard }
 end
 
 local function refreshOverlay(p, pawn)
@@ -5354,6 +5381,22 @@ OK.addTickJob("mindWheel", 0.0, function()
             end
             end
             refreshOverlay(p, pawn)
+            -- the gun card: name and picture of the gun picked (the picture made once per gun)
+            local gc = p.overlay and p.overlay.gunCard
+            if gc then
+                local key = p.gunPick or "-"
+                if gc.shown ~= key or (p.gunPick and not gc.pic) then
+                    gc.shown = key
+                    setText(gc.name, p.gunPick and (state.gunNice and state.gunNice(p.gunPick) or p.gunPick) or "Crypto's own")
+                    setColor(gc.name, p.gunPick and COL.yellow or COL.white)
+                    local rt = p.gunPick and state.gunPreview and state.gunPreview(p.gunPick) or nil
+                    gc.pic = rt
+                    pcall(function()
+                        if rt then gc.img:SetBrushResourceObject(rt); gc.img:SetColorAndOpacity({ R = 1, G = 1, B = 1, A = 1 })
+                        else gc.img:SetColorAndOpacity({ R = 1, G = 1, B = 1, A = 0 }) end
+                    end)
+                end
+            end
             -- (the gun picked, over the power's own name and text while RB is held)
             if p.overlay and (gunMode or p.gunPick) then
                 local o = p.overlay
@@ -7171,6 +7214,82 @@ end)()
     end
     OK.onWorldChange(function() hand = {} end)
 
+    -- THE GUN PICTURES: each gun's model photographed once (a scene capture far above the
+    -- map that sees only that model, its plain colours, no lighting needed) into a small
+    -- picture the wheel shows. Made the first time the wheel shows that gun on a map.
+    local previews = {}
+    OK.onWorldChange(function() previews = {} end)
+    state.gunPreview = function(n)
+        if CFG.GUN_PREVIEW == false then return nil end
+        local pv = previews[n]
+        if pv then return pv.rt or nil end
+        previews[n] = { rt = false }
+        local path = meshPathFor(n)
+        local mesh = path and StaticFindObject(path)
+        if not valid(mesh) then return nil end
+        local ok, err = pcall(function()
+            local world = OK.getWorld()
+            local krl = StaticFindObject("/Script/Engine.Default__KismetRenderingLibrary")
+            local rt = krl:CreateRenderTarget2D(world, 384, 192, 2, { R = 0, G = 0, B = 0, A = 0 }, false)
+            if not valid(rt) then error("no picture") end
+            if state.keepObj then pcall(state.keepObj, rt) end
+            local at = { X = 0, Y = 0, Z = 180000 + math.random(0, 2000) }
+            local ma = world:SpawnActor(StaticFindObject("/Script/Engine.SkeletalMeshActor"), at, { Pitch = 0, Yaw = 0, Roll = 0 })
+            local sk = ma.SkeletalMeshComponent
+            sk:SetMobility(2)
+            sk:SetSkeletalMesh(mesh, true)
+            -- (how far back to stand: by the model's size)
+            local ext = 40
+            pcall(function()
+                local o, e, r = {}, {}, {}
+                StaticFindObject("/Script/Engine.Default__KismetSystemLibrary"):GetComponentBounds(sk, o, e, r)
+                ext = math.max(e.X or 0, e.Y or 0, e.Z or 0, 10)
+                at = { X = o.X or at.X, Y = o.Y or at.Y, Z = o.Z or at.Z }
+            end)
+            local dist = ext * (CFG.GUN_PREVIEW_DIST or 3.4)
+            local ca = world:SpawnActor(StaticFindObject("/Script/Engine.SceneCapture2D"), { X = at.X, Y = at.Y - dist, Z = at.Z }, { Pitch = 0, Yaw = 90, Roll = 0 })
+            local cc = ca.CaptureComponent2D
+            cc.TextureTarget = rt
+            cc.CaptureSource = 7                 -- base colour: the model's own colours, unlit
+            cc.PrimitiveRenderMode = 2           -- only what's on its list
+            cc.bCaptureEveryFrame = false
+            cc.bCaptureOnMovement = false
+            cc.FOVAngle = CFG.GUN_PREVIEW_FOV or 40
+            cc:ShowOnlyActorComponents(ma, false)
+            cc:CaptureScene()
+            previews[n].rt = rt
+            OK.later(1.0, "gunPreviewTidy", function()
+                pcall(function() ca:K2_DestroyActor() end)
+                pcall(function() ma:K2_DestroyActor() end)
+            end)
+        end)
+        if not state.gunPreviewLogged then state.gunPreviewLogged = true; wlog("Gun pictures: %s", ok and "made" or ("couldn't be made: " .. tostring(err))) end
+        return previews[n].rt or nil
+    end
+
+    -- per player: a player with a human gun picked has their own gun's shots stopped, the
+    -- others' guns work as normal (the shared switch-off is only used when every player has
+    -- one picked); and their arms come up to aim while they fire it
+    state.gunSlotStopOwn = function(i, pawn)
+        pcall(function()
+            local wc = pawn.m_pWeaponComponent
+            if valid(wc) then wc:StopShooting() end
+        end)
+        pcall(function()
+            for _, w in ipairs((weaponsOf(pawn))) do
+                if valid(w) then pcall(function() w:StopFire() end); pcall(function() w:OnStopFire() end) end
+            end
+        end)
+    end
+    state.gunSlotAim = function(pawn, on)
+        pcall(function()
+            if on then
+                pawn.m_bPlayerIsADS = true
+                pawn.m_fStopAimDownSightTimer = 0
+            end
+        end)
+    end
+
     -- THE GUN SLOT: the picked enemy gun fires on RT (P1 also the left mouse button); the
     -- game's own fire is switched off while any player has one picked (in the on-foot control
     -- schemes, the way LT's lock-on is: its RT patterns need RT held for hours)
@@ -7226,8 +7345,14 @@ end)()
         end
     end
     OK.addTickJob("gunSlotGate", 0.25, function()
-        local want = false
-        for i, pc in ipairs(controllers()) do if valid(pc) and P[i] and P[i].gunPick then want = true end end
+        local want, anyWithout = false, false
+        for i, pc in ipairs(controllers()) do
+            if valid(pc) then
+                if P[i] and P[i].gunPick then want = true else anyWithout = true end
+            end
+        end
+        -- (a player without a human gun keeps RT: the others' own guns are stopped one by one)
+        if anyWithout then want = false end
         if want == rtGate.want and os.clock() < rtGate.at then return end
         -- (swapped only with every trigger up)
         for _, pc in ipairs(controllers()) do
@@ -7254,6 +7379,10 @@ end)()
                     local held = kbDown(pc, "Gamepad_RightTrigger") or (i == 1 and kbDown(pc, "LeftMouseButton"))
                     local pressed = held and not p.gunRtWas
                     p.gunRtWas = held
+                    if held then
+                        if not rtGate.want and state.gunSlotStopOwn then state.gunSlotStopOwn(i, pawn) end
+                        if state.gunSlotAim then state.gunSlotAim(pawn, true) end
+                    end
                     -- (its own label: the power panel's line is the LT power's)
                     local pl, pli = p.powerLabel, p.powerLabelIdx
                     pcall(fireGun, p.gunPick, i, p, pc, pawn, pressed, held)
@@ -7269,7 +7398,8 @@ end)()
             local pw = p and p.power and POWERS[p.power]
             local gunName = (p and p.gunPick) or (pw and pw.npcGun) or nil
             local live = state.inLiveMap and not (state.mapQuietUntil and os.clock() < state.mapQuietUntil + 3)
-            local want = live and CFG.HAND_GUNS ~= false and gunName and valid(pawn) and onFoot(pawn) and not (state.wheelInSaucer and state.wheelInSaucer(pc)) and meshPathFor(gunName) or nil
+            local busy = state.puppetBusy and state.puppetBusy(i)
+            local want = live and not busy and CFG.HAND_GUNS ~= false and gunName and valid(pawn) and onFoot(pawn) and not (state.wheelInSaucer and state.wheelInSaucer(pc)) and meshPathFor(gunName) or nil
             local h = hand[i]
             if h and (not want or h.gun ~= gunName or not valid(h.actor)) then dropHandGun(i); h = nil end
             if want and not h then
