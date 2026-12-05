@@ -7618,14 +7618,25 @@ end)
         for _, w in ipairs(WARM) do have[w] = true end
         for line in f:lines() do
             local pth = line:match("^%S+%s+(/%S+)")
-            if pth and not have[pth] and (pth:find("Armquist", 1, true) or pth:find("Armquest", 1, true) or pth:find("_Boss", 1, true) or pth:find("Boss_", 1, true))
-                and pth:find("/Character/Humanoids/", 1, true) then
+            -- (every person and animal kind the mod has seen, not only the bosses: a kind that
+            -- was only loaded, not made once, still pulled the rest of its body off the disk
+            -- the first time it was made on a map, and Matrix mode's swap hung the game)
+            local heavy = pth and (pth:find("Armquist", 1, true) or pth:find("Armquest", 1, true) or pth:find("_Boss", 1, true) or pth:find("Boss_", 1, true))
+            local any = pth and CFG.WARM_ALL ~= false and (pth:find("/Character/Humanoids/", 1, true) or pth:find("/Character/Animals/", 1, true))
+            if pth and not have[pth] and ((heavy and pth:find("/Character/Humanoids/", 1, true)) or any) and #WARM < (CFG.WARM_MAX or 90) then
                 have[pth] = true
                 WARM[#WARM + 1] = pth
             end
         end
         f:close()
     end)
+    -- other parts of the mod add kinds they will make on a map (Matrix mode's agents)
+    state.warmAdd = function(pth)
+        if type(pth) ~= "string" or state.warmDone then return end
+        for _, w in ipairs(WARM) do if w == pth then return end end
+        WARM[#WARM + 1] = pth
+        if state.bankAdd then state.bankAdd(pth) end
+    end
     local function isAsset(o)
         local p0 = nameOf(o)
         return p0:find("/Game/", 1, true) and not p0:find("PersistentLevel", 1, true) and not p0:find("/Transient", 1, true)
@@ -7683,15 +7694,21 @@ end)
         pcall(function() a:GetController().BrainComponent:StopLogic("warm-up") end)
         return a
     end
-    state.warmSpawn = function()
-        state.bankWarming = true
+    -- in batches (the bosses and the power suit first, on their own), each given a few seconds
+    -- to set itself up before what it uses is kept: all at once was one long freeze
+    local function warmBatch(list, from)
+        if from > #list then state.bankWarming = false; log("Warm-up: all %d kinds ready", #list) return end
+        if state.inLiveMap then state.bankWarming = false; log("Warm-up: stopped (a map started) at %d of %d", from - 1, #list) return end
+        local heavy = list[from]:find("Boss", 1, true) or list[from]:find("PowerSuit", 1, true) or list[from]:find("Armquist", 1, true)
+        local size = heavy and 1 or (CFG.WARM_BATCH or 8)
         local made = {}
-        for _, pth in ipairs(WARM) do
-            local okW, a = pcall(warmOne, pth)
-            if okW and a then made[#made + 1] = { a = a, path = pth } end
+        local last = math.min(#list, from + size - 1)
+        for k = from, last do
+            local okW, a = pcall(warmOne, list[k])
+            if okW and a then made[#made + 1] = { a = a, path = list[k] } end
         end
-        -- a few seconds for them to set themselves up (weapons, effects, AI), then keep it all
-        later(CFG.WARM_SECONDS or 4, "warmKeep", function()
+        state.warmProgress = { done = last, total = #list }
+        later(heavy and (CFG.WARM_SECONDS or 4) or (CFG.WARM_SECONDS_LIGHT or 2.0), "warmKeep", function()
             ExecuteInGameThread(function()
                 for _, m in ipairs(made) do
                   log("Warm-up: keeping what %s uses ...", m.path:match("%.([^%.]+)$") or m.path)   -- (the last line if it goes down)
@@ -7730,9 +7747,18 @@ end)
                     pcall(function() m.a:SetActorEnableCollision(false) end)
                   end
                 end
-                state.bankWarming = false
+                warmBatch(list, last + 1)
             end)
         end)
+    end
+    state.warmSpawn = function()
+        state.bankWarming = true
+        -- (heavy ones first)
+        local list = {}
+        for _, p0 in ipairs(WARM) do if p0:find("Boss", 1, true) or p0:find("PowerSuit", 1, true) or p0:find("Armquist", 1, true) then list[#list + 1] = p0 end end
+        for _, p0 in ipairs(WARM) do if not (p0:find("Boss", 1, true) or p0:find("PowerSuit", 1, true) or p0:find("Armquist", 1, true)) then list[#list + 1] = p0 end end
+        log("Warm-up: %d kinds to make once in the menu", #list)
+        warmBatch(list, 1)
     end
 end)()
 

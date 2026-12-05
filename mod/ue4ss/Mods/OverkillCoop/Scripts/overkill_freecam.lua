@@ -758,7 +758,7 @@ OK.addTickJob("loadScreen", 0.1, function()
     local hearts = love and string.rep("<3 ", (math.floor(os.clock() * 3) % 4) + 1) or ""
     local txt = "Third Eye Decalcified Co-op 3.5\n" .. (love and (hearts .. "you've been hit with FREE LOVE " .. hearts .. "\n") or "")
         .. "loading the mod  " .. (pr and string.format("%d / %d", pr.done, pr.total) or "...")
-        .. (state.bankWarming and "\nwarming up the bosses..." or "")
+        .. (state.bankWarming and (state.warmProgress and string.format("\nwarming up the people and bosses  %d / %d", state.warmProgress.done, state.warmProgress.total) or "\nwarming up the people and bosses...") or "")
     pcall(function() loadText:SetText(FText(txt)) end)
     -- (the menu may try to take the controls back: the loading screen keeps them till done)
     pcall(function() if not loadW:HasKeyboardFocus() then loadW:SetKeyboardFocus() end end)

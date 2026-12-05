@@ -1093,7 +1093,10 @@ log("Update 3 trainer options loaded (Combat & Powers, Fun, World, Players)")
         "/Game/Blueprints/Character/Humanoids/Enemies/BP_Character_Enemy_Majestic_AlienTechRifle.BP_Character_Enemy_Majestic_AlienTechRifle_C",
         "/Game/Blueprints/Character/Humanoids/Enemies/BP_Character_Enemy_Majestic_Tommy.BP_Character_Enemy_Majestic_Tommy_C",
     }
-    for _, a in ipairs(AGENTS) do if state.bankAdd then state.bankAdd(a) end end
+    for _, a in ipairs(AGENTS) do
+        if state.bankAdd then state.bankAdd(a) end
+        if state.warmAdd then state.warmAdd(a) end   -- (made once in the menu: then a swap is safe)
+    end
     local mx = { mode = "Off", n = 0, done = {} }
     add({ key = "f_matrix", page = P_FUN, label = "Matrix mode: anyone on full alert or after you becomes a Majestic agent (TEST)", options = { "Off", "On" },
         get = function() return mx.mode end, set = function(v) mx.mode = v; flog("Matrix mode %s", v) end })
