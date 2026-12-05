@@ -3317,7 +3317,10 @@ state.makeGuard = function(a, owner)
             bb:SetValueAsBool(FName("ShouldAttack"), true)
         end)
     end
-    state.guards[keyOf(a)] = { a = a, owner = owner }
+    -- (keyOf is made further down this file: the guard was never kept, nor logged)
+    local gk = nil
+    pcall(function() gk = tostring(a:GetAddress()) end)
+    if gk then state.guards[gk] = { a = a, owner = owner } end
     log("Bodyguard: %s follows %s (%s)", shortName(a), shortName(owner), valid(tree) and "its follow routine" or "routine not loaded: side only")
 end
 state.setSkinFor = function(slot, tag)
@@ -4300,6 +4303,14 @@ state.MOD_FONTS = {
     ["Exo"] = "/Game/UI/Fonts/Exo-Regular_Font.Exo-Regular_Font",
     ["Gruppo"] = "/Game/UI/Fonts/Gruppo-Regular_Font.Gruppo-Regular_Font",
     ["Alien lines"] = "/Game/UI/Fonts/Alien_lines_1_9_Font.Alien_lines_1_9_Font",
+    -- (every font in the game's UI/Fonts, found by Keaton. The words floating in the world can
+    -- only draw with the two "offline" ones, Wensley and License plate; the rest work on screen)
+    ["EB Garamond"] = "/Game/UI/Fonts/EBGaramond_Font.EBGaramond_Font",
+    ["IM Fell English"] = "/Game/UI/Fonts/IM_FELL_English_SC.IM_FELL_English_SC",
+    ["Lato Black"] = "/Game/UI/Fonts/Lato-Black_Font.Lato-Black_Font",
+    ["League Gothic"] = "/Game/UI/Fonts/LeagueGothic_Font.LeagueGothic_Font",
+    ["License plate (world words)"] = "/Game/UI/Fonts/LicensePlateUSA_Font.LicensePlateUSA_Font",
+    ["Wensley (world words)"] = "/Game/UI/Fonts/WensleyDemo_Font.WensleyDemo_Font",
 }
 -- (loaded in the main menu: the Menu look page's code banks them)
 -- the words floating in the world (FROZEN, BURNING, the PK labels: TextRender, not UMG)
@@ -10103,9 +10114,16 @@ log("Keys: Ctrl+Y add Player 2 | Ctrl+I remove Player 2 | Ctrl+T bring P2 to P1 
             -- the mod's logo on the Welcome page (Mods/OverkillCoop/logo.png)
             if page == 1 and CFG.TRAINER_LOGO ~= false then
                 pcall(function()
+                    -- (made again in each map: one made in an earlier map came out broken)
+                    local wk = nil
+                    pcall(function() wk = tostring(world:GetAddress()) end)
+                    if wk and state.logoWorld ~= wk then state.logoTex = nil; state.logoWorld = wk end
                     if not valid(state.logoTex) then
                         local krl = StaticFindObject("/Script/Engine.Default__KismetRenderingLibrary")
-                        for _, path in ipairs({ "ue4ss/Mods/OverkillCoop/logo.png", "Mods/OverkillCoop/logo.png" }) do
+                        -- (the full path first, as the loading screen does, from where this file is)
+                        local here = (debug.getinfo(1, "S").source or ""):gsub("^@", ""):gsub("/", "\\")
+                        local full = (here:match("^(.*\\)Scripts\\[^\\]*$") or "") .. "logo.png"
+                        for _, path in ipairs({ full, "ue4ss/Mods/OverkillCoop/logo.png", "Mods/OverkillCoop/logo.png" }) do
                             local okI, t = pcall(function() return krl:ImportFileAsTexture2D(world, path) end)
                             if okI and valid(t) then state.logoTex = t break end
                         end
@@ -10168,7 +10186,10 @@ log("Keys: Ctrl+Y add Player 2 | Ctrl+I remove Player 2 | Ctrl+T bring P2 to P1 
             if key:sub(1, 4) ~= "act_" then
                 state.trNow = state.trNow or {}
                 state.trLabel = state.trLabel or {}
-                state.trNow[key], state.trLabel[key] = current or options[1], label
+                -- (what was last applied wins: some rows' shown value doesn't follow their own
+                -- setting, and saved ones loaded on a map were missing from the Active page)
+                local set = state.trSet and state.trSet[key]
+                state.trNow[key], state.trLabel[key] = set or current or options[1], label
                 -- (each row's own default: what it was the first time the menu was built, before
                 -- any saved settings; the Active page lists only rows changed from that)
                 state.trDefault = state.trDefault or {}
@@ -10274,7 +10295,7 @@ log("Keys: Ctrl+Y add Player 2 | Ctrl+I remove Player 2 | Ctrl+T bring P2 to P1 
             local list = { "(pick who to spawn)" }
             for _, t in ipairs(types) do list[#list + 1] = t end
             row("spawncount", "How many to spawn", { "1", "2", "3", "4", "5", "10" }, state.trSpawnCount or "1", function(v) state.trSpawnCount = v end)
-            row("guards", "Spawned people are bodyguards (on your side, follow and fight for you) (TEST)", { "Off", "On" }, state.trGuards or "Off", function(v) state.trGuards = v end)
+            row("guards", "Spawned people are bodyguards (follow and fight for you)", { "Off", "On" }, state.trGuards or "Off", function(v) state.trGuards = v end)
             row("spawn", "Spawn in front of Player 1 (every kind seen on any map)", list, list[1], spawnNpc)
             row("despawn", "Spawned NPCs", { "(keep them)", "Remove the ones I spawned" }, "(keep them)", despawnAll)
         end
@@ -10349,6 +10370,8 @@ log("Keys: Ctrl+Y add Player 2 | Ctrl+I remove Player 2 | Ctrl+T bring P2 to P1 
                 local ok, err = pcall(state.trApply[k], v)
                     if ok then
                         state.trNow[k] = v
+                        state.trSet = state.trSet or {}
+                        state.trSet[k] = v
                         if state.trainerApplied then pcall(state.trainerApplied, k, v) end
                     else log("Trainer: %s failed: %s", k, tostring(err)) end
                 end)
@@ -10507,6 +10530,8 @@ log("Keys: Ctrl+Y add Player 2 | Ctrl+I remove Player 2 | Ctrl+T bring P2 to P1 
             if key:sub(1, 4) == "act_" then return end
             if value == nil or value == "" then return end   -- an empty choice is never a setting
             if state.trNow then state.trNow[key] = value end
+            state.trSet = state.trSet or {}
+            state.trSet[key] = value
             if key == "save" then
                 state.trSaveOn = value == "On"
                 settings.save = value
@@ -10552,7 +10577,12 @@ log("Keys: Ctrl+Y add Player 2 | Ctrl+I remove Player 2 | Ctrl+T bring P2 to P1 
                     if key == "time" then state.trTime = v elseif key == "fog" then state.trFog = v
                     elseif key == "speed" then state.trSpeed = v elseif key == "gravity" then state.trGravity = v end
                     local ok, err = pcall(action, v)
-                    if ok then n = n + 1 else log("Saved settings: %s = %s failed: %s", key, v, tostring(err)) end
+                    if ok then
+                        n = n + 1
+                        state.trSet = state.trSet or {}
+                        state.trSet[key] = v
+                        if state.trNow then state.trNow[key] = v end
+                    else log("Saved settings: %s = %s failed: %s", key, v, tostring(err)) end
                 end
             end
             -- favourite landing pad: also go there now (the game only uses it on the next load)

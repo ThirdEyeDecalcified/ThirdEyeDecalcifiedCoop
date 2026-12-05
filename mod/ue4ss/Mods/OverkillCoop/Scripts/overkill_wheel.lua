@@ -6696,6 +6696,90 @@ end)()
         table.sort(near, function(a, b) return a.d < b.d end)
         for k = 1, math.min(4, #near) do probeActor(near[k].n, OK.shortName(near[k].n:GetClass()):gsub("^BP_Character_", "")) end
     end)
+    -- THE LINK ITSELF: the game's link is a long thin beam model with the hypno link
+    -- material on it (MI_HypnoFollow_Link / Forget / Distract), stretched from Crypto's hand to
+    -- the person's head every frame; tinted to the power's colour where the material lets it
+    local LINK_MESH = "/Game/VFX/Meshes/Beams/SM_Beam_100cm_1cm_640x6.SM_Beam_100cm_1cm_640x6"
+    local LINK_MAT = "/Game/VFX/Materials/Meshes/Instances/MI_HypnoFollow_Link.MI_HypnoFollow_Link"
+    if state.bankAdd then
+        state.bankAdd(LINK_MESH); state.bankAdd(LINK_MAT)
+        state.bankAdd("/Game/VFX/Materials/Meshes/Instances/MI_HypnoForget_Link.MI_HypnoForget_Link")
+        state.bankAdd("/Game/VFX/Materials/Meshes/M_Hypnotize_Link.M_Hypnotize_Link")
+    end
+    local linkParams, linkAxis = nil, nil
+    local function linkMesh(pawn, n, col, secs)
+        local mesh, mat = StaticFindObject(LINK_MESH), StaticFindObject(CFG.MIND_LINK_MATERIAL or LINK_MAT)
+        if not (valid(mesh) and valid(mat)) then
+            if not state.linkMeshMissLogged then state.linkMeshMissLogged = true; wlog("Mind link: the link model or its material isn't loaded") end
+            return
+        end
+        local a = OK.getWorld():SpawnActor(StaticFindObject("/Script/Engine.StaticMeshActor"), locOf(pawn), { Pitch = 0, Yaw = 0, Roll = 0 })
+        if not valid(a) then return end
+        local c = a.StaticMeshComponent
+        pcall(function() c:SetMobility(2); c:SetStaticMesh(mesh); c:SetCollisionEnabled(0); a:SetActorEnableCollision(false) end)
+        pcall(function() c:SetCastShadow(false) end)
+        -- its colour: the material's own colour settings (names read once, from the material)
+        if not linkParams then
+            linkParams = {}
+            pcall(function()
+                for _, ex in ipairs(FindAllOf("MaterialExpressionVectorParameter") or {}) do
+                    if valid(ex) and OK.nameOf(ex):find("M_Hypnotize_Link", 1, true) then
+                        pcall(function() linkParams[#linkParams + 1] = ex.ParameterName:ToString() end)
+                    end
+                end
+            end)
+            wlog("Mind link: colour settings in its material: %s", #linkParams > 0 and table.concat(linkParams, ", ") or "none found")
+        end
+        local mid = nil
+        pcall(function() mid = c:CreateDynamicMaterialInstance(0, mat, FName("None")) end)
+        if not valid(mid) then pcall(function() c:SetMaterial(0, mat) end) end
+        if valid(mid) and CFG.MIND_LINK_TINT ~= false then
+            for _, pn in ipairs(linkParams) do
+                local l = pn:lower()
+                if #linkParams == 1 or l:find("col") or l:find("tint") or l:find("emis") then
+                    pcall(function() mid:SetVectorParameterValue(FName(pn), { R = col.R * 4, G = col.G * 4, B = col.B * 4, A = 1 }) end)
+                end
+            end
+        end
+        -- which way the model runs (its longest side), measured once
+        if not linkAxis then
+            linkAxis = "X"
+            pcall(function()
+                local o, e, r = {}, {}, {}
+                StaticFindObject("/Script/Engine.Default__KismetSystemLibrary"):GetComponentBounds(c, o, e, r)
+                if (e.Z or 0) > (e.X or 0) and (e.Z or 0) > (e.Y or 0) then linkAxis = "Z" elseif (e.Y or 0) > (e.X or 0) then linkAxis = "Y" end
+                linkAxis = linkAxis .. string.format(" %.0f", 2 * math.max(e.X or 0, e.Y or 0, e.Z or 0))
+            end)
+            wlog("Mind link: the model runs along %s cm", linkAxis)
+        end
+        local ax, len0 = linkAxis:match("^(%a) (%d+)")
+        len0 = math.max(1, tonumber(len0) or 100)
+        local thick = CFG.MIND_LINK_THICK or 8
+        local t0 = os.clock()
+        addJob("mindLinkMesh", function()
+            if not (valid(a) and valid(pawn) and valid(n)) then return false end
+            local p0, p1 = nil, nil
+            pcall(function() p0 = pawn.Mesh:GetSocketLocation(FName(CFG.MIND_CHAIN_HAND or "hand_r")) end)
+            if not (p0 and (p0.X ~= 0 or p0.Y ~= 0)) then p0 = locOf(pawn) end
+            pcall(function() p1 = n.Mesh:GetSocketLocation(FName("head")) end)
+            if not (p1 and (p1.X ~= 0 or p1.Y ~= 0)) then p1 = locOf(n) end
+            local dx, dy, dz = p1.X - p0.X, p1.Y - p0.Y, p1.Z - p0.Z
+            local d = math.sqrt(dx * dx + dy * dy + dz * dz)
+            local yaw = math.deg(math.atan(dy, dx))
+            local pitch = math.deg(math.atan(dz, math.sqrt(dx * dx + dy * dy)))
+            local rot = { Pitch = pitch, Yaw = yaw, Roll = 0 }
+            local sc = { X = d / len0, Y = thick, Z = thick }
+            if ax == "Z" then rot = { Pitch = pitch - 90, Yaw = yaw, Roll = 0 }; sc = { X = thick, Y = thick, Z = d / len0 }
+            elseif ax == "Y" then rot = { Pitch = 0, Yaw = yaw - 90, Roll = -pitch }; sc = { X = thick, Y = d / len0, Z = thick } end
+            -- (the model's middle at the middle of the line: it's centred on its origin)
+            local mid3 = { X = (p0.X + p1.X) / 2, Y = (p0.Y + p1.Y) / 2, Z = (p0.Z + p1.Z) / 2 }
+            pcall(function()
+                a:K2_SetActorLocationAndRotation(mid3, rot, false, {}, true)
+                a:SetActorScale3D(sc)
+            end)
+            return os.clock() - t0 < secs
+        end, function() if valid(a) then pcall(function() a:K2_DestroyActor() end) end end)
+    end
     local function linkLook(ctx, n, power)
         if CFG.MIND_LINK_LOOK == false then return end
         local pawn, pc = ctx.pawn, ctx.pc
@@ -6763,6 +6847,7 @@ end)()
                 wlog("Mind chain: beam %s, target glow %s", beam and "on" or "not found", glow and "on" or "not found")
             end
         end
+        if CFG.MIND_LINK_MESH ~= false then pcall(linkMesh, pawn, n, col, CFG.MIND_LINK_SECONDS or 1.5) end
         poses[OK.keyOf(pawn)] = { pawn = pawn, untilT = os.clock() + (CFG.MIND_LINK_SECONDS or 1.5), target = n }
         if not state.linkLogged then
             state.linkLogged = true
@@ -6905,6 +6990,11 @@ end)()
         -- (Silhouette's atomizer guns fire very fast in her fight: the record had one slow shot)
         local at = guns["BP_Weapon_Boss_AtomizerBeam"]
         if at then at.salvoMin, at.salvoMax, at.gap, at.clip, at.reload = 30, 30, CFG.ATOMIZER_GAP or 0.07, 60, 1.2 end
+        -- (Armquist's machine gun: recorded from single scripted shots; it's a minigun)
+        local amg = guns["BP_Weapon_BossProjectile"]
+        if amg and (amg.proj or ""):find("Armquist", 1, true) then
+            amg.salvoMin, amg.salvoMax, amg.gap, amg.clip, amg.reload, amg.spread = 40, 40, CFG.ARMQUIST_GUN_GAP or 0.06, 120, 1.5, 2.5
+        end
         -- (her Shockomator beam wouldn't fire by itself: a stream of her atomizer shots stands in)
         if at and not guns["BP_Weapon_BossBeam_Shockomator"] and CFG.SHOCKOMATOR_STANDIN ~= false then
             guns["BP_Weapon_BossBeam_Shockomator"] = { proj = at.proj, salvoMin = 40, salvoMax = 40, gap = 0.04, reload = 1.5,
@@ -7743,6 +7833,7 @@ end)()
         if valid(h.img) and h.oldRes then pcall(function() h.img:SetBrushResourceObject(h.oldRes) end) end
         if valid(h.img) and h.oldTint then pcall(function() h.img:SetColorAndOpacity(h.oldTint) end) end
         if valid(h.pct) and h.pctVis then pcall(function() h.pct:SetVisibility(h.pctVis) end) end
+        if valid(h.pct) and h.pctText and h.pctName then pcall(function() h.pct:SetText(FText(h.pctText)) end); h.pctName = nil end
         if valid(h.zap) and h.zapVis then pcall(function() h.zap:SetVisibility(h.zapVis) end) end
         for _, b in pairs(h.big or {}) do
             if valid(b.w) then
@@ -7765,6 +7856,9 @@ end)()
     -- cyan lock-on brackets hidden meanwhile
     local RET = { default = "Crosshair_GRD_Disintegrator", majestic = "PSI_Marker", rocket = "SHOOT_Marker" }
     local function reticleFor(n)
+        -- (Silhouette's atomizers: prototype 10; Majestic's revolver and Tommy gun: 3)
+        if n:find("Atomizer", 1, true) then return CFG.GUN_RETICLE_ATOMIZER or "Crosshair_UFO_Death_Ray" end
+        if n:find("MajesticRevolver", 1, true) or n:find("TommyGun", 1, true) then return CFG.GUN_RETICLE or RET.default end
         if n:find("Majestic", 1, true) then return CFG.GUN_RETICLE_MAJESTIC or RET.majestic end
         if n:find("Homing", 1, true) or n:find("Bazooka", 1, true) or n:find("Rocket", 1, true) then return CFG.GUN_RETICLE_ROCKET or RET.rocket end
         return CFG.GUN_RETICLE or RET.default
@@ -7846,7 +7940,7 @@ end)()
                             pcall(function() h.oldRes = h.img.Brush.ResourceObject end)
                             pcall(function() local c = h.img.ColorAndOpacity; h.oldTint = { R = c.R, G = c.G, B = c.B, A = c.A } end)
                         end
-                        if h.pct then pcall(function() h.pctVis = h.pct:GetVisibility() end) end
+                        if h.pct then pcall(function() h.pctVis = h.pct:GetVisibility(); h.pctText = h.pct:GetText():ToString() end) end
                         if h.zap then pcall(function() h.zapVis = h.zap:GetVisibility() end) end
                         slotHud[i] = h
                         if not state.gunHudLogged then
@@ -7856,7 +7950,8 @@ end)()
                     end
                     -- the icon on screen: SB_ActiveSlot's widget (a new one at each weapon switch)
                     pcall(function()
-                        local shown = slotW.SB_ActiveSlot:GetChildAt(0)
+                        local sb = subObj(slotW, "SB_ActiveSlot")
+                        local shown = sb and sb:GetChildAt(0)
                         local img = valid(shown) and subObj(shown, "Image_Icon") or nil
                         if img and not (h.img and OK.keyOf(h.img) == OK.keyOf(img)) then
                             if valid(h.img) and h.oldRes then pcall(function() h.img:SetBrushResourceObject(h.oldRes) end) end
@@ -7931,7 +8026,16 @@ end)()
                         end)
                     end) end
                     if h.zap then pcall(function() if h.zap:GetVisibility() ~= 1 then h.zap:SetVisibility(1) end end) end
-                    if h.pct then pcall(function() if h.pct:GetVisibility() ~= 1 then h.pct:SetVisibility(1) end end) end
+                    -- the gun's name where the charge percent goes (in case the picture doesn't show)
+                    if h.pct then pcall(function()
+                        local nm = (state.gunNice and state.gunNice(p.gunPick)) or p.gunPick
+                        if CFG.GUN_HUD_NAME == false then
+                            if h.pct:GetVisibility() ~= 1 then h.pct:SetVisibility(1) end
+                        else
+                            if h.pct:GetVisibility() ~= 4 then h.pct:SetVisibility(4) end
+                            if h.pctName ~= nm or h.pct:GetText():ToString() ~= nm then h.pct:SetText(FText(nm)); h.pctName = nm end
+                        end
+                    end) end
                     -- the rounds left (the game writes its own gun's ammo here every so often)
                     if h.ammo then
                         local g = guns[p.gunPick]

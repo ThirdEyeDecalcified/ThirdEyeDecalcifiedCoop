@@ -670,7 +670,7 @@ add({ key = "x_conc", page = 3, label = "Endless concentration (mind powers)", o
 -- TEST Fragile people: everyone near you goes down from one hit (one-hit kills)
 ------------------------------------------------------------------------------------------
 local fragile = { mode = "Off", touched = {} }
-add({ key = "x_fragile", page = 4, label = "TEST  One-hit kills (people near you are fragile)", options = { "Off", "On" },
+add({ key = "x_fragile", page = 4, label = "One-hit kills (people near you are fragile)", options = { "Off", "On" },
     get = function() return fragile.mode end,
     set = function(v) fragile.mode = v; log("Trainer: one-hit kills %s", v) end,
     reset = function() fragile.mode = "Off"; fragile.touched = {} end })
@@ -1021,7 +1021,7 @@ feature("f_coop", "Co-op extras (revive, shared pickups, tags, own shield bars, 
         ["Dark green"] = { 0.01, 0.07, 0.03 },
         ["Dark red"] = { 0.1, 0.01, 0.01 },
     }
-    local OPS = { ["Solid"] = 0.98, ["Standard"] = 0.93, ["See-through"] = 0.8, ["Very see-through"] = 0.65 }
+    local OPS = { ["Solid"] = 0.98, ["Standard"] = 0.93, ["See-through"] = 0.8, ["Very see-through"] = 0.65, ["Transparent"] = 0.0 }
     local look = { accent = "Cyan (standard)", hi = "Yellow (standard)", bg = "Deep teal (standard)", op = "Standard" }
     local function apply()
         local a, h, b = ACCENTS[look.accent], HIGHS[look.hi], BGS[look.bg]
@@ -1045,8 +1045,9 @@ feature("f_coop", "Co-op extras (revive, shared pickups, tags, own shield bars, 
     add({ key = "x_look_bg", page = 14, label = "Background", options = keys(BGS, "Deep teal (standard)"),
         get = function() return look.bg end, set = function(v) look.bg = v; apply() end })
     for _, fp in pairs(state.MOD_FONTS or {}) do if fp and state.bankAdd then state.bankAdd(fp) end end
-    add({ key = "x_look_font", page = 14, label = "Font for the words over people's heads (FROZEN, BURNING, PK) and name tags (TEST)",
-        options = { "Game HUD font", "Exo", "Gruppo", "Alien lines" },
+    add({ key = "x_look_font", page = 14, label = "Font for the words over people's heads (FROZEN, BURNING, PK) and name tags",
+        options = { "Game HUD font", "Wensley (world words)", "License plate (world words)", "Exo", "Gruppo", "Alien lines",
+            "EB Garamond", "IM Fell English", "Lato Black", "League Gothic" },
         get = function() return state.modFont or "Game HUD font" end,
         set = function(v)
             state.modFont = (v ~= "Game HUD font") and v or nil
@@ -1054,7 +1055,7 @@ feature("f_coop", "Co-op extras (revive, shared pickups, tags, own shield bars, 
             state.worldFontLogged = nil
             log("Trainer: world words font %s (new words use it)", v)
         end })
-    add({ key = "x_look_op", page = 14, label = "Background see-through", options = { "Standard", "Solid", "See-through", "Very see-through" },
+    add({ key = "x_look_op", page = 14, label = "Background see-through", options = { "Standard", "Solid", "See-through", "Very see-through", "Transparent" },
         get = function() return look.op end, set = function(v) look.op = v; apply() end })
 end)()
 
@@ -1089,6 +1090,13 @@ OK.addTickJob("guardKeep", 0.5, function()
                     if not g.calmed then g.calmed = true; log("Bodyguard: %s was after a player: called off", OK.shortName(g.a)) end
                 end
             end)
+            -- the hearts over their heads, as people Crypto has following him wear
+            if CFG.GUARD_HEARTS ~= false and state.playFx and not (g.fx and valid(g.fx)) and os.clock() >= (g.fxAt or 0) then
+                g.fxAt = os.clock() + 5
+                local okF, fx = pcall(state.playFx, CFG.GUARD_HEARTS_FX or "loveHearts", nil, 1.0, subObj(g.a, "Mesh"))
+                if okF and fx then g.fx = fx end
+                if not state.guardHeartsLogged then state.guardHeartsLogged = true; log("Bodyguard hearts: %s", (okF and fx) and "on" or "the effect wasn't there") end
+            end
         end
     end
 end)

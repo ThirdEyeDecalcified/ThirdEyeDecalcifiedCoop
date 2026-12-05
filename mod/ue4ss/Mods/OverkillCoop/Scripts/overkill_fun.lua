@@ -1225,7 +1225,9 @@ end)()
         return ok
     end
     for _, t in ipairs(TYPES) do
-        add({ key = "x_dmg" .. t.n, page = P_COMBAT, label = "Damage: " .. t.label .. " (TEST)", options = OPTS,
+        -- (one weapon's slider: on the Projectiles page with its shots; the ones that cover
+        -- many weapons stay on Combat)
+        add({ key = "x_dmg" .. t.n, page = (t.n == 1) and P_COMBAT or 8, label = "Damage: " .. t.label, options = OPTS,
             get = function() return dm.scale[t.n] or "1x" end,
             set = function(v) dm.scale[t.n] = v; apply(); flog("Damage %s %s", t.label, v) end })
     end
@@ -1234,7 +1236,7 @@ end)()
     add({ key = "x_gunreal", page = P_COMBAT, label = "Human guns vs people", options = { "Game's own damage", "Realistic (deadly, head hits 4x)" },
         get = function() return state.humanGunReal == true and "Realistic (deadly, head hits 4x)" or "Game's own damage" end,
         set = function(v) state.humanGunReal = v:find("Realistic", 1, true) ~= nil; flog("Human guns vs people: %s", v) end })
-    add({ key = "x_dmghuman", page = P_COMBAT, label = "Damage: human guns Crypto fires (TEST)", options = OPTS,
+    add({ key = "x_dmghuman", page = P_COMBAT, label = "Damage: human guns Crypto fires", options = OPTS,
         get = function() return dm.human or "1x" end,
         set = function(v) dm.human = v; state.humanGunDmg = tonumber(v:match("[%d%.]+")) or 1; flog("Damage human guns %s", v) end })
     add({ key = "x_dmgbuild", page = P_COMBAT, label = "Every weapon hurts buildings (TEST)", options = { "Off", "On" },

@@ -266,6 +266,24 @@ function HUD.build(i, pp)
         pcall(function() rim:SetContent(glass) end)
         pcall(function() rim:SetRenderShear({ X = -12, Y = 0 }) end)
         pcall(function() local sl = v:AddChildToVerticalBox(rim); sl:SetHorizontalAlignment(0); sl:SetPadding({ Left = 6, Top = 6, Right = 0, Bottom = 6 }) end)
+        -- a boss: its phases as lightning bolts under the bar, as the game's own boss bar
+        -- (each phase's bar runs down to nothing, a bolt goes out, the bar starts full again)
+        local bolts = {}
+        if isBoss(pp.n) then
+            local phases = 0
+            pcall(function() phases = pp.n.m_pBossDataAsset.m_aPhases:GetArrayNum() end)
+            if type(phases) == "number" and phases > 1 then
+                local brow = U("HorizontalBox", tree, nm("PupBolts"))
+                for k = 1, math.min(6, phases) do
+                    -- (a slanted orange mark: a bolt in the game's own font wasn't sure to draw)
+                    local bt = ui.border(tree, { R = 1, G = 0.62, B = 0.15, A = 1 }, 0)
+                    bolts[k] = bt
+                    pcall(function() bt:SetRenderShear({ X = -25, Y = 0 }) end)
+                    pcall(function() local sl = brow:AddChildToHorizontalBox(ui.sized(tree, bt, 8, 20)); sl:SetPadding({ Left = 6, Top = 0, Right = 6, Bottom = 0 }) end)
+                end
+                pcall(function() local sl = v:AddChildToVerticalBox(brow); sl:SetHorizontalAlignment(2) end)
+            end
+        end
         local fillBox = nil
         local gun = line("", 14, COL.white)
         local status = line("", 14, COL.yellow)
@@ -275,7 +293,7 @@ function HUD.build(i, pp)
         pcall(function() w:SetVisibility(4) end)          -- (never takes clicks)
         if not pcall(function() w:AddToPlayerScreen(6) end) then plog("P%d puppet HUD: couldn't put it on screen", i) return end
         pcall(function() w:SetAlignmentInViewport({ X = 0, Y = 1 }) end)
-        HUD[i] = { w = w, gun = gun, status = status, ctl = ctl, pills = pills, bar = BAR, shown = {}, nextAt = 0, placeAt = 0 }
+        HUD[i] = { w = w, gun = gun, status = status, ctl = ctl, pills = pills, bolts = bolts, bar = BAR, shown = {}, nextAt = 0, placeAt = 0 }
         plog("P%d puppet HUD up for %s", i, niceBody(pp.n))
     end)
     if not okB then plog("P%d puppet HUD failed: %s", i, tostring(err)) end
@@ -320,15 +338,21 @@ function HUD.update(i, pp, now)
     end
     local n = pp.n
     local hp = OK.healthRatio(n)
-    -- a boss's health comes in phases (Robo-Prez's three bars): the pills are split into
-    -- one group per phase, spent phases dark, the current one by its health, the rest full
-    if isBoss(n) and type(hp) == "number" then
-        local phases, cur = 0, 0
-        pcall(function() phases = n.m_pBossDataAsset.m_aPhases:GetArrayNum() end)
+    -- a boss's health comes in phases, as the game shows it: the bar is the current phase's
+    -- health (it empties, then starts full again), and a lit bolt for each phase still to go
+    local boss = isBoss(n)
+    if boss and type(hp) == "number" and h.bolts and #h.bolts > 0 then
+        local phases, cur = #h.bolts, 0
         pcall(function() cur = n.m_iCurrentPhase end)
-        if type(phases) == "number" and phases > 1 and type(cur) == "number" then
+        if type(cur) == "number" then
             cur = math.max(0, math.min(phases - 1, cur))
-            hp = (phases - 1 - cur + math.max(0, math.min(1, hp))) / phases
+            local left = phases - cur
+            if h.shown.bolts ~= left then
+                h.shown.bolts = left
+                for k, bt in ipairs(h.bolts) do
+                    pcall(function() bt:SetBrushColor(k <= left and { R = 1, G = 0.62, B = 0.15, A = 1 } or { R = 0.2, G = 0.15, B = 0.1, A = 0.5 }) end)
+                end
+            end
             if not h.phaseLogged then h.phaseLogged = true; plog("P%d puppet HUD: %s has %d health phases (on %d)", i, short(n:GetClass()), phases, cur + 1) end
         end
     end
@@ -339,7 +363,8 @@ function HUD.update(i, pp, now)
             h.shown.hp = on
             local low = hp < 0.3
             for k, pb in ipairs(h.pills) do
-                local col = k <= on and (low and { R = 1, G = 0.35, B = 0.25, A = 1 } or state.wheelUI.COL.cyan) or { R = 0.05, G = 0.18, B = 0.22, A = 0.7 }
+                local full = boss and { R = 1, G = 0.55, B = 0.12, A = 1 } or state.wheelUI.COL.cyan
+                local col = k <= on and ((low and not boss) and { R = 1, G = 0.35, B = 0.25, A = 1 } or full) or { R = 0.05, G = 0.18, B = 0.22, A = 0.7 }
                 pcall(function() pb:SetBrushColor(col) end)
             end
         end
@@ -788,6 +813,23 @@ OK.addTickJob("puppet", 0.0, function()
                     pcall(function() local c = n:GetController(); c:StopMovement(); c:K2_ClearFocus() end)
                     pcall(function() n:SetCurrentTarget(nil) end)
                     pcall(function() n:GetController():GetBlackboardComponent():ClearValue(FName("AttackTarget")) end)
+                    -- (their own attack can leave its pace and turning behind: Armquist's charge
+                    -- left him very fast and slow to turn) back to the puppet's own
+                    pp.running = nil
+                    pcall(function() n.CharacterMovement.MaxWalkSpeed = pp.jog end)
+                    pcall(function()
+                        local rr = n.CharacterMovement.RotationRate
+                        if (rr.Yaw or 0) < (CFG.PUPPET_TURN_RATE or 360) then n.CharacterMovement.RotationRate = { Pitch = rr.Pitch, Yaw = CFG.PUPPET_TURN_RATE or 360, Roll = rr.Roll } end
+                    end)
+                    pcall(function() n.CharacterMovement.bOrientRotationToMovement = true end)
+                end
+                -- (and checked every second: a routine can change them mid-walk)
+                if not pp.aiUntil and now >= (pp.paceAt or 0) then
+                    pp.paceAt = now + 1
+                    pcall(function()
+                        local want = pp.running and pp.jog * (CFG.PUPPET_RUN or 2.2) or pp.jog
+                        if math.abs((n.CharacterMovement.MaxWalkSpeed or want) - want) > 5 then n.CharacterMovement.MaxWalkSpeed = want end
+                    end)
                 end
                 if pp.aiUntil then mag = 0 end
                 if mag > 0.18 then
@@ -813,10 +855,34 @@ OK.addTickJob("puppet", 0.0, function()
                     local okL = pcall(function() n.Mesh:GetAnimInstance():G2ABossLeapAction() end)
                     plog("boss leap %s", okL and "asked for" or "not available")
                 elseif edge("Gamepad_FaceButton_Bottom") then
-                    local v = { X = 0, Y = 0, Z = 0 }
-                    pcall(function() v = n.CharacterMovement.Velocity end)
-                    pcall(function() n:LaunchCharacter({ X = (v.X or 0) * 0.3, Y = (v.Y or 0) * 0.3, Z = CFG.PUPPET_JUMP or 760 }, false, true) end)
+                    -- people: a real jump (the character's own, as Holobob's), not a launch:
+                    -- launched, a person was knocked over
+                    local okJ = false
+                    if not isBoss(n) and CFG.PUPPET_REAL_JUMP ~= false then
+                        okJ = pcall(function()
+                            n.CharacterMovement.JumpZVelocity = CFG.PUPPET_JUMP_PERSON or 520
+                            n:Jump()
+                        end)
+                        if okJ then OK.later(0.25, "puppetJumpStop" .. i, function() if valid(n) then pcall(function() n:StopJumping() end) end end) end
+                    end
+                    if not okJ then
+                        local v = { X = 0, Y = 0, Z = 0 }
+                        pcall(function() v = n.CharacterMovement.Velocity end)
+                        pcall(function() n:LaunchCharacter({ X = (v.X or 0) * 0.3, Y = (v.Y or 0) * 0.3, Z = CFG.PUPPET_JUMP or 760 }, false, true) end)
+                    end
                     pp.jumpAt = now
+                end
+                -- a person left lying (a fall, a hit): back up by themselves after a moment
+                if not isBoss(n) and state.wIsLimp then
+                    local limp = false
+                    pcall(function() limp = state.wIsLimp(n) end)
+                    if limp then
+                        pp.limpSince = pp.limpSince or now
+                        if now - pp.limpSince > (CFG.PUPPET_AUTO_STAND or 3.0) and now - (pp.standTried or 0) > 2 then
+                            pp.standTried = now
+                            standUp(n, pp)
+                        end
+                    else pp.limpSince = nil end
                 end
                 -- Y: ragdoll on purpose; they get back up by themselves
                 if edge("Gamepad_FaceButton_Top") and state.wheelGoLimp then
