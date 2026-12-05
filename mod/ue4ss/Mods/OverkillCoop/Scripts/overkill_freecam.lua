@@ -636,7 +636,11 @@ end
 -- has loaded. Then everything is switched back on.
 local locked = {}          -- widget key -> widget switched off by the lock
 local lockScanAt, pcLocked = 0, false
+-- (the menu map is up: from its very first screen, "press any key to start the invasion",
+-- not only once the main menu shows; the intro videos before it can still be skipped)
 local function menuUp()
+    local okW, wn = pcall(function() return OK.nameOf(OK.getWorld()) end)
+    if okW and wn and wn:find("/Menus/", 1, true) then return true end
     for _, uw in ipairs(FindAllOf("UserWidget") or {}) do
         if valid(uw) and OK.nameOf(uw):find("MainMenu", 1, true) then
             local okV, vis = pcall(function() return uw:IsVisible() end)
@@ -645,6 +649,9 @@ local function menuUp()
     end
     return false
 end
+-- the player controller's own input component blocks everything under it (the menus'
+-- "any key" and their button actions) while the mod loads
+local blockedIC = nil
 local function lockMenu()
     local now = os.clock()
     if now < lockScanAt then return end
@@ -665,10 +672,19 @@ local function lockMenu()
             end
         end
     end
+    local pc = OK.player1Controller()
     if not pcLocked then
-        local pc = OK.player1Controller()
         if valid(pc) then pcall(function() pc:DisableInput(pc) end); pcLocked = true end
     end
+    if valid(pc) then pcall(function()
+        local ic = pc.InputComponent
+        if valid(ic) and ic.bBlockInput ~= true then ic.bBlockInput = true; blockedIC = ic end
+    end) end
+    -- (keyboard and pad go to the loading screen, not the menu)
+    pcall(function() if loadW and not loadW:HasKeyboardFocus() then
+        StaticFindObject("/Script/UMG.Default__WidgetBlueprintLibrary"):SetInputMode_UIOnlyEx(pc, loadW, 0)
+        loadW:SetKeyboardFocus()
+    end end)
 end
 local function unlockMenu()
     local n = 0
@@ -676,6 +692,8 @@ local function unlockMenu()
         if valid(uw) then pcall(function() uw:SetIsEnabled(true) end); n = n + 1 end
     end
     locked = {}
+    if blockedIC and valid(blockedIC) then pcall(function() blockedIC.bBlockInput = false end) end
+    blockedIC = nil
     if pcLocked then
         local pc = OK.player1Controller()
         if valid(pc) then pcall(function() pc:EnableInput(pc) end) end
@@ -730,6 +748,7 @@ OK.addTickJob("loadScreen", 0.1, function()
     -- of a couple of seconds where the menu could be used), or once loading has begun
     if not valid(loadW) then
         if not (state.bankFilled or menuUp()) then return end
+        if not state.loadLockAt then state.loadLockAt = os.clock() end
         if not buildLoadScreen() then return end
         log("Loading screen: menu locked until the mod has loaded")
     end
@@ -758,5 +777,18 @@ for _, fn in ipairs({ "/Script/BFGCore.BFGGameFlowState_LoadGame:StartLoadGame",
         local early = state.loadScreenUp or not state.bankDoneAt
         log("Game start (%s)%s", fn:match(":(.+)$"),
             early and string.format(": the mod hadn't finished loading (%s)", pr and (pr.done .. " / " .. pr.total) or "not begun") or ": the mod was ready")
+        if early then state.startedEarly = true end
     end)
 end
+
+-- a game started before the mod was ready (should no longer happen): said on screen once the
+-- map is up, and the lock comes back next time the menu shows
+OK.onWorldChange(function()
+    if not state.bankDoneAt then loadGone = false end
+end)
+OK.addTickJob("startedEarly", 3.0, function()
+    if not (state.startedEarly and state.inLiveMap and state.toast) then return end
+    if state.mapQuietUntil and os.clock() < state.mapQuietUntil + 3 then return end
+    state.startedEarly = nil
+    pcall(state.toast, "Third Eye hadn't finished loading: quit to the main menu and let it finish", 10, { R = 1, G = 0.4, B = 0.3, A = 1 })
+end)

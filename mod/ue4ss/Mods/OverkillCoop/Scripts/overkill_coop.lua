@@ -7507,7 +7507,7 @@ end)
     local total = 0
     addTickJob("assetBank", 0, function()
         if state.inLiveMap or not state.mapQuietUntil or state.mapQuietUntil == math.huge then return end
-        if os.clock() < state.mapQuietUntil + 2 then return end   -- (the menu settles first)
+        if os.clock() < state.mapQuietUntil + (CFG.BANK_START_DELAY or 0.5) then return end   -- (the menu settles first)
         if not state.bankFilled then
             state.bankFilled = true; refill(); total = #queue
             state.bankProgress = { done = 0, total = total }
@@ -11871,7 +11871,8 @@ end)()
 --   F5 Player 1 to Player 2   F6 shuffle everyone's look   F7 free camera
 --   F8 mark a bug: the last 12 seconds go into the log with a numbered marker
 ------------------------------------------------------------------------------------------
-if CFG.F_KEYS ~= false then
+;(function()   -- (in its own function: the file's main body is at Lua's 200-local limit)
+    if CFG.F_KEYS == false then return end
     local bind = state.realBind or RegisterKeyBind
     local F = {
         { "F1", "trainer", function() if state.trainerToggle then state.trainerToggle() end end },
@@ -11904,4 +11905,4 @@ if CFG.F_KEYS ~= false then
         end
     end
     log("F keys: %s", table.concat(names, " | "))
-end
+end)()
