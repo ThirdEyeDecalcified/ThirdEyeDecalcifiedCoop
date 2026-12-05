@@ -177,7 +177,7 @@ local function U(cn, tree, base) uid = uid + 1; return StaticConstructObject(Sta
 local function text(tree, str, size, col)
     local t = U("TextBlock", tree, "T")
     pcall(function() t:SetText(FText(str)) end)
-    if not (state.applyGameFont and state.applyGameFont(t, size)) then pcall(function() local f = t.Font; f.Size = size; t:SetFont(f) end) end
+    if not ((state.applyModFont or state.applyGameFont) and (state.applyModFont or state.applyGameFont)(t, size)) then pcall(function() local f = t.Font; f.Size = size; t:SetFont(f) end) end
     pcall(function() t:SetColorAndOpacity({ SpecifiedColor = col or { R = 1, G = 1, B = 1, A = 1 }, ColorUseRule = 0 }) end)
     pcall(function() t:SetShadowOffset({ X = 1, Y = 1 }) end)
     pcall(function() t:SetShadowColorAndOpacity({ R = 0, G = 0, B = 0, A = 0.9 }) end)
@@ -460,6 +460,7 @@ local HOLD_KEYS = { "Gamepad_FaceButton_Bottom", "Gamepad_FaceButton_Right", "Ga
     "Gamepad_LeftThumbstick", "Gamepad_RightThumbstick", "Gamepad_Special_Right" }
 local selAt, selFired = nil, false
 OK.addTickJob("mapSelectHold", 0.1, function()
+    if CFG.MAP_ON_SELECT == false then selAt = nil return end   -- (Welcome page: Mod features)
     local pc = OK.player1Controller()
     if not valid(pc) or state.trainerOpen then selAt = nil return end
     local sel = OK.kbDown(pc, "Gamepad_Special_Left")

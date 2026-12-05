@@ -687,7 +687,7 @@ OK.onWorldChange(function() fragile.mode = "Off" end)
 ------------------------------------------------------------------------------------------
 -- TEST Bullet time: people near you move in slow motion (you don't)
 ------------------------------------------------------------------------------------------
-local SLOWS = { ["Off"] = 1.0, ["Half speed"] = 0.5, ["Slow"] = 0.25, ["Crawl"] = 0.1 }
+local SLOWS = { ["Off"] = 1.0, ["Half speed"] = 0.5, ["Slow"] = 0.25, ["Crawl"] = 0.1, ["Frozen (filming)"] = 0.0 }
 local slow = { mode = "Off", touched = {} }
 local function applySlow()
     local f = SLOWS[slow.mode] or 1.0
@@ -700,8 +700,32 @@ local function applySlow()
             slow.touched[k] = f ~= 1.0 and n or nil
         end
     end
+    -- (frozen: the traffic stops too)
+    if f == 0.0 or slow.carsTouched then
+        for _, v in ipairs(state.wheelCars and state.wheelCars() or {}) do
+            if valid(v) then
+                local k = OK.keyOf(v)
+                if f == 0.0 or slow.touched[k] then
+                    pcall(function() v.CustomTimeDilation = (f == 0.0) and 0.0 or 1.0 end)
+                    slow.touched[k] = (f == 0.0) and v or nil
+                end
+            end
+        end
+        slow.carsTouched = f == 0.0 or nil
+    end
 end
-add({ key = "x_slow", page = 4, label = "TEST  Bullet time for people near you", options = { "Off", "Half speed", "Slow", "Crawl" },
+-- NumPad * : freeze / unfreeze everyone but the players (for filming), no trainer needed
+pcall(state.realBind or RegisterKeyBind, Key.MULTIPLY, function()
+    OK.runGame("freezeKey", function()
+        if slow.mode == "Frozen (filming)" then
+            slow.mode = "Off"
+            for _, n in pairs(slow.touched) do if valid(n) then pcall(function() n.CustomTimeDilation = 1.0 end) end end
+            slow.touched = {}
+        else slow.mode = "Frozen (filming)"; applySlow() end
+        log("NumPad *: everyone %s", slow.mode == "Off" and "moving again" or "frozen")
+    end)
+end)
+add({ key = "x_slow", page = 4, label = "TEST  Bullet time for people near you (NumPad * = frozen)", options = { "Off", "Half speed", "Slow", "Crawl", "Frozen (filming)" },
     get = function() return slow.mode end,
     set = function(v) slow.mode = v; applySlow(); log("Trainer: bullet time %s", v) end,
     reset = function()
@@ -938,6 +962,8 @@ feature("f_panel", "Power panel and concentration meter", { "WHEEL_PANEL" })
 featureRow({ key = "f_pk", page = 1, label = "PK overhaul (hold / push / pull, sizes, throws)", options = { "On", "Off" },
     get = function() return (state.pkIsEnabled and not state.pkIsEnabled()) and "Off" or "On" end,
     set = function(v) if state.pkSetEnabled then state.pkSetEnabled(v ~= "Off") end; log("Mod features: PK overhaul %s", v) end })
+feature("f_map", "Map on a held Select / Back button", { "MAP_ON_SELECT" })
+feature("f_bosswarm", "Boss warm-up in the main menu (lets the trainer spawn bosses)", { "WARM_SPAWN" })
 feature("f_recorder", "Test recorder (Guide button writes the last 12 s to the log)", { "TEST_RECORDER" })
 -- co-op: everything that only runs while Player 2 is in. The fixes split screen can't work
 -- without (each player's HUD, radar, aim and markers) only ever run in split screen, so a
@@ -953,14 +979,17 @@ feature("f_coop", "Co-op extras (revive, shared pickups, tags, own shield bars, 
 ------------------------------------------------------------------------------------------
 ;(function()
     local NOW = "(as now)"
-    for slot = 2, 4 do
-        add({ key = "x_skinpick" .. slot, page = 13, label = "Player " .. slot .. " skin",
+    add({ key = "x_skinshuffle", page = 13, label = "Shuffle everyone's look (also F10)", options = { "-", "Shuffle now" },
+        get = function() return "-" end,
+        set = function(v) if v == "Shuffle now" and state.shuffleLooks then state.shuffleLooks() end end })
+    for slot = 1, 4 do
+        add({ key = "x_skinpick" .. slot, page = 13, label = "Player " .. slot .. " skin" .. (slot == 1 and " (look only: not saved, the mothership pick stays)" or ""),
             options = function()
                 local o = { NOW }
                 for _, n in ipairs(state.skinList and state.skinList() or {}) do o[#o + 1] = n end
                 return o
             end,
-            show = function() return slot == 2 and valid(state.p2) or (slot >= 3 and state.extraPlayers and valid(state.extraPlayers[slot])) end,
+            show = function() return slot == 1 or (slot == 2 and valid(state.p2)) or (slot >= 3 and state.extraPlayers and valid(state.extraPlayers[slot])) end,
             get = function() return (state.skinOf and state.skinOf(slot)) or NOW end,
             set = function(v) if v ~= NOW and state.setSkinFor then state.setSkinFor(slot, v) end end })
     end
@@ -1013,6 +1042,11 @@ feature("f_coop", "Co-op extras (revive, shared pickups, tags, own shield bars, 
         get = function() return look.hi end, set = function(v) look.hi = v; apply() end })
     add({ key = "x_look_bg", page = 14, label = "Background", options = keys(BGS, "Deep teal (standard)"),
         get = function() return look.bg end, set = function(v) look.bg = v; apply() end })
+    for _, fp in pairs(state.MOD_FONTS or {}) do if fp and state.bankAdd then state.bankAdd(fp) end end
+    add({ key = "x_look_font", page = 14, label = "Font for the mod's own words outside this menu (TEST)",
+        options = { "Game HUD font", "Exo", "Gruppo", "Alien lines" },
+        get = function() return state.modFont or "Game HUD font" end,
+        set = function(v) state.modFont = (v ~= "Game HUD font") and v or nil; log("Trainer: mod text font %s (new labels use it)", v) end })
     add({ key = "x_look_op", page = 14, label = "Background see-through", options = { "Standard", "Solid", "See-through", "Very see-through" },
         get = function() return look.op end, set = function(v) look.op = v; apply() end })
 end)()

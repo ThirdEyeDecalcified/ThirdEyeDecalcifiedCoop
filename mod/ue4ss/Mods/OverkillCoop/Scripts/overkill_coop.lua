@@ -3263,8 +3263,10 @@ end
 -- a chosen skin by name, for any player (the trainer's skin rows): 1 = Player 1's look only
 state.skinList = function() return loadSkinList() end
 state.setSkinFor = function(slot, tag)
-    local pc = slot == 2 and state.p2 or (slot >= 3 and state.extraPlayers and state.extraPlayers[slot]) or nil
-    local label = "P" .. slot
+    -- (Player 1: the look only, never written to the save - the game still thinks they wear
+    -- what they picked at the mothership)
+    local pc = slot == 1 and player1Controller() or slot == 2 and state.p2 or (slot >= 3 and state.extraPlayers and state.extraPlayers[slot]) or nil
+    local label = slot == 1 and "P1V" or ("P" .. slot)
     if not valid(pc) then log("Skins: Player %d isn't in the game", slot) return end
     local list = loadSkinList()
     local want = nil
@@ -3282,9 +3284,30 @@ state.setSkinFor = function(slot, tag)
 end
 state.skinOf = function(slot)
     local list = loadSkinList()
-    local idx = state.skinIdx and state.skinIdx["P" .. slot]
+    local idx = state.skinIdx and state.skinIdx[slot == 1 and "P1V" or ("P" .. slot)]
     return idx and list[idx] or nil
 end
+-- F10: shuffle everyone's look - a random skin for each player (Player 1's look only), and
+-- random colours for their skin parts, eyes and suit lights (the trainer's rows for them)
+state.shuffleLooks = function()
+    local list = loadSkinList()
+    local SHUF = { "p_skinbody", "p_skinhead", "p_skinjetpack", "p_eyes", "p_lights" }
+    for slot = 1, 4 do
+        local pc = slot == 1 and player1Controller() or slot == 2 and state.p2 or (state.extraPlayers and state.extraPlayers[slot])
+        if valid(pc) then
+            if #list > 0 then pcall(state.setSkinFor, slot, list[math.random(#list)]) end
+            for _, e in ipairs(state.trainerExtras or {}) do
+                for _, pre in ipairs(SHUF) do
+                    if e.key == pre .. slot and type(e.options) == "table" and #e.options > 0 then
+                        pcall(e.set, e.options[math.random(#e.options)])
+                    end
+                end
+            end
+        end
+    end
+    log("F10: everyone's look shuffled")
+end
+if Key.F10 then pcall(state.realBind or RegisterKeyBind, Key.F10, function() runGame("shuffle", function() pcall(state.shuffleLooks) end) end) end
 local boundNames = {}
 for _, entry in ipairs(skinKeys) do
     local action = entry[2]
@@ -4204,6 +4227,32 @@ state.applyGameFont = function(t, size)
         t:SetFont(f)
     end)
     return ok
+end
+-- the mod's own words outside the trainer (tags, the wheel, revive, PK labels): the game's
+-- HUD font, or one of the game's other fonts picked on the Menu look page (state.modFont)
+state.MOD_FONTS = {
+    ["Game HUD font"] = false,
+    ["Exo"] = "/Game/UI/Fonts/Exo-Regular_Font.Exo-Regular_Font",
+    ["Gruppo"] = "/Game/UI/Fonts/Gruppo-Regular_Font.Gruppo-Regular_Font",
+    ["Alien lines"] = "/Game/UI/Fonts/Alien_lines_1_9_Font.Alien_lines_1_9_Font",
+}
+-- (loaded in the main menu: the Menu look page's code banks them)
+state.applyModFont = function(t, size)
+    local fp = state.modFont and state.MOD_FONTS[state.modFont]
+    if fp then
+        local fo = StaticFindObject(fp)
+        if valid(fo) then
+            local ok = pcall(function()
+                local f = t.Font
+                f.FontObject = fo
+                f.TypefaceFontName = FName("Default")
+                f.Size = size
+                t:SetFont(f)
+            end)
+            if ok then return true end
+        end
+    end
+    return state.applyGameFont(t, size)
 end
 -- Player 2's aim component (BFGActorComponent_TargetSystem)
 state.p2TargetComponent = function()
@@ -6462,7 +6511,7 @@ do
             pcall(function() t:SetColorAndOpacity({ SpecifiedColor = { R = c[1], G = c[2], B = c[3], A = 1 }, ColorUseRule = 0 }) end)
             pcall(function() t:SetShadowOffset({ X = 1, Y = 1 }) end)
             pcall(function() t:SetJustification(1) end)
-            pcall(function() local f = t.Font; f.Size = size; t:SetFont(f) end)
+            if not (state.modFont and state.applyModFont(t, size)) then pcall(function() local f = t.Font; f.Size = size; t:SetFont(f) end) end
             return t
         end
         local box = tree and StaticConstructObject(StaticFindObject("/Script/UMG.VerticalBox"), tree, FName("DAH2P_TagBox"))
@@ -8945,7 +8994,16 @@ log("Keys: Ctrl+Y add Player 2 | Ctrl+I remove Player 2 | Ctrl+T bring P2 to P1 
                                         local bk = keyOf(b) or "?"
                                         local size = math.max(ex.X, ex.Y, ex.Z)
                                         local need = math.max(60, math.min(400, size / 10))
-                                        hits[bk] = (hits[bk] or 0) + powerOf(e.n)
+                                        -- (NPCs' shots: tanks, bosses and rockets as strong as
+                                        -- Crypto's, grenades half, everyday guns barely scratch)
+                                        local pw0 = powerOf(e.n)
+                                        if not e.mine then
+                                            local ln = (e.n or ""):lower()
+                                            if ln:find("tank") or ln:find("boss") or ln:find("rocket") or ln:find("missile") or ln:find("mortar") or ln:find("armquist") or ln:find("roboprez") then
+                                            elseif ln:find("grenade") then pw0 = pw0 * (CFG.NPC_WRECK_GRENADE or 0.5)
+                                            else pw0 = pw0 * (CFG.NPC_WRECK_SMALL or 0.12) end
+                                        end
+                                        hits[bk] = (hits[bk] or 0) + pw0
                                         if (state.wreckLogs or 0) < 10 then
                                             state.wreckLogs = (state.wreckLogs or 0) + 1
                                             log("Wreck: %s hit %s (%.0f / %.0f)", e.n, shortName(b), hits[bk], need)

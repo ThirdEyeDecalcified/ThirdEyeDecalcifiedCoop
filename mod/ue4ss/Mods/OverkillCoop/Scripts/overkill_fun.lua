@@ -1028,6 +1028,35 @@ end)
             flog("car horns: watching %s %s", fn:match(":(.+)$"), okH and "" or ("(couldn't: " .. tostring(err) .. ")"))
         end
     end
+    -- the game sounds its horns from inside its own code (the honk call never reaches the
+    -- mod), so a car is caught honking by its horn sound playing
+    local audioCls = nil
+    OK.addTickJob("hornWatch", 0.4, function()
+        if horn.mode ~= "Honk and get thrown" or not state.wheelCars then return end
+        audioCls = audioCls or StaticFindObject("/Script/Engine.AudioComponent")
+        for _, v in ipairs(state.wheelCars() or {}) do
+            if valid(v) then
+                local k = OK.keyOf(v)
+                if os.clock() >= (horn.last[k] or 0) then
+                    pcall(function()
+                        for _, c in ipairs(v:K2_GetComponentsByClass(audioCls) or {}) do
+                            local cc = c
+                            if type(c) == "userdata" and not valid(c) then pcall(function() cc = c:get() end) end
+                            if valid(cc) and cc:IsPlaying() then
+                                local okS, snd = pcall(function() return OK.nameOf(cc.Sound):lower() end)
+                                if okS and snd and snd:find("horn", 1, true) then
+                                    horn.last[k] = os.clock() + (CFG.HONK_THROW_COOLDOWN or 6)
+                                    if wx().fling then pcall(wx().fling, v, { X = math.random(-300, 300), Y = math.random(-300, 300), Z = CFG.HONK_THROW_UP or 1800 }, true) end
+                                    if (horn.n or 0) < 5 then horn.n = (horn.n or 0) + 1; flog("car horns: %s honked and was thrown", OK.shortName(v:GetClass())) end
+                                    return
+                                end
+                            end
+                        end
+                    end)
+                end
+            end
+        end
+    end)
     OK.onWorldChange(function()
         horn.last = {}
         if horn.mode == "Muted" then OK.later(6, "hornMute", function() applyMute(true) end) end

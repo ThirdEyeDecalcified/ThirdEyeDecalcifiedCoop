@@ -607,3 +607,29 @@ end)
 OK.onWorldChange(function() bossDown = {} end)
 if state.rebuildGunPowers then pcall(state.rebuildGunPowers) end
 plog("on the wheel (%d powers)", #POWERS)
+
+-- The montage check: which attack animations the game plays on whom (bosses, mechs, mutants,
+-- soldiers throwing grenades). A scripted attack's animation fires the attack itself, so these
+-- names are what a puppet can play to use that attack. Each new pair is written down once.
+do
+    local seenM, n = {}, 0
+    for _, fn in ipairs({ "/Script/Engine.AnimInstance:Montage_Play", "/Script/Engine.Character:PlayAnimMontage" }) do
+        local okH, err = pcall(RegisterHook, fn, function(ctx, a1)
+            if CFG.MONTAGE_CHECK == false or n > 400 then return end
+            local who, what = "?", "?"
+            pcall(function()
+                local self0 = ctx:get()
+                local owner = self0
+                pcall(function() owner = self0:TryGetPawnOwner() end)
+                who = OK.shortName(owner:GetClass())
+            end)
+            pcall(function() what = OK.shortName(a1:get()) end)
+            local k = who .. "|" .. what
+            if seenM[k] then return end
+            seenM[k] = true
+            n = n + 1
+            plog("Montage check: %s plays %s", who, what)
+        end)
+        plog("Montage check: watching %s %s", fn:match(":(.+)$"), okH and "" or ("(couldn't: " .. tostring(err) .. ")"))
+    end
+end

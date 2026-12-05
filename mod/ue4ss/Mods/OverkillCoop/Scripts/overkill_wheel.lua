@@ -162,7 +162,7 @@ local function nm(base) uid = uid + 1; return string.format("OKW_%s_%d", base, u
 local function textBlock(tree, str, size, col)
     local t = U("TextBlock", tree, nm("T"))
     pcall(function() t:SetText(FText(str)) end)
-    if not (state.applyGameFont and state.applyGameFont(t, size)) then
+    if not ((state.applyModFont or state.applyGameFont) and (state.applyModFont or state.applyGameFont)(t, size)) then
         pcall(function() local f = t.Font; f.Size = size; t:SetFont(f) end)
     end
     pcall(function() t:SetColorAndOpacity({ SpecifiedColor = col or COL.white, ColorUseRule = 0 }) end)
@@ -6105,12 +6105,30 @@ end)()
             end)
         end)
     end)
+    -- what rides the drone (trainer > Combat: Drone hologram): Pox, or one of the game's own
+    -- models in hologram, the way the Rockwell minigame puts a cow on it
+    local HOLO_MODELS = {
+        ["Cow"] = { "/Game/Meshes/Characters/Animals/cow.cow", 0.35 },
+        ["Chicken"] = { "/Game/Meshes/Characters/Animals/chicken_skeletal_mesh.chicken_skeletal_mesh", 0.9 },
+        ["Crypto"] = { "/Game/Meshes/Characters/crypto.Crypto", 0.45 },
+        ["Psi mutant"] = { "/Game/Meshes/Characters/Psi_Mutant_skeletal_mesh.Psi_Mutant_skeletal_mesh", 0.3 },
+    }
+    for _, m in pairs(HOLO_MODELS) do if state.bankAdd then state.bankAdd(m[1]) end end
+    state.droneHoloPick = state.droneHoloPick or "Off"
     local function makeHolo(pawn, drone)
-        local mesh = poxPath and StaticFindObject(poxPath) or nil
-        local isPox = valid(mesh)
-        -- (no Pox model yet: no hologram, rather than a tiny Crypto)
-        if not isPox then
-            if not state.poxMissingLogged then state.poxMissingLogged = true; wlog("Drone hologram: Pox's model isn't known yet (visit the mothership once)") end
+        local pick = state.droneHoloPick
+        local mesh, scaleFor = nil, nil
+        if pick == "Pox" then
+            mesh = poxPath and StaticFindObject(poxPath) or nil
+            if not valid(mesh) then
+                if not state.poxMissingLogged then state.poxMissingLogged = true; wlog("Drone hologram: Pox's model isn't known yet (visit the mothership once)") end
+                return nil
+            end
+        elseif HOLO_MODELS[pick] then
+            mesh = StaticFindObject(HOLO_MODELS[pick][1])
+            scaleFor = HOLO_MODELS[pick][2]
+            if not valid(mesh) then wlog("Drone hologram: the %s model isn't loaded (start from the main menu)", pick) return nil end
+        else
             return nil
         end
         local at = locOf(drone)
@@ -6121,7 +6139,7 @@ end)()
         pcall(function() sk:SetSkeletalMesh(mesh, true) end)
         pcall(function() sk:SetCollisionEnabled(0) end)
         -- (the cutscenes' look: Pox's bust floating above the drone, a little smaller than Crypto)
-        local sc = CFG.DRONE_HOLO_SCALE or 0.6
+        local sc = scaleFor or CFG.DRONE_HOLO_SCALE or 0.6
         pcall(function() a:SetActorScale3D({ X = sc, Y = sc, Z = sc }) end)
         local holo = StaticFindObject(HOLO_MAT)
         if not valid(holo) then pcall(function() holo = LoadAsset(HOLO_MAT) end) end
@@ -6131,9 +6149,13 @@ end)()
             for k = 0, math.max(0, (nmat or 1) - 1) do
                 pcall(function()
                     local mid = sk:CreateDynamicMaterialInstance(k, holo)
-                    mid:SetVectorParameterValue(FName("Holo_TintColor"), CFG.DRONE_HOLO_TINT or { R = 0.35, G = 0.55, B = 1.0, A = 1 })
-                    mid:SetScalarParameterValue(FName("Hologram_Opacity"), 0.7)
-                    mid:SetScalarParameterValue(FName("Hologram_Emissive"), 12)
+                    -- (brighter and less see-through than before: it was hard to make out)
+                    local tintC = CFG.DRONE_HOLO_TINT or { R = 0.35, G = 0.55, B = 1.0, A = 1 }
+                    pcall(function() mid:SetVectorParameterValue(FName("Holo_TintColor"), tintC) end)
+                    for _, vn in ipairs(state.holoParamNames and state.holoParamNames().vec or {}) do pcall(function() mid:SetVectorParameterValue(FName(vn), tintC) end) end
+                    pcall(function() mid:SetScalarParameterValue(FName("Hologram_Opacity"), CFG.DRONE_HOLO_OPACITY or 0.9) end)
+                    pcall(function() mid:SetScalarParameterValue(FName("HoloLine_GapOpacity"), CFG.DRONE_HOLO_OPACITY or 0.9) end)
+                    pcall(function() mid:SetScalarParameterValue(FName("Hologram_Emissive"), CFG.DRONE_HOLO_GLOW or 22) end)
                 end)
             end
         end
@@ -6141,11 +6163,21 @@ end)()
         pcall(function() a:K2_SetActorRelativeLocation({ X = 0, Y = 0, Z = CFG.DRONE_HOLO_HEIGHT or 45 }, false, {}, true) end)
         return a
     end
+    state.trainerExtras = state.trainerExtras or {}
+    state.trainerExtras[#state.trainerExtras + 1] = { key = "x_droneholo", page = 10,
+        label = "Sentry drone hologram (TEST)", options = { "Off", "Pox", "Cow", "Chicken", "Crypto", "Psi mutant" },
+        get = function() return state.droneHoloPick or "Off" end,
+        set = function(v) state.droneHoloPick = v; wlog("Trainer: drone hologram %s", v) end }
     OK.addTickJob("droneHolo", 0.25, function()
         for i, pc in ipairs(controllers()) do
             local p = P[i]
             local s = p.sentry
-            if s and valid(s.drone) and CFG.DRONE_HOLO == true then
+            -- (a new pick on the trainer: the old one goes and the new one is made)
+            if s and s.holoPick ~= state.droneHoloPick then
+                if s.holo and valid(s.holo) then destroy(s.holo) end
+                s.holo, s.holoTried, s.holoPick = nil, false, state.droneHoloPick
+            end
+            if s and valid(s.drone) and (CFG.DRONE_HOLO == true or state.droneHoloPick ~= "Off") then
                 if not (s.holo and valid(s.holo)) and not s.holoTried then
                     s.holoTried = true
                     s.holo = makeHolo(getPawn(pc), s.drone)
