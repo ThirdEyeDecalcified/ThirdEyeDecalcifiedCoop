@@ -1093,6 +1093,12 @@ if CFG.KEEP_RETIRED_POWERS ~= true then
     for _, p0 in pairs(state.wheelP or {}) do if p0.power and p0.power > #POWERS then p0.power = 1 end end
 end
 state.puppetBusy = function(i) return active[i] ~= nil end
+-- (is this body someone's puppet right now: bodyguard upkeep leaves it alone meanwhile)
+state.isPuppet = function(a)
+    local k = OK.keyOf(a)
+    for _, pp in pairs(active) do if pp and pp.n and OK.keyOf(pp.n) == k then return true end end
+    return false
+end
 
 -- Bosses on foot: the game only lets a saucer hurt Robo-Prez. Crypto's own guns on foot now
 -- chip at a boss a little (BOSS_FOOT_DAMAGE of its health per shot moment, RT held with the

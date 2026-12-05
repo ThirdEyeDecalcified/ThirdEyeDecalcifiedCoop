@@ -1074,6 +1074,8 @@ OK.addTickJob("guardKeep", 0.5, function()
     end
     for k, g in pairs(state.guards or {}) do
         if not valid(g.a) or (state.deadChar and state.deadChar(g.a)) then state.guards[k] = nil
+        elseif state.isPuppet and state.isPuppet(g.a) then
+            g.treeAt = os.clock() + 2   -- (being driven: their routine waits till they're let go)
         elseif valid(g.owner) then
             if state.trGuardSide == "Player's side (can't be hurt)" then
                 pcall(function() if g.a.m_faction ~= g.owner.m_faction then g.a.m_faction = g.owner.m_faction end end)
