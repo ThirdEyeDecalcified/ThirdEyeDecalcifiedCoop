@@ -1229,6 +1229,11 @@ end)()
             get = function() return dm.scale[t.n] or "1x" end,
             set = function(v) dm.scale[t.n] = v; apply(); flog("Damage %s %s", t.label, v) end })
     end
+    -- (human guns: the mod fires them, so it scales their shots itself; the game's table
+    -- above files them under "Everything else", which also moves the enemies' guns)
+    add({ key = "x_dmghuman", page = P_COMBAT, label = "Damage: human guns Crypto fires (TEST)", options = OPTS,
+        get = function() return dm.human or "1x" end,
+        set = function(v) dm.human = v; state.humanGunDmg = tonumber(v:match("[%d%.]+")) or 1; flog("Damage human guns %s", v) end })
     add({ key = "x_dmgbuild", page = P_COMBAT, label = "Every weapon hurts buildings (TEST)", options = { "Off", "On" },
         get = function() return dm.buildings end, set = function(v) dm.buildings = v; apply() end })
     OK.onWorldChange(function() dm.base, dm.logged = {}, false end)

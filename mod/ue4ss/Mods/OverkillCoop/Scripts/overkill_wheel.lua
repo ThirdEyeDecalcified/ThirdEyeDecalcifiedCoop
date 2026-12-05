@@ -6755,7 +6755,7 @@ end)()
         if not f then return end
         f:write("# Third Eye Decalcified Co-op: enemy guns seen (name proj salvoMin salvoMax gap reload clip spread pellets fireSound)\n")
         local names = {}
-        for n in pairs(guns) do names[#names + 1] = n end
+        for n, g in pairs(guns) do if not g.standIn then names[#names + 1] = n end end
         table.sort(names)
         for _, n in ipairs(names) do
             local g = guns[n]
@@ -6772,6 +6772,14 @@ end)()
                     clip = tonumber(clip), spread = tonumber(sp), pellets = tonumber(pel), sound = (snd and snd:find("^/")) and snd or nil } end
             end
             f:close()
+        end
+        -- (Silhouette's atomizer guns fire very fast in her fight: the record had one slow shot)
+        local at = guns["BP_Weapon_Boss_AtomizerBeam"]
+        if at then at.salvoMin, at.salvoMax, at.gap, at.clip, at.reload = 30, 30, CFG.ATOMIZER_GAP or 0.07, 60, 1.2 end
+        -- (her Shockomator beam wouldn't fire by itself: a stream of her atomizer shots stands in)
+        if at and not guns["BP_Weapon_BossBeam_Shockomator"] and CFG.SHOCKOMATOR_STANDIN ~= false then
+            guns["BP_Weapon_BossBeam_Shockomator"] = { proj = at.proj, salvoMin = 40, salvoMax = 40, gap = 0.04, reload = 1.5,
+                clip = 80, spread = 0.5, pellets = 1, sound = at.sound, standIn = true }
         end
     end
 
@@ -6982,7 +6990,7 @@ end)()
                 if okI then
                     if not flightLogged[label .. "imp"] then flightLogged[label .. "imp"] = true; wlog("Gun power %s: its own impact called", label) end
                     -- (its own hit doesn't always reach the person: a little mod damage on top for them)
-                    if valid(target) and not onLand then pcall(hurt, target, (CFG.GUN_POWER_DAMAGE or 40) * 0.5, pawn) end
+                    if valid(target) and not onLand then pcall(hurt, target, (CFG.GUN_POWER_DAMAGE or 40) * 0.5 * (state.humanGunDmg or 1), pawn) end
                     return
                 end
             end
@@ -7064,6 +7072,20 @@ end)()
             local mz = state.handGunMuzzle(i)
             if mz then start = mz end
         end
+        -- (locked on with LT: the human gun shoots at the locked target, at its middle)
+        if not opt and CFG.GUN_SLOT_LOCKON ~= false then pcall(function()
+            local tgt = nil
+            for _, w in ipairs((weaponsOf(pawn))) do
+                if valid(w) and not valid(tgt) then
+                    pcall(function() tgt = w:GetCurrentLocketTarget() end)
+                    if not valid(tgt) then pcall(function() tgt = w:GetFirstAutolockedTarget() end) end
+                end
+            end
+            if valid(tgt) then
+                local l = tgt:K2_GetActorLocation()
+                to = { X = l.X, Y = l.Y, Z = l.Z + (CFG.GUN_LOCK_Z or 20) }
+            end
+        end) end
         local owner = opt and opt.owner or pawn
         state.gunSkipKey = opt and opt.aimPawn and OK.keyOf(opt.aimPawn) or nil
         -- (a shotgun whose burst is near-instant already fires its pellets that way)
@@ -7077,7 +7099,20 @@ end)()
             local aimAt = spreadTo(start, to, spread)
             local ok, pr = pcall(fireProjectile, W.cls, start, aimAt, owner, spd, lob,
                 { weapon = opt and opt.weaponActor, ignore = opt and opt.aimPawn })
-            if ok and pr then fired = fired + 1; flyShot(pr, start, aimAt, spd, owner, n, pellets) end
+            if ok and pr then
+                fired = fired + 1
+                -- (the trainer's "Damage: human guns" modifier: the shot's own damage numbers scaled)
+                local mul = state.humanGunDmg or 1
+                if mul ~= 1 then
+                    local hit = {}
+                    for _, f in ipairs({ "m_fDamage", "Damage", "m_fBaseDamage", "m_fDamageAmount", "m_fImpactDamage", "m_fRadialDamage", "BaseDamage" }) do
+                        pcall(function() local v = pr[f]; if type(v) == "number" and v > 0 then pr[f] = v * mul; hit[#hit + 1] = f end end)
+                    end
+                    if not flightLogged[label .. "dmg"] then flightLogged[label .. "dmg"] = true
+                        wlog("Human gun damage x%.2f on %s: %s", mul, label, #hit > 0 and table.concat(hit, ", ") or "no damage number on the shot (extra hits only)") end
+                end
+                flyShot(pr, start, aimAt, spd, owner, n, pellets)
+            end
         end
         state.gunSkipKey = nil
         local snd = g.sound or (state.gunFireSound and state.gunFireSound(n))
@@ -7102,6 +7137,7 @@ end)()
         { "ArmyRifle", "M1_Garand_skeletal_mesh" }, { "Rifle", "M1_Garand_skeletal_mesh" },
         { "HomingMissile", "Bazooka_skeletal_mesh" }, { "Bazooka", "Bazooka_skeletal_mesh" },
         { "Pistol", "revolver_skeletal_mesh" }, { "Revolver", "revolver_skeletal_mesh" },
+        { "AtomizerBeam", "SilhouetteGun" },
     }
     local function meshPathFor(n)
         for _, e in ipairs(HAND_MESH) do
@@ -7189,12 +7225,15 @@ end)()
         hand[i] = nil
         if not h then return end
         if valid(h.actor) then pcall(function() h.actor:K2_DestroyActor() end) end
+        if valid(h.actor2) then pcall(function() h.actor2:K2_DestroyActor() end) end
         for _, w in ipairs(h.hidden or {}) do if valid(w) then pcall(function() w:SetActorHiddenInGame(false) end) end end
     end
     state.handGunMuzzle = function(i)
         local h = hand[i]
         if not (h and valid(h.sk)) then return nil end
-        local ok, l = pcall(function() return h.sk:GetSocketLocation(FName(h.muzzle or "None")) end)
+        local skUse = h.sk
+        if valid(h.sk2) then h.flip = not h.flip; if h.flip then skUse = h.sk2 end end
+        local ok, l = pcall(function() return skUse:GetSocketLocation(FName(h.muzzle or "None")) end)
         if ok and l and type(l.X) == "number" and h.muzzle then return { X = l.X, Y = l.Y, Z = l.Z } end
         -- (no muzzle socket: the far end of the model)
         local okB, o, e = pcall(function()
@@ -7255,7 +7294,7 @@ end)()
             cc.bCaptureEveryFrame = false
             cc.bCaptureOnMovement = false
             cc.FOVAngle = CFG.GUN_PREVIEW_FOV or 40
-            cc:ShowOnlyActorComponents(ma, false)
+            cc:ShowOnlyActorComponents(ma)   -- (one value in this engine)
             cc:CaptureScene()
             previews[n].rt = rt
             OK.later(1.0, "gunPreviewTidy", function()
@@ -7463,11 +7502,24 @@ end)()
                     pcall(function()
                         local xh = w.m_CrosshairInstance
                         if valid(xh) then
-                            if hide then if xh:GetRenderOpacity() > 0 then xh:SetRenderOpacity(0) end
-                            else xh:SetRenderOpacity(1.0) end
+                            if hide then
+                                if xh:GetRenderOpacity() > 0 then xh:SetRenderOpacity(0) end
+                                if xh:GetVisibility() ~= 2 then xh:SetVisibility(2) end
+                            else xh:SetRenderOpacity(1.0); xh:SetVisibility(4) end
                         end
                     end)
                 end
+                -- (and the HUD's three-star crosshair with its lock-on brackets)
+                pcall(function()
+                    for _, cw in ipairs(FindAllOf("BPW_UI_3StarCrosshair_C") or {}) do
+                        local mine = false
+                        pcall(function() mine = OK.keyOf(cw:GetOwningPlayer()) == OK.keyOf(pc) end)
+                        if mine then
+                            if hide then if cw:GetVisibility() ~= 2 then cw:SetVisibility(2) end
+                            else cw:SetVisibility(4) end
+                        end
+                    end
+                end)
                 xhHidden[i] = hide or nil
             end
         end
@@ -7546,6 +7598,7 @@ end)()
                     local yaw = firing and cr.Yaw or ar.Yaw
                     local pitch = firing and cr.Pitch or (CFG.HAND_GUN_REST_PITCH or -20)
                     h.actor:K2_SetActorRotation({ Pitch = pitch - (h.fwdPitch or 0), Yaw = yaw - (h.fwdYaw or 0), Roll = 0 }, false)
+                    if valid(h.actor2) then h.actor2:K2_SetActorRotation({ Pitch = pitch - (h.fwdPitch or 0), Yaw = yaw - (h.fwdYaw or 0), Roll = 0 }, false) end
                 end)
             end
         end
@@ -7577,15 +7630,28 @@ end)()
                         -- turned to point where he aims each frame instead)
                         local muz, names = muzzleSocketOf(sk)
                         local fwdYaw, fwdPitch = 0, 0
+                        local how = "none"
                         pcall(function()
-                            local r0 = a:K2_GetActorLocation()
-                            local m0 = sk:GetSocketLocation(FName(muz or "None"))
-                            if muz and m0 and r0 then
-                                local dx, dy, dz = m0.X - r0.X, m0.Y - r0.Y, m0.Z - r0.Z
+                            if not muz then return end
+                            local tr = sk:GetSocketTransform(FName(muz), 2)   -- (2: in the model's own space)
+                            local t = tr.Translation
+                            local dx, dy, dz = t.X, t.Y, t.Z
+                            if math.abs(dx) + math.abs(dy) + math.abs(dz) > 1 then
                                 fwdYaw = math.deg(math.atan(dy, dx))
                                 fwdPitch = math.deg(math.atan(dz, math.sqrt(dx * dx + dy * dy)))
+                                how = "muzzle"
                             end
                         end)
+                        -- (no muzzle point: along the model's longest side)
+                        if how == "none" then pcall(function()
+                            local o, e, r = {}, {}, {}
+                            StaticFindObject("/Script/Engine.Default__KismetSystemLibrary"):GetComponentBounds(sk, o, e, r)
+                            if (e.Y or 0) > (e.X or 0) then fwdYaw = 90 end
+                            how = "longest side"
+                        end) end
+                        local tw = CFG.HAND_GUN_TWEAK and CFG.HAND_GUN_TWEAK[gunName]
+                        if tw then fwdYaw, fwdPitch = fwdYaw + (tw.yaw or 0), fwdPitch + (tw.pitch or 0) end
+                        wlog("Hand guns: %s points %.0f yaw, %.0f pitch in its own space (from its %s)", gunName, fwdYaw, fwdPitch, how)
                         pcall(function() a:K2_AttachToComponent(pawn.Mesh, FName(sock), 2, 1, 2, false) end)   -- (snap to the hand, keep our own turn)
                         local off = CFG.HAND_GUN_OFFSET or { X = 0, Y = 0, Z = 0 }
                         pcall(function() a:K2_SetActorRelativeLocation(off, false, {}, true) end)
@@ -7595,6 +7661,13 @@ end)()
                             if valid(w) then pcall(function() w:SetActorHiddenInGame(true) end); hidden[#hidden + 1] = w end
                         end
                         hand[i] = { actor = a, sk = sk, gun = gunName, muzzle = muz, hidden = hidden, fwdYaw = fwdYaw, fwdPitch = fwdPitch, pc = pc, pawn = pawn }
+                        if gunName:find("Atomizer", 1, true) then pcall(function()
+                            local a2 = OK.getWorld():SpawnActor(StaticFindObject("/Script/Engine.SkeletalMeshActor"), locOf(pawn), { Pitch = 0, Yaw = 0, Roll = 0 })
+                            local sk2 = a2.SkeletalMeshComponent
+                            sk2:SetMobility(2); sk2:SetSkeletalMesh(mesh, true); sk2:SetCollisionEnabled(0); a2:SetActorEnableCollision(false)
+                            a2:K2_AttachToComponent(pawn.Mesh, FName(CFG.HAND_GUN_LEFT_SOCKET or "l_hand_item_01_01SHJnt"), 2, 1, 2, false)
+                            hand[i].actor2, hand[i].sk2 = a2, sk2
+                        end) end
                         if not state.handGunLogged then
                             state.handGunLogged = true
                             wlog("Hand guns: P%d holds %s (muzzle socket %s; its sockets: %s)", i, want:match("[^/]+$"), tostring(muz), table.concat(names, ", "))

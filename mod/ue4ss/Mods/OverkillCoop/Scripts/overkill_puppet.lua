@@ -149,7 +149,7 @@ local function sizeOf(n)
         if type(e.Z) == "number" and e.Z > 0 then ez, ex, how = e.Z, math.max(e.X or 0, e.Y or 0), "actor bounds" end
     end) end
     local nmB = OK.nameOf(n)
-    for key, half in pairs(CFG.PUPPET_BOSS_HALF or { Roboprez = 480, Armquist = 330, Silhouette = 210 }) do
+    for key, half in pairs(CFG.PUPPET_BOSS_HALF or { Roboprez = 480, Armquist = 330, Silhouette = 130 }) do
         if nmB:find(key, 1, true) then ez, ex, how = half, half * 0.8, "known size" end
     end
     if ez and ez > h * 1.3 and ez < 3000 then h = ez end
@@ -157,7 +157,7 @@ local function sizeOf(n)
     -- (the bosses' known sizes, if the bounds couldn't be read: half their height in cm)
     if how == "capsule" then
         local nm = OK.nameOf(n)
-        for key, half in pairs(CFG.PUPPET_BOSS_HALF or { Roboprez = 480, Armquist = 330, Silhouette = 210, PowerSuit = 220 }) do
+        for key, half in pairs(CFG.PUPPET_BOSS_HALF or { Roboprez = 480, Armquist = 330, Silhouette = 130, PowerSuit = 220 }) do
             if nm:find(key, 1, true) and half > h then h, r, how = half, math.max(r, half * 0.45), "known size" end
         end
     end
@@ -429,8 +429,8 @@ local MOVES = {
         { "Burst fire", bt("Enemy/Boss/Armquist/", "BT_Boss_Armquist_Fire_3") },
         { "Air support", bt("Enemy/Boss/Armquist/", "BT_Boss_Armquist_CallSupport_Fire") } } },
     { match = "Silhouette", moves = {
-        { "Beam", bt("Enemy/Boss/Silhouette/", "BT_Boss_Silhouette_FireBeam") },
-        { "Nasal probe", bt("Enemy/Boss/Silhouette/", "BT_Boss_Silhouette_NasalProbe") },
+        { "Beam", bt("Enemy/Boss/Silhouette/", "BT_Boss_Silhouette_FireBeam"), "Shockomator" },
+        { "Nasal probe", bt("Enemy/Boss/Silhouette/", "BT_Boss_Silhouette_NasalProbe"), "NasalProbe" },
         { "Strafe and fire", bt("Enemy/Boss/Silhouette/", "BT_Boss_Silhouette_Strafe_Fire_Run") },
         { "Stand and fire", bt("Enemy/Boss/Silhouette/", "BT_Boss_Silhouette_Stand_Fire") } } },
     { match = "Roboprez", moves = {
@@ -499,6 +499,12 @@ local function ownAttack(i, pp, pc, n, which)
     pcall(function() n:SetCurrentTarget(target) end)
     pp.aiUntil = os.clock() + (CFG.PUPPET_ATTACK_TIME or 4)
     pp.aiName = mv[1]
+    -- (a move tied to one of their guns: that gun fires for a moment too)
+    if mv[3] then
+        for gi, g in ipairs(pp.guns or {}) do
+            if g.name:find(mv[3], 1, true) then pp.gi = gi; pp.burstUntil = os.clock() + (CFG.PUPPET_MOVE_BURST or 2.0) end
+        end
+    end
     plog("P%d own attack: %s at %s (%s)", i, mv[1], short(target), okR and "running" or "couldn't start")
     if state.toast then pcall(state.toast, "Own attack: " .. mv[1] .. (#moves > 1 and ("   (next: " .. moves[pp.mi % #moves + 1][1] .. ")") or ""), 3) end
 end
@@ -823,9 +829,27 @@ OK.addTickJob("puppet", 0.0, function()
                 end
                 local g = pp.guns[pp.gi]
                 local p = state.wheelP and state.wheelP[i]
+                local rtHeld = down(pc, "Gamepad_RightTrigger") or (pp.burstUntil ~= nil and now < pp.burstUntil)
+                -- Crypto's own guns stay hidden all the while (the game kept showing them again)
+                if now >= (pp.rehideAt or 0) then
+                    pp.rehideAt = now + 0.2
+                    pcall(function()
+                        local em = equipOf(pawn)
+                        for _, f in ipairs({ "m_aWeaponList", "m_apCurrentlyEquipWeapons" }) do
+                            pcall(function() em[f]:ForEach(function(_, e)
+                                local w = e:get()
+                                if valid(w) then
+                                    pcall(function() if not w.bHidden then w:SetActorHiddenInGame(true) end end)
+                                    local k = OK.keyOf(w); pp.hidSeen = pp.hidSeen or {}
+                                    if not pp.hidSeen[k] then pp.hidSeen[k] = true; pp.hiddenGuns[#pp.hiddenGuns + 1] = w end
+                                end
+                            end) end)
+                        end
+                    end)
+                end
                 -- a gun that fires itself: held on while RT is (the gun aims at their target)
                 if g and g.native then
-                    local held = down(pc, "Gamepad_RightTrigger")
+                    local held = rtHeld
                     if held ~= pp.nativeHeld then
                         pp.nativeHeld = held
                         if held and state.aimHit then
@@ -837,6 +861,7 @@ OK.addTickJob("puppet", 0.0, function()
                                 if at then bb:SetValueAsVector(FName("AttackTargetLocation"), at) end
                             end)
                         end
+                        pcall(function() g.actor:SetAiming(held, 0) end)
                         local okR = pcall(function() g.actor:SetRequestWeaponFire(held) end)
                         if held then pcall(function() g.actor:OnStartedFire() end) else pcall(function() g.actor:OnStoppedFire() end) end
                         if not pp.nativeLogged then pp.nativeLogged = true; plog("P%d: %s fires itself: %s", i, g.name, okR and "asked" or "couldn't") end
@@ -846,7 +871,7 @@ OK.addTickJob("puppet", 0.0, function()
                     for _, g2 in ipairs(pp.guns) do if g2.native and valid(g2.actor) then pcall(function() g2.actor:SetRequestWeaponFire(false) end) end end
                 end
                 if g and not g.native and state.gunFire then
-                    local held = down(pc, "Gamepad_RightTrigger")
+                    local held = rtHeld
                     local W = pp.fake.guns and pp.fake.guns[g.name]
                     local before = W and W.shots or 0
                     pcall(state.gunFire, g.name, i, pp.fake, pc, pawn, false, held,
@@ -860,7 +885,7 @@ OK.addTickJob("puppet", 0.0, function()
                     end
                 end
                 -- firing: they turn to where you aim (otherwise they face the way they walk)
-                if down(pc, "Gamepad_RightTrigger") then
+                if rtHeld then
                     pcall(function()
                         local r = n:K2_GetActorRotation()
                         local dy = ((pp.yaw - r.Yaw + 540) % 360) - 180
