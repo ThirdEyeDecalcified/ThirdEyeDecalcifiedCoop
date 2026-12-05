@@ -3309,7 +3309,7 @@ state.skinOf = function(slot)
     local idx = state.skinIdx and state.skinIdx[slot == 1 and "P1V" or ("P" .. slot)]
     return idx and list[idx] or nil
 end
--- F10: shuffle everyone's look - a random skin for each player (Player 1's look only), and
+-- Ctrl+Shift+L: shuffle everyone's look (F10 is the console, F1-F9 are Player 2's mind powers) - a random skin for each player (Player 1's look only), and
 -- random colours for their skin parts, eyes and suit lights (the trainer's rows for them)
 state.shuffleLooks = function()
     local list = loadSkinList()
@@ -3327,9 +3327,9 @@ state.shuffleLooks = function()
             end
         end
     end
-    log("F10: everyone's look shuffled")
+    log("Ctrl+Shift+L: everyone's look shuffled")
 end
-if Key.F10 then pcall(state.realBind or RegisterKeyBind, Key.F10, function() runGame("shuffle", function() pcall(state.shuffleLooks) end) end) end
+if Key.L then pcall(state.realBind or RegisterKeyBind, Key.L, { ModifierKey.CONTROL, ModifierKey.SHIFT }, function() runGame("shuffle", function() pcall(state.shuffleLooks) end) end) end
 local boundNames = {}
 for _, entry in ipairs(skinKeys) do
     local action = entry[2]
@@ -4263,6 +4263,7 @@ state.applyModFont = function(t, size)
     local fp = state.modFont and state.MOD_FONTS[state.modFont]
     if fp then
         local fo = StaticFindObject(fp)
+        if not valid(fo) and not state.modFontMissLogged then state.modFontMissLogged = true; log("Mod font %s isn't loaded (it loads in the main menu)", state.modFont) end
         if valid(fo) then
             local ok = pcall(function()
                 local f = t.Font
@@ -7559,7 +7560,7 @@ end)
             state.bankDoneAt = os.clock()
             if state.toast then pcall(state.toast, "Third Eye: ready", 5, { R = 0.2, G = 1, B = 0.3, A = 1 }) end
             -- and a sound, since nothing can be drawn in the main menu: the game's victory jingle
-            if CFG.BANK_READY_SOUND ~= false then pcall(function()
+            if CFG.BANK_READY_SOUND == true then pcall(function()   -- (off: the loading screen's song says it now)
                 local snd = StaticFindObject("/Game/Audio/Waves/Music/m_jingle_victory_01.m_jingle_victory_01")
                 if valid(snd) then StaticFindObject("/Script/Engine.Default__GameplayStatics"):PlaySound2D(getWorld(), snd, 0.6, 1, 0, nil, nil) end
             end) end
@@ -8967,8 +8968,13 @@ log("Keys: Ctrl+Y add Player 2 | Ctrl+I remove Player 2 | Ctrl+T bring P2 to P1 
                         for _, pw in ipairs(allP) do
                             if keyOf(pw) ~= keyOf(e.shooter) then
                                 local okL, pl = pcall(function() return pw:K2_GetActorLocation() end)
-                                if okL and pl and math.abs(pl.X - e.at.X) + math.abs(pl.Y - e.at.Y) + math.abs(pl.Z - e.at.Z) < 260 then
-                                    local amount = 2.0 * powerOf(e.n)
+                                -- (an Ion Detonator's charge goes off with a blast: a wider reach and a
+                                -- real hit, falling off with distance)
+                                local ion = e.n:find("Ion", 1, true) ~= nil
+                                local d = okL and pl and (math.abs(pl.X - e.at.X) + math.abs(pl.Y - e.at.Y) + math.abs(pl.Z - e.at.Z)) or 1e9
+                                local reach = ion and (CFG.PVP_ION_REACH or 900) or 260
+                                if d < reach then
+                                    local amount = ion and (CFG.PVP_ION_DAMAGE or 45) * (1 - 0.6 * d / reach) or 2.0 * powerOf(e.n)
                                     local hs = stat(pw, "m_pHealthStat")
                                     local r0 = hs and healthRatio(pw)
                                     pcall(gameDamage, pw, amount, e.shooter)
@@ -9803,7 +9809,7 @@ log("Keys: Ctrl+Y add Player 2 | Ctrl+I remove Player 2 | Ctrl+T bring P2 to P1 
         -- Co-op
         x_bars = 12, x_leash = 12, x_party = 12,
     }
-    for k, pg in pairs(PAGE_REMAP) do if PAGE_OF[k] then PAGE_OF[k] = pg end end
+    for k, pg in pairs(PAGE_REMAP) do PAGE_OF[k] = pg end   -- (every remapped row: "guards" had no page and showed on all of them)
     local WELCOME = {
         { "THIRD EYE DECALCIFIED CO-OP  (early access beta)", true },
         { "Split-screen co-op, an overhauled PK, a mind & weapons wheel with new mind powers, and a trainer." },
@@ -9859,6 +9865,12 @@ log("Keys: Ctrl+Y add Player 2 | Ctrl+I remove Player 2 | Ctrl+T bring P2 to P1 
         runGame("trainerPage", function()
             if menu then closeMenu() end
             openMenu(padMode, page)
+        end)
+    end
+    -- (the Menu look page: the menu is built again at once, so a new colour or font shows)
+    state.trRefresh = function()
+        later(0.15, "trainerRefresh", function()
+            if menu then switchPage(menu.pad, menu.page) end
         end)
     end
 
@@ -9940,7 +9952,8 @@ log("Keys: Ctrl+Y add Player 2 | Ctrl+I remove Player 2 | Ctrl+T bring P2 to P1 
         local function text(name, str, size, col)
             local t = U("TextBlock", tree, name)
             pcall(function() t:SetText(FText(str)) end)
-            if not state.applyGameFont(t, size) then
+            -- (the font picked on the Menu look page, else the game's HUD font)
+            if not (state.applyModFont or state.applyGameFont)(t, size) then
                 pcall(function() local f = t.Font; f.Size = size; t:SetFont(f) end)
             end
             pcall(function() t:SetColorAndOpacity({ SpecifiedColor = col or { R = 1, G = 1, B = 1, A = 1 }, ColorUseRule = 0 }) end)
@@ -10018,6 +10031,10 @@ log("Keys: Ctrl+Y add Player 2 | Ctrl+I remove Player 2 | Ctrl+T bring P2 to P1 
                 state.trNow = state.trNow or {}
                 state.trLabel = state.trLabel or {}
                 state.trNow[key], state.trLabel[key] = current or options[1], label
+                -- (each row's own default: what it was the first time the menu was built, before
+                -- any saved settings; the Active page lists only rows changed from that)
+                state.trDefault = state.trDefault or {}
+                if state.trDefault[key] == nil and not state.trRestored then state.trDefault[key] = current or options[1] end
             end
             if collect then return end
             if key ~= "page" and PAGE_OF[key] and PAGE_OF[key] ~= page then return end
@@ -10179,14 +10196,17 @@ log("Keys: Ctrl+Y add Player 2 | Ctrl+I remove Player 2 | Ctrl+T bring P2 to P1 
             local keys = {}
             for k, v in pairs(state.trNow or {}) do
                 local opts = state.trOpts and state.trOpts[k]
-                if not SKIP[k] and opts and v ~= opts[1] and not tostring(v):find("^%(") then keys[#keys + 1] = k end
+                local def = state.trDefault and state.trDefault[k]
+                if def == nil then def = opts and opts[1] end
+                if not SKIP[k] and opts and v ~= def and not tostring(v):find("^%(") then keys[#keys + 1] = k end
             end
             table.sort(keys)
             for _, k in ipairs(keys) do
                 local opts, cur = state.trOpts[k], state.trNow[k]
                 local ak = "act_" .. k
                 PAGE_OF[ak] = page
-                row(ak, state.trLabel[k] or k, { cur, opts[1] }, cur, function(v)
+                local def = (state.trDefault and state.trDefault[k]) or opts[1]
+                row(ak, state.trLabel[k] or k, { cur, def }, cur, function(v)
                     if v == nil or v == "" then return end
                 local ok, err = pcall(state.trApply[k], v)
                     if ok then
@@ -10385,6 +10405,7 @@ log("Keys: Ctrl+Y add Player 2 | Ctrl+I remove Player 2 | Ctrl+T bring P2 to P1 
             if state.trRestoredFor == wn and os.clock() - (state.trRestoredAt or -100) < 30 then return end
             state.trRestoredFor, state.trRestoredAt = wn, os.clock()
             pcall(openMenu, true, 1, true)              -- fills state.trApply without showing anything
+            state.trRestored = true   -- (the defaults were taken before this)
             local n = 0
             for key, action in pairs(state.trApply or {}) do
                 local v = settings[slot(key)]

@@ -631,16 +631,70 @@ local function buildLoadScreen()
     log("Loading screen: up")
     return true
 end
+-- The lock: from the moment the main menu shows (the intro videos and the press-start screen
+-- before it can still be skipped), every menu widget is switched off (SetIsEnabled false: it
+-- takes no mouse, keyboard or pad) and Player 1's controller takes no input, until the mod
+-- has loaded. Then everything is switched back on.
+local locked = {}          -- widget key -> widget switched off by the lock
+local lockScanAt, pcLocked = 0, false
+local function menuUp()
+    for _, uw in ipairs(FindAllOf("UserWidget") or {}) do
+        if valid(uw) and OK.nameOf(uw):find("MainMenu", 1, true) then
+            local okV, vis = pcall(function() return uw:IsVisible() end)
+            if okV and vis then return true end
+        end
+    end
+    return false
+end
+local function lockMenu()
+    local now = os.clock()
+    if now < lockScanAt then return end
+    lockScanAt = now + 0.25
+    local mine = loadW and OK.keyOf(loadW)
+    for _, uw in ipairs(FindAllOf("UserWidget") or {}) do
+        if valid(uw) then
+            local k = OK.keyOf(uw)
+            if k and k ~= mine and not locked[k] then
+                local okV, vis = pcall(function() return uw:IsVisible() end)
+                if okV and vis then
+                    local okE, en = pcall(function() return uw:GetIsEnabled() end)
+                    if not okE or en then
+                        pcall(function() uw:SetIsEnabled(false) end)
+                        locked[k] = uw
+                    end
+                end
+            end
+        end
+    end
+    if not pcLocked then
+        local pc = OK.player1Controller()
+        if valid(pc) then pcall(function() pc:DisableInput(pc) end); pcLocked = true end
+    end
+end
+local function unlockMenu()
+    local n = 0
+    for _, uw in pairs(locked) do
+        if valid(uw) then pcall(function() uw:SetIsEnabled(true) end); n = n + 1 end
+    end
+    locked = {}
+    if pcLocked then
+        local pc = OK.player1Controller()
+        if valid(pc) then pcall(function() pc:EnableInput(pc) end) end
+        pcLocked = false
+    end
+    log("Loading screen: %d menu widgets switched back on", n)
+end
 OK.addTickJob("loadScreen", 0.1, function()
     if loadGone or CFG.LOAD_SCREEN == false then return end
     local pr0 = state.bankProgress
     local finished = (state.bankDoneAt or (pr0 and pr0.done >= pr0.total)) and not state.bankWarming
-    -- (never stuck: 90 s at most, and a map started means it's over)
-    if loadW and (os.clock() - (state.loadScreenAt or os.clock()) > (CFG.LOAD_SCREEN_MAX or 90) or state.inLiveMap) then finished = true end
+    -- (never stuck: 120 s at most, and a map started means it's over)
+    if loadW and (os.clock() - (state.loadScreenAt or os.clock()) > (CFG.LOAD_SCREEN_MAX or 120) or state.inLiveMap) then finished = true end
     if finished and (loadW or state.bankFilled) then
         loadGone = true
         if valid(loadW) then pcall(function() loadW:RemoveFromParent() end) end
         loadW, loadText, state.loadScreenUp = nil, nil, false
+        unlockMenu()
         -- the menu gets the keyboard and pad back
         pcall(function()
             local pc = OK.player1Controller()
@@ -672,14 +726,21 @@ OK.addTickJob("loadScreen", 0.1, function()
         log("Loading screen: done")
         return
     end
-    -- (the main menu, once the mod has started loading)
-    if state.inLiveMap or not state.bankFilled then return end
-    if not valid(loadW) and not buildLoadScreen() then return end
+    if state.inLiveMap then return end
+    -- up as soon as the main menu shows (not only once loading has begun: there was a gap
+    -- of a couple of seconds where the menu could be used), or once loading has begun
+    if not valid(loadW) then
+        if not (state.bankFilled or menuUp()) then return end
+        if not buildLoadScreen() then return end
+        log("Loading screen: menu locked until the mod has loaded")
+    end
+    lockMenu()
     local pr = state.bankProgress
     local love = CFG.LOAD_SCREEN_LOVE ~= false
     local hearts = love and string.rep("<3 ", (math.floor(os.clock() * 3) % 4) + 1) or ""
     local txt = "Third Eye Decalcified Co-op 3.5\n" .. (love and (hearts .. "you've been hit with FREE LOVE " .. hearts .. "\n") or "")
         .. "loading the mod  " .. (pr and string.format("%d / %d", pr.done, pr.total) or "...")
+        .. (state.bankWarming and "\nwarming up the bosses..." or "")
     pcall(function() loadText:SetText(FText(txt)) end)
     -- (the menu may try to take the controls back: the loading screen keeps them till done)
     pcall(function() if not loadW:HasKeyboardFocus() then loadW:SetKeyboardFocus() end end)

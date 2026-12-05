@@ -692,7 +692,8 @@ local slow = { mode = "Off", touched = {} }
 local function applySlow()
     local f = SLOWS[slow.mode] or 1.0
     local seen = {}
-    for _, n in ipairs(npcs(8000)) do
+    -- (frozen: everyone on the map, not only the people near Player 1)
+    for _, n in ipairs(npcs(f == 0.0 and (CFG.FREEZE_RANGE or nil) or 8000)) do
         local k = OK.keyOf(n)
         seen[k] = true
         if f ~= 1.0 or slow.touched[k] then
@@ -979,7 +980,7 @@ feature("f_coop", "Co-op extras (revive, shared pickups, tags, own shield bars, 
 ------------------------------------------------------------------------------------------
 ;(function()
     local NOW = "(as now)"
-    add({ key = "x_skinshuffle", page = 13, label = "Shuffle everyone's look (also F10)", options = { "-", "Shuffle now" },
+    add({ key = "x_skinshuffle", page = 13, label = "Shuffle everyone's look (also Ctrl+Shift+L)", options = { "-", "Shuffle now" },
         get = function() return "-" end,
         set = function(v) if v == "Shuffle now" and state.shuffleLooks then state.shuffleLooks() end end })
     for slot = 1, 4 do
@@ -1028,7 +1029,8 @@ feature("f_coop", "Co-op extras (revive, shared pickups, tags, own shield bars, 
             accent = a[1], dim = a[2], hi = h[1], hiPale = h[2],
             bg = { R = b[1], G = b[2], B = b[3], A = OPS[look.op] or 0.93 },
         }
-        log("Trainer: menu look %s / %s / %s / %s (shows on the next page turn)", look.accent, look.hi, look.bg, look.op)
+        log("Trainer: menu look %s / %s / %s / %s", look.accent, look.hi, look.bg, look.op)
+        if state.trRefresh then state.trRefresh() end
     end
     local function keys(t, first)
         local o = { first }
@@ -1043,10 +1045,15 @@ feature("f_coop", "Co-op extras (revive, shared pickups, tags, own shield bars, 
     add({ key = "x_look_bg", page = 14, label = "Background", options = keys(BGS, "Deep teal (standard)"),
         get = function() return look.bg end, set = function(v) look.bg = v; apply() end })
     for _, fp in pairs(state.MOD_FONTS or {}) do if fp and state.bankAdd then state.bankAdd(fp) end end
-    add({ key = "x_look_font", page = 14, label = "Font for the mod's own words outside this menu (TEST)",
+    add({ key = "x_look_font", page = 14, label = "Font for the mod's words (this menu, the wheel, name tags) (TEST)",
         options = { "Game HUD font", "Exo", "Gruppo", "Alien lines" },
         get = function() return state.modFont or "Game HUD font" end,
-        set = function(v) state.modFont = (v ~= "Game HUD font") and v or nil; log("Trainer: mod text font %s (new labels use it)", v) end })
+        set = function(v)
+            state.modFont = (v ~= "Game HUD font") and v or nil
+            state.modFontMissLogged = nil
+            log("Trainer: mod text font %s", v)
+            if state.trRefresh then state.trRefresh() end
+        end })
     add({ key = "x_look_op", page = 14, label = "Background see-through", options = { "Standard", "Solid", "See-through", "Very see-through" },
         get = function() return look.op end, set = function(v) look.op = v; apply() end })
 end)()
@@ -1126,9 +1133,15 @@ end)()
         hooked = true
         local okH = pcall(RegisterHook, "/Script/BFGCore.BFGMentalAbility_Holobob:OnBrainExtracted", function(ctx, target)
             if bm.mode == "Off" then return end
+            -- (where the brain came from is read right here: the hook's values are only good
+            -- during the hook, and the person is gone a moment later; reading it later
+            -- crashed the game)
+            local at = nil
+            pcall(function()
+                local l = target:get():K2_GetActorLocation()
+                at = { X = l.X, Y = l.Y, Z = l.Z }
+            end)
             OK.runGame("brainGrow", function()
-                local at = nil
-                pcall(function() at = target:get():K2_GetActorLocation() end)
                 -- (the brain goes to whoever is nearest the person it came from)
                 local best, bd = nil, nil
                 for _, p in ipairs(players()) do

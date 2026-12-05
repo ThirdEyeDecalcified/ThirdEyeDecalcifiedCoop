@@ -129,12 +129,29 @@ local function sizeOf(n)
     r = (type(r) == "number" and r > 0) and r or 40
     -- bosses stand far taller than their capsule (Robo-Prez: a 176 cm capsule): their body's
     -- own size counts (the camera sat at their feet)
+    -- (the mesh's bounds: Mesh.Bounds can't be read from Lua, so the engine's own
+    -- GetComponentBounds / GetActorBounds, which fill in the tables given)
+    local ez, ex, how = nil, nil, "capsule"
     pcall(function()
-        local b = n.Mesh.Bounds
-        local ez, ex = b.BoxExtent.Z, math.max(b.BoxExtent.X, b.BoxExtent.Y)
-        if type(ez) == "number" and ez > h * 1.3 and ez < 3000 then h = ez end
-        if type(ex) == "number" and ex > r * 1.5 and ex < 3000 then r = ex * 0.6 end
+        local o, e, rad = {}, {}, {}
+        StaticFindObject("/Script/Engine.Default__KismetSystemLibrary"):GetComponentBounds(n.Mesh, o, e, rad)
+        if type(e.Z) == "number" and e.Z > 0 then ez, ex, how = e.Z, math.max(e.X or 0, e.Y or 0), "mesh bounds" end
     end)
+    if not ez then pcall(function()
+        local o, e = {}, {}
+        n:GetActorBounds(false, o, e)
+        if type(e.Z) == "number" and e.Z > 0 then ez, ex, how = e.Z, math.max(e.X or 0, e.Y or 0), "actor bounds" end
+    end) end
+    if ez and ez > h * 1.3 and ez < 3000 then h = ez end
+    if ex and ex > r * 1.5 and ex < 3000 then r = ex * 0.6 end
+    -- (the bosses' known sizes, if the bounds couldn't be read: half their height in cm)
+    if how == "capsule" then
+        local nm = OK.nameOf(n)
+        for key, half in pairs(CFG.PUPPET_BOSS_HALF or { Roboprez = 480, Armquist = 330, Silhouette = 210, PowerSuit = 220 }) do
+            if nm:find(key, 1, true) and half > h then h, r, how = half, math.max(r, half * 0.45), "known size" end
+        end
+    end
+    plog("size of %s from the %s: %.0f cm tall, %.0f cm wide", short(n:GetClass()), how, h * 2, r * 2)
     return h, r
 end
 local function isBoss(n) return OK.nameOf(n):find("Boss", 1, true) ~= nil end
@@ -197,10 +214,11 @@ local function niceBody(n)
 end
 function HUD.build(i, pp)
     local ui = state.wheelUI
-    if CFG.PUPPET_HUD == false or not ui then return end
+    if CFG.PUPPET_HUD == false then return end
+    if not ui then plog("P%d puppet HUD: the wheel's UI kit isn't there", i) return end
     local okB, err = pcall(function()
         local w, tree = ui.newHost(pp.pc)
-        if not w then return end
+        if not w then plog("P%d puppet HUD: no widget to build it in", i) return end
         local U, nm, COL = ui.U, ui.nm, ui.COL
         local card = ui.border(tree, { R = 0.0, G = 0.06, B = 0.09, A = 0.72 }, 10)
         local v = U("VerticalBox", tree, nm("PupV"))
@@ -235,9 +253,10 @@ function HUD.build(i, pp)
         pcall(function() card:SetContent(v) end)
         pcall(function() tree.RootWidget = card end)
         pcall(function() w:SetVisibility(4) end)          -- (never takes clicks)
-        if not pcall(function() w:AddToPlayerScreen(6) end) then return end
+        if not pcall(function() w:AddToPlayerScreen(6) end) then plog("P%d puppet HUD: couldn't put it on screen", i) return end
         pcall(function() w:SetAlignmentInViewport({ X = 0, Y = 1 }) end)
         HUD[i] = { w = w, gun = gun, status = status, ctl = ctl, fillBox = fillBox, bar = BAR, shown = {}, nextAt = 0, placeAt = 0 }
+        plog("P%d puppet HUD up for %s", i, niceBody(pp.n))
     end)
     if not okB then plog("P%d puppet HUD failed: %s", i, tostring(err)) end
 end
@@ -265,7 +284,16 @@ function HUD.update(i, pp, now)
             local sc = wbl:GetViewportScale(OK.getWorld())
             sc = (type(sc) == "number" and sc > 0) and sc or 1
             local _, ah = state.wheelUI.areaOf(i, size)
-            h.w:SetPositionInViewport({ X = (CFG.PUPPET_HUD_LEFT or 40) * sc, Y = ah - (CFG.PUPPET_HUD_BOTTOM or 40) * sc }, true)
+            local x, y = (CFG.PUPPET_HUD_LEFT or 40) * sc, ah - (CFG.PUPPET_HUD_BOTTOM or 40) * sc
+            h.w:SetPositionInViewport({ X = x, Y = y }, true)
+            if not h.placedLogged then
+                h.placedLogged = true
+                local vis, op = nil, nil
+                pcall(function() vis = h.w:GetVisibility() end)
+                pcall(function() op = h.w:GetRenderOpacity() end)
+                plog("P%d puppet HUD at %.0f, %.0f (screen %.0f x %.0f, visibility %s, opacity %s, in viewport %s)", i, x, y, size.X, size.Y,
+                    tostring(vis), tostring(op), tostring(h.w:IsInViewport()))
+            end
         end)
     end
     local n = pp.n
@@ -535,7 +563,9 @@ OK.addTickJob("puppet", 0.0, function()
                 -- (their mind stays off; Crypto's own buttons stay off: the wheel turns them back on)
                 if now >= pp.stopAt then
                     pp.stopAt = now + 0.25
-                    brain(n, false)
+                    -- (not while their own attack runs: stopping their mind every quarter second
+                    -- cut the attack routine off before it got going)
+                    if not pp.aiUntil then brain(n, false) end
                     pcall(function() pawn:DisableInput(pc) end)
                 end
                 -- Crypto can't be hurt in there

@@ -1270,14 +1270,17 @@ local function setFrozen(n, on)
                 local okD, mid = pcall(function() return mesh:CreateDynamicMaterialInstance(slot, holo, FName("None")) end)
                 if not (okD and valid(mid)) then okD, mid = pcall(function() return mesh:CreateDynamicMaterialInstance(slot, holo) end) end
                 if okD and valid(mid) then
+                    -- white with a pale icy blue: solid-looking frost, no hologram scan lines,
+                    -- only a soft glow
+                    local ice = CFG.ICE_COLOR or { R = 0.85, G = 0.95, B = 1.0, A = 1 }
                     for _, vn in ipairs(state.holoParamNames and state.holoParamNames().vec or {}) do
-                        pcall(function() mid:SetVectorParameterValue(FName(vn), { R = 0.6, G = 0.9, B = 1.0, A = 1 }) end)
+                        pcall(function() mid:SetVectorParameterValue(FName(vn), ice) end)
                     end
-                    pcall(function() mid:SetScalarParameterValue(FName("Hologram_Opacity"), CFG.ICE_OPACITY or 0.85) end)
-                    pcall(function() mid:SetScalarParameterValue(FName("HoloLine_Opacity"), 0.3) end)
-                    pcall(function() mid:SetScalarParameterValue(FName("HoloLine_GapOpacity"), CFG.ICE_OPACITY or 0.85) end)
-                    pcall(function() mid:SetScalarParameterValue(FName("Hologram_Emissive"), CFG.ICE_GLOW or 2.5) end)
-                    pcall(function() mid:SetVectorParameterValue(FName("Holo_TintColor"), { R = 0.6, G = 0.9, B = 1.0, A = 1 }) end)
+                    pcall(function() mid:SetScalarParameterValue(FName("Hologram_Opacity"), CFG.ICE_OPACITY or 0.97) end)
+                    pcall(function() mid:SetScalarParameterValue(FName("HoloLine_Opacity"), 0.0) end)
+                    pcall(function() mid:SetScalarParameterValue(FName("HoloLine_GapOpacity"), CFG.ICE_OPACITY or 0.97) end)
+                    pcall(function() mid:SetScalarParameterValue(FName("Hologram_Emissive"), CFG.ICE_GLOW or 1.2) end)
+                    pcall(function() mid:SetVectorParameterValue(FName("Holo_TintColor"), ice) end)
                 end
             end
             iceSaved[k] = { mesh = mesh, mats = saved }
@@ -6123,6 +6126,40 @@ end)()
         if f then poxPath = (f:read("*l") or ""):match("^(/Game/%S+)"); f:close() end
         if poxPath and state.bankAdd then state.bankAdd(poxPath) end
     end
+    -- Pox's animation (his antennae bend down to his drone in it; without it the model stands
+    -- in its bind pose, antennae straight out): the anim blueprint his live model runs, found
+    -- on the mothership, kept in pox_anim.txt and loaded in the main menu
+    local POX_ANIM_FILE = "ue4ss/Mods/OverkillCoop/pox_anim.txt"
+    local poxAnim = nil
+    do
+        local f = io.open(POX_ANIM_FILE, "r")
+        if f then poxAnim = (f:read("*l") or ""):match("^(/Game/%S+)"); f:close() end
+        if poxAnim and state.bankAdd then state.bankAdd(poxAnim) end
+    end
+    OK.onWorldChange(function()
+        if poxAnim then return end
+        OK.later(8, "poxAnimScan", function()
+            pcall(function()
+                for _, c in ipairs(FindAllOf("SkeletalMeshComponent") or {}) do
+                    local okM, mn = pcall(function() return OK.nameOf(c.SkeletalMesh) end)
+                    local short = okM and (mn:match("([^/%.%s]+)$") or "") or ""
+                    if short:lower():find("pox") and not short:lower():find("drone") then
+                        local okA, ac = pcall(function() return c.AnimClass end)
+                        local ap = okA and valid(ac) and OK.nameOf(ac) or ""
+                        ap = ap:match("%s(/Game/%S+)$") or ap
+                        if ap:find("^/Game/") then
+                            poxAnim = ap
+                            local f = io.open(POX_ANIM_FILE, "w")
+                            if f then f:write(ap .. "\n"); f:close() end
+                            if state.bankAdd then state.bankAdd(ap) end
+                            wlog("Pox's animation found: %s (the drone hologram uses it from now on)", ap)
+                            return
+                        end
+                    end
+                end
+            end)
+        end)
+    end)
     OK.onWorldChange(function()
         if poxPath then return end
         OK.later(6, "poxMeshScan", function()
@@ -6207,6 +6244,18 @@ end)()
                 end)
             end
         end
+        -- Pox's models: his own animation (antennae bent to the drone), when it's been seen
+        if pick == "Pox" or pick == "Pox hologram" then
+            local cls = poxAnim and StaticFindObject(poxAnim) or nil
+            if valid(cls) then
+                pcall(function() sk:SetAnimationMode(1) end)
+                local okC = pcall(function() sk:SetAnimInstanceClass(cls) end)
+                wlog("Drone hologram: Pox's animation %s", okC and "on" or "couldn't be set")
+            elseif not state.poxAnimMissLogged then
+                state.poxAnimMissLogged = true
+                wlog("Drone hologram: Pox's animation isn't known yet (visit the mothership once, then start from the main menu)")
+            end
+        end
         pcall(function() a:K2_AttachToActor(drone, FName("None"), 1, 1, 0, false) end)
         pcall(function() a:K2_SetActorRelativeLocation({ X = 0, Y = 0, Z = CFG.DRONE_HOLO_HEIGHT or 45 }, false, {}, true) end)
         return a
@@ -6246,6 +6295,20 @@ end)()
                     s.holoTried = true
                     s.holo = makeHolo(getPawn(pc), s.drone)
                     wlog("P%d drone hologram %s", i, s.holo and "on" or "couldn't be made")
+                end
+                -- (Pox's models come with his own drone: the sentry's own is hidden under them,
+                -- it was a drone on a drone)
+                local ownDrone = (state.droneHoloPick == "Pox" or state.droneHoloPick == "Pox hologram") and s.holo and valid(s.holo)
+                if s.droneHidden ~= (ownDrone and true or false) and CFG.DRONE_HIDE_UNDER_POX ~= false then
+                    s.droneHidden = ownDrone and true or false
+                    pcall(function()
+                        local cls = StaticFindObject("/Script/Engine.PrimitiveComponent")
+                        for _, c in ipairs(s.drone:K2_GetComponentsByClass(cls) or {}) do
+                            local cc = c
+                            if type(c) == "userdata" and not valid(c) then pcall(function() cc = c:get() end) end
+                            if valid(cc) and not OK.nameOf(cc):find("Particle", 1, true) then pcall(function() cc:SetVisibility(not s.droneHidden, false) end) end
+                        end
+                    end)
                 end
             end
             -- gone with the drone

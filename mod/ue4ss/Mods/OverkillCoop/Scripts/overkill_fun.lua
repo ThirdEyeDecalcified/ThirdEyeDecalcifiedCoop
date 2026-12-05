@@ -1038,7 +1038,15 @@ end)
             if valid(v) then
                 local k = OK.keyOf(v)
                 if os.clock() >= (horn.last[k] or 0) then
-                    pcall(function()
+                    -- (the car's own "obstacle in front" state says when it honks: m_bShouldHonk)
+                    local honk = false
+                    pcall(function() honk = v.m_obstacleInFront.m_bShouldHonk == true end)
+                    if honk then
+                        horn.last[k] = os.clock() + (CFG.HONK_THROW_COOLDOWN or 6)
+                        if wx().fling then pcall(wx().fling, v, { X = math.random(-300, 300), Y = math.random(-300, 300), Z = CFG.HONK_THROW_UP or 1800 }, true) end
+                        if (horn.n or 0) < 5 then horn.n = (horn.n or 0) + 1; flog("car horns: %s honked (obstacle in front) and was thrown", OK.shortName(v:GetClass())) end
+                    end
+                    if not honk then pcall(function()
                         for _, c in ipairs(v:K2_GetComponentsByClass(audioCls) or {}) do
                             local cc = c
                             if type(c) == "userdata" and not valid(c) then pcall(function() cc = c:get() end) end
@@ -1052,7 +1060,7 @@ end)
                                 end
                             end
                         end
-                    end)
+                    end) end
                 end
             end
         end
@@ -1214,5 +1222,146 @@ end)()
         local any = dm.buildings == "On"
         for _, v in pairs(dm.scale) do if v ~= "1x" then any = true end end
         if any or not dm.logged then apply() end
+    end)
+end)()
+
+------------------------------------------------------------------------------------------
+-- (TEST) PVP extras on the Co-op page:
+--   the Zap-O-Matic hurts the other players (the game never lets a player's zap hit a player:
+--   whoever is in front of a zapping player, close to their aim and in reach, takes the hits)
+--   PK can grab the other players: hold PK at another Crypto with nothing else lifted and they
+--   float in front of you, steered with your aim; let go and they're thrown where you look.
+------------------------------------------------------------------------------------------
+;(function()
+    local function controllers()
+        local out = {}
+        for i, pc in ipairs({ OK.player1Controller(), state.p2, state.extraPlayers and state.extraPlayers[3], state.extraPlayers and state.extraPlayers[4] }) do
+            local pw = valid(pc) and getPawn(pc)
+            if valid(pw) then out[#out + 1] = { i = i, pc = pc, pw = pw } end
+        end
+        return out
+    end
+    local function camOf(pc)
+        local l, r
+        pcall(function() l = pc.PlayerCameraManager:GetCameraLocation(); r = pc.PlayerCameraManager:GetCameraRotation() end)
+        if not (l and r) then return nil end
+        local cp, sp = math.cos(math.rad(r.Pitch)), math.sin(math.rad(r.Pitch))
+        return { X = l.X, Y = l.Y, Z = l.Z }, { X = cp * math.cos(math.rad(r.Yaw)), Y = cp * math.sin(math.rad(r.Yaw)), Z = sp }
+    end
+    local function locOf(a)
+        local ok, l = pcall(function() return a:K2_GetActorLocation() end)
+        return (ok and l and type(l.X) == "number") and { X = l.X, Y = l.Y, Z = l.Z } or nil
+    end
+    -- the other player closest to where this one aims (within range and a narrow cone)
+    local function aimedPlayer(me, list, range, cone)
+        local cl, fwd = camOf(me.pc)
+        if not cl then return nil end
+        local best, bestDot = nil, cone
+        for _, o in ipairs(list) do
+            if o.i ~= me.i then
+                local l = locOf(o.pw)
+                if l then
+                    local dx, dy, dz = l.X - cl.X, l.Y - cl.Y, l.Z - cl.Z
+                    local d = math.sqrt(dx * dx + dy * dy + dz * dz)
+                    if d > 1 and d < range then
+                        local dot = (dx * fwd.X + dy * fwd.Y + dz * fwd.Z) / d
+                        if dot > bestDot then best, bestDot = o, dot end
+                    end
+                end
+            end
+        end
+        return best
+    end
+    local function hurt(victim, amount, by)
+        local hs = OK.stat(victim, "m_pHealthStat")
+        local r0 = hs and OK.healthRatio(victim)
+        if state.gameDamage then pcall(state.gameDamage, victim, amount, by) end
+        local r1 = hs and OK.healthRatio(victim)
+        if type(r0) == "number" and type(r1) == "number" and r1 >= r0 - 0.0001 then
+            local mx = nil
+            pcall(function() mx = hs.m_fMaxValue end)
+            r1 = r0 - amount / ((type(mx) == "number" and mx > 0) and mx or 100)
+            pcall(OK.setRatio, hs, math.max(0, r1))
+        end
+        if state.trPVP == "Deathless" and type(r1) == "number" and r1 < 0.1 then pcall(OK.setRatio, hs, 0.1) end
+    end
+    local zapLogged = false
+    OK.addTickJob("pvpZap", 0.15, function()
+        if not (state.trPVP and state.trPVP ~= "Off") then return end
+        local list = controllers()
+        if #list < 2 then return end
+        for _, me in ipairs(list) do
+            local firing = OK.kbDown(me.pc, "Gamepad_RightTrigger") or (me.i == 1 and OK.kbDown(me.pc, "LeftMouseButton"))
+            if firing then
+                local wn = ""
+                pcall(function() wn = OK.nameOf(me.pw.m_pEquipmentManagerComponent:GetCurrentWeapon()) end)
+                if wn:find("ZapOMatic", 1, true) or wn:find("Zap_O_Matic", 1, true) or wn:find("Zap%-O%-Matic") then
+                    local v = aimedPlayer(me, list, CFG.PVP_ZAP_RANGE or 2600, CFG.PVP_ZAP_CONE or 0.97)
+                    if v then
+                        hurt(v.pw, (CFG.PVP_ZAP_PER_SEC or 14) * 0.15, me.pw)
+                        if not zapLogged then zapLogged = true; flog("PVP: Player %d's Zap-O-Matic hit Player %d", me.i, v.i) end
+                    end
+                end
+            end
+        end
+    end)
+
+    local pkp = { mode = "Off", grab = {} }   -- grab[grabber slot] = { v = victim entry, dist }
+    add({ key = "x_pkplayers", page = 12, label = "PK can grab the other players (TEST)", options = { "Off", "On" },
+        get = function() return pkp.mode end, set = function(v) pkp.mode = v; flog("PK grabs players %s", v) end })
+    local function letGo(slot, throw)
+        local g = pkp.grab[slot]
+        pkp.grab[slot] = nil
+        if not g or not valid(g.v.pw) then return end
+        pcall(function() g.v.pw.CharacterMovement:SetMovementMode(3, 0) end)   -- falling
+        if throw and g.fwd then
+            local k = CFG.PVP_PK_THROW or 1800
+            pcall(function() g.v.pw:LaunchCharacter({ X = g.fwd.X * k, Y = g.fwd.Y * k, Z = g.fwd.Z * k + 350 }, true, true) end)
+        end
+        flog("PK: Player %d let go of Player %d", slot, g.v.i)
+    end
+    OK.onWorldChange(function() pkp.grab = {} end)
+    OK.addTickJob("pkPlayers", 0.0, function()
+        if pkp.mode ~= "On" then
+            for s in pairs(pkp.grab) do letGo(s, false) end
+            return
+        end
+        local list = controllers()
+        if #list < 2 then return end
+        for _, me in ipairs(list) do
+            local holding = state.pkHolding and state.pkHolding[me.i]
+            local g = pkp.grab[me.i]
+            if g then
+                if not holding or not valid(g.v.pw) then letGo(me.i, true)
+                else
+                    -- they float where you look, at the distance you grabbed them from
+                    local cl, fwd = camOf(me.pc)
+                    local l = locOf(g.v.pw)
+                    if cl and l then
+                        g.fwd = fwd
+                        local to = { X = cl.X + fwd.X * g.dist, Y = cl.Y + fwd.Y * g.dist, Z = cl.Z + fwd.Z * g.dist }
+                        local k = CFG.PVP_PK_PULL or 7
+                        pcall(function()
+                            local cm = g.v.pw.CharacterMovement
+                            if cm.MovementMode ~= 5 then cm:SetMovementMode(5, 0) end   -- flying: no gravity
+                            cm.Velocity = { X = (to.X - l.X) * k, Y = (to.Y - l.Y) * k, Z = (to.Z - l.Z) * k }
+                        end)
+                    end
+                end
+            elseif holding and not (state.pkHeld and state.pkHeld[me.i]) then
+                local v = aimedPlayer(me, list, CFG.PVP_PK_RANGE or 2500, CFG.PVP_PK_CONE or 0.985)
+                local taken = false
+                for _, og in pairs(pkp.grab) do if v and og.v.i == v.i then taken = true end end
+                if v and not taken then
+                    local cl = camOf(me.pc)
+                    local l = locOf(v.pw)
+                    if cl and l then
+                        local d = math.sqrt((l.X - cl.X) ^ 2 + (l.Y - cl.Y) ^ 2 + (l.Z - cl.Z) ^ 2)
+                        pkp.grab[me.i] = { v = v, dist = math.max(500, math.min(d, CFG.PVP_PK_HOLD or 1200)) }
+                        flog("PK: Player %d grabbed Player %d", me.i, v.i)
+                    end
+                end
+            end
+        end
     end)
 end)()
