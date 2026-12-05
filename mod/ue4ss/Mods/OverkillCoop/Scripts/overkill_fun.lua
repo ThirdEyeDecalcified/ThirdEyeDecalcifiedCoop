@@ -1329,7 +1329,7 @@ end)()
         end
     end)
 
-    local pkp = { mode = "Off", grab = {} }   -- grab[grabber slot] = { v = victim entry, dist }
+    local pkp = { mode = "On", grab = {} }   -- (on: with one other player, RB at them lifts them)   -- grab[grabber slot] = { v = victim entry, dist }
     add({ key = "x_pkplayers", page = 12, label = "PK can grab the other players (TEST)", options = { "Off", "On" },
         get = function() return pkp.mode end, set = function(v) pkp.mode = v; flog("PK grabs players %s", v) end })
     local function letGo(slot, throw)
@@ -1353,6 +1353,9 @@ end)()
         if #list < 2 then return end
         for _, me in ipairs(list) do
             local holding = state.pkHolding and state.pkHolding[me.i]
+            pkp.was = pkp.was or {}
+            local wasHeld = pkp.was[me.i]
+            pkp.was[me.i] = holding
             local g = pkp.grab[me.i]
             if g then
                 if not holding or not valid(g.v.pw) then letGo(me.i, true)
@@ -1371,8 +1374,14 @@ end)()
                         end)
                     end
                 end
-            elseif holding and not (state.pkHeld and state.pkHeld[me.i]) then
-                local v = aimedPlayer(me, list, CFG.PVP_PK_RANGE or 2500, CFG.PVP_PK_CONE or 0.985)
+            elseif holding then
+                -- (a player under the aim wins over whatever PK picked up at the same moment;
+                -- it used to wait for PK to hold nothing, which it rarely did)
+                local v = (not wasHeld) and aimedPlayer(me, list, CFG.PVP_PK_RANGE or 3000, CFG.PVP_PK_CONE or 0.96) or nil
+                if not v and not wasHeld and not pkp.missLogged then
+                    pkp.missLogged = true
+                    flog("PK: Player %d held RB with no player in the aim (within %.0f cm, %.0f degrees)", me.i, CFG.PVP_PK_RANGE or 3000, math.deg(math.acos(CFG.PVP_PK_CONE or 0.96)))
+                end
                 local taken = false
                 for _, og in pairs(pkp.grab) do if v and og.v.i == v.i then taken = true end end
                 if v and not taken then
@@ -1381,6 +1390,8 @@ end)()
                     if cl and l then
                         local d = math.sqrt((l.X - cl.X) ^ 2 + (l.Y - cl.Y) ^ 2 + (l.Z - cl.Z) ^ 2)
                         pkp.grab[me.i] = { v = v, dist = math.max(500, math.min(d, CFG.PVP_PK_HOLD or 1200)) }
+                        -- (PK lets go of whatever it took at the same time)
+                        if state.pkHeld and valid(state.pkHeld[me.i]) and state.pkDrop then pcall(state.pkDrop, me.i) end
                         flog("PK: Player %d grabbed Player %d", me.i, v.i)
                     end
                 end

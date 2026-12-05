@@ -6279,6 +6279,81 @@ end)()
             end)
         end)
     end)
+    -- THE DANCING HOLOGRAM COW (Rockwell's minigame): its model, its dance, its hologram
+    -- materials and its size, found the first time it's on a map, kept in holo_cow.txt and
+    -- loaded in the main menu from then on; the drone's "Cow" hologram becomes that one
+    local HOLO_COW_FILE = "ue4ss/Mods/OverkillCoop/holo_cow.txt"
+    local holoCow = nil
+    do
+        local f = io.open(HOLO_COW_FILE, "r")
+        if f then
+            holoCow = { mats = {} }
+            for line in f:lines() do
+                local k, v = line:match("^(%w+)%s+(%S+)")
+                if k == "mat" then holoCow.mats[#holoCow.mats + 1] = v elseif k then holoCow[k] = v end
+            end
+            f:close()
+            for _, pth in ipairs({ holoCow.mesh, holoCow.anim, holoCow.animClass }) do if pth and pth:find("^/Game/") and state.bankAdd then state.bankAdd(pth) end end
+            for _, m in ipairs(holoCow.mats) do if m:find("^/Game/") and state.bankAdd then state.bankAdd(m) end end
+            if not holoCow.mesh then holoCow = nil end
+        end
+    end
+    local function pathOf(o)
+        local full = valid(o) and OK.nameOf(o) or ""
+        return full:match("%s(/Game/%S+)$") or (full:find("^/Game/") and full) or nil
+    end
+    OK.onWorldChange(function()
+        if holoCow then return end
+        for _, t in ipairs({ 10, 30, 60 }) do
+            OK.later(t, "holoCowScan" .. t, function()
+                if holoCow then return end
+                pcall(function()
+                    for _, c in ipairs(FindAllOf("SkeletalMeshComponent") or {}) do
+                        local mesh = c.SkeletalMesh
+                        local mp = pathOf(mesh) or ""
+                        if mp:lower():find("cow") then
+                            local owner = ""
+                            pcall(function() owner = OK.nameOf(c:GetOwner():GetClass()) end)
+                            local mats, holo = {}, owner:lower():find("holo") ~= nil
+                            local nm = 1
+                            pcall(function() nm = c:GetNumMaterials() end)
+                            for k = 0, (nm or 1) - 1 do
+                                pcall(function()
+                                    local m = c:GetMaterial(k)
+                                    local pth = pathOf(m)
+                                    if not pth then pcall(function() pth = pathOf(m.Parent) end) end
+                                    if pth then mats[#mats + 1] = pth; if pth:lower():find("holo") then holo = true end end
+                                end)
+                            end
+                            if holo then
+                                local rec = { mesh = mp, mats = mats }
+                                pcall(function() rec.anim = pathOf(c.AnimationData.AnimToPlay) end)
+                                pcall(function() local ai = c:GetAnimInstance(); if valid(ai) then rec.animClass = pathOf(ai:GetClass()) end end)
+                                pcall(function()
+                                    local ai = c:GetAnimInstance()
+                                    local mt = ai:GetCurrentActiveMontage()
+                                    if valid(mt) then rec.montage = pathOf(mt) end
+                                end)
+                                pcall(function() local sc = c:K2_GetComponentScale(); rec.scale = string.format("%.3f", sc.Z) end)
+                                local f = io.open(HOLO_COW_FILE, "w")
+                                if f then
+                                    for _, k in ipairs({ "mesh", "anim", "animClass", "montage", "scale" }) do if rec[k] then f:write(k .. " " .. rec[k] .. "\n") end end
+                                    for _, m in ipairs(mats) do f:write("mat " .. m .. "\n") end
+                                    f:close()
+                                end
+                                holoCow = rec
+                                for _, pth in ipairs({ rec.mesh, rec.anim, rec.animClass, rec.montage }) do if pth and state.bankAdd then state.bankAdd(pth) end end
+                                for _, m in ipairs(mats) do if state.bankAdd then state.bankAdd(m) end end
+                                wlog("Hologram cow found (%s): mesh %s, dance %s, anim class %s, montage %s, size %s, materials %s", owner,
+                                    mp, tostring(rec.anim), tostring(rec.animClass), tostring(rec.montage), tostring(rec.scale), table.concat(mats, ", "))
+                                return
+                            end
+                        end
+                    end
+                end)
+            end)
+        end
+    end)
     -- what rides the drone (trainer > Combat: Drone hologram): Pox, or one of the game's own
     -- models in hologram, the way the Rockwell minigame puts a cow on it
     local HOLO_MODELS = {
@@ -6305,6 +6380,11 @@ end)()
                 if not state.poxMissingLogged then state.poxMissingLogged = true; wlog("Drone hologram: Pox's model isn't known yet (visit the mothership once)") end
                 return nil
             end
+        elseif pick == "Cow" and holoCow and valid(StaticFindObject(holoCow.mesh)) then
+            -- (the minigame's own dancing hologram cow, its own materials and size)
+            mesh = StaticFindObject(holoCow.mesh)
+            scaleFor = (tonumber(holoCow.scale) or 1) * (CFG.HOLO_COW_SCALE or 1)
+            ownLook = #holoCow.mats > 0
         elseif HOLO_MODELS[pick] then
             mesh = StaticFindObject(HOLO_MODELS[pick][1])
             scaleFor = HOLO_MODELS[pick][2]
@@ -6342,6 +6422,25 @@ end)()
                     pcall(function() mid:SetScalarParameterValue(FName("Hologram_Emissive"), CFG.DRONE_HOLO_GLOW or 22) end)
                 end)
             end
+        end
+        -- the dancing cow: its materials and its dance
+        if pick == "Cow" and holoCow and ownLook then
+            for k, mp in ipairs(holoCow.mats) do
+                local m = StaticFindObject(mp)
+                if valid(m) then pcall(function() sk:SetMaterial(k - 1, m) end) end
+            end
+            local danced = "no dance known"
+            local ac = holoCow.animClass and StaticFindObject(holoCow.animClass)
+            local an = holoCow.anim and StaticFindObject(holoCow.anim)
+            local mt = holoCow.montage and StaticFindObject(holoCow.montage)
+            if valid(an) then
+                pcall(function() sk:PlayAnimation(an, true) end); danced = "its dance played"
+            elseif valid(ac) then
+                pcall(function() sk:SetAnimationMode(1) end)
+                pcall(function() sk:K2_SetAnimInstanceClass(ac) end); danced = "its animation set"
+                if valid(mt) then pcall(function() sk:GetAnimInstance():Montage_Play(mt, 1, 0, 0, true) end); danced = danced .. ", dance montage on" end
+            end
+            wlog("Drone hologram: the dancing cow (%s)", danced)
         end
         -- Pox's models: his own animation (antennae bent to the drone), when it's been seen
         if pick == "Pox" or pick == "Pox hologram" then
@@ -7362,7 +7461,15 @@ end)()
             local ca = world:SpawnActor(StaticFindObject("/Script/Engine.SceneCapture2D"), { X = at.X, Y = at.Y - dist, Z = at.Z }, { Pitch = 0, Yaw = 90, Roll = 0 })
             local cc = ca.CaptureComponent2D
             cc.TextureTarget = rt
-            cc.CaptureSource = CFG.GUN_PREVIEW_SOURCE or 1   -- lit colours, the card's own alpha kept
+            cc.CaptureSource = CFG.GUN_PREVIEW_SOURCE or 2   -- the final picture's colours (tone-mapped)
+            -- (a fixed brightness: left to adapt, the picture went solid white)
+            pcall(function()
+                local pp = cc.PostProcessSettings
+                pp.bOverride_AutoExposureMinBrightness = true; pp.AutoExposureMinBrightness = CFG.GUN_PREVIEW_EXPOSURE or 1.0
+                pp.bOverride_AutoExposureMaxBrightness = true; pp.AutoExposureMaxBrightness = CFG.GUN_PREVIEW_EXPOSURE or 1.0
+                cc.PostProcessSettings = pp
+                cc.PostProcessBlendWeight = 1
+            end)
             cc.PrimitiveRenderMode = 2           -- only what's on its list
             cc.bCaptureEveryFrame = false
             cc.bCaptureOnMovement = false
@@ -7567,6 +7674,12 @@ end)()
         if valid(h.img) and h.oldTint then pcall(function() h.img:SetColorAndOpacity(h.oldTint) end) end
         if valid(h.pct) and h.pctVis then pcall(function() h.pct:SetVisibility(h.pctVis) end) end
         if valid(h.zap) and h.zapVis then pcall(function() h.zap:SetVisibility(h.zapVis) end) end
+        for _, b in pairs(h.big or {}) do
+            if valid(b.w) then
+                if b.res then pcall(function() b.w:SetBrushResourceObject(b.res) end) end
+                if b.tint then pcall(function() b.w:SetColorAndOpacity(b.tint) end) end
+            end
+        end
         -- (the game redraws its own icon and ammo on the next weapon change; nudged now)
         pcall(function()
             local slotW = h.slotW
@@ -7682,6 +7795,40 @@ end)()
                             end
                         end)
                     end
+                    -- the BIG weapon icon (what shows on screen): one panel per weapon, the shown
+                    -- one's picture swapped for the gun's
+                    if CFG.GUN_BIG_ICON ~= false then pcall(function()
+                        local rt = state.gunPreview and state.gunPreview(p.gunPick)
+                        if not rt then return end
+                        h.big = h.big or {}
+                        slotW.BigWeaponIconCanvasPanels:ForEach(function(_, e)
+                            local pan = e:get()
+                            if not valid(pan) then return end
+                            local v = pan:GetVisibility()
+                            if v == 1 or v == 2 then return end
+                            local nch = pan:GetChildrenCount()
+                            for k = 0, nch - 1 do
+                                local ch = pan:GetChildAt(k)
+                                if valid(ch) and OK.nameOf(ch:GetClass()):find("Image", 1, true) then
+                                    local key = OK.keyOf(ch)
+                                    if not h.big[key] then
+                                        local old = nil
+                                        pcall(function() old = ch.Brush.ResourceObject end)
+                                        local c0 = nil
+                                        pcall(function() local c = ch.ColorAndOpacity; c0 = { R = c.R, G = c.G, B = c.B, A = c.A } end)
+                                        h.big[key] = { w = ch, res = old, tint = c0 }
+                                        if not state.gunBigLogged then state.gunBigLogged = true; wlog("Gun slot HUD: big icon %s in %s", OK.nameOf(ch), OK.nameOf(pan)) end
+                                    end
+                                    local cur = ch.Brush.ResourceObject
+                                    if not (valid(cur) and OK.keyOf(cur) == OK.keyOf(rt)) then
+                                        ch:SetBrushResourceObject(rt)
+                                        ch:SetColorAndOpacity({ R = 1, G = 1, B = 1, A = 1 })
+                                    end
+                                    return
+                                end
+                            end
+                        end)
+                    end) end
                     if h.zap then pcall(function() if h.zap:GetVisibility() ~= 1 then h.zap:SetVisibility(1) end end) end
                     if h.pct then pcall(function() if h.pct:GetVisibility() ~= 1 then h.pct:SetVisibility(1) end end) end
                     -- the rounds left (the game writes its own gun's ammo here every so often)
