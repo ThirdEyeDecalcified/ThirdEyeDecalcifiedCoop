@@ -652,26 +652,36 @@ end
 -- the player controller's own input component blocks everything under it (the menus'
 -- "any key" and their button actions) while the mod loads
 local blockedIC = nil
+local lockVis = {}         -- widget key -> its visibility before the lock hid it
 local function lockMenu()
     local now = os.clock()
+    -- (every 50 ms: spamming A got through in the quarter second between a new menu screen
+    -- showing and the lock reaching it)
     if now < lockScanAt then return end
-    lockScanAt = now + 0.25
+    lockScanAt = now + 0.05
     local mine = loadW and OK.keyOf(loadW)
+    local newOnes = {}
     for _, uw in ipairs(FindAllOf("UserWidget") or {}) do
         if valid(uw) then
             local k = OK.keyOf(uw)
-            if k and k ~= mine and not locked[k] then
-                local okV, vis = pcall(function() return uw:IsVisible() end)
-                if okV and vis then
-                    local okE, en = pcall(function() return uw:GetIsEnabled() end)
-                    if not okE or en then
-                        pcall(function() uw:SetIsEnabled(false) end)
+            if k and k ~= mine then
+                local okV, vis = pcall(function() return uw:GetVisibility() end)
+                -- a menu screen: switched off and collapsed (a collapsed widget can't hold the
+                -- keyboard / pad focus, so A can't press anything on it); kept that way if the
+                -- game turns it back on
+                if okV and vis ~= nil and vis ~= 1 and vis ~= 2 then
+                    if not locked[k] then
                         locked[k] = uw
+                        lockVis[k] = vis
+                        newOnes[#newOnes + 1] = OK.shortName(uw:GetClass())
                     end
+                    pcall(function() uw:SetIsEnabled(false) end)
+                    pcall(function() uw:SetVisibility(1) end)
                 end
             end
         end
     end
+    if #newOnes > 0 then log("Loading screen: locked %s", table.concat(newOnes, ", ")) end
     local pc = OK.player1Controller()
     if not pcLocked then
         if valid(pc) then pcall(function() pc:DisableInput(pc) end); pcLocked = true end
@@ -688,10 +698,14 @@ local function lockMenu()
 end
 local function unlockMenu()
     local n = 0
-    for _, uw in pairs(locked) do
-        if valid(uw) then pcall(function() uw:SetIsEnabled(true) end); n = n + 1 end
+    for k, uw in pairs(locked) do
+        if valid(uw) then
+            pcall(function() uw:SetIsEnabled(true) end)
+            pcall(function() uw:SetVisibility(lockVis[k] or 0) end)
+            n = n + 1
+        end
     end
-    locked = {}
+    locked, lockVis = {}, {}
     if blockedIC and valid(blockedIC) then pcall(function() blockedIC.bBlockInput = false end) end
     blockedIC = nil
     if pcLocked then
@@ -701,7 +715,10 @@ local function unlockMenu()
     end
     log("Loading screen: %d menu widgets switched back on", n)
 end
-OK.addTickJob("loadScreen", 0.1, function()
+-- (runs every frame, and also in the few seconds after a map appears, when the mod's other
+-- jobs wait: the lock was 3 s late, the time it took to press a key and pick Continue)
+if state.QUIET_OK then state.QUIET_OK.loadScreen = true end
+OK.addTickJob("loadScreen", 0.0, function()
     if loadGone or CFG.LOAD_SCREEN == false then return end
     local pr0 = state.bankProgress
     local finished = (state.bankDoneAt or (pr0 and pr0.done >= pr0.total)) and not state.bankWarming
