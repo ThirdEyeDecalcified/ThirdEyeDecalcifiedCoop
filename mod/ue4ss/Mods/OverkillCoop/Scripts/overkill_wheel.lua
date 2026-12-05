@@ -5321,6 +5321,22 @@ OK.addTickJob("mindWheel", 0.0, function()
             for wi, e in ipairs(WEAPONS) do
                 if edge(p, pc, e.key) then p.pending = wi; p.lbPicked = true end
             end
+            local gunMode = #(state.gunSlot or {}) > 0 and kbDown(pc, "Gamepad_RightShoulder")
+            if gunMode then
+                -- the enemy guns: RB held with LB, D-pad left / right; "Crypto's own guns" first
+                local list = state.gunSlot
+                local at = 0
+                for k, n in ipairs(list) do if n == p.gunPick then at = k end end
+                local moved = false
+                if edge(p, pc, "Gamepad_DPad_Right") then at = (at + 1) % (#list + 1); moved = true end
+                if edge(p, pc, "Gamepad_DPad_Left") then at = (at + #list) % (#list + 1); moved = true end
+                edge(p, pc, "Gamepad_DPad_Up"); edge(p, pc, "Gamepad_DPad_Down")
+                if moved then
+                    p.lbPicked = true
+                    p.gunPick = at > 0 and list[at] or nil
+                    wlog("P%d gun: %s", i, p.gunPick and (state.gunNice and state.gunNice(p.gunPick) or p.gunPick) or "Crypto's own")
+                end
+            else
             local sel = p.sel or 1
             local r, c = (sel - 1) // 4, (sel - 1) % 4
             local rows = math.max(4, (#POWERS + 3) // 4)     -- more powers: more rows
@@ -5336,7 +5352,17 @@ OK.addTickJob("mindWheel", 0.0, function()
                 -- only ready powers become the LT power; the rest are just shown
                 if POWERS[newSel].ready then p.power = newSel end
             end
+            end
             refreshOverlay(p, pawn)
+            -- (the gun picked, over the power's own name and text while RB is held)
+            if p.overlay and (gunMode or p.gunPick) then
+                local o = p.overlay
+                if gunMode then
+                    setText(o.bName, "Gun: " .. (p.gunPick and (state.gunNice and state.gunNice(p.gunPick) or p.gunPick) or "Crypto's own"))
+                    setText(o.bCost, string.format("RB held: D-pad left / right picks   (%d enemy guns)", #state.gunSlot))
+                    setText(o.bDesc, p.gunPick and "RT fires it, in Crypto's hand; his own gun is put away till you pick \"Crypto's own\" again." or "RT fires Crypto's own gun as usual.")
+                end
+            end
             -- the borrowed widget class hides itself now and then: keep it showing
             pcall(function()
                 local w = p.overlay and p.overlay.widget
@@ -5395,6 +5421,7 @@ OK.addTickJob("mindWheel", 0.0, function()
                 if p.powerLabelIdx and p.powerLabelIdx ~= p.power then p.powerLabel, p.powerLabelIdx = nil, nil end
                 local pw = POWERS[p.power or 1]
                 local txt = p.powerLabel or (((p.power or 1) == 1) and "" or pw.name)
+                if p.gunPick and state.gunSlotLabel then txt = state.gunSlotLabel(p) .. ((txt ~= "" and ("     LT " .. txt)) or "") end
                 if p.panel.txtWas ~= txt then p.panel.txtWas = txt; setText(p.panel.name, txt) end
                 if p.panel.iconFor ~= pw.name then
                     p.panel.iconFor = pw.name
@@ -6770,6 +6797,7 @@ end)()
     local function rebuildGunPowers()
         -- out with the old gun entries, then all the wanted ones in order (family, then name)
         for k = #POWERS, 1, -1 do if POWERS[k].npcGun then table.remove(POWERS, k) end end
+        state.gunSlot = {}
         inList = {}
         local names = {}
         for n in pairs(guns) do if wanted(n) then names[#names + 1] = n end end
@@ -6784,7 +6812,10 @@ end)()
             local e = { name = niceName(n), cost = "free", ready = true, beta = true, cast = "gun_" .. n, npcGun = n,
                 desc = string.format("Hold LT: fires like the %s gun it's from (%s). %d-%d a burst, %.2f s apart, clip %d, reload %.1f s.",
                     fam, niceName(n), g.salvoMin, g.salvoMax, g.gap, g.clip, g.reload) }
-            POWERS[#POWERS + 1] = e
+            -- (their own slot by default: LB + RB, D-pad left / right; the power grid stays
+            -- for the mind powers. CFG.GUNS_IN_POWERS = true puts them back on the grid)
+            if CFG.GUNS_IN_POWERS == true then POWERS[#POWERS + 1] = e
+            else state.gunSlot[#state.gunSlot + 1] = n end
             inList[n] = e
         end
         -- (a player on a power that moved keeps a valid square)
@@ -7037,13 +7068,47 @@ end)()
     for _, e in ipairs(HAND_MESH) do if state.bankAdd then state.bankAdd("/Game/Meshes/Weapons/" .. e[2] .. "." .. e[2]) end end
     local HAND_SOCKETS = { "weapon_r", "Weapon_R", "WeaponSocket_R", "RightHandSocket", "hand_r_weapon", "hand_r" }
     local handSock = nil
+    local function namesOf(sk)
+        local names = {}
+        pcall(function()
+            for _, nm in ipairs(sk:GetAllSocketNames() or {}) do
+                local str = nm
+                pcall(function() str = nm:ToString() end)
+                pcall(function() if type(str) ~= "string" then str = nm:get():ToString() end end)
+                if type(str) == "string" then names[#names + 1] = str end
+            end
+        end)
+        return names
+    end
     local function handSocketOf(mesh)
         if handSock then return handSock end
         for _, sn in ipairs(CFG.HAND_GUN_SOCKETS or HAND_SOCKETS) do
             local ok, has = pcall(function() return mesh:DoesSocketExist(FName(sn)) end)
             if ok and has then handSock = sn; wlog("Hand guns: Crypto's hand socket is %s", sn) return sn end
         end
-        return "hand_r"
+        -- (none of the usual names: his skeleton's own, a right-hand weapon socket, else the
+        -- right hand bone; the gun sat at his feet on a name that doesn't exist)
+        local names = namesOf(mesh)
+        local best, score = nil, 0
+        for _, nm in ipairs(names) do
+            local l = nm:lower()
+            local right = l:find("_r_", 1, true) or l:find("_r$") or l:find("^r_") or l:find("right", 1, true) or l:find("_rt", 1, true)
+            local sc = 0
+            if l:find("weapon", 1, true) or l:find("gun", 1, true) then sc = sc + 4 end
+            if l:find("hand", 1, true) or l:find("wrist", 1, true) or l:find("palm", 1, true) then sc = sc + 3 end
+            if right then sc = sc + 2 end
+            if l:find("left", 1, true) or l:find("_l_", 1, true) or l:find("_l$") then sc = sc - 5 end
+            if l:find("finger", 1, true) or l:find("thumb", 1, true) or l:find("index", 1, true) then sc = sc - 2 end
+            if sc > score then best, score = nm, sc end
+        end
+        local shown = {}
+        for _, nm in ipairs(names) do
+            local l = nm:lower()
+            if l:find("hand", 1, true) or l:find("weapon", 1, true) or l:find("wrist", 1, true) or l:find("gun", 1, true) then shown[#shown + 1] = nm end
+        end
+        wlog("Hand guns: Crypto's hand point %s (of %d names; hand / weapon ones: %s)", tostring(best), #names, table.concat(shown, ", "))
+        handSock = best or "hand_r"
+        return handSock
     end
     local function muzzleSocketOf(sk)
         local names = {}
@@ -7088,14 +7153,108 @@ end)()
         return nil
     end
     OK.onWorldChange(function() hand = {} end)
+
+    -- THE GUN SLOT: the picked enemy gun fires on RT (P1 also the left mouse button); the
+    -- game's own fire is switched off while any player has one picked (in the on-foot control
+    -- schemes, the way LT's lock-on is: its RT patterns need RT held for hours)
+    state.gunSlotLabel = function(p)
+        local n = p.gunPick
+        local g = n and guns[n]
+        if not g then return "" end
+        local W = p.guns and p.guns[n]
+        local label = state.gunNice and state.gunNice(n) or n
+        if W and W.reloadUntil and os.clock() < W.reloadUntil then return label .. "  reloading" end
+        return string.format("%s  %d / %d", label, g.clip - ((W and W.shots) or 0), g.clip)
+    end
+    local RT_KEYS = { Gamepad_RightTrigger = true, Gamepad_RightTriggerAxis = true, LeftMouseButton = true }
+    local rtGate = { moved = {}, logged = {}, at = 0, want = nil }
+    local function rtSet(sc, take)
+        local k = OK.keyOf(sc)
+        if take then
+            if rtGate.moved[k] then return end
+            local moved, info = {}, {}
+            pcall(function()
+                sc.m_aInputActionMaps:ForEach(function(_, me)
+                    local m = me:get()
+                    local n = "(unnamed)"
+                    pcall(function() local v = OK.shortName(m.m_pInputActionInfo); if v and v ~= "" then n = v end end)
+                    local ln = n:lower()
+                    if not (ln:find("fire", 1, true) or ln:find("shoot", 1, true) or ln:find("attack", 1, true)) then return end
+                    pcall(function()
+                        m.m_aInputPatterns:ForEach(function(_, pe)
+                            pe:get().m_aInputPatternsElements:ForEach(function(_, ee)
+                                local el = ee:get()
+                                local k1 = el.m_oKey.KeyName:ToString()
+                                local k2 = el.m_oKeySecondary.KeyName:ToString()
+                                if RT_KEYS[k1] or RT_KEYS[k2] then
+                                    moved[#moved + 1] = { el = el, t0 = el.m_fMinTime }
+                                    info[#info + 1] = n
+                                    el.m_fMinTime = 100000.0
+                                end
+                            end)
+                        end)
+                    end)
+                end)
+            end)
+            rtGate.moved[k] = { sc = sc, list = moved }
+            if not rtGate.logged[k] then
+                rtGate.logged[k] = true
+                wlog("Gun slot: the game's own fire %s in %s (%s)", #moved > 0 and "switched off" or "not found", OK.shortName(sc), table.concat(info, ", "))
+            end
+        else
+            local e = rtGate.moved[k]
+            if not e then return end
+            for _, mv in ipairs(e.list) do pcall(function() mv.el.m_fMinTime = mv.t0 end) end
+            rtGate.moved[k] = nil
+        end
+    end
+    OK.addTickJob("gunSlotGate", 0.25, function()
+        local want = false
+        for i, pc in ipairs(controllers()) do if valid(pc) and P[i] and P[i].gunPick then want = true end end
+        if want == rtGate.want and os.clock() < rtGate.at then return end
+        -- (swapped only with every trigger up)
+        for _, pc in ipairs(controllers()) do
+            if valid(pc) and (kbDown(pc, "Gamepad_RightTrigger") or kbDown(pc, "LeftMouseButton")) then return end
+        end
+        rtGate.want, rtGate.at = want, os.clock() + 2.0
+        pcall(function()
+            for _, sc in ipairs(FindAllOf("BFGInputScheme") or {}) do
+                if valid(sc) then
+                    local n = OK.shortName(sc) or ""
+                    rtSet(sc, want and n:find("Focus", 1, true) ~= nil and not n:find("UFO", 1, true))
+                end
+            end
+        end)
+        for k, e in pairs(rtGate.moved) do if not valid(e.sc) then rtGate.moved[k] = nil end end
+    end)
+    OK.addTickJob("gunSlotFire", 0.0, function()
+        for i, pc in ipairs(controllers()) do
+            local p = P[i]
+            if p and p.gunPick and guns[p.gunPick] then
+                local pawn = getPawn(pc)
+                if valid(pawn) and onFoot(pawn) and not p.overlay and not state.trainerOpen
+                    and not (state.puppetBusy and state.puppetBusy(i)) and not (state.wheelInSaucer and state.wheelInSaucer(pc)) then
+                    local held = kbDown(pc, "Gamepad_RightTrigger") or (i == 1 and kbDown(pc, "LeftMouseButton"))
+                    local pressed = held and not p.gunRtWas
+                    p.gunRtWas = held
+                    -- (its own label: the power panel's line is the LT power's)
+                    local pl, pli = p.powerLabel, p.powerLabelIdx
+                    pcall(fireGun, p.gunPick, i, p, pc, pawn, pressed, held)
+                    p.powerLabel, p.powerLabelIdx = pl, pli
+                end
+            end
+        end
+    end)
     OK.addTickJob("handGuns", 0.15, function()
         for i, pc in ipairs(controllers()) do
             local p = P[i]
             local pawn = getPawn(pc)
             local pw = p and p.power and POWERS[p.power]
-            local want = CFG.HAND_GUNS ~= false and pw and pw.npcGun and valid(pawn) and not (state.wheelInSaucer and state.wheelInSaucer(pc)) and meshPathFor(pw.npcGun) or nil
+            local gunName = (p and p.gunPick) or (pw and pw.npcGun) or nil
+            local live = state.inLiveMap and not (state.mapQuietUntil and os.clock() < state.mapQuietUntil + 3)
+            local want = live and CFG.HAND_GUNS ~= false and gunName and valid(pawn) and onFoot(pawn) and not (state.wheelInSaucer and state.wheelInSaucer(pc)) and meshPathFor(gunName) or nil
             local h = hand[i]
-            if h and (not want or h.gun ~= pw.npcGun or not valid(h.actor)) then dropHandGun(i); h = nil end
+            if h and (not want or h.gun ~= gunName or not valid(h.actor)) then dropHandGun(i); h = nil end
             if want and not h then
                 local mesh = StaticFindObject(want)
                 if valid(mesh) then
@@ -7118,7 +7277,7 @@ end)()
                         for _, w in ipairs((weaponsOf(pawn))) do
                             if valid(w) then pcall(function() w:SetActorHiddenInGame(true) end); hidden[#hidden + 1] = w end
                         end
-                        hand[i] = { actor = a, sk = sk, gun = pw.npcGun, muzzle = muz, hidden = hidden }
+                        hand[i] = { actor = a, sk = sk, gun = gunName, muzzle = muz, hidden = hidden }
                         if not state.handGunLogged then
                             state.handGunLogged = true
                             wlog("Hand guns: P%d holds %s (muzzle socket %s; its sockets: %s)", i, want:match("[^/]+$"), tostring(muz), table.concat(names, ", "))
@@ -7130,7 +7289,7 @@ end)()
                 end
             end
             -- (the game may show his own gun again on a switch: kept hidden)
-            if hand[i] then for _, w in ipairs((weaponsOf(pawn))) do if valid(w) then pcall(function() if not w.bHidden then w:SetActorHiddenInGame(true); table.insert(hand[i].hidden, w) end end) end end end
+            if hand[i] and live then for _, w in ipairs((weaponsOf(pawn))) do if valid(w) then pcall(function() if not w.bHidden then w:SetActorHiddenInGame(true); table.insert(hand[i].hidden, w) end end) end end end
         end
     end)
     setmetatable(CAST, { __index = function(_, k)
