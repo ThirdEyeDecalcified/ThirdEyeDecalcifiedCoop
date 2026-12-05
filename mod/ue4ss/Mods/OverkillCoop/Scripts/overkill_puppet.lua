@@ -764,7 +764,14 @@ OK.addTickJob("puppet", 0.0, function()
                     local back = (CFG.PUPPET_CAM_BACK or 420) + pp.h * (CFG.PUPPET_CAM_SCALE or 3.2)
                     -- over the right shoulder and above the head: the crosshair (above the
                     -- middle of the screen) looks past them, not into their back
-                    local tz = c.Z + pp.h * (CFG.PUPPET_CAM_HIGH or 1.35)
+                    -- (from their feet, where their body model stands, not their capsule's middle:
+                    -- a boss's capsule sits low, and the camera was down at Robo-Prez's legs)
+                    local mid = c.Z
+                    if OK.nameOf(n):find(CFG.PUPPET_CAM_FROM_FEET or "Roboprez", 1, true) then pcall(function()
+                        local mz = n.Mesh:K2_GetComponentLocation().Z
+                        if type(mz) == "number" and math.abs(mz - c.Z) < pp.h * 2 then mid = mz + pp.h end
+                    end) end
+                    local tz = mid + pp.h * (CFG.PUPPET_CAM_HIGH or 1.35)
                     local side = pp.r + (CFG.PUPPET_CAM_SIDE or 70)
                     local sx, sy = -math.sin(y) * side, math.cos(y) * side
                     local camL = { X = c.X + sx - math.cos(pt) * math.cos(y) * back, Y = c.Y + sy - math.cos(pt) * math.sin(y) * back, Z = tz - math.sin(pt) * back }
