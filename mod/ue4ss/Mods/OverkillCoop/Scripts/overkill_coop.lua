@@ -431,6 +431,12 @@ local function runTickJobs(now)
             if state.crumbUntil and now < state.crumbUntil and j.crumb ~= state.crumbGen then
                 j.crumb = state.crumbGen
                 log("start-up: %s", j.name)
+                -- (also in a little file, written through at once: the log can lose its last
+                -- lines when the game goes down)
+                pcall(function()
+                    local cf = io.open("ue4ss/Mods/OverkillCoop/last_job.txt", "w")
+                    if cf then cf:write(j.name .. "\n"); cf:close() end
+                end)
             end
             j.last = now
             state.curJob = j.name
@@ -11497,6 +11503,8 @@ end)()
     onWorldChange(function() scanned = false end)
     addTickJob("projectileFirstScan", 5.0, function()
         if scanned or not inGame() then return end
+        -- (well after the map has settled: it looks through every class in memory)
+        if state.mapQuietUntil and os.clock() < state.mapQuietUntil + (CFG.PROJ_SCAN_DELAY or 12) then return end
         scanned = true
         refreshProjectiles()
         for _, w in ipairs(projWeapons()) do
