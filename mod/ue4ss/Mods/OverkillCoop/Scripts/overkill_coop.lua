@@ -7705,13 +7705,14 @@ end)
     -- in batches (the bosses and the power suit first, on their own), each given a few seconds
     -- to set itself up before what it uses is kept: all at once was one long freeze
     local function warmBatch(list, from)
-        if from > #list then state.bankWarming = false; log("Warm-up: all %d kinds ready", #list) return end
+        if from > #list then state.bankWarming = false; state.warmMark(nil); log("Warm-up: all %d kinds ready", #list) return end
         if state.inLiveMap then state.bankWarming = false; log("Warm-up: stopped (a map started) at %d of %d", from - 1, #list) return end
         local heavy = list[from]:find("Boss", 1, true) or list[from]:find("PowerSuit", 1, true) or list[from]:find("Armquist", 1, true)
         local size = heavy and 1 or (CFG.WARM_BATCH or 8)
         local made = {}
         local last = math.min(#list, from + size - 1)
         for k = from, last do
+            state.warmMark(list[k])
             local okW, a = pcall(warmOne, list[k])
             if okW and a then made[#made + 1] = { a = a, path = list[k] } end
         end
@@ -7720,7 +7721,34 @@ end)
             ExecuteInGameThread(function()
                 for _, m in ipairs(made) do
                   log("Warm-up: keeping what %s uses ...", m.path:match("%.([^%.]+)$") or m.path)   -- (the last line if it goes down)
-                  if valid(m.a) then
+                  state.warmMark(m.path)
+                  local deep = heavy or CFG.WARM_DEEP_ALL == true
+                  if valid(m.a) and not deep then
+                    -- (ordinary people: the deep look through everything they link to took the
+                    -- game down once on an army sergeant; their body's own parts are enough)
+                    local out = {}
+                    pcall(function()
+                        local mesh = m.a.Mesh
+                        if valid(mesh) then
+                            local sm = mesh.SkeletalMesh
+                            if valid(sm) then out[#out + 1] = sm end
+                            local ac = mesh.AnimClass
+                            if valid(ac) then out[#out + 1] = ac end
+                            local okN, cnt = pcall(function() return mesh:GetNumMaterials() end)
+                            for k = 0, (okN and cnt or 0) - 1 do
+                                local okM, mt = pcall(function() return mesh:GetMaterial(k) end)
+                                if okM and valid(mt) then out[#out + 1] = mt end
+                            end
+                        end
+                    end)
+                    local kept = 0
+                    for _, o in ipairs(out) do if keep(o) then kept = kept + 1 end end
+                    state.warmed[m.path] = true
+                    log("Warm-up: %s ready (%d of its parts kept)", m.path:match("%.([^%.]+)$") or m.path, kept)
+                    pcall(function() m.a.CustomTimeDilation = 0.0 end)
+                    pcall(function() m.a:SetActorTickEnabled(false) end)
+                    pcall(function() m.a:SetActorEnableCollision(false) end)
+                  elseif valid(m.a) then
                     local out, seen = {}, {}
                     pcall(gather, m.a, out, seen, 0)
                     -- every part of it too (meshes, animation, effects on its components)
@@ -7759,12 +7787,38 @@ end)
             end)
         end)
     end
+    -- (a crash in the middle of keeping one leaves its name in warm_current.txt: next launch
+    -- that kind goes on warm_skip.txt and is never warmed again)
+    local WARM_CUR, WARM_SKIP = "ue4ss/Mods/OverkillCoop/warm_current.txt", "ue4ss/Mods/OverkillCoop/warm_skip.txt"
+    local warmSkip = {}
+    pcall(function()
+        local f = io.open(WARM_SKIP, "r")
+        if f then for line in f:lines() do if line:find("^/") then warmSkip[line] = true end end; f:close() end
+        local c = io.open(WARM_CUR, "r")
+        if c then
+            local last = (c:read("*l") or ""):match("^(/%S+)")
+            c:close()
+            if last and not warmSkip[last] then
+                warmSkip[last] = true
+                local a = io.open(WARM_SKIP, "a")
+                if a then a:write(last .. "\n"); a:close() end
+                log("Warm-up: the game went down while keeping %s last time: it won't be warmed again (warm_skip.txt)", last)
+            end
+            os.remove(WARM_CUR)
+        end
+    end)
+    state.warmMark = function(pth)
+        if pth then
+            local f = io.open(WARM_CUR, "w")
+            if f then f:write(pth .. "\n"); f:close() end
+        else os.remove(WARM_CUR) end
+    end
     state.warmSpawn = function()
         state.bankWarming = true
         -- (heavy ones first)
         local list = {}
-        for _, p0 in ipairs(WARM) do if p0:find("Boss", 1, true) or p0:find("PowerSuit", 1, true) or p0:find("Armquist", 1, true) then list[#list + 1] = p0 end end
-        for _, p0 in ipairs(WARM) do if not (p0:find("Boss", 1, true) or p0:find("PowerSuit", 1, true) or p0:find("Armquist", 1, true)) then list[#list + 1] = p0 end end
+        for _, p0 in ipairs(WARM) do if not warmSkip[p0] and (p0:find("Boss", 1, true) or p0:find("PowerSuit", 1, true) or p0:find("Armquist", 1, true)) then list[#list + 1] = p0 end end
+        for _, p0 in ipairs(WARM) do if not warmSkip[p0] and not (p0:find("Boss", 1, true) or p0:find("PowerSuit", 1, true) or p0:find("Armquist", 1, true)) then list[#list + 1] = p0 end end
         log("Warm-up: %d kinds to make once in the menu", #list)
         warmBatch(list, 1)
     end
