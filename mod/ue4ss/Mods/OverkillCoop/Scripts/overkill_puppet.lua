@@ -67,7 +67,13 @@ local function gunsOf(n)
         local gname = short(w:GetClass())
         if seen[gname] then return end
         seen[gname] = true
-        if guns[gname] then out[#out + 1] = { name = gname, actor = w } else unknown[#unknown + 1] = gname end
+        if guns[gname] then out[#out + 1] = { name = gname, actor = w }
+        else
+            -- (a gun the mod hasn't recorded, like Robo-Prez's chest beam: it fires itself,
+            -- told to by RT)
+            unknown[#unknown + 1] = gname
+            if CFG.PUPPET_NATIVE_GUNS ~= false then out[#out + 1] = { name = gname, actor = w, native = true } end
+        end
     end
     local em = equipOf(n)
     if em then
@@ -101,7 +107,7 @@ local function gunsOf(n)
             end
         end)
     end
-    if #unknown > 0 then plog("guns the mod hasn't seen fire yet (shown once they've been seen in use): %s", table.concat(unknown, ", ")) end
+    if #unknown > 0 then plog("guns that fire themselves (the mod has no record of them): %s", table.concat(unknown, ", ")) end
     return out
 end
 -- Crypto's own crosshair (his weapons' widgets): hidden while he drives someone, since it sits
@@ -142,6 +148,10 @@ local function sizeOf(n)
         n:GetActorBounds(false, o, e)
         if type(e.Z) == "number" and e.Z > 0 then ez, ex, how = e.Z, math.max(e.X or 0, e.Y or 0), "actor bounds" end
     end) end
+    local nmB = OK.nameOf(n)
+    for key, half in pairs(CFG.PUPPET_BOSS_HALF or { Roboprez = 480, Armquist = 330, Silhouette = 210 }) do
+        if nmB:find(key, 1, true) then ez, ex, how = half, half * 0.8, "known size" end
+    end
     if ez and ez > h * 1.3 and ez < 3000 then h = ez end
     if ex and ex > r * 1.5 and ex < 3000 then r = ex * 0.6 end
     -- (the bosses' known sizes, if the bounds couldn't be read: half their height in cm)
@@ -310,6 +320,18 @@ function HUD.update(i, pp, now)
     end
     local n = pp.n
     local hp = OK.healthRatio(n)
+    -- a boss's health comes in phases (Robo-Prez's three bars): the pills are split into
+    -- one group per phase, spent phases dark, the current one by its health, the rest full
+    if isBoss(n) and type(hp) == "number" then
+        local phases, cur = 0, 0
+        pcall(function() phases = n.m_pBossDataAsset.m_aPhases:GetArrayNum() end)
+        pcall(function() cur = n.m_iCurrentPhase end)
+        if type(phases) == "number" and phases > 1 and type(cur) == "number" then
+            cur = math.max(0, math.min(phases - 1, cur))
+            hp = (phases - 1 - cur + math.max(0, math.min(1, hp))) / phases
+            if not h.phaseLogged then h.phaseLogged = true; plog("P%d puppet HUD: %s has %d health phases (on %d)", i, short(n:GetClass()), phases, cur + 1) end
+        end
+    end
     if type(hp) == "number" then
         local wd = math.floor(math.max(0, math.min(1, hp)) * h.bar + 0.5)
         local on = math.floor(math.max(0, math.min(1, hp)) * #h.pills + 0.5)
@@ -362,6 +384,7 @@ local function stop(i, why)
             pcall(function() pawn:K2_SetActorLocation({ X = l.X - math.sin(y) * side, Y = l.Y + math.cos(y) * side, Z = l.Z + 40 }, false, {}, true) end)
         end
         pcall(function() pawn:SetActorHiddenInGame(false) end)
+        for _, w in ipairs(pp.hiddenGuns or {}) do if valid(w) then pcall(function() w:SetActorHiddenInGame(false) end) end end
         pcall(function() pawn:SetActorEnableCollision(true) end)
         pcall(function() pawn.CharacterMovement:SetMovementMode(1, 0) end)
         if valid(pc) then pcall(function() pawn:EnableInput(pc) end) end
@@ -512,6 +535,15 @@ local function start(i, p, pc, pawn, n)
     end)
     pcall(function() pawn:DisableInput(pc) end)
     pcall(function() pawn:SetActorHiddenInGame(true) end)
+    pp.hiddenGuns = {}
+    pcall(function()
+        local em = equipOf(pawn)
+        if not em then return end
+        em.m_aWeaponList:ForEach(function(_, e)
+            local w = e:get()
+            if valid(w) then pcall(function() w:SetActorHiddenInGame(true) end); pp.hiddenGuns[#pp.hiddenGuns + 1] = w end
+        end)
+    end)
     pcall(function() pawn:SetActorEnableCollision(false) end)
     pcall(function() pawn.CharacterMovement:DisableMovement() end)
     pcall(function() pawn:K2_AttachToActor(n, FName("None"), 2, 2, 1, false) end)
@@ -690,12 +722,21 @@ OK.addTickJob("puppet", 0.0, function()
                     local wx, wy = fx * ly - fy * lx, fy * ly + fx * lx
                     local wl = math.max(0.001, math.sqrt(wx * wx + wy * wy))
                     pcall(function() n:AddMovementInput({ X = wx / wl, Y = wy / wl, Z = 0 }, mag, true) end)
+                    if not down(pc, "Gamepad_RightTrigger") then pcall(function()
+                        local r = n:K2_GetActorRotation()
+                        local want = math.deg(math.atan(wy, wx))
+                        local d = (want - r.Yaw + 540) % 360 - 180
+                        local step = math.max(-1, math.min(1, d / 30)) * (CFG.PUPPET_TURN_SPEED or 240) * dt
+                        if math.abs(d) < math.abs(step) then step = d end
+                        n:K2_SetActorRotation({ Pitch = 0, Yaw = r.Yaw + step, Roll = 0 }, false)
+                    end) end
                 end
                 -- A: a jump (with the way they're going)
                 -- D-pad right: back on their feet (from a ragdoll)
                 if edge("Gamepad_DPad_Right") then standUp(n, pp) end
                 -- (a boss's jump is its own leap; launching one knocked it over)
-                if isBoss(n) and edge("Gamepad_FaceButton_Bottom") then
+                local leaper = isBoss(n) and OK.nameOf(n):find("Armquist", 1, true) ~= nil
+                if leaper and edge("Gamepad_FaceButton_Bottom") then
                     local okL = pcall(function() n.Mesh:GetAnimInstance():G2ABossLeapAction() end)
                     plog("boss leap %s", okL and "asked for" or "not available")
                 elseif edge("Gamepad_FaceButton_Bottom") then
@@ -782,12 +823,34 @@ OK.addTickJob("puppet", 0.0, function()
                 end
                 local g = pp.guns[pp.gi]
                 local p = state.wheelP and state.wheelP[i]
-                if g and state.gunFire then
+                -- a gun that fires itself: held on while RT is (the gun aims at their target)
+                if g and g.native then
+                    local held = down(pc, "Gamepad_RightTrigger")
+                    if held ~= pp.nativeHeld then
+                        pp.nativeHeld = held
+                        if held and state.aimHit then
+                            pcall(function()
+                                local at = state.aimHit(pc, n, 20000)
+                                local tgt = state.wheelAimedNPC and state.wheelAimedNPC(pc, n, 9000)
+                                local bb = n:GetController():GetBlackboardComponent()
+                                if valid(tgt) then bb:SetValueAsObject(FName("AttackTarget"), tgt); n:SetCurrentTarget(tgt) end
+                                if at then bb:SetValueAsVector(FName("AttackTargetLocation"), at) end
+                            end)
+                        end
+                        local okR = pcall(function() g.actor:SetRequestWeaponFire(held) end)
+                        if held then pcall(function() g.actor:OnStartedFire() end) else pcall(function() g.actor:OnStoppedFire() end) end
+                        if not pp.nativeLogged then pp.nativeLogged = true; plog("P%d: %s fires itself: %s", i, g.name, okR and "asked" or "couldn't") end
+                    end
+                elseif pp.nativeHeld then
+                    pp.nativeHeld = nil
+                    for _, g2 in ipairs(pp.guns) do if g2.native and valid(g2.actor) then pcall(function() g2.actor:SetRequestWeaponFire(false) end) end end
+                end
+                if g and not g.native and state.gunFire then
                     local held = down(pc, "Gamepad_RightTrigger")
                     local W = pp.fake.guns and pp.fake.guns[g.name]
                     local before = W and W.shots or 0
                     pcall(state.gunFire, g.name, i, pp.fake, pc, pawn, false, held,
-                        { aimPawn = n, origin = valid(g.actor) and g.actor or n, clear = pp.r + 120, owner = pawn, weaponActor = g.actor })
+                        { aimPawn = n, origin = valid(g.actor) and g.actor or n, clear = pp.r + 120, owner = (isBoss(n) and CFG.PUPPET_BOSS_SHOTS_OWN ~= false) and n or pawn, weaponActor = g.actor })
                     W = pp.fake.guns and pp.fake.guns[g.name]
                     -- a shot went out: the gun's own fire event (its flash and sound)
                     if W and W.shots ~= before and W.shots > 0 and valid(g.actor) then
@@ -816,7 +879,7 @@ OK.addTickJob("puppet", 0.0, function()
                     end
                 end
                 -- the controls, at the top of the screen
-                if i == 1 and state.toast and now >= (pp.helpAt or 0) then
+                if i == 1 and state.toast and not HUD[i] and now >= (pp.helpAt or 0) then
                     pp.helpAt = now + 3
                     pcall(state.toast, "PUPPET  LS walk  RB run  A jump  RT fire  X next gun  Y ragdoll  D-left their own attack  D-right stand up  D-down kick / slam / stomp  D-up grenade  B let go"
                         .. (pp.fake.powerLabel and ("   |   " .. pp.fake.powerLabel) or ""), 3.5)

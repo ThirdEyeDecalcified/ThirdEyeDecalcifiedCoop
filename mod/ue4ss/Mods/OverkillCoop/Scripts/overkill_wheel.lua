@@ -617,7 +617,7 @@ local function buildOverlay(i, pc)
         addV(gv, sized(tree, frame, 192, 96), 3)
         local name = textBlock(tree, "Crypto's own", 13, COL.white)
         addV(gv, name)
-        addV(gv, textBlock(tree, "hold RB, D-pad left / right", 10, COL.cyanDim))
+        addV(gv, textBlock(tree, "HOLD LB + RB, D-pad to select", 10, COL.cyanDim))
         local s = row:AddChildToHorizontalBox(gv)
         s:SetVerticalAlignment(2)
         s:SetPadding({ Left = 0, Top = 0, Right = 28, Bottom = 0 })
@@ -5402,7 +5402,7 @@ OK.addTickJob("mindWheel", 0.0, function()
                 local o = p.overlay
                 if gunMode then
                     setText(o.bName, "Gun: " .. (p.gunPick and (state.gunNice and state.gunNice(p.gunPick) or p.gunPick) or "Crypto's own"))
-                    setText(o.bCost, string.format("RB held: D-pad left / right picks   (%d enemy guns)", #state.gunSlot))
+                    setText(o.bCost, string.format("HOLD LB + RB, D-pad to select   (%d human guns)", #state.gunSlot))
                     setText(o.bDesc, p.gunPick and "RT fires it, in Crypto's hand; his own gun is put away till you pick \"Crypto's own\" again." or "RT fires Crypto's own gun as usual.")
                 end
             end
@@ -7229,7 +7229,8 @@ end)()
         local ok, err = pcall(function()
             local world = OK.getWorld()
             local krl = StaticFindObject("/Script/Engine.Default__KismetRenderingLibrary")
-            local rt = krl:CreateRenderTarget2D(world, 384, 192, 2, { R = 0, G = 0, B = 0, A = 0 }, false)
+            -- (this engine's call takes 5 values: no mipmap flag)
+            local rt = krl:CreateRenderTarget2D(world, 384, 192, 2, { R = 0, G = 0, B = 0, A = 0 })
             if not valid(rt) then error("no picture") end
             if state.keepObj then pcall(state.keepObj, rt) end
             local at = { X = 0, Y = 0, Z = 180000 + math.random(0, 2000) }
@@ -7285,6 +7286,12 @@ end)()
             if on then
                 pawn.m_bPlayerIsADS = true
                 pawn.m_fStopAimDownSightTimer = 0
+            end
+        end)
+        -- (his own gun, hidden, told it's aiming: his arms come up the way they do with it)
+        pcall(function()
+            for _, w in ipairs((weaponsOf(pawn))) do
+                if valid(w) then pcall(function() w:SetAiming(on and true or false, 0.4) end) end
             end
         end)
     end
@@ -7419,6 +7426,53 @@ end)()
         end)
     end
     OK.onWorldChange(function() slotHud = {} end)
+    -- the human guns' reticles (the prototype crosshairs: 3 for most, 17 for Majestic's,
+    -- 18 for the rocket launcher), at where the shot will land; Crypto's own crosshair and its
+    -- cyan lock-on brackets hidden meanwhile
+    local RET = { default = "Crosshair_GRD_Disintegrator", majestic = "PSI_Marker", rocket = "SHOOT_Marker" }
+    local function reticleFor(n)
+        if n:find("Majestic", 1, true) then return CFG.GUN_RETICLE_MAJESTIC or RET.majestic end
+        if n:find("Homing", 1, true) or n:find("Bazooka", 1, true) or n:find("Rocket", 1, true) then return CFG.GUN_RETICLE_ROCKET or RET.rocket end
+        return CFG.GUN_RETICLE or RET.default
+    end
+    local retShown, xhHidden = {}, {}
+    OK.addTickJob("gunSlotReticle", 0.0, function()
+        for i, pc in ipairs(controllers()) do
+            local p = P[i]
+            local pawn = getPawn(pc)
+            local on = CFG.GUN_RETICLES ~= false and p and p.gunPick and valid(pawn) and onFoot(pawn) and not p.overlay
+                and not (state.puppetBusy and state.puppetBusy(i)) and state.texMarkerAt and state.aimHit
+            local want = on and reticleFor(p.gunPick) or nil
+            if retShown[i] and retShown[i] ~= want then
+                if state.texMarkerHide then pcall(state.texMarkerHide, "gunRet" .. i) end
+                retShown[i] = nil
+            end
+            if want then
+                local at, d2 = state.aimHit(pc, pawn, 20000)
+                if not at and d2 then
+                    local cl = nil
+                    pcall(function() cl = pc.PlayerCameraManager:GetCameraLocation() end)
+                    if cl then at = { X = cl.X + d2.X * 8000, Y = cl.Y + d2.Y * 8000, Z = cl.Z + d2.Z * 8000 } end
+                end
+                if at then pcall(state.texMarkerAt, "gunRet" .. i, pc, want, at, CFG.GUN_RETICLE_SIZE or 56, nil); retShown[i] = want end
+            end
+            -- Crypto's own crosshair (and its lock-on brackets) see-through while a human gun is out
+            local hide = on and true or false
+            if hide or xhHidden[i] then
+                for _, w in ipairs(valid(pawn) and (weaponsOf(pawn)) or {}) do
+                    pcall(function()
+                        local xh = w.m_CrosshairInstance
+                        if valid(xh) then
+                            if hide then if xh:GetRenderOpacity() > 0 then xh:SetRenderOpacity(0) end
+                            else xh:SetRenderOpacity(1.0) end
+                        end
+                    end)
+                end
+                xhHidden[i] = hide or nil
+            end
+        end
+    end)
+    OK.onWorldChange(function() retShown, xhHidden = {}, {} end)
     OK.addTickJob("gunSlotHud", 0.05, function()
         if CFG.GUN_SLOT_HUD == false then return end
         for i, pc in ipairs(controllers()) do
@@ -7481,6 +7535,21 @@ end)()
             end
         end
     end)
+    -- every frame: the held gun points where its player aims (low and forward when not firing)
+    OK.addTickJob("handGunAim", 0.0, function()
+        for i, h in pairs(hand) do
+            if valid(h.actor) and valid(h.pc) and valid(h.pawn) then
+                pcall(function()
+                    local cr = h.pc.PlayerCameraManager:GetCameraRotation()
+                    local firing = P[i] and P[i].gunRtWas
+                    local ar = h.pawn:K2_GetActorRotation()
+                    local yaw = firing and cr.Yaw or ar.Yaw
+                    local pitch = firing and cr.Pitch or (CFG.HAND_GUN_REST_PITCH or -20)
+                    h.actor:K2_SetActorRotation({ Pitch = pitch - (h.fwdPitch or 0), Yaw = yaw - (h.fwdYaw or 0), Roll = 0 }, false)
+                end)
+            end
+        end
+    end)
     OK.addTickJob("handGuns", 0.15, function()
         for i, pc in ipairs(controllers()) do
             local p = P[i]
@@ -7503,18 +7572,29 @@ end)()
                         pcall(function() sk:SetCollisionEnabled(0) end)
                         pcall(function() a:SetActorEnableCollision(false) end)
                         local sock = handSocketOf(pawn.Mesh)
-                        pcall(function() a:K2_AttachToComponent(pawn.Mesh, FName(sock), 2, 2, 2, false) end)
-                        local off = CFG.HAND_GUN_OFFSET or { X = 0, Y = 0, Z = 0 }
-                        local rot = CFG.HAND_GUN_ROT or { Pitch = 0, Yaw = 0, Roll = 0 }
-                        pcall(function() a:K2_SetActorRelativeLocation(off, false, {}, true) end)
-                        pcall(function() a:K2_SetActorRelativeRotation(rot, false, {}, true) end)
+                        -- (the model's own forward: from its root to its muzzle, measured while it
+                        -- stands unturned; the socket's angle held the guns crooked, so the gun is
+                        -- turned to point where he aims each frame instead)
                         local muz, names = muzzleSocketOf(sk)
+                        local fwdYaw, fwdPitch = 0, 0
+                        pcall(function()
+                            local r0 = a:K2_GetActorLocation()
+                            local m0 = sk:GetSocketLocation(FName(muz or "None"))
+                            if muz and m0 and r0 then
+                                local dx, dy, dz = m0.X - r0.X, m0.Y - r0.Y, m0.Z - r0.Z
+                                fwdYaw = math.deg(math.atan(dy, dx))
+                                fwdPitch = math.deg(math.atan(dz, math.sqrt(dx * dx + dy * dy)))
+                            end
+                        end)
+                        pcall(function() a:K2_AttachToComponent(pawn.Mesh, FName(sock), 2, 1, 2, false) end)   -- (snap to the hand, keep our own turn)
+                        local off = CFG.HAND_GUN_OFFSET or { X = 0, Y = 0, Z = 0 }
+                        pcall(function() a:K2_SetActorRelativeLocation(off, false, {}, true) end)
                         -- Crypto's own gun hidden while he holds theirs
                         local hidden = {}
                         for _, w in ipairs((weaponsOf(pawn))) do
                             if valid(w) then pcall(function() w:SetActorHiddenInGame(true) end); hidden[#hidden + 1] = w end
                         end
-                        hand[i] = { actor = a, sk = sk, gun = gunName, muzzle = muz, hidden = hidden }
+                        hand[i] = { actor = a, sk = sk, gun = gunName, muzzle = muz, hidden = hidden, fwdYaw = fwdYaw, fwdPitch = fwdPitch, pc = pc, pawn = pawn }
                         if not state.handGunLogged then
                             state.handGunLogged = true
                             wlog("Hand guns: P%d holds %s (muzzle socket %s; its sockets: %s)", i, want:match("[^/]+$"), tostring(muz), table.concat(names, ", "))
