@@ -5,10 +5,16 @@
     for big bodies). While you drive:
       left stick   walk (they walk the way they always do)
       right stick  turn the camera
-      A            jump
+      A            jump (a boss: its own leap)          RB  run          Y  ragdoll
       RT           fire the body's own weapons (each fires like that gun: its projectile, rate,
                    clip, reload); X switches between them when it has more than one
+      D-pad left   their own attack (the game's routine; steps through a boss's moves)
+      D-pad down   kick / slam in the air / a power suit's stomp
+      D-pad up     grenade (soldiers and power suits only: the ones who carry them)
+      D-pad right  stand back up from a ragdoll
       B (or LT)    let go: Crypto steps out beside them, and their mind comes back
+    A card in the bottom left of your screen shows who you are, their health, their gun and
+    the buttons that body has.
     Bosses outside their own fights need to be in memory: they're loaded in the main menu once
     the mod has seen them (npcs.txt), and spawned from Trainer > Spawn.
 ]]
@@ -169,6 +175,127 @@ local function brain(n, on)
     end)
 end
 
+-- THE PUPPET HUD: while you drive someone, Crypto's HUD is hidden and this card sits in the
+-- bottom left of your part of the screen: who you are, their health, their gun, and only the
+-- buttons this body actually has (a cow gets no grenade, a boss's A is its leap).
+-- CFG.PUPPET_HUD = false turns it off.
+local HUD = {}
+-- (who throws grenades on D-pad up: the ones who carry them)
+local GRENADIERS = CFG.PUPPET_GRENADE_WHO or { "Army", "Soldier", "Military", "Marine", "PowerSuit" }
+local function canGrenade(n)
+    local nm = OK.nameOf(n)
+    if isBoss(n) or nm:find("Animal", 1, true) then return false end
+    for _, w in ipairs(GRENADIERS) do if nm:find(w, 1, true) then return true end end
+    return false
+end
+local function niceBody(n)
+    local s = short(n:GetClass())
+    s = s:gsub("^BP_Character_", ""):gsub("^BP_Animal_", ""):gsub("^BP_", ""):gsub("^Enemy_", ""):gsub("^Boss_?", "")
+    s = s:gsub("_", " "):gsub("(%l)(%u)", "%1 %2")
+    if isBoss(n) then s = s .. "  (boss)" end
+    return s
+end
+function HUD.build(i, pp)
+    local ui = state.wheelUI
+    if CFG.PUPPET_HUD == false or not ui then return end
+    local okB, err = pcall(function()
+        local w, tree = ui.newHost(pp.pc)
+        if not w then return end
+        local U, nm, COL = ui.U, ui.nm, ui.COL
+        local card = ui.border(tree, { R = 0.0, G = 0.06, B = 0.09, A = 0.72 }, 10)
+        local v = U("VerticalBox", tree, nm("PupV"))
+        local function line(str, size, col)
+            local t = ui.textBlock(tree, str, size, col)
+            pcall(function() t:SetJustification(0) end)
+            local sl = v:AddChildToVerticalBox(t)
+            pcall(function() sl:SetHorizontalAlignment(0); sl:SetPadding({ Left = 0, Top = 1, Right = 0, Bottom = 1 }) end)
+            return t
+        end
+        -- header: a cyan PUPPET chip and the body's name
+        local top = U("HorizontalBox", tree, nm("PupTop"))
+        local chip = ui.border(tree, COL.cyan, 0)
+        pcall(function() chip:SetPadding({ Left = 6, Top = 0, Right = 6, Bottom = 0 }) end)
+        pcall(function() chip:SetContent(ui.textBlock(tree, "PUPPET", 12, { R = 0.0, G = 0.1, B = 0.12, A = 1 })) end)
+        local name = ui.textBlock(tree, niceBody(pp.n), 16, COL.yellow)
+        pcall(function() local sl = top:AddChildToHorizontalBox(chip); sl:SetVerticalAlignment(2); sl:SetPadding({ Left = 0, Top = 0, Right = 8, Bottom = 0 }) end)
+        pcall(function() local sl = top:AddChildToHorizontalBox(name); sl:SetVerticalAlignment(2) end)
+        pcall(function() local sl = v:AddChildToVerticalBox(top); sl:SetHorizontalAlignment(0) end)
+        -- health: a cyan bar on a dark track (the game's HUD colours)
+        local BAR = CFG.PUPPET_HUD_BAR or 230
+        local track = ui.border(tree, { R = 0.02, G = 0.15, B = 0.18, A = 0.9 }, 0)
+        local fill = ui.border(tree, COL.cyan, 0)
+        local fillBox = ui.sized(tree, fill, BAR, 9)
+        local row = U("HorizontalBox", tree, nm("PupHp"))
+        pcall(function() local sl = row:AddChildToHorizontalBox(fillBox); sl:SetVerticalAlignment(0) end)
+        pcall(function() track:SetContent(row) end)
+        pcall(function() local sl = v:AddChildToVerticalBox(ui.sized(tree, track, BAR, 9)); sl:SetHorizontalAlignment(0); sl:SetPadding({ Left = 0, Top = 5, Right = 0, Bottom = 6 }) end)
+        local gun = line("", 14, COL.white)
+        local status = line("", 14, COL.yellow)
+        local ctl = line("", 13, COL.cyanDim or COL.grey)
+        pcall(function() card:SetContent(v) end)
+        pcall(function() tree.RootWidget = card end)
+        pcall(function() w:SetVisibility(4) end)          -- (never takes clicks)
+        if not pcall(function() w:AddToPlayerScreen(6) end) then return end
+        pcall(function() w:SetAlignmentInViewport({ X = 0, Y = 1 }) end)
+        HUD[i] = { w = w, gun = gun, status = status, ctl = ctl, fillBox = fillBox, bar = BAR, shown = {}, nextAt = 0, placeAt = 0 }
+    end)
+    if not okB then plog("P%d puppet HUD failed: %s", i, tostring(err)) end
+end
+function HUD.close(i)
+    local h = HUD[i]
+    HUD[i] = nil
+    if h and valid(h.w) then pcall(function() h.w:RemoveFromParent() end) end
+end
+local function hudSet(h, key, widget, str)
+    if h.shown[key] ~= str then h.shown[key] = str; state.wheelUI.setText(widget, str) end
+end
+function HUD.update(i, pp, now)
+    local h = HUD[i]
+    if not h or now < h.nextAt then return end
+    h.nextAt = now + 0.2
+    if not valid(h.w) then HUD[i] = nil return end
+    -- (hiding Crypto's HUD must not hide this card)
+    pcall(function() if h.w:GetVisibility() == 2 then h.w:SetVisibility(4) end end)
+    -- (bottom left of this player's part of the screen)
+    if now >= h.placeAt then
+        h.placeAt = now + 2
+        pcall(function()
+            local wbl = StaticFindObject("/Script/UMG.Default__WidgetLayoutLibrary")
+            local size = wbl:GetViewportSize(OK.getWorld())
+            local sc = wbl:GetViewportScale(OK.getWorld())
+            sc = (type(sc) == "number" and sc > 0) and sc or 1
+            local _, ah = state.wheelUI.areaOf(i, size)
+            h.w:SetPositionInViewport({ X = (CFG.PUPPET_HUD_LEFT or 40) * sc, Y = ah - (CFG.PUPPET_HUD_BOTTOM or 40) * sc }, true)
+        end)
+    end
+    local n = pp.n
+    local hp = OK.healthRatio(n)
+    if type(hp) == "number" then
+        local wd = math.floor(math.max(0, math.min(1, hp)) * h.bar + 0.5)
+        if h.shown.hp ~= wd then h.shown.hp = wd; pcall(function() h.fillBox:SetWidthOverride(math.max(1, wd)) end) end
+    end
+    -- gun
+    local g = pp.guns[pp.gi]
+    local gtxt = g and ("RT  " .. (state.gunNice and state.gunNice(g.name) or g.name) .. (#pp.guns > 1 and string.format("      X  next gun (%d/%d)", pp.gi, #pp.guns) or "")) or "No gun the mod knows yet"
+    hudSet(h, "gun", h.gun, gtxt)
+    -- what they're doing
+    local st = ""
+    if pp.aiUntil then st = string.format("Attacking: %s  (%.0f s)", pp.aiName or "own attack", math.max(0, pp.aiUntil - now))
+    elseif state.wIsLimp and state.wIsLimp(n) then st = "Down!  D-pad right to stand up" end
+    hudSet(h, "status", h.status, st)
+    -- the buttons this body has
+    local moves = HUD.movesFor and HUD.movesFor(n)
+    local nextMove = moves and moves[(pp.mi or 0) % #moves + 1][1] or nil
+    local stomper = OK.nameOf(n):find("PowerSuit", 1, true) ~= nil
+    local lines = {}
+    if nextMove then lines[#lines + 1] = "D-pad left   " .. nextMove .. ((moves and #moves > 1) and "  (steps through their moves)" or "") end
+    lines[#lines + 1] = "D-pad down   " .. (stomper and "Stomp" or "Kick  (in the air: slam)")
+    if canGrenade(n) then lines[#lines + 1] = "D-pad up     Grenade" end
+    lines[#lines + 1] = "D-pad right  Stand up"
+    lines[#lines + 1] = (isBoss(n) and "A  Leap" or "A  Jump") .. "     Y  Ragdoll     RB  Run     B  Let go"
+    hudSet(h, "ctl", h.ctl, table.concat(lines, "\n"))
+end
+
 local function stop(i, why)
     local pp = active[i]
     if not pp then return end
@@ -192,6 +319,7 @@ local function stop(i, why)
     for _, x in ipairs(pp.xhs or {}) do if valid(x.w) then pcall(function() x.w:SetVisibility(x.vis or 4) end) end end
     if state.texMarkerHide then pcall(state.texMarkerHide, "puppetAim" .. i) end
     if state.setHudHidden then pcall(state.setHudHidden, i, false) end
+    HUD.close(i)
     if valid(n) then
         if pp.walk0 then pcall(function() n.CharacterMovement.MaxWalkSpeed = pp.walk0 end) end
         if pp.faction0 ~= nil then pcall(function() n.m_faction = pp.faction0 end) end
@@ -243,6 +371,7 @@ local function movesFor(n)
     local nm = OK.nameOf(n)
     for _, m in ipairs(MOVES) do if m.match == "" or nm:find(m.match, 1, true) then return m.moves end end
 end
+HUD.movesFor = movesFor
 local function ownAttack(i, pp, pc, n)
     local moves = movesFor(n)
     if not moves then return end
@@ -278,6 +407,7 @@ local function ownAttack(i, pp, pc, n)
     end)
     pcall(function() n:SetCurrentTarget(target) end)
     pp.aiUntil = os.clock() + (CFG.PUPPET_ATTACK_TIME or 4)
+    pp.aiName = mv[1]
     plog("P%d own attack: %s at %s (%s)", i, mv[1], short(target), okR and "running" or "couldn't start")
     if state.toast then pcall(state.toast, "Own attack: " .. mv[1] .. (#moves > 1 and ("   (next: " .. moves[pp.mi % #moves + 1][1] .. ")") or ""), 3) end
 end
@@ -330,7 +460,8 @@ local function start(i, p, pc, pawn, n)
     local names = {}
     for _, g in ipairs(pp.guns) do names[#names + 1] = state.gunNice and state.gunNice(g.name) or g.name end
     plog("P%d took over %s (%.0f cm tall); guns: %s", i, OK.nameOf(n), h * 2, #names > 0 and table.concat(names, ", ") or "none")
-    if state.toast and i == 1 then pcall(state.toast, "Puppet: left stick walk, RT fire, X next gun, A jump, D-pad right stand up, B let go", 5) end
+    HUD.build(i, pp)
+    if not HUD[i] and state.toast and i == 1 then pcall(state.toast, "Puppet: left stick walk, RT fire, X next gun, A jump, D-pad right stand up, B let go", 5) end
     return true
 end
 
@@ -400,6 +531,7 @@ OK.addTickJob("puppet", 0.0, function()
             end
             if edge("Gamepad_FaceButton_Right") then stop(i, "B")
             else
+                HUD.update(i, pp, now)
                 -- (their mind stays off; Crypto's own buttons stay off: the wheel turns them back on)
                 if now >= pp.stopAt then
                     pp.stopAt = now + 0.25
@@ -543,8 +675,8 @@ OK.addTickJob("puppet", 0.0, function()
                         plog("P%d slam: %d thrown", i, cnt)
                     end
                 end
-                -- D-pad up: an army grenade (when the mod knows that gun)
-                if edge("Gamepad_DPad_Up") and state.gunFire and state.npcGuns and state.npcGuns["BP_Weapon_Grenade"] then
+                -- D-pad up: an army grenade, for the ones who carry them (when the mod knows that gun)
+                if edge("Gamepad_DPad_Up") and canGrenade(n) and state.gunFire and state.npcGuns and state.npcGuns["BP_Weapon_Grenade"] then
                     pp.nade = pp.nade or {}
                     pcall(state.gunFire, "BP_Weapon_Grenade", i, pp.nade, pc, pawn, false, true,
                         { aimPawn = n, origin = n, clear = pp.r + 120, owner = pawn })

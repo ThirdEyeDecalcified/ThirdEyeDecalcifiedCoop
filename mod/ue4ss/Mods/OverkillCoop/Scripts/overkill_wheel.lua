@@ -7104,6 +7104,9 @@ end)()
     rebuildGunPowers()
     -- for the other parts of the mod (overkill_puppet.lua adds its power through these)
     state.wheelCAST, state.wheelPOWERS, state.wheelP = CAST, POWERS, P
+    -- (the wheel's little UMG kit, for the puppet HUD)
+    state.wheelUI = { newHost = newHost, U = U, nm = nm, textBlock = textBlock, setText = setText, setColor = setColor,
+        border = border, sized = sized, areaOf = areaOf, COL = COL }
     state.wheelSpend = function(p, dots) return spend(p, dots) end
     state.wheelArc = function(a, b, sec) return arcTo(a, b, sec) end
     state.wheelMark = function(n, power, sec) return mark(n, power, sec) end
