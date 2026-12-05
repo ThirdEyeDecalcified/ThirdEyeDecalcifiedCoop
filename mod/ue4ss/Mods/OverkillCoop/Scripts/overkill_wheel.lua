@@ -6972,8 +6972,36 @@ end)()
         local okH, h = pcall(function() return pr.bHidden end)
         return okH and h == true
     end
-    local function flyShot(pr, start, to, spd, pawn, n, pellets, onLand)
+    -- (human guns in Crypto's hands hurt people like real guns: ~120 is a whole person;
+    -- a head hit counts 4x. Bosses keep the game's own numbers)
+    local REAL_DMG = { { "Shotgun_Cop", 30 }, { "Shotgun", 38 }, { "Tommy", 50 }, { "AlienTechRifle", 120 }, { "AlienTechPistol", 75 },
+        { "SemiAutoRifle", 140 }, { "Rifle", 140 }, { "MajesticRevolver", 95 }, { "Revolver", 90 }, { "Pistol", 65 },
+        { "HomingMissile", 1000 }, { "Bazooka", 1000 }, { "Atomizer", 45 } }
+    local function realDamage(n)
+        for _, e in ipairs(REAL_DMG) do if n:find(e[1], 1, true) then return e[2] end end
+        return nil
+    end
+    local function lethalHit(target, at, amount, pawn, label)
+        if not valid(target) or OK.nameOf(target):find("Boss", 1, true) then return end
+        if state.deadChar and state.deadChar(target) then return end
+        local head = false
+        pcall(function()
+            local l = target:K2_GetActorLocation()
+            local hh = target.CapsuleComponent:GetScaledCapsuleHalfHeight()
+            head = at.Z > l.Z + hh * (CFG.HEADSHOT_LINE or 0.6)
+        end)
+        local dmg = amount * (head and (CFG.HEADSHOT_MULT or 4) or 1) * (state.humanGunDmg or 1)
+        pcall(hurt, target, dmg, pawn)
+        if head and not flightLogged[label .. "head"] then flightLogged[label .. "head"] = true; wlog("%s: head hit (%.0f damage)", label, dmg) end
+    end
+    local function flyShot(pr, start, to, spd, pawn, n, pellets, onLand, lethal)
         local target, tHit, u = firstOnLine(start, to, pawn)
+        -- (a lethal human-gun shot: the person on the line takes it when the shot gets there)
+        if lethal and target and tHit then
+            local at = { X = start.X + u.X * tHit, Y = start.Y + u.Y * tHit, Z = start.Z + u.Z * tHit }
+            local who = target
+            OK.later(math.min(1.5, tHit / math.max(300, spd)), "lethal" .. tostring(OK.keyOf(pr)), function() lethalHit(who, at, lethal, pawn, n and niceName(n) or "gun") end)
+        end
         local land = to
         -- (a little past the person on the line, so the sweep goes through them)
         if target then land = { X = start.X + u.X * (tHit + 80), Y = start.Y + u.Y * (tHit + 80), Z = start.Z + u.Z * (tHit + 80) } end
@@ -7111,7 +7139,8 @@ end)()
                     if not flightLogged[label .. "dmg"] then flightLogged[label .. "dmg"] = true
                         wlog("Human gun damage x%.2f on %s: %s", mul, label, #hit > 0 and table.concat(hit, ", ") or "no damage number on the shot (extra hits only)") end
                 end
-                flyShot(pr, start, aimAt, spd, owner, n, pellets)
+                local lethal = (not opt and state.humanGunReal ~= false) and realDamage(n) or nil
+                flyShot(pr, start, aimAt, spd, owner, n, pellets, nil, lethal)
             end
         end
         state.gunSkipKey = nil

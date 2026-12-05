@@ -67,12 +67,12 @@ local function gunsOf(n)
         local gname = short(w:GetClass())
         if seen[gname] then return end
         seen[gname] = true
-        if guns[gname] then out[#out + 1] = { name = gname, actor = w }
+        if guns[gname] and not guns[gname].standIn then out[#out + 1] = { name = gname, actor = w }
         else
             -- (a gun the mod hasn't recorded, like Robo-Prez's chest beam: it fires itself,
             -- told to by RT)
             unknown[#unknown + 1] = gname
-            if CFG.PUPPET_NATIVE_GUNS ~= false then out[#out + 1] = { name = gname, actor = w, native = true } end
+            if CFG.PUPPET_NATIVE_GUNS ~= false then out[#out + 1] = { name = gname, actor = w, native = true, standIn = guns[gname] ~= nil } end
         end
     end
     local em = equipOf(n)
@@ -462,6 +462,71 @@ local function moveKeysFor(n)
     return out
 end
 HUD.moveKeysFor = moveKeysFor
+-- Boss weapons (Robo-Prez's chest beam, Silhouette's Shockomator) don't fire on a plain
+-- "fire" request: the boss fight hands them a pattern (where to sweep, how long) first.
+-- The patterns are the game's BP_Pattern_* classes (in memory while the boss is), found
+-- once by their family (BFGPattern_Beam / _Projectile / _AOE) and logged.
+local patternCache = nil
+local function patternClasses()
+    if patternCache then return patternCache end
+    patternCache = {}
+    pcall(function()
+        for _, cls in ipairs(FindAllOf("BlueprintGeneratedClass") or {}) do
+            local full = ""
+            pcall(function() full = cls:GetFullName() end)
+            if full:find("/Patterns/", 1, true) then
+                local fam, sup = nil, nil
+                pcall(function() sup = cls:GetSuperStruct() end)
+                for _ = 1, 6 do
+                    if not valid(sup) then break end
+                    local sn = sup:GetFName():ToString()
+                    if sn:find("^BFGPattern_") then fam = sn break end
+                    sup = sup:GetSuperStruct()
+                end
+                patternCache[#patternCache + 1] = { cls = cls, name = cls:GetFName():ToString(), fam = fam or "?" }
+            end
+        end
+    end)
+    local names = {}
+    for _, e in ipairs(patternCache) do names[#names + 1] = e.name .. "(" .. e.fam:gsub("BFGPattern_", "") .. ")" end
+    plog("boss patterns in memory: %d: %s", #patternCache, table.concat(names, ", "))
+    return patternCache
+end
+local function armBossWeapon(w, n)
+    local info = {}
+    local isBeam = short(w:GetClass()):find("Beam", 1, true) and not short(w:GetClass()):find("Atomizer", 1, true)
+    -- the beam's own projectile class (a soft link: it has to be in memory)
+    pcall(function()
+        local bp = w.m_BeamClass.AssetPathName:ToString()
+        local okB = valid(StaticFindObject(bp))
+        info[#info + 1] = "beam class " .. bp .. (okB and " (in memory)" or " (NOT in memory)")
+        if not okB and state.bankAdd then state.bankAdd(bp) end
+    end)
+    local count = 0
+    pcall(function() count = w.m_aPatterns:GetArrayNum() end)
+    info[#info + 1] = "own patterns " .. count
+    if count == 0 then
+        -- prepare one: a pattern of the right family, the boss's own first (by its short tag)
+        local tag = OK.nameOf(n):find("Silhouette", 1, true) and "SIL" or (OK.nameOf(n):find("Roboprez", 1, true) and "RBP" or "")
+        local want = isBeam and "BFGPattern_Beam" or "BFGPattern_Projectile"
+        local pick = nil
+        for _, e in ipairs(patternClasses()) do
+            if e.fam == want and (not pick or (e.name:find(tag, 1, true) and not pick.name:find(tag, 1, true))) then pick = e end
+        end
+        if pick then
+            local okP = pcall(function() w:TryPreparePattern(pick.cls) end)
+            pcall(function() count = w.m_aPatterns:GetArrayNum() end)
+            info[#info + 1] = string.format("prepared %s: %s (now %d)", pick.name, okP and "ok" or "failed", count)
+        else info[#info + 1] = "no " .. want .. " in memory" end
+    end
+    if count > 0 then
+        local okS = pcall(function() w:SetActivePattern(0) end)
+        local okA = pcall(function() w:TryActivatePattern() end)
+        info[#info + 1] = string.format("set active %s, started %s", okS and "ok" or "failed", okA and "ok" or "failed")
+    end
+    pcall(function() info[#info + 1] = "active pattern " .. (valid(w.m_pActivePattern) and short(w.m_pActivePattern:GetClass()) or "none") end)
+    return table.concat(info, "; ")
+end
 local function ownAttack(i, pp, pc, n, which)
     local moves = movesFor(n)
     if not moves then return end
@@ -862,9 +927,23 @@ OK.addTickJob("puppet", 0.0, function()
                             end)
                         end
                         pcall(function() g.actor:SetAiming(held, 0) end)
+                        local arm = nil
+                        if held and short(g.actor:GetClass()):find("Boss", 1, true) then arm = armBossWeapon(g.actor, n) end
                         local okR = pcall(function() g.actor:SetRequestWeaponFire(held) end)
+                        if arm then plog("P%d: %s: %s", i, g.name, arm) end
+                        pp.nativeSince = held and now or nil
                         if held then pcall(function() g.actor:OnStartedFire() end) else pcall(function() g.actor:OnStoppedFire() end) end
                         if not pp.nativeLogged then pp.nativeLogged = true; plog("P%d: %s fires itself: %s", i, g.name, okR and "asked" or "couldn't") end
+                    end
+                    -- (nothing came out of it after a second: the stand-in stream fires instead)
+                    if held and g.standIn and pp.nativeSince and now - pp.nativeSince > 1.0 then
+                        local shown = false
+                        pcall(function() shown = valid(g.actor.m_pBeam) or valid(g.actor.m_pActivePattern) end)
+                        if not shown then
+                            if not pp.standInLogged then pp.standInLogged = true; plog("P%d: %s showed nothing; the stand-in fires", i, g.name) end
+                            pcall(state.gunFire, g.name, i, pp.fake, pc, pawn, false, true,
+                                { aimPawn = n, origin = n, clear = pp.r + 120, owner = isBoss(n) and n or pawn, weaponActor = g.actor })
+                        end
                     end
                 elseif pp.nativeHeld then
                     pp.nativeHeld = nil

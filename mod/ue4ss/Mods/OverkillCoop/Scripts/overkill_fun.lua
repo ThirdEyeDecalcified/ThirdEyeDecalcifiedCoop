@@ -1231,6 +1231,9 @@ end)()
     end
     -- (human guns: the mod fires them, so it scales their shots itself; the game's table
     -- above files them under "Everything else", which also moves the enemies' guns)
+    add({ key = "x_gunreal", page = P_COMBAT, label = "Human guns vs people", options = { "Realistic (deadly, head hits 4x)", "Game's own damage" },
+        get = function() return state.humanGunReal == false and "Game's own damage" or "Realistic (deadly, head hits 4x)" end,
+        set = function(v) state.humanGunReal = not v:find("Game", 1, true); flog("Human guns vs people: %s", v) end })
     add({ key = "x_dmghuman", page = P_COMBAT, label = "Damage: human guns Crypto fires (TEST)", options = OPTS,
         get = function() return dm.human or "1x" end,
         set = function(v) dm.human = v; state.humanGunDmg = tonumber(v:match("[%d%.]+")) or 1; flog("Damage human guns %s", v) end })
