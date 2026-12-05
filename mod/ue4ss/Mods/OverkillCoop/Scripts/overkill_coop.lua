@@ -3184,8 +3184,15 @@ local function cycleSkin(pc, dir, label)
         -- tag), never the player state (that's what reached the save); the variation alone
         -- only changed the colours, not the skin
         if label == "P1V" and CFG.P1_LOOK_ONSKIN ~= false then
+            -- the body takes its skin from the player state: the state is set to the new skin
+            -- for a moment, the body told, and the state put straight back to what Player 1
+            -- picked at the mothership (what the save keeps)
+            local was = { TagName = FName(cur ~= "" and cur or name) }
+            local okS = pcall(function() ps:SetSelectedSkin(tag, false, false) end)
             okE, errE = pcall(function() pawn:OnSkinChanged(tag) end)
-            log("  P1 look: pawn OnSkinChanged %s", okE and "called" or ("failed: " .. tostring(errE)))
+            if not okE then okE, errE = pcall(function() pawn:OnSkinChanged() end) end
+            if okS and cur ~= "" then pcall(function() ps:SetSelectedSkin(was, false, false) end) end
+            log("  P1 look: skin %s, body told %s, saved pick kept as %s", okS and "set" or "not set", okE and "yes" or ("no: " .. tostring(errE)), cur)
         end
         if not extra then
             okE, errE = pcall(function() pawn:OnSkinChanged(tag) end)
@@ -3345,7 +3352,7 @@ state.shuffleLooks = function()
         end
     end
     for n, fn in ipairs(steps) do
-        later((CFG.SHUFFLE_COLOUR_DELAY or 0.35) + (n - 1) * (CFG.SHUFFLE_COLOUR_GAP or 0.06), "shuffleColour" .. n, fn)
+        later((CFG.SHUFFLE_COLOUR_DELAY or 0.5) + (n - 1) * (CFG.SHUFFLE_COLOUR_GAP or 0.15), "shuffleColour" .. n, fn)
     end
     log("Looks shuffled (F6)")
 end
@@ -8875,7 +8882,9 @@ log("Keys: Ctrl+Y add Player 2 | Ctrl+I remove Player 2 | Ctrl+T bring P2 to P1 
     do
         -- by the projectile itself (whatever gun fired it: a Disintegrator firing Quantum
         -- Deconstructor shots wrecks like the saucer)
-        local POWER = { { "QuantumDecon", 120 }, { "SonicBoom", 70 }, { "DeathRay", 60 }, { "BossAOE", 60 }, { "Tank", 50 },
+        -- (plain bullets barely scratch a building: a burst from an enemy rifle in Crypto's hands
+        -- brought one down)
+        local POWER = { { "ProjectileBullet", 0.5 }, { "Bullet", 0.5 }, { "QuantumDecon", 120 }, { "SonicBoom", 70 }, { "DeathRay", 60 }, { "BossAOE", 60 }, { "Tank", 50 },
                         { "Ion", 40 }, { "SAM", 40 }, { "Rocket", 40 }, { "Missile", 40 }, { "PowerSuit", 30 },
                         { "TeslaCoil", 30 }, { "Grenade", 25 }, { "Mortar", 35 }, { "MindLinkPulse", 15 },
                         { "MajesticAlienTech", 12 }, { "Disintegrat", 8 }, { "GunTurret", 6 }, { "Shotgun", 5 },

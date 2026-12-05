@@ -6768,7 +6768,7 @@ end)()
     -- and the mutants, or none
     -- "The good ones" (the default) leaves out the plain ones below; "All collected" has
     -- every gun met so far
-    CFG.NPC_GUN_POWERS = CFG.NPC_GUN_POWERS or "The good ones"
+    CFG.NPC_GUN_POWERS = CFG.NPC_GUN_POWERS or "All collected"
     local PLAIN = CFG.NPC_GUN_PLAIN or { "majesticrevolver", "tommy", "armygrenade", "armyrifle", "airforce", "coppistol",
         "copshotgun", "gunturret", "homing", "powersuitarmgrenades", "sentrygun", "minelauncher", "bossseeking",
         "bossatomizerbeam", "bossprojectile",
@@ -6814,7 +6814,8 @@ end)()
                     fam, niceName(n), g.salvoMin, g.salvoMax, g.gap, g.clip, g.reload) }
             -- (their own slot by default: LB + RB, D-pad left / right; the power grid stays
             -- for the mind powers. CFG.GUNS_IN_POWERS = true puts them back on the grid)
-            if CFG.GUNS_IN_POWERS == true then POWERS[#POWERS + 1] = e
+            local hasModel = state.handMeshFor and state.handMeshFor(n)
+            if CFG.GUNS_IN_POWERS == true or not hasModel then POWERS[#POWERS + 1] = e
             else state.gunSlot[#state.gunSlot + 1] = n end
             inList[n] = e
         end
@@ -7037,7 +7038,8 @@ end)()
             if ok and pr then fired = fired + 1; flyShot(pr, start, aimAt, spd, owner, n, pellets) end
         end
         state.gunSkipKey = nil
-        if g.sound then pcall(playSound, g.sound, start, 0.9) end
+        local snd = g.sound or (state.gunFireSound and state.gunFireSound(n))
+        if snd then pcall(playSound, snd, start, 0.9) end
         if not W.logged then W.logged = true; wlog("P%d %s: %d of %d shot(s) out (speed %.0f)", i, label, fired, pellets, spd) end
         W.shots = W.shots + 1
         W.burstLeft = W.burstLeft - 1
@@ -7066,7 +7068,22 @@ end)()
         return nil
     end
     for _, e in ipairs(HAND_MESH) do if state.bankAdd then state.bankAdd("/Game/Meshes/Weapons/" .. e[2] .. "." .. e[2]) end end
-    local HAND_SOCKETS = { "weapon_r", "Weapon_R", "WeaponSocket_R", "RightHandSocket", "hand_r_weapon", "hand_r" }
+    state.handMeshFor = meshPathFor
+    pcall(function() if state.rebuildGunPowers then state.rebuildGunPowers() end end)
+    -- their firing sounds (the enemies' guns play these from their blueprints)
+    local FIRE_SOUND = {
+        { "AlienTech", "s_weap_majestic_pistol_shoot_cue" }, { "Shotgun", "s_weap_shotgun_cue" },
+        { "Tommy", "s_weap_rifle_cue" }, { "Rifle", "s_weap_rifle_cue" }, { "Revolver", "s_weap_pistol_cue" },
+        { "Pistol", "s_weap_pistol_cue" }, { "HomingMissile", "s_weap_powersuit_granate_launch_cue" },
+    }
+    for _, e in ipairs(FIRE_SOUND) do if state.bankAdd then state.bankAdd("/Game/Audio/Cues/Weapon/NPC/" .. e[2] .. "." .. e[2]) end end
+    state.gunFireSound = function(n)
+        for _, e in ipairs(FIRE_SOUND) do if n:find(e[1], 1, true) then return "/Game/Audio/Cues/Weapon/NPC/" .. e[2] .. "." .. e[2] end end
+        return nil
+    end
+    -- (Crypto's skeleton: r_hand_item_01_01SHJntSocket is the hand's item point, the right way
+    -- round for a held thing; ik_gun_r_hand held them backwards)
+    local HAND_SOCKETS = { "r_hand_item_01_01SHJntSocket", "r_hand_item_01_01SHJnt", "weapon_r", "Weapon_R", "WeaponSocket_R", "RightHandSocket", "hand_r_weapon" }
     local handSock = nil
     local function namesOf(sk)
         local names = {}
@@ -7481,11 +7498,6 @@ end)()
     state.wheelCars = function() return carList() end
 
     -- Trainer > Combat & Powers: which gun powers are on the wheel
-    state.trainerExtras = state.trainerExtras or {}
-    state.trainerExtras[#state.trainerExtras + 1] = {
-        key = "c_gunpowers", page = 10, label = "Enemy gun powers on the wheel (hold LT: fires like that gun)",
-        options = { "The good ones", "All collected", "Majestic and mutants", "Off" },
-        get = function() return CFG.NPC_GUN_POWERS end,
-        set = function(v) CFG.NPC_GUN_POWERS = v; local n = rebuildGunPowers(); wlog("Gun powers: %s (%d on the wheel)", v, n) end,
-    }
+    -- (the trainer's "which gun powers" row is gone: guns with a model are in the LB + RB
+    -- slot, the others stay on the power grid for testing; CFG.NPC_GUN_POWERS still works)
 end)()

@@ -197,8 +197,25 @@ local function readStatus()
     if idx and tracks[idx + 1] then juke.track = idx + 1 end
 end
 local lastWhy = nil
+-- the loading screen's song: a random mod song from the moment the mod starts loading in
+-- the menu until it's done (the game's menu music muted meanwhile)
+state.loadingSong = function(on)
+    if on then
+        if #tracks == 0 then return false end
+        juke.track = math.random(#tracks)
+        juke.loadingPlay = true
+        juke.pickAt = os.clock()
+        bump()
+        jlog("loading song: %s", tracks[juke.track].name)
+        return tracks[juke.track].name
+    elseif juke.loadingPlay then
+        juke.loadingPlay = false
+        bump()
+    end
+    return true
+end
 OK.addTickJob("jukebox", 0.5, function()
-    local modStation = juke.station == "Mod music"
+    local modStation = juke.station == "Mod music" or juke.loadingPlay == true
     if not modStation and juke.written == nil then return end   -- never used: nothing to do
     if #tracks == 0 then return end
     readStatus()
@@ -206,6 +223,7 @@ OK.addTickJob("jukebox", 0.5, function()
     muteGameMusic(modStation)
     local want = "stop"
     if modStation then want = (juke.playing and allowed) and "play" or "pause" end
+    if juke.loadingPlay then want = "play" end
     if why ~= lastWhy then lastWhy = why; if why and modStation and juke.playing then jlog("waiting (%s)", why) end end
     writeCommand(want)
 end)

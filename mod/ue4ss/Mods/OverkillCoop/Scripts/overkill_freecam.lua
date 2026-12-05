@@ -653,6 +653,36 @@ end
 -- "any key" and their button actions) while the mod loads
 local blockedIC = nil
 local lockVis = {}         -- widget key -> its visibility before the lock hid it
+-- how long loading took last time (bank and warm-up), for the time-left estimate
+local LOAD_TIMES = "ue4ss/Mods/OverkillCoop/load_times.txt"
+local lt = { bank = 12, warm = 30 }
+pcall(function()
+    local f = io.open(LOAD_TIMES, "r")
+    if not f then return end
+    local t = f:read("*a") or ""
+    f:close()
+    lt.bank = tonumber(t:match("bank=([%d%.]+)")) or lt.bank
+    lt.warm = tonumber(t:match("warm=([%d%.]+)")) or lt.warm
+end)
+local function etaText()
+    local now = os.clock()
+    local pr, wp = state.bankProgress, state.warmProgress
+    local left
+    if state.bankWarming and wp and wp.done > 0 and state.loadWarmAt then
+        local per = (now - state.loadWarmAt) / wp.done
+        left = per * math.max(0, wp.total - wp.done) + 1
+    elseif state.bankWarming then
+        left = lt.warm - (now - (state.loadWarmAt or now))
+    elseif pr and pr.total > 0 and pr.done > 0 and state.loadBankAt then
+        local per = (now - state.loadBankAt) / pr.done
+        left = per * math.max(0, pr.total - pr.done) + lt.warm
+    else
+        left = lt.bank + lt.warm - (now - (state.loadScreenAt or now))
+    end
+    left = math.max(1, math.floor(left + 0.5))
+    if left >= 60 then return string.format("about %d:%02d left", left // 60, left % 60) end
+    return string.format("about %d s left", left)
+end
 local function lockMenu()
     local now = os.clock()
     -- (every 50 ms: spamming A got through in the quarter second between a new menu screen
@@ -729,6 +759,17 @@ OK.addTickJob("loadScreen", 0.0, function()
         if valid(loadW) then pcall(function() loadW:RemoveFromParent() end) end
         loadW, loadText, state.loadScreenUp = nil, nil, false
         unlockMenu()
+        if state.loadingSong then pcall(state.loadingSong, false) end
+        pcall(function()
+            local now = os.clock()
+            local bank = (state.loadWarmAt or now) - (state.loadBankAt or state.loadScreenAt or now)
+            local warm = state.loadWarmAt and (now - state.loadWarmAt) or lt.warm
+            if bank > 0 and bank < 300 and warm >= 0 and warm < 300 and not state.inLiveMap then
+                local f = io.open(LOAD_TIMES, "w")
+                if f then f:write(string.format("bank=%.1f\nwarm=%.1f\n", bank, warm)); f:close() end
+                log("Loading screen: took %.0f s (mod files %.0f s, warm-up %.0f s)", now - (state.loadScreenAt or now), bank, warm)
+            end
+        end)
         -- the menu gets the keyboard and pad back
         pcall(function()
             local pc = OK.player1Controller()
@@ -748,7 +789,7 @@ OK.addTickJob("loadScreen", 0.0, function()
             end
         end)
         -- the joke lands at the end: a few seconds of Free Love's song as the mod finishes
-        if CFG.LOAD_SCREEN_LOVE ~= false then
+        if CFG.LOAD_SCREEN_LOVE ~= false and not state.loadSongName then
             pcall(function()
                 local snd = StaticFindObject("/Game/Audio/Waves/Music/m_mm04_poolparty_loop.m_mm04_poolparty_loop")
                 if valid(snd) then
@@ -770,12 +811,22 @@ OK.addTickJob("loadScreen", 0.0, function()
         log("Loading screen: menu locked until the mod has loaded")
     end
     lockMenu()
+    if state.bankFilled and not state.loadBankAt then state.loadBankAt = os.clock() end
+    if state.bankWarming and not state.loadWarmAt then state.loadWarmAt = os.clock() end
+    -- a random mod song while it loads
+    if not state.loadSongTried and state.loadingSong and CFG.LOAD_SCREEN_SONG ~= false then
+        state.loadSongTried = true
+        local okS, name = pcall(state.loadingSong, true)
+        state.loadSongName = okS and type(name) == "string" and name or nil
+    end
     local pr = state.bankProgress
     local love = CFG.LOAD_SCREEN_LOVE ~= false
     local hearts = love and string.rep("<3 ", (math.floor(os.clock() * 3) % 4) + 1) or ""
     local txt = "Third Eye Decalcified Co-op 3.5\n" .. (love and (hearts .. "you've been hit with FREE LOVE " .. hearts .. "\n") or "")
         .. "loading the mod  " .. (pr and string.format("%d / %d", pr.done, pr.total) or "...")
         .. (state.bankWarming and (state.warmProgress and string.format("\nwarming up the people and bosses  %d / %d", state.warmProgress.done, state.warmProgress.total) or "\nwarming up the people and bosses...") or "")
+        .. "\n" .. etaText()
+        .. (state.loadSongName and ("\n~ " .. state.loadSongName .. " ~") or "")
     pcall(function() loadText:SetText(FText(txt)) end)
     -- (the menu may try to take the controls back: the loading screen keeps them till done)
     pcall(function() if not loadW:HasKeyboardFocus() then loadW:SetKeyboardFocus() end end)
