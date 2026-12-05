@@ -468,14 +468,17 @@ local function buildTexMarker(pc, texName, size, tint)
     local sb = tree and StaticConstructObject(StaticFindObject("/Script/UMG.SizeBox"), tree, FName("OK_TexMarkSize" .. texMarkN))
     local img = tree and StaticConstructObject(StaticFindObject("/Script/UMG.Image"), tree, FName("OK_TexMarkImg" .. texMarkN))
     if not (valid(sb) and valid(img)) then return markFail("parts") end
-    pcall(function() sb:SetWidthOverride(size); sb:SetHeightOverride(size) end)
+    -- (a size can be { X, Y }: the word pictures are wide)
+    local sx, sy = size, size
+    if type(size) == "table" then sx, sy = size.X or 64, size.Y or 64 end
+    pcall(function() sb:SetWidthOverride(sx); sb:SetHeightOverride(sy) end)
     pcall(function() sb:AddChild(img) end)
     local isTex = OK.nameOf(tex):find("^Texture2D ") ~= nil
     if isSprite and not isTex then pcall(function() img:SetBrushResourceObject(tex) end)
     else pcall(function() img:SetBrushFromTexture(tex, false) end) end
     if tint then pcall(function() img:SetColorAndOpacity(tint) end) end
     if not state.texKindLogged then state.texKindLogged = true; log("Target marker picture %s is a %s", texName, (OK.nameOf(tex):match("^(%S+)") or "?")) end
-    pcall(function() img:SetBrushSize({ X = size, Y = size }) end)
+    pcall(function() img:SetBrushSize({ X = sx, Y = sy }) end)
     pcall(function() tree.RootWidget = sb end)
     pcall(function() sb:SetVisibility(4) end)
     pcall(function() w:SetVisibility(4) end)

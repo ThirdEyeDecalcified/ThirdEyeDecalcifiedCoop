@@ -1979,10 +1979,51 @@ local MARK_TEXT = {
     ["Smitten"] = "SMITTEN", ["Mind Flash"] = "STUNNED", ["Psychic Shove"] = "SHOVED", ["Puppet"] = "PUPPET", ["Super Baller Disc"] = "DISLOCATED", ["Furon Sentry Probe"] = "MARKED",
 }
 local marks = {}       -- npc key -> { n, power, untilT, labels = { [slot] = textActor } }
+-- the words as pictures (Mods/OverkillCoop/Words/<WORD>.png, drawn in the Dusk Demon font in
+-- the Destroy All Humans! logo's colours): when the trainer's font is "Dusk Demon (logo
+-- style)", the words over people's heads are these instead of plain text
+-- (all in one table: this file's main part is at its limit of named values)
+local WORDS = { style = "Dusk Demon (logo style)", texs = {} }
+WORDS.dir = ((debug.getinfo(1, "S").source or ""):gsub("^@", ""):gsub("/", "\\"):match("^(.*\\)Scripts\\[^\\]*$") or "") .. "Words\\"
+function WORDS.picture(word)
+    local WORD_STYLE, wordDir = WORDS.style, WORDS.dir
+    if state.modFont ~= WORD_STYLE then return nil end
+    if not WORDS.size then
+        WORDS.size = {}
+        local f = io.open(wordDir .. "words.txt", "r")
+        if f then
+            for line in f:lines() do
+                local w, x, y = line:match("^(%S+) (%d+) (%d+)")
+                if w then WORDS.size[w] = { X = tonumber(x), Y = tonumber(y) } end
+            end
+            f:close()
+        end
+    end
+    local sz = WORDS.size[word]
+    if not sz then return nil end
+    local wk = nil
+    pcall(function() wk = tostring(OK.getWorld():GetAddress()) end)
+    if wk ~= WORDS.world then WORDS.texs, WORDS.world = {}, wk end
+    local t = WORDS.texs[word]
+    if t == nil then
+        t = false
+        pcall(function()
+            local x = StaticFindObject("/Script/Engine.Default__KismetRenderingLibrary"):ImportFileAsTexture2D(OK.getWorld(), wordDir .. word .. ".png")
+            if valid(x) then t = x; if state.keepObj then pcall(state.keepObj, x) end end
+        end)
+        WORDS.texs[word] = t
+        if not state.wordPicLogged then state.wordPicLogged = true; wlog("Word pictures: %s %s", word, t and "loaded" or "couldn't be loaded") end
+    end
+    if not t then return nil end
+    local h = CFG.WORD_HEIGHT or 46
+    return t, { X = math.floor(sz.X * h / sz.Y), Y = h }
+end
 local textClass = nil
 local function destroyLabels(m)
     for _, a in pairs(m.labels or {}) do if valid(a) then pcall(function() a:K2_DestroyActor() end) end end
     m.labels = {}
+    for id in pairs(m.words or {}) do if state.texMarkerHide then pcall(state.texMarkerHide, id) end end
+    m.words = {}
 end
 OK.onWorldChange(function() marks = {}; textClass = nil end)
 -- Player 2 leaves: take down Player 2's menu pieces and labels so a rejoin starts clean
@@ -2058,7 +2099,17 @@ local function marksTick()
             local l = locOf(m.n)
             if l then
                 local pos = { X = l.X, Y = l.Y, Z = l.Z + CFG.MARK_HEIGHT }
+                local word = MARK_TEXT[m.power] or m.power
+                local pic, psize = WORDS.picture(word)
                 for slot, v in ipairs(views) do
+                    if pic and state.texMarkerAt then
+                        -- (the picture word, on each player's own screen)
+                        local id = "word" .. k .. "_" .. slot
+                        m.words = m.words or {}
+                        m.words[id] = true
+                        pcall(state.texMarkerAt, id, v.pc, pic, pos, psize, nil)
+                        if valid(m.labels[slot]) then pcall(function() m.labels[slot]:K2_DestroyActor() end); m.labels[slot] = nil end
+                    else
                     local a = m.labels[slot]
                     if not valid(a) and valid(v.pawn) then
                         a = newLabel(v.pawn, MARK_TEXT[m.power] or m.power, POWER_COLOR[m.power] or { R = 1, G = 1, B = 1 })
@@ -2069,6 +2120,7 @@ local function marksTick()
                             a:K2_SetActorLocation(pos, false, {}, true)
                             a:K2_SetActorRotation({ Pitch = 0, Yaw = v.yaw + 180, Roll = 0 }, false)
                         end)
+                    end
                     end
                 end
             end

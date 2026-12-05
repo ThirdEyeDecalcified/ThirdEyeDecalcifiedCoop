@@ -1046,7 +1046,7 @@ feature("f_coop", "Co-op extras (revive, shared pickups, tags, own shield bars, 
         get = function() return look.bg end, set = function(v) look.bg = v; apply() end })
     for _, fp in pairs(state.MOD_FONTS or {}) do if fp and state.bankAdd then state.bankAdd(fp) end end
     add({ key = "x_look_font", page = 14, label = "Font for the words over people's heads (FROZEN, BURNING, PK) and name tags",
-        options = { "Game HUD font", "Wensley (world words)", "License plate (world words)", "Exo", "Gruppo", "Alien lines",
+        options = { "Game HUD font", "Dusk Demon (logo style)", "Wensley (world words)", "License plate (world words)", "Exo", "Gruppo", "Alien lines",
             "EB Garamond", "IM Fell English", "Lato Black", "League Gothic" },
         get = function() return state.modFont or "Game HUD font" end,
         set = function(v)

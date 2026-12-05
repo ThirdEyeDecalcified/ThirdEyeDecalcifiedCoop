@@ -4311,6 +4311,8 @@ state.MOD_FONTS = {
     ["League Gothic"] = "/Game/UI/Fonts/LeagueGothic_Font.LeagueGothic_Font",
     ["License plate (world words)"] = "/Game/UI/Fonts/LicensePlateUSA_Font.LicensePlateUSA_Font",
     ["Wensley (world words)"] = "/Game/UI/Fonts/WensleyDemo_Font.WensleyDemo_Font",
+    -- (not a game font: the words drawn as pictures, Mods/OverkillCoop/Words, logo colours)
+    ["Dusk Demon (logo style)"] = false,
 }
 -- (loaded in the main menu: the Menu look page's code banks them)
 -- the words floating in the world (FROZEN, BURNING, the PK labels: TextRender, not UMG)
