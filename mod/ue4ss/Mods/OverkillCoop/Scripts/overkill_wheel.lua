@@ -5464,7 +5464,6 @@ OK.addTickJob("mindWheel", 0.0, function()
                 if p.powerLabelIdx and p.powerLabelIdx ~= p.power then p.powerLabel, p.powerLabelIdx = nil, nil end
                 local pw = POWERS[p.power or 1]
                 local txt = p.powerLabel or (((p.power or 1) == 1) and "" or pw.name)
-                if p.gunPick and state.gunSlotLabel then txt = state.gunSlotLabel(p) .. ((txt ~= "" and ("     LT " .. txt)) or "") end
                 if p.panel.txtWas ~= txt then p.panel.txtWas = txt; setText(p.panel.name, txt) end
                 if p.panel.iconFor ~= pw.name then
                     p.panel.iconFor = pw.name
@@ -7387,6 +7386,97 @@ end)()
                     local pl, pli = p.powerLabel, p.powerLabelIdx
                     pcall(fireGun, p.gunPick, i, p, pc, pawn, pressed, held)
                     p.powerLabel, p.powerLabelIdx = pl, pli
+                end
+            end
+        end
+    end)
+    -- THE GAME'S OWN WEAPON SLOT shows the human gun: its picture in the big weapon icon
+    -- (tinted the HUD's cyan), its rounds left in the ammo number, the percent hidden. Put back
+    -- as it was when the gun is put away. The guns are their own thing, not powers.
+    local slotHud = {}   -- [slot] = { img, oldRes, oldTint, pct, pctVis, shownKey }
+    local function hudSlotOf(pc)
+        for _, hud in ipairs(OK.hudWidgetsOf(pc)) do
+            local slotW = subObj(hud, "BPW_UI_Slot_Weapon")
+            if slotW then return slotW end
+        end
+        return nil
+    end
+    local function restoreSlot(i)
+        local h = slotHud[i]
+        slotHud[i] = nil
+        if not h then return end
+        if valid(h.img) and h.oldRes then pcall(function() h.img:SetBrushResourceObject(h.oldRes) end) end
+        if valid(h.img) and h.oldTint then pcall(function() h.img:SetColorAndOpacity(h.oldTint) end) end
+        if valid(h.pct) and h.pctVis then pcall(function() h.pct:SetVisibility(h.pctVis) end) end
+        if valid(h.zap) and h.zapVis then pcall(function() h.zap:SetVisibility(h.zapVis) end) end
+        -- (the game redraws its own icon and ammo on the next weapon change; nudged now)
+        pcall(function()
+            local slotW = h.slotW
+            if valid(slotW) then
+                local live = subObj(slotW, "m_pActiveSlot")
+                if live then slotW:SetActiveSlot(live) end
+            end
+        end)
+    end
+    OK.onWorldChange(function() slotHud = {} end)
+    OK.addTickJob("gunSlotHud", 0.05, function()
+        if CFG.GUN_SLOT_HUD == false then return end
+        for i, pc in ipairs(controllers()) do
+            local p = P[i]
+            local pawn = getPawn(pc)
+            local on = p and p.gunPick and guns[p.gunPick] and valid(pawn) and onFoot(pawn) and not (state.puppetBusy and state.puppetBusy(i))
+            if not on then
+                if slotHud[i] then restoreSlot(i) end
+            else
+                local slotW = hudSlotOf(pc)
+                if slotW then
+                    local h = slotHud[i]
+                    if not h or h.slotW ~= slotW then
+                        if h then restoreSlot(i) end
+                        h = { slotW = slotW }
+                        local live = subObj(slotW, "m_pActiveSlot")
+                        h.img = live and subObj(live, "Image_Icon")
+                        h.zap = live and subObj(live, "Overlay_ZapOMatic")
+                        h.ammo = subObj(slotW, "T_Ammo")
+                        h.pct = subObj(slotW, "TextBlock_Percent")
+                        if h.img then
+                            pcall(function() h.oldRes = h.img.Brush.ResourceObject end)
+                            pcall(function() local c = h.img.ColorAndOpacity; h.oldTint = { R = c.R, G = c.G, B = c.B, A = c.A } end)
+                        end
+                        if h.pct then pcall(function() h.pctVis = h.pct:GetVisibility() end) end
+                        if h.zap then pcall(function() h.zapVis = h.zap:GetVisibility() end) end
+                        slotHud[i] = h
+                        if not state.gunHudLogged then
+                            state.gunHudLogged = true
+                            wlog("Gun slot HUD: icon %s, ammo %s, percent %s", h.img and "found" or "not found", h.ammo and "found" or "not found", h.pct and "found" or "not found")
+                        end
+                    end
+                    -- the picture (made once per gun), re-applied whenever the game redraws
+                    if h.img then
+                        local rt = state.gunPreview and state.gunPreview(p.gunPick)
+                        pcall(function()
+                            local cur = h.img.Brush.ResourceObject
+                            if rt and not (valid(cur) and OK.keyOf(cur) == OK.keyOf(rt)) then
+                                h.img:SetBrushResourceObject(rt)
+                                h.img:SetColorAndOpacity(CFG.GUN_ICON_TINT or { R = 0.55, G = 1.0, B = 1.0, A = 1 })
+                            end
+                        end)
+                    end
+                    if h.zap then pcall(function() if h.zap:GetVisibility() ~= 1 then h.zap:SetVisibility(1) end end) end
+                    if h.pct then pcall(function() if h.pct:GetVisibility() ~= 1 then h.pct:SetVisibility(1) end end) end
+                    -- the rounds left (the game writes its own gun's ammo here every so often)
+                    if h.ammo then
+                        local g = guns[p.gunPick]
+                        local W = p.guns and p.guns[p.gunPick]
+                        local txt
+                        if W and W.reloadUntil and os.clock() < W.reloadUntil then txt = "--"
+                        else txt = tostring(g.clip - ((W and W.shots) or 0)) end
+                        pcall(function()
+                            local cur = h.ammo:GetText():ToString()
+                            if cur ~= txt then h.ammo:SetText(FText(txt)) end
+                        end)
+                        pcall(function() if h.ammo:GetVisibility() == 1 or h.ammo:GetVisibility() == 2 then h.ammo:SetVisibility(4) end end)
+                    end
                 end
             end
         end
