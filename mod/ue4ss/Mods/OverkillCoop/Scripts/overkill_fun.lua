@@ -1073,3 +1073,59 @@ end)()
 
 log("Update 3 trainer options loaded (Combat & Powers, Fun, World, Players)")
 
+
+------------------------------------------------------------------------------------------
+-- Matrix mode (TEST): anyone who comes after a player turns into a Majestic agent on the
+-- spot (the agents are loaded in the main menu once they've been met)
+------------------------------------------------------------------------------------------
+;(function()
+    local AGENTS = {
+        "/Game/Blueprints/Character/Humanoids/Enemies/BP_Character_Enemy_Majestic_AlienTechPistol.BP_Character_Enemy_Majestic_AlienTechPistol_C",
+        "/Game/Blueprints/Character/Humanoids/Enemies/BP_Character_Enemy_Majestic_AlienTechRifle.BP_Character_Enemy_Majestic_AlienTechRifle_C",
+        "/Game/Blueprints/Character/Humanoids/Enemies/BP_Character_Enemy_Majestic_Tommy.BP_Character_Enemy_Majestic_Tommy_C",
+    }
+    for _, a in ipairs(AGENTS) do if state.bankAdd then state.bankAdd(a) end end
+    local mx = { mode = "Off", n = 0, done = {} }
+    add({ key = "f_matrix", page = P_FUN, label = "Matrix mode: whoever comes after you becomes a Majestic agent (TEST)", options = { "Off", "On" },
+        get = function() return mx.mode end, set = function(v) mx.mode = v; flog("Matrix mode %s", v) end })
+    OK.onWorldChange(function() mx.n, mx.done = 0, {} end)
+    OK.addTickJob("f_matrix", 0.7, function()
+        if mx.mode ~= "On" or mx.n >= (CFG.MATRIX_MAX or 40) then return end
+        local players = {}
+        for _, pc in ipairs({ OK.player1Controller(), state.p2, state.extraPlayers and state.extraPlayers[3], state.extraPlayers and state.extraPlayers[4] }) do
+            local pw = valid(pc) and getPawn(pc)
+            if valid(pw) then players[OK.keyOf(pw)] = pw end
+        end
+        for _, n in ipairs(state.wheelNpcs and state.wheelNpcs() or {}) do
+            local k = valid(n) and OK.keyOf(n)
+            local nm = ""
+            if k then pcall(function() nm = OK.nameOf(n:GetClass()) end) end
+            if k and not mx.done[k] and not nm:find("Majestic", 1, true) and not nm:find("Boss", 1, true) and not nm:find("PowerSuit", 1, true)
+                and nm:find("Humanoids", 1, true) and not (state.deadChar and state.deadChar(n)) then
+                local tgt = nil
+                pcall(function() tgt = n:GetController():GetBlackboardComponent():GetValueAsObject(FName("AttackTarget")) end)
+                if tgt and valid(tgt) and players[OK.keyOf(tgt)] then
+                    mx.done[k] = true
+                    local cls = nil
+                    for _ = 1, 3 do local c0 = StaticFindObject(AGENTS[math.random(#AGENTS)]); if valid(c0) then cls = c0 break end end
+                    if not cls then flog("Matrix mode: no agent loaded yet (meet Majestic once, then start from the main menu)") return end
+                    local l, r = n:K2_GetActorLocation(), n:K2_GetActorRotation()
+                    local yaw = math.rad(r.Yaw or 0)
+                    local xf = { Rotation = { X = 0, Y = 0, Z = math.sin(yaw / 2), W = math.cos(yaw / 2) }, Translation = { X = l.X, Y = l.Y, Z = l.Z + 10 }, Scale3D = { X = 1, Y = 1, Z = 1 } }
+                    pcall(function() n:K2_DestroyActor() end)
+                    local okS, a = pcall(function()
+                        local st = OK.getStatics()
+                        local d = st:BeginDeferredActorSpawnFromClass(OK.getWorld(), cls, xf, 1, nil)
+                        return st:FinishSpawningActor(d, xf)
+                    end)
+                    if okS and valid(a) then
+                        pcall(function() a:SpawnDefaultController() end)
+                        mx.n = mx.n + 1
+                        if state.wheelPlayFx then pcall(state.wheelPlayFx, "cowBlast", l) end
+                    end
+                    return   -- (one a moment)
+                end
+            end
+        end
+    end)
+end)()

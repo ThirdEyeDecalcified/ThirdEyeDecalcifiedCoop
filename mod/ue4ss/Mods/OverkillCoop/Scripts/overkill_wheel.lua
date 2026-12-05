@@ -6121,12 +6121,19 @@ end)()
         ["Chicken"] = { "/Game/Meshes/Characters/Animals/chicken_skeletal_mesh.chicken_skeletal_mesh", 0.9 },
         ["Crypto"] = { "/Game/Meshes/Characters/crypto.Crypto", 0.45 },
         ["Psi mutant"] = { "/Game/Meshes/Characters/Psi_Mutant_skeletal_mesh.Psi_Mutant_skeletal_mesh", 0.3 },
+        -- Pox's own hologram model (the one from the cutscenes), with its own hologram materials
+        ["Pox hologram"] = { "/Game/Meshes/Characters/POX_holo_skeletal_mesh.POX_holo_skeletal_mesh", 0.6, own = true },
     }
+    for _, mp in ipairs({ "/Game/VFX/Materials/Meshes/Instances/MI_Hologram_Pox_Head.MI_Hologram_Pox_Head",
+        "/Game/VFX/Materials/Meshes/Instances/MI_Hologram_Pox_Head_MetalParts.MI_Hologram_Pox_Head_MetalParts",
+        "/Game/VFX/Materials/Meshes/Instances/MI_Hologram_Pox_Head_Misc.MI_Hologram_Pox_Head_Misc" }) do
+        if state.bankAdd then state.bankAdd(mp) end
+    end
     for _, m in pairs(HOLO_MODELS) do if state.bankAdd then state.bankAdd(m[1]) end end
     state.droneHoloPick = state.droneHoloPick or "Off"
     local function makeHolo(pawn, drone)
         local pick = state.droneHoloPick
-        local mesh, scaleFor = nil, nil
+        local mesh, scaleFor, ownLook = nil, nil, false
         if pick == "Pox" then
             mesh = poxPath and StaticFindObject(poxPath) or nil
             if not valid(mesh) then
@@ -6136,6 +6143,7 @@ end)()
         elseif HOLO_MODELS[pick] then
             mesh = StaticFindObject(HOLO_MODELS[pick][1])
             scaleFor = HOLO_MODELS[pick][2]
+            if HOLO_MODELS[pick].own then ownLook = true end
             if not valid(mesh) then wlog("Drone hologram: the %s model isn't loaded (start from the main menu)", pick) return nil end
         else
             return nil
@@ -6152,6 +6160,8 @@ end)()
         pcall(function() a:SetActorScale3D({ X = sc, Y = sc, Z = sc }) end)
         local holo = StaticFindObject(HOLO_MAT)
         if not valid(holo) then pcall(function() holo = LoadAsset(HOLO_MAT) end) end
+        -- (Pox's hologram model already wears its own hologram look)
+        if ownLook then holo = nil end
         if valid(holo) then
             local nmat = 1
             pcall(function() nmat = sk:GetNumMaterials() end)
@@ -6190,7 +6200,7 @@ end)()
             wlog("Trainer: drone shoots %s", state.droneGunPick or "blue zap bolts")
         end }
     state.trainerExtras[#state.trainerExtras + 1] = { key = "x_droneholo", page = 10,
-        label = "Sentry drone hologram (TEST)", options = { "Off", "Pox", "Cow", "Chicken", "Crypto", "Psi mutant" },
+        label = "Sentry drone hologram (TEST)", options = { "Off", "Pox hologram", "Pox", "Cow", "Chicken", "Crypto", "Psi mutant" },
         get = function() return state.droneHoloPick or "Off" end,
         set = function(v) state.droneHoloPick = v; wlog("Trainer: drone hologram %s", v) end }
     OK.addTickJob("droneHolo", 0.25, function()
