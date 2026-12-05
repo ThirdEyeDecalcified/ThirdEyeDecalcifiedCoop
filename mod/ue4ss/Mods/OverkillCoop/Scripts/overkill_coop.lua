@@ -3305,6 +3305,9 @@ state.makeGuard = function(a, owner)
     -- (on the player's own side they couldn't be hurt by anyone; kept on their own side they
     -- can be, and the mod stops them going after the players instead: Trainer > Fun)
     if state.trGuardSide == "Player's side (can't be hurt)" then pcall(function() a.m_faction = owner.m_faction end) end
+    -- (the game's own "hypnotized: following" state: its AI then treats them as Crypto's
+    -- followers; the routine alone was overruled and they stayed hostile)
+    pcall(function() a.m_eHypnotizeState = 4 end)
     local tree = StaticFindObject(state.guardRoutine)
     local c = nil
     pcall(function() c = a:GetController() end)

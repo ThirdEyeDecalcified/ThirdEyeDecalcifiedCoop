@@ -1090,6 +1090,26 @@ OK.addTickJob("guardKeep", 0.5, function()
                     if not g.calmed then g.calmed = true; log("Bodyguard: %s was after a player: called off", OK.shortName(g.a)) end
                 end
             end)
+            -- still "following" in the game's own eyes, and their follow routine back on every
+            -- few seconds (their own AI took over again)
+            pcall(function() if g.a.m_eHypnotizeState ~= 4 then g.a.m_eHypnotizeState = 4 end end)
+            if os.clock() >= (g.treeAt or 0) then
+                g.treeAt = os.clock() + (CFG.GUARD_ROUTINE_EVERY or 6)
+                pcall(function()
+                    local tree = StaticFindObject(state.guardRoutine)
+                    local c = g.a:GetController()
+                    local bb = c:GetBlackboardComponent()
+                    local def = bb:GetValueAsObject(FName("DefendTarget"))
+                    if not (def and valid(def)) and valid(tree) then
+                        c:RunBehaviorTree(tree)
+                        bb = c:GetBlackboardComponent()
+                        bb:SetValueAsObject(FName("DefendTarget"), g.owner)
+                        bb:SetValueAsObject(FName("SelfActor"), g.a)
+                        bb:SetValueAsBool(FName("ShouldAttack"), true)
+                        if not g.rerunLogged then g.rerunLogged = true; log("Bodyguard: %s's follow routine put back", OK.shortName(g.a)) end
+                    end
+                end)
+            end
             -- the hearts over their heads, as people Crypto has following him wear
             if CFG.GUARD_HEARTS ~= false and state.playFx and not (g.fx and valid(g.fx)) and os.clock() >= (g.fxAt or 0) then
                 g.fxAt = os.clock() + 5

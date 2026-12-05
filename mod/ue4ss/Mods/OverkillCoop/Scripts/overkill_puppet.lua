@@ -497,6 +497,9 @@ local patternCache = nil
 local function patternClasses()
     if patternCache then return patternCache end
     patternCache = {}
+    -- (looking through every class in memory: off unless asked for; it found nothing outside a
+    -- boss's own fight anyway, and Robo-Prez crashed around it)
+    if CFG.PUPPET_PATTERN_SCAN ~= true then return patternCache end
     pcall(function()
         for _, cls in ipairs(FindAllOf("BlueprintGeneratedClass") or {}) do
             local full = ""

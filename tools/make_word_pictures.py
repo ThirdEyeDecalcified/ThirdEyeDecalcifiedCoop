@@ -6,7 +6,7 @@ import os, sys
 from PIL import Image, ImageDraw, ImageFont
 font_path, out = sys.argv[1], sys.argv[2]
 WORDS = ("BERSERK OVERLOAD BOUNCY BURNING SCARED GROOVY FROZEN FLOATING TETHERED LIMP SMITTEN "
-         "STUNNED SHOVED PUPPET DISLOCATED MARKED IN OUT").split()
+         "STUNNED SHOVED PUPPET DISLOCATED MARKED IN OUT THROW DROP").split()
 os.makedirs(out, exist_ok=True)
 font = ImageFont.truetype(font_path, 110)
 TOP, BOT = (255, 214, 40), (247, 160, 25)

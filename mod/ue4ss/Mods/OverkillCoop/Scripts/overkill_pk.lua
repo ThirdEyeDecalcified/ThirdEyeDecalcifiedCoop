@@ -348,12 +348,31 @@ end
 
 local function hudHide()
     if valid(State.hudActor) then pcall(function() State.hudActor:SetActorHiddenInGame(true) end) end
+    if State.picShown then
+        local st = OverkillCoop and OverkillCoop.state
+        if st and st.wordLabelHide then pcall(st.wordLabelHide, "pk" .. State.label) end
+        State.picShown = nil
+    end
 end
 
 local HUD_COLORS = { green = { R = 120, G = 255, B = 140, A = 255 }, red = { R = 255, G = 60, B = 50, A = 255 },
                      blue = { R = 70, G = 200, B = 255, A = 255 } }
+local PIC_WORD = { ["IN!"] = "IN", ["OUT!"] = "OUT", ["RELEASE TO THROW"] = "THROW", ["RELEASE"] = "DROP" }
 local function hudShow(targetLoc, camLoc, camRot, text, color)
-    if not Config.Hud.Enabled or not ensureHud() then return end
+    if not Config.Hud.Enabled then return end
+    -- the trainer's logo-style words: the label as a picture on this player's screen
+    local st = OverkillCoop and OverkillCoop.state
+    local pw = PIC_WORD[text]
+    if pw and st and st.wordLabelAt and State.pc then
+        local okW, shown = pcall(st.wordLabelAt, "pk" .. State.label, State.pc, pw, vadd(targetLoc, V(0, 0, Config.Hud.HeightOffset)))
+        if okW and shown then
+            if valid(State.hudActor) then pcall(function() State.hudActor:SetActorHiddenInGame(true) end) end
+            State.picShown = true
+            return
+        end
+    end
+    if State.picShown and st and st.wordLabelHide then pcall(st.wordLabelHide, "pk" .. State.label); State.picShown = nil end
+    if not ensureHud() then return end
     color = color or "green"
     if State.hudColor ~= color then
         State.hudColor = color
@@ -840,6 +859,7 @@ end
 local function Tick(pc)
     if not ModEnabled then return end
     if not valid(pc) then return end
+    State.pc = pc
     local pawn = tryGet(pc, "Pawn")
     if not valid(pawn) then resetTarget(); return end
 
@@ -870,6 +890,17 @@ local function Tick(pc)
         log(State.label .. (State.dropMode and ": PK release mode (let go of RB to drop)" or ": PK throw mode"))
     end
     State.lbWasDown = lbDown
+    -- (RB let go in release mode: the stop starts that moment, not when the game has already
+    -- thrown it; it was still thrown)
+    if State.rbWasDown and not rbDown and State.dropMode and not State.cancelUntil then
+        local held = valid(target) and target or State.target
+        if valid(held) then
+            State.target = held
+            State.cancelUntil = now() + (Config.Hud.DropStopSeconds or 0.5)
+            State.gentleUntil = now() + 3.0
+        end
+    end
+    State.rbWasDown = rbDown
     if not valid(target) and not rbDown then
         if State.dropMode and valid(State.target) and not State.cancelUntil then
             State.cancelUntil = now() + 0.3     -- just let go in release mode: stop the throw
@@ -922,16 +953,15 @@ local function Tick(pc)
     elseif State.gentleUntil and (not flying or t >= State.gentleUntil) then
         State.gentleUntil = nil
     end
-    if flying and State.cancelUntil then
-        if t < State.cancelUntil then
-            pcall(function() target:LaunchCharacter(V(0, 0, 0), true, true) end)
-            pcall(function() target:K2_GetRootComponent():SetPhysicsLinearVelocity(V(0, 0, 0), false, FName("None")) end)
-            pcall(function() target.Mesh:SetAllPhysicsLinearVelocity(V(0, 0, 0), false) end)
+    if State.cancelUntil then
+        local held = flying and target or State.target
+        if t < State.cancelUntil and valid(held) then
+            pcall(function() held:LaunchCharacter(V(0, 0, 0), true, true) end)
+            pcall(function() held:K2_GetRootComponent():SetPhysicsLinearVelocity(V(0, 0, 0), false, FName("None")) end)
+            pcall(function() held.Mesh:SetAllPhysicsLinearVelocity(V(0, 0, 0), false) end)
         else
             State.cancelUntil = nil
         end
-    elseif not flying then
-        State.cancelUntil = nil
     end
 
     local ta = addr(target)

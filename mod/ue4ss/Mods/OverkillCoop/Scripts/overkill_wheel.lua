@@ -2019,6 +2019,19 @@ function WORDS.picture(word)
     return t, { X = math.floor(sz.X * h / sz.Y), Y = h }
 end
 local textClass = nil
+-- (for the PK labels too: one word picture at a spot on one player's screen)
+state.wordLabelAt = function(id, pc, word, loc)
+    local pic, psize = WORDS.picture(word)
+    if not (pic and state.texMarkerAt) then return false end
+    WORDS.shownIds = WORDS.shownIds or {}
+    if WORDS.shownIds[id] ~= word and state.texMarkerHide then pcall(state.texMarkerHide, id) end
+    WORDS.shownIds[id] = word
+    return state.texMarkerAt(id, pc, pic, loc, psize, nil) and true or false
+end
+state.wordLabelHide = function(id)
+    if WORDS.shownIds then WORDS.shownIds[id] = nil end
+    if state.texMarkerHide then pcall(state.texMarkerHide, id) end
+end
 local function destroyLabels(m)
     for _, a in pairs(m.labels or {}) do if valid(a) then pcall(function() a:K2_DestroyActor() end) end end
     m.labels = {}
@@ -7636,7 +7649,8 @@ end)()
     state.gunPreview = function(n)
         if CFG.GUN_PREVIEW == false then return nil end
         local pv = previews[n]
-        if pv then return pv.rt or nil end
+        -- (only once the photo has been taken: before that it showed as a white box)
+        if pv then return (pv.ready and pv.rt) or nil end
         local path = meshPathFor(n)
         local mesh = path and StaticFindObject(path)
         if not valid(mesh) then return nil end
@@ -7692,6 +7706,7 @@ end)()
             OK.later(0.3, "gunPreviewShoot", function() pcall(function() cc.bCaptureEveryFrame = true end) end)
             OK.later(0.9, "gunPreviewShoot2", function() pcall(function() cc:CaptureScene(); cc.bCaptureEveryFrame = false end) end)
             OK.later(1.2, "gunPreviewCard", function()
+                if previews[n] then previews[n].ready = true end
                 -- (a look at the photo: its middle and a corner, colour and see-through)
                 local px = {}
                 for _, xy in ipairs({ { 192, 96 }, { 4, 4 } }) do
@@ -7722,7 +7737,7 @@ end)()
             end)
         end)
         if not state.gunPreviewLogged then state.gunPreviewLogged = true; wlog("Gun pictures: %s", ok and "made" or ("couldn't be made: " .. tostring(err))) end
-        return previews[n].rt or nil
+        return nil   -- (ready in a moment: the photo is still being taken)
     end
 
     -- per player: a player with a human gun picked has their own gun's shots stopped, the
@@ -7887,6 +7902,14 @@ end)()
         if valid(h.pct) and h.pctVis then pcall(function() h.pct:SetVisibility(h.pctVis) end) end
         if valid(h.pct) and h.pctText and h.pctName then pcall(function() h.pct:SetText(FText(h.pctText)) end); h.pctName = nil end
         if valid(h.zap) and h.zapVis then pcall(function() h.zap:SetVisibility(h.zapVis) end) end
+        -- (every icon that got a gun picture: its own picture back)
+        for _, e in pairs((state.gunTouched or {})[i] or {}) do
+            if valid(e.w) then
+                if e.res then pcall(function() e.w:SetBrushResourceObject(e.res) end) end
+                if e.tint then pcall(function() e.w:SetColorAndOpacity(e.tint) end) end
+            end
+        end
+        if state.gunTouched then state.gunTouched[i] = nil end
         for _, b in pairs(h.big or {}) do
             if valid(b.w) then
                 if b.res then pcall(function() b.w:SetBrushResourceObject(b.res) end) end
@@ -7980,7 +8003,9 @@ end)()
                 local slotW = hudSlotOf(pc)
                 if slotW then
                     local h = slotHud[i]
-                    if not h or h.slotW ~= slotW then
+                    -- (compared by address: two looks at the same widget aren't equal in Lua, so
+                    -- this was redone every tick)
+                    if not h or OK.keyOf(h.slotW) ~= OK.keyOf(slotW) then
                         if h then restoreSlot(i) end
                         h = { slotW = slotW }
                         local live = subObj(slotW, "m_pActiveSlot")
@@ -8018,7 +8043,22 @@ end)()
                     -- the picture (made once per gun), re-applied whenever the game redraws
                     if h.img then
                         local rt = state.gunPreview and state.gunPreview(p.gunPick)
-                        if rt then state.gunSetImage(h.img, rt) end
+                        if rt then
+                            -- every icon given a gun picture remembered with its own picture, all
+                            -- put back when the human gun goes away (one kept the rocket launcher)
+                            h.touched = h.touched or {}
+                            local ik = OK.keyOf(h.img)
+                            if ik and not h.touched[ik] then
+                                local e = { w = h.img }
+                                pcall(function() e.res = h.img.Brush.ResourceObject end)
+                                pcall(function() local c = h.img.ColorAndOpacity; e.tint = { R = c.R, G = c.G, B = c.B, A = c.A } end)
+                                state.gunTouched = state.gunTouched or {}
+                                state.gunTouched[i] = state.gunTouched[i] or {}
+                                if not state.gunTouched[i][ik] then state.gunTouched[i][ik] = e end
+                                h.touched[ik] = true
+                            end
+                            state.gunSetImage(h.img, rt)
+                        end
                     end
                     -- the BIG weapon icon (what shows on screen): one panel per weapon, the shown
                     -- one's picture swapped for the gun's
