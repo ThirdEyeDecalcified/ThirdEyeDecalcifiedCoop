@@ -341,6 +341,7 @@ local function ensureHud()
     pcall(function() tr:SetWorldSize(Config.Hud.TextSize) end)
     pcall(function() tr:SetHorizontalAlignment(1) end) -- EHTA_Center
     pcall(function() tr:SetTextRenderColor({ R = 120, G = 255, B = 140, A = 255 }) end)
+    pcall(function() local st = OverkillCoop and OverkillCoop.state; if st and st.applyWorldFont then st.applyWorldFont(tr) end end)
     State.hudActor, State.hudText = actor, tr
     return true
 end

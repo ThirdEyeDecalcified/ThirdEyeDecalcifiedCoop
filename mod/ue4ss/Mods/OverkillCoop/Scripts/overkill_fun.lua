@@ -1069,13 +1069,14 @@ end)
         horn.last = {}
         if horn.mode == "Muted" then OK.later(6, "hornMute", function() applyMute(true) end) end
     end)
-    add({ key = "f_horns", page = P_FUN, label = "Car horns", options = { "Normal", "Muted", "Honk and get thrown" },
+    -- ("Honk and get thrown" is gone: thrown cars left their roads and drove off anywhere)
+    add({ key = "f_horns", page = P_FUN, label = "Car horns", options = { "Normal", "Muted" },
         get = function() return horn.mode end,
         set = function(v)
+            if v ~= "Muted" then v = "Normal" end
             local was = horn.mode
             horn.mode = v
             if v == "Muted" then applyMute(true) elseif was == "Muted" then applyMute(false) end
-            if v == "Honk and get thrown" then hookHonk() end
         end })
 end)()
 
@@ -1096,7 +1097,7 @@ log("Update 3 trainer options loaded (Combat & Powers, Fun, World, Players)")
     local mx = { mode = "Off", n = 0, done = {} }
     add({ key = "f_matrix", page = P_FUN, label = "Matrix mode: anyone on full alert or after you becomes a Majestic agent (TEST)", options = { "Off", "On" },
         get = function() return mx.mode end, set = function(v) mx.mode = v; flog("Matrix mode %s", v) end })
-    OK.onWorldChange(function() mx.n, mx.done = 0, {} end)
+    OK.onWorldChange(function() mx.n, mx.done, mx.noneLogged = 0, {}, nil end)
     OK.addTickJob("f_matrix", 0.7, function()
         if mx.mode ~= "On" or mx.n >= (CFG.MATRIX_MAX or 40) then return end
         local players = {}
@@ -1108,7 +1109,9 @@ log("Update 3 trainer options loaded (Combat & Powers, Fun, World, Players)")
             local k = valid(n) and OK.keyOf(n)
             local nm = ""
             if k then pcall(function() nm = OK.nameOf(n:GetClass()) end) end
-            if k and not mx.done[k] and not nm:find("Majestic", 1, true) and not nm:find("Boss", 1, true) and not nm:find("PowerSuit", 1, true)
+            -- (never the people the mod made: spawned ones and bodyguards)
+            local mine = k and ((state.modSpawned and state.modSpawned[k]) or (state.guards and state.guards[k]))
+            if k and not mine and not mx.done[k] and not nm:find("Majestic", 1, true) and not nm:find("Boss", 1, true) and not nm:find("PowerSuit", 1, true)
                 and nm:find("Humanoids", 1, true) and not (state.deadChar and state.deadChar(n)) then
                 local tgt, st = nil, nil
                 pcall(function() tgt = n:GetController():GetBlackboardComponent():GetValueAsObject(FName("AttackTarget")) end)
@@ -1119,25 +1122,34 @@ log("Update 3 trainer options loaded (Combat & Powers, Fun, World, Players)")
                 end)
                 if st == nil then pcall(function() st = n.m_eBehaviourState end) end
                 local alerted = (st == 3 or st == 7)
+                -- (a holstered gun counts: a calm cop's gun is in its list, not in their hand)
                 local unarmed = true
                 if alerted then pcall(function()
                     local eq = n.m_pEquipmentManagerComponent
-                    if valid(eq) then
-                        local w = eq:GetCurrentWeapon()
-                        if valid(w) then unarmed = false end
-                    end
+                    if valid(eq) and (eq.m_aWeaponList:GetArrayNum() > 0 or eq.m_apCurrentlyEquipWeapons:GetArrayNum() > 0) then unarmed = false end
                 end) end
                 if (tgt and valid(tgt) and players[OK.keyOf(tgt)]) or (alerted and unarmed and CFG.MATRIX_ON_ALERT ~= false) then
                     flog("Matrix mode: %s -> agent (state %s, unarmed %s)", nm, tostring(st), tostring(unarmed))
                     mx.done[k] = true
-                    local cls = nil
-                    for _ = 1, 3 do local c0 = StaticFindObject(AGENTS[math.random(#AGENTS)]); if valid(c0) then cls = c0 break end end
-                    if not cls then flog("Matrix mode: no agent loaded yet (meet Majestic once, then start from the main menu)") return end
+                    -- only an agent kind that's already on this map (everything it needs is in
+                    -- memory): making one that isn't loaded its whole body from disk mid-game and
+                    -- hung the game
+                    local ready = {}
+                    for _, ap in ipairs(AGENTS) do
+                        local c0 = StaticFindObject(ap)
+                        local short = ap:match("%.([^%.]+)$") or ""
+                        if valid(c0) and (#(FindAllOf(short) or {}) > 0 or (state.warmed and state.warmed[ap])) then ready[#ready + 1] = c0 end
+                    end
+                    local cls = ready[1] and ready[math.random(#ready)] or nil
+                    if not cls then
+                        if not mx.noneLogged then mx.noneLogged = true; flog("Matrix mode: no Majestic agent on this map yet: nobody is swapped here") end
+                        return
+                    end
                     local l, r = n:K2_GetActorLocation(), n:K2_GetActorRotation()
                     local yaw = math.rad(r.Yaw or 0)
                     local xf = { Rotation = { X = 0, Y = 0, Z = math.sin(yaw / 2), W = math.cos(yaw / 2) }, Translation = { X = l.X, Y = l.Y, Z = l.Z + 10 }, Scale3D = { X = 1, Y = 1, Z = 1 } }
                     pcall(function() n:K2_DestroyActor() end)
-                    local okS, a = pcall(function()
+                    local okS, a = pcall(function()   -- (the job runs on the game thread)
                         local st = OK.getStatics()
                         local d = st:BeginDeferredActorSpawnFromClass(OK.getWorld(), cls, xf, 1, nil)
                         return st:FinishSpawningActor(d, xf)

@@ -1045,14 +1045,14 @@ feature("f_coop", "Co-op extras (revive, shared pickups, tags, own shield bars, 
     add({ key = "x_look_bg", page = 14, label = "Background", options = keys(BGS, "Deep teal (standard)"),
         get = function() return look.bg end, set = function(v) look.bg = v; apply() end })
     for _, fp in pairs(state.MOD_FONTS or {}) do if fp and state.bankAdd then state.bankAdd(fp) end end
-    add({ key = "x_look_font", page = 14, label = "Font for the mod's words (this menu, the wheel, name tags) (TEST)",
+    add({ key = "x_look_font", page = 14, label = "Font for the words over people's heads (FROZEN, BURNING, PK) and name tags (TEST)",
         options = { "Game HUD font", "Exo", "Gruppo", "Alien lines" },
         get = function() return state.modFont or "Game HUD font" end,
         set = function(v)
             state.modFont = (v ~= "Game HUD font") and v or nil
             state.modFontMissLogged = nil
-            log("Trainer: mod text font %s", v)
-            if state.trRefresh then state.trRefresh() end
+            state.worldFontLogged = nil
+            log("Trainer: world words font %s (new words use it)", v)
         end })
     add({ key = "x_look_op", page = 14, label = "Background see-through", options = { "Standard", "Solid", "See-through", "Very see-through" },
         get = function() return look.op end, set = function(v) look.op = v; apply() end })
@@ -1060,10 +1060,36 @@ end)()
 
 -- bodyguards: their routine loaded in the main menu; kept on the player's side
 if state.bankAdd and state.guardRoutine then state.bankAdd(state.guardRoutine) end
-OK.addTickJob("guardKeep", 5.0, function()
+state.trGuardSide = state.trGuardSide or "Their own side (can be hurt)"
+add({ key = "x_guardside", page = 11, label = "Bodyguards are on (TEST)", options = { "Their own side (can be hurt)", "Player's side (can't be hurt)" },
+    get = function() return state.trGuardSide end, set = function(v) state.trGuardSide = v end })
+-- (twice a second: a bodyguard that has a player as its target loses it and goes back to
+-- guarding: a spawned cop turned on Player 1)
+OK.addTickJob("guardKeep", 0.5, function()
+    local isP = {}
+    for _, pc in ipairs({ OK.player1Controller(), state.p2, state.extraPlayers and state.extraPlayers[3], state.extraPlayers and state.extraPlayers[4] }) do
+        local pw = valid(pc) and OK.getPawn(pc)
+        if valid(pw) then isP[OK.keyOf(pw)] = true end
+    end
     for k, g in pairs(state.guards or {}) do
         if not valid(g.a) or (state.deadChar and state.deadChar(g.a)) then state.guards[k] = nil
-        elseif valid(g.owner) then pcall(function() if g.a.m_faction ~= g.owner.m_faction then g.a.m_faction = g.owner.m_faction end end) end
+        elseif valid(g.owner) then
+            if state.trGuardSide == "Player's side (can't be hurt)" then
+                pcall(function() if g.a.m_faction ~= g.owner.m_faction then g.a.m_faction = g.owner.m_faction end end)
+            end
+            pcall(function()
+                local c = g.a:GetController()
+                local bb = c:GetBlackboardComponent()
+                local t = bb:GetValueAsObject(FName("AttackTarget"))
+                if t and valid(t) and isP[OK.keyOf(t)] then
+                    bb:ClearValue(FName("AttackTarget"))
+                    pcall(function() g.a:SetCurrentTarget(nil) end)
+                    pcall(function() c:K2_ClearFocus() end)
+                    bb:SetValueAsObject(FName("DefendTarget"), g.owner)
+                    if not g.calmed then g.calmed = true; log("Bodyguard: %s was after a player: called off", OK.shortName(g.a)) end
+                end
+            end)
+        end
     end
 end)
 OK.onWorldChange(function() state.guards = {} end)

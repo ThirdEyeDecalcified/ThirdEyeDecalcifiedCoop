@@ -162,7 +162,8 @@ local function nm(base) uid = uid + 1; return string.format("OKW_%s_%d", base, u
 local function textBlock(tree, str, size, col)
     local t = U("TextBlock", tree, nm("T"))
     pcall(function() t:SetText(FText(str)) end)
-    if not ((state.applyModFont or state.applyGameFont) and (state.applyModFont or state.applyGameFont)(t, size)) then
+    -- (the wheel keeps the game's HUD font: the Menu look font is for the words in the world)
+    if not (state.applyGameFont and state.applyGameFont(t, size)) then
         pcall(function() local f = t.Font; f.Size = size; t:SetFont(f) end)
     end
     pcall(function() t:SetColorAndOpacity({ SpecifiedColor = col or COL.white, ColorUseRule = 0 }) end)
@@ -1994,6 +1995,7 @@ local function newLabel(owner, text, color)
         pcall(function() tr:SetHorizontalAlignment(1) end)
         pcall(function() tr:SetTextRenderColor({ R = math.floor(color.R * 255), G = math.floor(color.G * 255), B = math.floor(color.B * 255), A = 255 }) end)
         pcall(function() tr:K2_SetText(FText(text)) end)
+        if state.applyWorldFont then pcall(state.applyWorldFont, tr) end
     end
     return a
 end
@@ -2268,7 +2270,15 @@ CAST.pyro = function(i, p, pc, pawn, pressed)
                     ec:ActivateEffectAttachToComponent(CFG.PYRO_BURN_ID or 76, mesh, FName("None"), 2, 2, 2, pc, { X = 0, Y = 0, Z = 0 }, { Pitch = 0, Yaw = 0, Roll = 0 }, false, false)
                 end)
                 if not state.pyroFxLogged then state.pyroFxLogged = true; wlog("Pyrokinesis: the gun's burn effect %s", okE and "on" or "couldn't be started") end
+                -- the game's own "on fire" flames (effect 12, PFX_Fire_ConstantCharacterShoulder:
+                -- the burning person seen running at bug marker 3), on them till they're ash
+                local okF = pcall(function()
+                    ec:ActivateEffectAttachToComponent(CFG.PYRO_ONFIRE_ID or 12, mesh, FName("None"), 2, 2, 2, pc, { X = 0, Y = 0, Z = 0 }, { Pitch = 0, Yaw = 0, Roll = 0 }, false, false)
+                end)
+                if not state.pyroOnFireLogged then state.pyroOnFireLogged = true; wlog("Pyrokinesis: the on-fire flames %s", okF and "on" or "couldn't be started") end
             end
+            -- and they run, burning, away from whoever set them alight, till the ash
+            if CFG.PYRO_RUN ~= false then pcall(runAway, n, locOf(pawn), CFG.PYRO_ASH_SECONDS or 6) end
             pcall(function() n:OnSetOnFire() end)
             local tB = os.clock()
             addJob("pyroBurn", function()
@@ -2982,7 +2992,10 @@ local function goBerserk(n, by, depth)
     -- (TEST) unarmed people pull a pistol: they still brawl up close, and shoot the cop pistol's
     -- own shot at whoever they're after from further away (once the cop pistol is collected)
     local pistol = nil
-    if not armed and CFG.HYSTERIA_PISTOL ~= false and state.npcGuns then
+    local person = false
+    pcall(function() local cn = OK.nameOf(n:GetClass()); person = cn:find("/Humanoids/", 1, true) ~= nil or cn:find("BP_Character_", 1, true) ~= nil end)
+    if OK.nameOf(n):find("Animal", 1, true) then person = false end
+    if not armed and person and CFG.HYSTERIA_PISTOL ~= false and state.npcGuns then
         for _, nm in ipairs(CFG.HYSTERIA_PISTOL_GUNS or { "BP_Weapon_CopPistol", "BP_Weapon_EnemyCopPistol", "BP_Weapon_EnemyMajesticRevolver" }) do
             if state.npcGuns[nm] and state.npcGuns[nm].proj then pistol = state.npcGuns[nm]; break end
         end
@@ -3018,7 +3031,11 @@ local function goBerserk(n, by, depth)
                     local cls = StaticFindObject(pistol.proj)
                     local nl3, vl3 = locOf(n), locOf(v)
                     if valid(cls) and nl3 and vl3 then
-                        local from = { X = nl3.X, Y = nl3.Y, Z = nl3.Z + 60 }
+                        -- (from a step in front of them, toward whoever they shoot: from inside their
+                        -- own body the shot hit themselves)
+                        local ddx, ddy = vl3.X - nl3.X, vl3.Y - nl3.Y
+                        local dd = math.max(1, math.sqrt(ddx * ddx + ddy * ddy))
+                        local from = { X = nl3.X + ddx / dd * 90, Y = nl3.Y + ddy / dd * 90, Z = nl3.Z + 60 }
                         local to = { X = vl3.X + math.random(-40, 40), Y = vl3.Y + math.random(-40, 40), Z = vl3.Z + 40 }
                         fireProjectile(cls, from, to, n, state.gunProjSpeed and state.gunProjSpeed(cls, pistol.proj) or 4000, 0)
                         if pistol.sound then playSound(pistol.sound, from, 0.6) end

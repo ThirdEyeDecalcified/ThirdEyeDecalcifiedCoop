@@ -3180,12 +3180,19 @@ local function cycleSkin(pc, dir, label)
     local pawn = getPawn(pc)
     if valid(pawn) then
         local okE, errE = false, "skipped for Players 3 and 4"
+        -- Player 1's look only: the body is told its new skin straight (OnSkinChanged with the
+        -- tag), never the player state (that's what reached the save); the variation alone
+        -- only changed the colours, not the skin
+        if label == "P1V" and CFG.P1_LOOK_ONSKIN ~= false then
+            okE, errE = pcall(function() pawn:OnSkinChanged(tag) end)
+            log("  P1 look: pawn OnSkinChanged %s", okE and "called" or ("failed: " .. tostring(errE)))
+        end
         if not extra then
             okE, errE = pcall(function() pawn:OnSkinChanged(tag) end)
             if not okE then okE, errE = pcall(function() pawn:OnSkinChanged() end) end
             log("  pawn OnSkinChanged: %s", okE and "called" or ("failed: " .. tostring(errE)))
         end
-        if (not okE) or label ~= "P1" then   -- P2, P3 and P4 need the variation pushed too
+        if ((not okE) or label ~= "P1") and not (label == "P1V" and okE) then   -- P2, P3 and P4 need the variation pushed too
             local vc = subObj(pawn, "m_pVariationComponent")
             if vc then
                 pcall(function() vc.m_VariationForStartup = FName(name) end)
@@ -3272,7 +3279,9 @@ state.guardRoutine = "/Game/Blueprints/Behaviour/BehaviorTrees/BT_HypnotizeFollo
 state.guards = state.guards or {}
 state.makeGuard = function(a, owner)
     if not (valid(a) and valid(owner)) then return end
-    pcall(function() a.m_faction = owner.m_faction end)
+    -- (on the player's own side they couldn't be hurt by anyone; kept on their own side they
+    -- can be, and the mod stops them going after the players instead: Trainer > Fun)
+    if state.trGuardSide == "Player's side (can't be hurt)" then pcall(function() a.m_faction = owner.m_faction end) end
     local tree = StaticFindObject(state.guardRoutine)
     local c = nil
     pcall(function() c = a:GetController() end)
@@ -3318,6 +3327,9 @@ end
 state.shuffleLooks = function()
     local list = loadSkinList()
     local SHUF = { "p_skinbody", "p_skinhead", "p_skinjetpack", "p_eyes", "p_lights" }
+    -- the skins first; the colours after, one at a time a frame or so apart (all at once was a
+    -- lag spike, and colours set before the new skin landed were redone a second later)
+    local steps = {}
     for slot = 1, 4 do
         local pc = slot == 1 and player1Controller() or slot == 2 and state.p2 or (state.extraPlayers and state.extraPlayers[slot])
         if valid(pc) then
@@ -3325,13 +3337,17 @@ state.shuffleLooks = function()
             for _, e in ipairs(state.trainerExtras or {}) do
                 for _, pre in ipairs(SHUF) do
                     if e.key == pre .. slot and type(e.options) == "table" and #e.options > 0 then
-                        pcall(e.set, e.options[math.random(#e.options)])
+                        local pick = e.options[math.random(#e.options)]
+                        steps[#steps + 1] = function() pcall(e.set, pick) end
                     end
                 end
             end
         end
     end
-    log("Ctrl+Shift+L: everyone's look shuffled")
+    for n, fn in ipairs(steps) do
+        later((CFG.SHUFFLE_COLOUR_DELAY or 0.35) + (n - 1) * (CFG.SHUFFLE_COLOUR_GAP or 0.06), "shuffleColour" .. n, fn)
+    end
+    log("Looks shuffled (F6)")
 end
 if Key.L then pcall(state.realBind or RegisterKeyBind, Key.L, { ModifierKey.CONTROL, ModifierKey.SHIFT }, function() runGame("shuffle", function() pcall(state.shuffleLooks) end) end) end
 local boundNames = {}
@@ -4263,6 +4279,16 @@ state.MOD_FONTS = {
     ["Alien lines"] = "/Game/UI/Fonts/Alien_lines_1_9_Font.Alien_lines_1_9_Font",
 }
 -- (loaded in the main menu: the Menu look page's code banks them)
+-- the words floating in the world (FROZEN, BURNING, the PK labels: TextRender, not UMG)
+state.applyWorldFont = function(tr)
+    local fp = state.modFont and state.MOD_FONTS[state.modFont]
+    if not fp then return false end
+    local fo = StaticFindObject(fp)
+    if not valid(fo) then return false end
+    local ok = pcall(function() tr:SetFont(fo) end)
+    if not state.worldFontLogged then state.worldFontLogged = true; log("World words font %s: %s", state.modFont, ok and "set" or "couldn't be set") end
+    return ok
+end
 state.applyModFont = function(t, size)
     local fp = state.modFont and state.MOD_FONTS[state.modFont]
     if fp then
@@ -9958,8 +9984,8 @@ log("Keys: Ctrl+Y add Player 2 | Ctrl+I remove Player 2 | Ctrl+T bring P2 to P1 
         local function text(name, str, size, col)
             local t = U("TextBlock", tree, name)
             pcall(function() t:SetText(FText(str)) end)
-            -- (the font picked on the Menu look page, else the game's HUD font)
-            if not (state.applyModFont or state.applyGameFont)(t, size) then
+            -- (the trainer keeps the game's HUD font: the Menu look font is for the words in the world)
+            if not state.applyGameFont(t, size) then
                 pcall(function() local f = t.Font; f.Size = size; t:SetFont(f) end)
             end
             pcall(function() t:SetColorAndOpacity({ SpecifiedColor = col or { R = 1, G = 1, B = 1, A = 1 }, ColorUseRule = 0 }) end)
@@ -10435,6 +10461,17 @@ log("Keys: Ctrl+Y add Player 2 | Ctrl+I remove Player 2 | Ctrl+T bring P2 to P1 
             -- "NPCs ignore you" can't wait for the rest: on straight away
             if state.trSaveOn and settings[slot("ignore")] == "On" then state.trIgnore = "On" end
             later(CFG.TRAINER_RESTORE_DELAY or 8, "savedSettings", restore)
+            -- every row's own default, taken once on the first map before anything is changed
+            -- (the Active page lists rows changed from it; taken only when the menu was first
+            -- opened, things changed before that were missing from it)
+            later(3, "trainerDefaults", function()
+                if state.trDefaultsTaken or menu or state.trRestored then return end
+                local wn = ""
+                pcall(function() wn = nameOf(getWorld()) end)
+                if wn == "" or wn:find("/Menus/", 1, true) then return end
+                state.trDefaultsTaken = true
+                pcall(openMenu, true, 1, true)
+            end)
         end)
     end
 
