@@ -6997,7 +6997,16 @@ end)()
     local function flyShot(pr, start, to, spd, pawn, n, pellets, onLand, lethal)
         local target, tHit, u = firstOnLine(start, to, pawn)
         -- (a lethal human-gun shot: the person on the line takes it when the shot gets there)
-        if lethal and target and tHit then
+        local onBody = false
+        if lethal and target and tHit then pcall(function()
+            local l = target:K2_GetActorLocation()
+            local hh = target.CapsuleComponent:GetScaledCapsuleHalfHeight()
+            local rr = target.CapsuleComponent:GetScaledCapsuleRadius()
+            local px, py, pz = start.X + u.X * tHit, start.Y + u.Y * tHit, start.Z + u.Z * tHit
+            -- (the nearest point of the line to their middle line, then: within their body?)
+            onBody = ((l.X - px) ^ 2 + (l.Y - py) ^ 2) <= (rr * (CFG.GUN_BODY_WIDTH or 0.9)) ^ 2 and pz > l.Z - hh and pz < l.Z + hh
+        end) end
+        if lethal and target and tHit and onBody then
             local at = { X = start.X + u.X * tHit, Y = start.Y + u.Y * tHit, Z = start.Z + u.Z * tHit }
             local who = target
             OK.later(math.min(1.5, tHit / math.max(300, spd)), "lethal" .. tostring(OK.keyOf(pr)), function() lethalHit(who, at, lethal, pawn, n and niceName(n) or "gun") end)
@@ -7098,10 +7107,15 @@ end)()
         -- (the gun in Crypto's hand: the shot leaves its barrel)
         if not opt and state.handGunMuzzle then
             local mz = state.handGunMuzzle(i)
-            if mz then start = mz end
+            if mz then
+                local dx, dy, dz = to.X - mz.X, to.Y - mz.Y, to.Z - mz.Z
+                local dl = math.max(1, math.sqrt(dx * dx + dy * dy + dz * dz))
+                local push = CFG.GUN_MUZZLE_PUSH or 45
+                start = { X = mz.X + dx / dl * push, Y = mz.Y + dy / dl * push, Z = mz.Z + dz / dl * push }
+            end
         end
         -- (locked on with LT: the human gun shoots at the locked target, at its middle)
-        if not opt and CFG.GUN_SLOT_LOCKON ~= false then pcall(function()
+        if not opt and CFG.GUN_SLOT_LOCKON == true then pcall(function()
             local tgt = nil
             for _, w in ipairs((weaponsOf(pawn))) do
                 if valid(w) and not valid(tgt) then
@@ -7126,7 +7140,7 @@ end)()
         for _ = 1, pellets do
             local aimAt = spreadTo(start, to, spread)
             local ok, pr = pcall(fireProjectile, W.cls, start, aimAt, owner, spd, lob,
-                { weapon = opt and opt.weaponActor, ignore = opt and opt.aimPawn })
+                { weapon = opt and opt.weaponActor, ignore = opt and opt.aimPawn or pawn })
             if ok and pr then
                 fired = fired + 1
                 -- (the trainer's "Damage: human guns" modifier: the shot's own damage numbers scaled)
@@ -7168,6 +7182,19 @@ end)()
         { "Pistol", "revolver_skeletal_mesh" }, { "Revolver", "revolver_skeletal_mesh" },
         { "AtomizerBeam", "SilhouetteGun" },
     }
+    local function spawnModel(mesh, at)
+        local isStatic = false
+        pcall(function() isStatic = mesh:GetClass():GetFName():ToString() == "StaticMesh" end)
+        local cls = isStatic and "/Script/Engine.StaticMeshActor" or "/Script/Engine.SkeletalMeshActor"
+        local a = OK.getWorld():SpawnActor(StaticFindObject(cls), at, { Pitch = 0, Yaw = 0, Roll = 0 })
+        if not valid(a) then return nil end
+        local c = isStatic and a.StaticMeshComponent or a.SkeletalMeshComponent
+        pcall(function() c:SetMobility(2) end)
+        if isStatic then pcall(function() c:SetStaticMesh(mesh) end) else pcall(function() c:SetSkeletalMesh(mesh, true) end) end
+        pcall(function() c:SetCollisionEnabled(0) end)
+        pcall(function() a:SetActorEnableCollision(false) end)
+        return a, c
+    end
     local function meshPathFor(n)
         for _, e in ipairs(HAND_MESH) do
             if n:find(e[1], 1, true) then return "/Game/Meshes/Weapons/" .. e[2] .. "." .. e[2] end
@@ -7298,14 +7325,12 @@ end)()
             local world = OK.getWorld()
             local krl = StaticFindObject("/Script/Engine.Default__KismetRenderingLibrary")
             -- (this engine's call takes 5 values: no mipmap flag)
-            local rt = krl:CreateRenderTarget2D(world, 384, 192, 2, { R = 0, G = 0, B = 0, A = 0 })
+            local rt = krl:CreateRenderTarget2D(world, 384, 192, 2, CFG.GUN_PREVIEW_BG or { R = 0.02, G = 0.05, B = 0.08, A = 1 })
             if not valid(rt) then error("no picture") end
             if state.keepObj then pcall(state.keepObj, rt) end
             local at = { X = 0, Y = 0, Z = 180000 + math.random(0, 2000) }
-            local ma = world:SpawnActor(StaticFindObject("/Script/Engine.SkeletalMeshActor"), at, { Pitch = 0, Yaw = 0, Roll = 0 })
-            local sk = ma.SkeletalMeshComponent
-            sk:SetMobility(2)
-            sk:SetSkeletalMesh(mesh, true)
+            local ma, sk = spawnModel(mesh, at)
+            if not ma then error("no model") end
             -- (how far back to stand: by the model's size)
             local ext = 40
             pcall(function()
@@ -7318,15 +7343,16 @@ end)()
             local ca = world:SpawnActor(StaticFindObject("/Script/Engine.SceneCapture2D"), { X = at.X, Y = at.Y - dist, Z = at.Z }, { Pitch = 0, Yaw = 90, Roll = 0 })
             local cc = ca.CaptureComponent2D
             cc.TextureTarget = rt
-            cc.CaptureSource = 7                 -- base colour: the model's own colours, unlit
+            cc.CaptureSource = CFG.GUN_PREVIEW_SOURCE or 1   -- lit colours, the card's own alpha kept
             cc.PrimitiveRenderMode = 2           -- only what's on its list
             cc.bCaptureEveryFrame = false
             cc.bCaptureOnMovement = false
             cc.FOVAngle = CFG.GUN_PREVIEW_FOV or 40
             cc:ShowOnlyActorComponents(ma)   -- (one value in this engine)
-            cc:CaptureScene()
             previews[n].rt = rt
-            OK.later(1.0, "gunPreviewTidy", function()
+            OK.later(0.3, "gunPreviewShoot", function() pcall(function() cc.bCaptureEveryFrame = true end) end)
+            OK.later(0.9, "gunPreviewShoot2", function() pcall(function() cc:CaptureScene(); cc.bCaptureEveryFrame = false end) end)
+            OK.later(1.5, "gunPreviewTidy", function()
                 pcall(function() ca:K2_DestroyActor() end)
                 pcall(function() ma:K2_DestroyActor() end)
             end)
@@ -7540,14 +7566,16 @@ end)()
                 end
                 -- (and the HUD's three-star crosshair with its lock-on brackets)
                 pcall(function()
-                    for _, cw in ipairs(FindAllOf("BPW_UI_3StarCrosshair_C") or {}) do
+                    -- (the list looked up every 2 s: looking every frame cost a lot)
+                    if os.clock() >= (state.xh3At or 0) then state.xh3At = os.clock() + 2; state.xh3List = FindAllOf("BPW_UI_3StarCrosshair_C") or {} end
+                    for _, cw in ipairs(state.xh3List or {}) do if valid(cw) then
                         local mine = false
                         pcall(function() mine = OK.keyOf(cw:GetOwningPlayer()) == OK.keyOf(pc) end)
                         if mine then
                             if hide then if cw:GetVisibility() ~= 2 then cw:SetVisibility(2) end
-                            else cw:SetVisibility(4) end
+                            else if cw:GetVisibility() ~= 4 then cw:SetVisibility(4) end end
                         end
-                    end
+                    end end
                 end)
                 xhHidden[i] = hide or nil
             end
@@ -7593,7 +7621,7 @@ end)()
                             local cur = h.img.Brush.ResourceObject
                             if rt and not (valid(cur) and OK.keyOf(cur) == OK.keyOf(rt)) then
                                 h.img:SetBrushResourceObject(rt)
-                                h.img:SetColorAndOpacity(CFG.GUN_ICON_TINT or { R = 0.55, G = 1.0, B = 1.0, A = 1 })
+                                h.img:SetColorAndOpacity(CFG.GUN_ICON_TINT or { R = 1, G = 1, B = 1, A = 1 })
                             end
                         end)
                     end
@@ -7646,13 +7674,8 @@ end)()
             if want and not h then
                 local mesh = StaticFindObject(want)
                 if valid(mesh) then
-                    local okA, a = pcall(function() return OK.getWorld():SpawnActor(StaticFindObject("/Script/Engine.SkeletalMeshActor"), locOf(pawn), { Pitch = 0, Yaw = 0, Roll = 0 }) end)
+                    local okA, a, sk = pcall(spawnModel, mesh, locOf(pawn))
                     if okA and valid(a) then
-                        local sk = a.SkeletalMeshComponent
-                        pcall(function() sk:SetMobility(2) end)
-                        pcall(function() sk:SetSkeletalMesh(mesh, true) end)
-                        pcall(function() sk:SetCollisionEnabled(0) end)
-                        pcall(function() a:SetActorEnableCollision(false) end)
                         local sock = handSocketOf(pawn.Mesh)
                         -- (the model's own forward: from its root to its muzzle, measured while it
                         -- stands unturned; the socket's angle held the guns crooked, so the gun is
@@ -7665,10 +7688,10 @@ end)()
                             local tr = sk:GetSocketTransform(FName(muz), 2)   -- (2: in the model's own space)
                             local t = tr.Translation
                             local dx, dy, dz = t.X, t.Y, t.Z
-                            if math.abs(dx) + math.abs(dy) + math.abs(dz) > 1 then
-                                fwdYaw = math.deg(math.atan(dy, dx))
-                                fwdPitch = math.deg(math.atan(dz, math.sqrt(dx * dx + dy * dy)))
-                                how = "muzzle"
+                            if math.abs(dx) + math.abs(dy) > 1 then
+                                if math.abs(dy) > math.abs(dx) then fwdYaw = dy > 0 and 90 or -90 else fwdYaw = dx > 0 and 0 or 180 end
+                                fwdPitch = 0
+                                how = "muzzle, along its main axis"
                             end
                         end)
                         -- (no muzzle point: along the model's longest side)
@@ -7691,9 +7714,7 @@ end)()
                         end
                         hand[i] = { actor = a, sk = sk, gun = gunName, muzzle = muz, hidden = hidden, fwdYaw = fwdYaw, fwdPitch = fwdPitch, pc = pc, pawn = pawn }
                         if gunName:find("Atomizer", 1, true) then pcall(function()
-                            local a2 = OK.getWorld():SpawnActor(StaticFindObject("/Script/Engine.SkeletalMeshActor"), locOf(pawn), { Pitch = 0, Yaw = 0, Roll = 0 })
-                            local sk2 = a2.SkeletalMeshComponent
-                            sk2:SetMobility(2); sk2:SetSkeletalMesh(mesh, true); sk2:SetCollisionEnabled(0); a2:SetActorEnableCollision(false)
+                            local a2, sk2 = spawnModel(mesh, locOf(pawn))
                             a2:K2_AttachToComponent(pawn.Mesh, FName(CFG.HAND_GUN_LEFT_SOCKET or "l_hand_item_01_01SHJnt"), 2, 1, 2, false)
                             hand[i].actor2, hand[i].sk2 = a2, sk2
                         end) end
