@@ -387,6 +387,8 @@ local function stop(i, why)
         for _, w in ipairs(pp.hiddenGuns or {}) do if valid(w) then pcall(function() w:SetActorHiddenInGame(false) end) end end
         pcall(function() pawn:SetActorEnableCollision(true) end)
         pcall(function() pawn.CharacterMovement:SetMovementMode(1, 0) end)
+        -- (out of any aiming: his body stayed turned one way after)
+        pcall(function() pawn.m_bPlayerIsADS = false end)
         if valid(pc) then pcall(function() pawn:EnableInput(pc) end) end
         if valid(pc) then pcall(function() pc:SetViewTargetWithBlend(pawn, 0.3, 0, 0, false) end) end
     end
@@ -938,7 +940,7 @@ OK.addTickJob("puppet", 0.0, function()
                     -- (nothing came out of it after a second: the stand-in stream fires instead)
                     if held and g.standIn and pp.nativeSince and now - pp.nativeSince > 1.0 then
                         local shown = false
-                        pcall(function() shown = valid(g.actor.m_pBeam) or valid(g.actor.m_pActivePattern) end)
+                        pcall(function() shown = valid(g.actor.m_pActivePattern) end)
                         if not shown then
                             if not pp.standInLogged then pp.standInLogged = true; plog("P%d: %s showed nothing; the stand-in fires", i, g.name) end
                             pcall(state.gunFire, g.name, i, pp.fake, pc, pawn, false, true,

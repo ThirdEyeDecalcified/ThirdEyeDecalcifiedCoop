@@ -5405,7 +5405,7 @@ OK.addTickJob("mindWheel", 0.0, function()
                     local rt = p.gunPick and state.gunPreview and state.gunPreview(p.gunPick) or nil
                     gc.pic = rt
                     pcall(function()
-                        if rt then gc.img:SetBrushResourceObject(rt); gc.img:SetColorAndOpacity({ R = 1, G = 1, B = 1, A = 1 })
+                        if rt then state.gunSetImage(gc.img, rt)
                         else gc.img:SetColorAndOpacity({ R = 1, G = 1, B = 1, A = 0 }) end
                     end)
                 end
@@ -6370,7 +6370,7 @@ end)()
         if state.bankAdd then state.bankAdd(mp) end
     end
     for _, m in pairs(HOLO_MODELS) do if state.bankAdd then state.bankAdd(m[1]) end end
-    state.droneHoloPick = state.droneHoloPick or "Off"
+    state.droneHoloPick = state.droneHoloPick or CFG.DRONE_HOLO_DEFAULT or "Cow"   -- (the dancing cow, once it's been seen in Rockwell)
     local function makeHolo(pawn, drone)
         local pick = state.droneHoloPick
         local mesh, scaleFor, ownLook = nil, nil, false
@@ -6458,6 +6458,17 @@ end)()
         end
         pcall(function() a:K2_AttachToActor(drone, FName("None"), 1, 1, 0, false) end)
         pcall(function() a:K2_SetActorRelativeLocation({ X = 0, Y = 0, Z = CFG.DRONE_HOLO_HEIGHT or 45 }, false, {}, true) end)
+        -- (the dancing cow: centred over the drone, standing right on it; its model's middle
+        -- isn't where its origin is)
+        if pick == "Cow" and holoCow then pcall(function()
+            local o, e, r = {}, {}, {}
+            StaticFindObject("/Script/Engine.Default__KismetSystemLibrary"):GetComponentBounds(sk, o, e, r)
+            local dl = drone:K2_GetActorLocation()
+            if o.X and e.Z then
+                local lift = CFG.HOLO_COW_LIFT or 8
+                a:K2_AddActorWorldOffset({ X = dl.X - o.X, Y = dl.Y - o.Y, Z = (dl.Z + lift) - (o.Z - e.Z) }, false, {}, true)
+            end
+        end) end
         return a
     end
     state.trainerExtras = state.trainerExtras or {}
@@ -7431,6 +7442,55 @@ end)()
     -- picture the wheel shows. Made the first time the wheel shows that gun on a map.
     local previews = {}
     OK.onWorldChange(function() previews = {} end)
+    -- (the game's additive UI material: the black around the gun disappears, the gun glows
+    -- like the HUD's own icons; its picture parameter's name read from the material itself)
+    local UI_MAT = "/Game/UI/Materials/Basic/M_UI_AdditiveBasic.M_UI_AdditiveBasic"
+    if state.bankAdd then state.bankAdd(UI_MAT) end
+    local uiParams = nil
+    local uiMids = {}
+    OK.onWorldChange(function() uiMids = {} end)
+    state.gunUiBrush = function(rt)
+        if not valid(rt) or CFG.GUN_UI_MATERIAL == false then return nil end
+        local k = OK.keyOf(rt)
+        if uiMids[k] and valid(uiMids[k]) then return uiMids[k] end
+        local mat = StaticFindObject(UI_MAT)
+        if not valid(mat) then return nil end
+        if not uiParams then
+            uiParams = { tex = {}, vec = {} }
+            for cls, list in pairs({ MaterialExpressionTextureSampleParameter2D = uiParams.tex, MaterialExpressionTextureObjectParameter = uiParams.tex, MaterialExpressionVectorParameter = uiParams.vec }) do
+                pcall(function()
+                    for _, ex in ipairs(FindAllOf(cls) or {}) do
+                        if valid(ex) and OK.nameOf(ex):find("M_UI_AdditiveBasic", 1, true) then
+                            pcall(function() list[#list + 1] = ex.ParameterName:ToString() end)
+                        end
+                    end
+                end)
+            end
+            wlog("Gun pictures: UI material pictures %s, colours %s", table.concat(uiParams.tex, ","), table.concat(uiParams.vec, ","))
+        end
+        local mid = nil
+        local kml = StaticFindObject("/Script/Engine.Default__KismetMaterialLibrary")
+        pcall(function() mid = kml:CreateDynamicMaterialInstance(OK.getWorld(), mat) end)
+        if not valid(mid) then pcall(function() mid = kml:CreateDynamicMaterialInstance(OK.getWorld(), mat, FName("None")) end) end
+        if not valid(mid) then return nil end
+        if state.keepObj then pcall(state.keepObj, mid) end
+        local names = #uiParams.tex > 0 and uiParams.tex or { "Texture", "Tex", "Icon", "Image" }
+        for _, pn in ipairs(names) do pcall(function() mid:SetTextureParameterValue(FName(pn), rt) end) end
+        for _, vn in ipairs(uiParams.vec) do pcall(function() mid:SetVectorParameterValue(FName(vn), CFG.GUN_UI_TINT or { R = 1, G = 1, B = 1, A = 1 }) end) end
+        uiMids[k] = mid
+        return mid
+    end
+    -- put a gun picture in an image: through the material when there is one
+    state.gunSetImage = function(img, rt)
+        if not (valid(img) and valid(rt)) then return end
+        local mid = state.gunUiBrush and state.gunUiBrush(rt)
+        local want = mid or rt
+        local cur = nil
+        pcall(function() cur = img.Brush.ResourceObject end)
+        if valid(cur) and OK.keyOf(cur) == OK.keyOf(want) then return end
+        if mid then pcall(function() img:SetBrushFromMaterial(mid) end) else pcall(function() img:SetBrushResourceObject(rt) end) end
+        pcall(function() img:SetColorAndOpacity({ R = 1, G = 1, B = 1, A = 1 }) end)
+    end
     state.gunPreview = function(n)
         if CFG.GUN_PREVIEW == false then return nil end
         local pv = previews[n]
@@ -7653,6 +7713,9 @@ end)()
                     elseif p.gunAiming then
                         if state.gunSlotAim then state.gunSlotAim(pawn, false) end
                         p.gunAiming = nil
+                        p.gunAimOffUntil = os.clock() + 2
+                    elseif p.gunAimOffUntil and os.clock() < p.gunAimOffUntil and not kbDown(pc, "Gamepad_LeftTrigger") then
+                        pcall(function() if pawn.m_bPlayerIsADS then pawn.m_bPlayerIsADS = false end end)
                     end
                     -- (its own label: the power panel's line is the LT power's)
                     local pl, pli = p.powerLabel, p.powerLabelIdx
@@ -7791,16 +7854,24 @@ end)()
                             wlog("Gun slot HUD: icon %s, ammo %s, percent %s", h.img and "found" or "not found", h.ammo and "found" or "not found", h.pct and "found" or "not found")
                         end
                     end
+                    -- the icon on screen: SB_ActiveSlot's widget (a new one at each weapon switch)
+                    pcall(function()
+                        local shown = slotW.SB_ActiveSlot:GetChildAt(0)
+                        local img = valid(shown) and subObj(shown, "Image_Icon") or nil
+                        if img and not (h.img and OK.keyOf(h.img) == OK.keyOf(img)) then
+                            if valid(h.img) and h.oldRes then pcall(function() h.img:SetBrushResourceObject(h.oldRes) end) end
+                            if valid(h.img) and h.oldTint then pcall(function() h.img:SetColorAndOpacity(h.oldTint) end) end
+                            h.img = img
+                            h.oldRes, h.oldTint = nil, nil
+                            pcall(function() h.oldRes = img.Brush.ResourceObject end)
+                            pcall(function() local c = img.ColorAndOpacity; h.oldTint = { R = c.R, G = c.G, B = c.B, A = c.A } end)
+                            if not state.gunShownLogged then state.gunShownLogged = true; wlog("Gun slot HUD: the icon on screen is %s", OK.nameOf(shown)) end
+                        end
+                    end)
                     -- the picture (made once per gun), re-applied whenever the game redraws
                     if h.img then
                         local rt = state.gunPreview and state.gunPreview(p.gunPick)
-                        pcall(function()
-                            local cur = h.img.Brush.ResourceObject
-                            if rt and not (valid(cur) and OK.keyOf(cur) == OK.keyOf(rt)) then
-                                h.img:SetBrushResourceObject(rt)
-                                h.img:SetColorAndOpacity(CFG.GUN_ICON_TINT or { R = 1, G = 1, B = 1, A = 1 })
-                            end
-                        end)
+                        if rt then state.gunSetImage(h.img, rt) end
                     end
                     -- the BIG weapon icon (what shows on screen): one panel per weapon, the shown
                     -- one's picture swapped for the gun's
