@@ -5017,6 +5017,16 @@ local function quickSwap(i, pawn)
         if w and valid(cur) and OK.keyOf(w) == OK.keyOf(cur) then curWi = wi end
     end
     local p = P[i]
+    if p.gunPick and CFG.LB_TAP_HUMAN_GUNS ~= false then
+        local list = state.gunSlot or {}
+        local at = 0
+        for k, n in ipairs(list) do if n == p.gunPick then at = k end end
+        if #list > 0 then
+            p.gunPick = list[at % #list + 1]
+            wlog("P%d LB tap: next human gun %s", i, state.gunNice and state.gunNice(p.gunPick) or p.gunPick)
+        end
+        return
+    end
     local want = (CFG.LB_TAP_MODE == "previous") and p.prevWi or nil
     if not (want and want ~= curWi and findWeapon(list, WEAPONS[want])) then
         want = nil
@@ -5346,7 +5356,10 @@ OK.addTickJob("mindWheel", 0.0, function()
                 if p.overlay and not p.logged then p.logged = true; wlog("P%d's wheel works", i) end
             end
             for wi, e in ipairs(WEAPONS) do
-                if edge(p, pc, e.key) then p.pending = wi; p.lbPicked = true end
+                if edge(p, pc, e.key) then
+                    p.pending = wi; p.lbPicked = true
+                    if p.gunPick then wlog("P%d gun: Crypto's own (picked %s)", i, e.label); p.gunPick = nil end
+                end
             end
             local gunMode = #(state.gunSlot or {}) > 0 and kbDown(pc, "Gamepad_RightShoulder")
             if gunMode then
@@ -6335,7 +6348,9 @@ end)()
             local cls = poxAnim and StaticFindObject(poxAnim) or nil
             if valid(cls) then
                 pcall(function() sk:SetAnimationMode(1) end)
-                local okC = pcall(function() sk:SetAnimInstanceClass(cls) end)
+                -- (this engine's call is K2_SetAnimInstanceClass)
+                local okC = pcall(function() sk:K2_SetAnimInstanceClass(cls) end)
+                if not okC then okC = pcall(function() sk:SetAnimInstanceClass(cls) end) end
                 wlog("Drone hologram: Pox's animation %s", okC and "on" or "couldn't be set")
             elseif not state.poxAnimMissLogged then
                 state.poxAnimMissLogged = true
@@ -6385,6 +6400,10 @@ end)()
                 -- (Pox's models come with his own drone: the sentry's own is hidden under them,
                 -- it was a drone on a drone)
                 local ownDrone = (state.droneHoloPick == "Pox" or state.droneHoloPick == "Pox hologram") and s.holo and valid(s.holo)
+                -- (the whole sentry hidden, kept so: hiding its parts one by one didn't hold)
+                if CFG.DRONE_HIDE_UNDER_POX ~= false and (ownDrone or s.droneHidden) then
+                    pcall(function() if s.drone.bHidden ~= (ownDrone and true or false) then s.drone:SetActorHiddenInGame(ownDrone and true or false) end end)
+                end
                 if s.droneHidden ~= (ownDrone and true or false) and CFG.DRONE_HIDE_UNDER_POX ~= false then
                     s.droneHidden = ownDrone and true or false
                     pcall(function()
@@ -7153,7 +7172,7 @@ end)()
                     if not flightLogged[label .. "dmg"] then flightLogged[label .. "dmg"] = true
                         wlog("Human gun damage x%.2f on %s: %s", mul, label, #hit > 0 and table.concat(hit, ", ") or "no damage number on the shot (extra hits only)") end
                 end
-                local lethal = (not opt and state.humanGunReal ~= false) and realDamage(n) or nil
+                local lethal = (not opt and state.humanGunReal == true) and realDamage(n) or nil
                 flyShot(pr, start, aimAt, spd, owner, n, pellets, nil, lethal)
             end
         end
@@ -7317,10 +7336,10 @@ end)()
         if CFG.GUN_PREVIEW == false then return nil end
         local pv = previews[n]
         if pv then return pv.rt or nil end
-        previews[n] = { rt = false }
         local path = meshPathFor(n)
         local mesh = path and StaticFindObject(path)
         if not valid(mesh) then return nil end
+        previews[n] = { rt = false }
         local ok, err = pcall(function()
             local world = OK.getWorld()
             local krl = StaticFindObject("/Script/Engine.Default__KismetRenderingLibrary")
@@ -7349,10 +7368,39 @@ end)()
             cc.bCaptureOnMovement = false
             cc.FOVAngle = CFG.GUN_PREVIEW_FOV or 40
             cc:ShowOnlyActorComponents(ma)   -- (one value in this engine)
-            previews[n].rt = rt
+            -- (what's shown: a second picture, a solid card the photo is added onto, so the
+            -- photo's own see-through values can't hide it)
+            local card = krl:CreateRenderTarget2D(world, 384, 192, 2, CFG.GUN_PREVIEW_BG or { R = 0.02, G = 0.05, B = 0.08, A = 1 })
+            if state.keepObj and valid(card) then pcall(state.keepObj, card) end
+            previews[n].rt = valid(card) and card or rt
             OK.later(0.3, "gunPreviewShoot", function() pcall(function() cc.bCaptureEveryFrame = true end) end)
             OK.later(0.9, "gunPreviewShoot2", function() pcall(function() cc:CaptureScene(); cc.bCaptureEveryFrame = false end) end)
-            OK.later(1.5, "gunPreviewTidy", function()
+            OK.later(1.2, "gunPreviewCard", function()
+                -- (a look at the photo: its middle and a corner, colour and see-through)
+                local px = {}
+                for _, xy in ipairs({ { 192, 96 }, { 4, 4 } }) do
+                    pcall(function()
+                        local c = krl:ReadRenderTargetPixel(OK.getWorld(), rt, xy[1], xy[2])
+                        px[#px + 1] = string.format("(%d,%d)=%d/%d/%d a%d", xy[1], xy[2], c.R, c.G, c.B, c.A)
+                    end)
+                end
+                local how = "not tried"
+                if valid(card) then
+                    local okC, errC = pcall(function()
+                        local cv, sz, ctx = {}, {}, {}
+                        krl:BeginDrawCanvasToRenderTarget(OK.getWorld(), card, cv, sz, ctx)
+                        local canvas = cv
+                        if type(cv) == "table" then for _, v in pairs(cv) do canvas = v end end
+                        canvas:K2_DrawTexture(rt, { X = 0, Y = 0 }, { X = 384, Y = 192 }, { X = 0, Y = 0 }, { X = 1, Y = 1 },
+                            { R = 1, G = 1, B = 1, A = 1 }, 3, 0, { X = 0.5, Y = 0.5 })   -- (3: added on)
+                        krl:EndDrawCanvasToRenderTarget(OK.getWorld(), ctx)
+                    end)
+                    how = okC and "added onto the card" or ("card failed: " .. tostring(errC))
+                    if not okC then previews[n].rt = rt end
+                end
+                wlog("Gun picture %s: photo %s; %s", n, table.concat(px, " "), how)
+            end)
+            OK.later(1.8, "gunPreviewTidy", function()
                 pcall(function() ca:K2_DestroyActor() end)
                 pcall(function() ma:K2_DestroyActor() end)
             end)
@@ -7380,7 +7428,7 @@ end)()
             if on then
                 pawn.m_bPlayerIsADS = true
                 pawn.m_fStopAimDownSightTimer = 0
-            end
+            else pawn.m_bPlayerIsADS = false end
         end)
         -- (his own gun, hidden, told it's aiming: his arms come up the way they do with it)
         pcall(function()
@@ -7472,6 +7520,11 @@ end)()
     OK.addTickJob("gunSlotFire", 0.0, function()
         for i, pc in ipairs(controllers()) do
             local p = P[i]
+            -- (the human gun put away mid-shot: his aim let go)
+            if p and p.gunAiming and not p.gunPick then
+                if valid(p.gunAiming) and state.gunSlotAim then state.gunSlotAim(p.gunAiming, false) end
+                p.gunAiming, p.gunRtWas = nil, nil
+            end
             if p and p.gunPick and guns[p.gunPick] then
                 local pawn = getPawn(pc)
                 if valid(pawn) and onFoot(pawn) and not p.overlay and not state.trainerOpen
@@ -7482,6 +7535,10 @@ end)()
                     if held then
                         if not rtGate.want and state.gunSlotStopOwn then state.gunSlotStopOwn(i, pawn) end
                         if state.gunSlotAim then state.gunSlotAim(pawn, true) end
+                        p.gunAiming = pawn
+                    elseif p.gunAiming then
+                        if state.gunSlotAim then state.gunSlotAim(pawn, false) end
+                        p.gunAiming = nil
                     end
                     -- (its own label: the power panel's line is the LT power's)
                     local pl, pli = p.powerLabel, p.powerLabelIdx
