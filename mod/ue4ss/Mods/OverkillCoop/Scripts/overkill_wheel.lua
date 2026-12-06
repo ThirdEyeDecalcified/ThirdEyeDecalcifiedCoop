@@ -4493,6 +4493,19 @@ CAST.tether = function(i, p, pc, pawn, pressed)
             return { X = l.X + dir.X * 160, Y = l.Y + dir.Y * 160, Z = l.Z + 40 }
         end
         pcall(arcTo, pawn, caught, 0.9)
+        -- the same white lightning rope to the person while they're pulled in
+        if CFG.TETHER_LINK ~= false and state.linkToPoint then
+            local tEnd = os.clock() + (CFG.TETHER_YANK_SECONDS or 4)
+            pcall(state.linkToPoint, pawn, function()
+                local hp = nil
+                pcall(function() hp = caught.Mesh:GetSocketLocation(FName("spine_03")) end)
+                if not (hp and (hp.X ~= 0 or hp.Y ~= 0)) then hp = locOf(caught) end
+                return hp
+            end, CFG.TETHER_COLOR or { R = 1, G = 1, B = 1 }, function()
+                local l0, m0 = locOf(caught), locOf(pawn)
+                return os.clock() > tEnd or not valid(caught) or (l0 and m0 and dist(l0, m0) < 200)
+            end)
+        end
         -- (the ragdoll pull only moved them for a moment, then they dropped: now they're flown
         -- on their feet, launched toward Crypto every frame, and go limp when they get there)
         local t0 = os.clock()
@@ -4542,7 +4555,12 @@ CAST.tether = function(i, p, pc, pawn, pressed)
         return l and { X = l.X, Y = l.Y, Z = l.Z + 60 } or nil
     end
     -- the rope: the Zap-O-Matic beam held from Crypto to the hook, or a thin cyan cylinder
-    -- (the zap beam didn't show: the glowing rope is always the cylinder now)
+    -- the rope: the mind-link's lightning, white, from his hand to the hook (the cylinder
+    -- only if that can't be made)
+    if CFG.TETHER_LINK ~= false and state.linkToPoint then
+        local okR, r = pcall(state.linkToPoint, pawn, function() return at end, CFG.TETHER_COLOR or { R = 1, G = 1, B = 1 }, function() return g.stop or p.grapple ~= g end)
+        if okR and r then g.beam = r end
+    end
     if CFG.TETHER_ZAP_ROPE == true then g.beam = arcTo(pawn, nil, 30, { force = true, fromFn = hand, toFn = function() return at end }) end
     if not g.beam then
         local cyl = StaticFindObject("/Engine/BasicShapes/Cylinder.Cylinder")
@@ -7379,6 +7397,48 @@ end)()
         end)
         wlog("PSI link probe: properties %s", table.concat(names, ", "))
         wlog("PSI link probe: functions %s", table.concat(fns, ", "))
+    end
+    -- The mind-link's lightning look (the game's link beam and its material) from Crypto's
+    -- left hand to a point, kept up until stopFn says so: the Psychic Tether's rope
+    state.linkToPoint = function(pawn, pointFn, col, stopFn)
+        local mesh, mat = StaticFindObject(LINK_MESH), StaticFindObject(CFG.MIND_LINK_MATERIAL or LINK_MAT)
+        if not (valid(mesh) and valid(mat)) then return nil end
+        local a = OK.getWorld():SpawnActor(StaticFindObject("/Script/Engine.StaticMeshActor"), locOf(pawn), { Pitch = 0, Yaw = 0, Roll = 0 })
+        if not valid(a) then return nil end
+        local c = a.StaticMeshComponent
+        pcall(function() c:SetMobility(2); c:SetStaticMesh(mesh); c:SetCollisionEnabled(0); a:SetActorEnableCollision(false) end)
+        pcall(function() c:SetCastShadow(false) end)
+        local mid = nil
+        pcall(function() mid = c:CreateDynamicMaterialInstance(0, mat, FName("None")) end)
+        if valid(mid) then
+            for _, pn in ipairs({ "PSI_Link_color_ends", "PSI_Link_color_middle" }) do
+                pcall(function() mid:SetVectorParameterValue(FName(pn), { R = col.R, G = col.G, B = col.B, A = 1 }) end)
+            end
+        end
+        local thick = CFG.TETHER_LINK_THICK or 8
+        addJob("tetherLink", function()
+            if not (valid(a) and valid(pawn)) or (stopFn and stopFn()) then return false end
+            local p0, p1 = handPoint(pawn), pointFn()
+            if not (p0 and p1) then return false end
+            local dx, dy, dz = p1.X - p0.X, p1.Y - p0.Y, p1.Z - p0.Z
+            local d = math.sqrt(dx * dx + dy * dy + dz * dz)
+            local rot = { Pitch = math.deg(math.atan(dz, math.sqrt(dx * dx + dy * dy))), Yaw = math.deg(math.atan(dy, dx)), Roll = 0 }
+            if CFG.TETHER_LINK_MODE == "stretch" then
+                -- stretched hand to point, the material told the far end in the world
+                pcall(function()
+                    a:K2_SetActorLocationAndRotation({ X = (p0.X + p1.X) / 2, Y = (p0.Y + p1.Y) / 2, Z = (p0.Z + p1.Z) / 2 }, rot, false, {}, true)
+                    a:SetActorScale3D({ X = d / 100, Y = thick, Z = thick })
+                end)
+                if valid(mid) then pcall(function() mid:SetVectorParameterValue(FName("Target_Position"), { R = p1.X, G = p1.Y, B = p1.Z, A = 1 }) end) end
+            else
+                -- at the hand, facing the point, the material reaching out to it (the game's way)
+                pcall(function() a:K2_SetActorLocationAndRotation(p0, rot, false, {}, true) end)
+                pcall(function() a:SetActorScale3D({ X = 1, Y = thick, Z = thick }) end)
+                if valid(mid) then pcall(function() mid:SetVectorParameterValue(FName("Target_Position"), { R = d, G = 0, B = 0, A = 1 }) end) end
+            end
+            return true
+        end, function() if valid(a) then pcall(function() a:K2_DestroyActor() end) end end)
+        return a
     end
     local function linkMesh(pawn, n, col, secs)
         pcall(probePsiLink)
