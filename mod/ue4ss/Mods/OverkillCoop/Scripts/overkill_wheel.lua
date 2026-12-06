@@ -7578,7 +7578,56 @@ end)()
         if not h then return end
         if valid(h.actor) then pcall(function() h.actor:K2_DestroyActor() end) end
         if valid(h.actor2) then pcall(function() h.actor2:K2_DestroyActor() end) end
-        for _, w in ipairs(h.hidden or {}) do if valid(w) then pcall(function() w:SetActorHiddenInGame(false) end) end end
+        -- (only the gun he has in hand comes back: all four came back, all held at once)
+        local cur = nil
+        if valid(h.pawn) then local _, c = weaponsOf(h.pawn); cur = c end
+        for _, w in ipairs(h.hidden or {}) do
+            if valid(w) then
+                local mine = valid(cur) and OK.keyOf(w) == OK.keyOf(cur)
+                if mine or not valid(cur) then pcall(function() w:SetActorHiddenInGame(false) end) end
+            end
+        end
+    end
+    -- the human gun held the way Crypto holds his own: fixed onto his own (hidden) gun, so it
+    -- goes where his two-handed hold and aim put it; its barrel lined up with his gun's
+    local function weaponAxisYaw(w)
+        local yaw = 0
+        pcall(function()
+            local m = w.Mesh or w.SkeletalMesh or w:K2_GetRootComponent()
+            local muz = muzzleSocketOf(m)
+            if not muz then return end
+            local t = m:GetSocketTransform(FName(muz), 2).Translation
+            if math.abs(t.Y) > math.abs(t.X) then yaw = t.Y > 0 and 90 or -90 else yaw = t.X >= 0 and 0 or 180 end
+        end)
+        return yaw
+    end
+    local function holdOnWeapon(h)
+        if CFG.HAND_GUN_ON_WEAPON == false or not valid(h.pawn) then return false end
+        local _, cur = weaponsOf(h.pawn)
+        if not valid(cur) then return false end
+        local k = OK.keyOf(cur)
+        if h.onWeapon == k then return true end
+        local root = nil
+        pcall(function() root = cur.Mesh or cur:K2_GetRootComponent() end)
+        if not valid(root) then return false end
+        local wy = weaponAxisYaw(cur)
+        local rel = { Pitch = 0, Yaw = wy - (h.fwdYaw or 0), Roll = 0 }
+        local off = CFG.HAND_GUN_ON_WEAPON_OFFSET or { X = 0, Y = 0, Z = 0 }
+        local ok = pcall(function()
+            h.actor:K2_AttachToComponent(root, FName("None"), 2, 2, 2, false)
+            h.actor:K2_SetActorRelativeLocation(off, false, {}, true)
+            h.actor:K2_SetActorRelativeRotation(rel, false, {}, true)
+        end)
+        if valid(h.actor2) then pcall(function()
+            h.actor2:K2_AttachToComponent(root, FName("None"), 2, 2, 2, false)
+            h.actor2:K2_SetActorRelativeLocation({ X = off.X, Y = off.Y - 18, Z = off.Z }, false, {}, true)
+            h.actor2:K2_SetActorRelativeRotation(rel, false, {}, true)
+        end) end
+        if ok then
+            h.onWeapon = k
+            if not state.onWeaponLogged then state.onWeaponLogged = true; wlog("Hand guns: held on Crypto's own %s (its barrel %.0f, the gun's %.0f)", OK.shortName(cur:GetClass()), wy, h.fwdYaw or 0) end
+        end
+        return ok
     end
     state.handGunMuzzle = function(i)
         local h = hand[i]
@@ -7956,6 +8005,7 @@ end)()
             local p = P[i]
             local pawn = getPawn(pc)
             local on = CFG.GUN_RETICLES ~= false and p and p.gunPick and valid(pawn) and onFoot(pawn) and not p.overlay
+                and not state.freecamOn   -- (none in the free camera)
                 and not (state.puppetBusy and state.puppetBusy(i)) and state.texMarkerAt and state.aimHit
             local want = on and reticleFor(p.gunPick) or nil
             if retShown[i] and retShown[i] ~= want then
@@ -8129,7 +8179,32 @@ end)()
                             end
                         end)
                     end) end
-                    if h.zap then pcall(function() if h.zap:GetVisibility() ~= 1 then h.zap:SetVisibility(1) end end) end
+                    -- (the icon may sit inside the Zap-O-Matic's overlay: left showing unless asked)
+                    if h.zap and CFG.GUN_HIDE_ZAP_OVERLAY == true then pcall(function() if h.zap:GetVisibility() ~= 1 then h.zap:SetVisibility(1) end end) end
+                    -- (once: the icon widget's own tree, each part's visibility, and what the icon
+                    -- holds after the gun picture went in: the picture never showed on the HUD)
+                    if h.img and not state.gunHudTreeLogged and os.clock() - (h.at or os.clock()) >= 0 then
+                        h.treeAt = h.treeAt or (os.clock() + 1.5)
+                        if os.clock() >= h.treeAt then
+                            state.gunHudTreeLogged = true
+                            local tree = {}
+                            local function walk(w, d)
+                                if not valid(w) or d > 6 then return end
+                                local vis, op = "?", "?"
+                                pcall(function() vis = tostring(w:GetVisibility()) end)
+                                pcall(function() op = string.format("%.2f", w:GetRenderOpacity()) end)
+                                tree[#tree + 1] = string.rep(".", d) .. (OK.nameOf(w):match("([%w_]+)$") or "?") .. "(" .. (OK.nameOf(w:GetClass()):match("([%w_]+)$") or "?") .. " v" .. vis .. " o" .. op .. ")"
+                                pcall(function() for k = 0, w:GetChildrenCount() - 1 do walk(w:GetChildAt(k), d + 1) end end)
+                                pcall(function() local r = w.WidgetTree.RootWidget; if valid(r) then walk(r, d + 1) end end)
+                            end
+                            pcall(function() walk(subObj(slotW, "SB_ActiveSlot"), 0) end)
+                            local res = "?"
+                            pcall(function() res = OK.nameOf(h.img.Brush.ResourceObject) end)
+                            local bs = "?"
+                            pcall(function() local z = h.img.Brush.ImageSize; bs = string.format("%.0fx%.0f", z.X, z.Y) end)
+                            wlog("Gun slot HUD tree: %s | icon holds %s, size %s", table.concat(tree, " "), res, bs)
+                        end
+                    end
                     -- the gun's name where the charge percent goes (in case the picture doesn't show)
                     if h.pct then pcall(function()
                         local nm = (state.gunNice and state.gunNice(p.gunPick)) or p.gunPick
@@ -8160,7 +8235,9 @@ end)()
     -- every frame: the held gun points where its player aims (low and forward when not firing)
     OK.addTickJob("handGunAim", 0.0, function()
         for i, h in pairs(hand) do
-            if valid(h.actor) and valid(h.pc) and valid(h.pawn) then
+            if valid(h.actor) and valid(h.pc) and valid(h.pawn) and holdOnWeapon(h) then
+                -- (on his own gun: it moves with his hold; nothing to turn)
+            elseif valid(h.actor) and valid(h.pc) and valid(h.pawn) then
                 pcall(function()
                     local cr = h.pc.PlayerCameraManager:GetCameraRotation()
                     local firing = P[i] and P[i].gunRtWas
