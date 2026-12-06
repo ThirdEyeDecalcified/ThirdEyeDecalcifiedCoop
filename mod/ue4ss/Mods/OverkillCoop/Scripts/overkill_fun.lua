@@ -586,6 +586,8 @@ end)()
     local cutLogged = false
     OK.addTickJob("funSkinCutscene", 2.0, function()
         if CFG.SKIN_IN_CUTSCENES == false or sigOf(skin[1]) == NORMAL_SIG then return end
+        -- (the meter already knows if the game's HUD is up: nothing to do while it is)
+        if state.wheelGameHudShown and state.wheelGameHudShown(1) == true then return end
         local pc = OK.player1Controller()
         local pw = valid(pc) and getPawn(pc)
         local body = valid(pw) and subObj(pw, "Mesh")
@@ -954,7 +956,7 @@ local BRAIN_KINDS = {
 }
 add({ key = "f_braincol", page = P_FUN, label = "TEST  Brain colours (gold Majestic x5, purple scientists x3, green soldiers x2, blue police x1.5)", options = { "Off", "On" },
     get = function() return brains.mode end, set = function(v) brains.mode = v end })
-OK.addTickJob("funBrains", 0.3, function()
+OK.addTickJob("funBrains", 1.0, function()   -- (a new brain on the map can wait a second)
     if brains.mode ~= "On" then return end
     for _, b in ipairs(FindAllOf("BP_ItemDNABrain_C") or {}) do
         local k = valid(b) and OK.keyOf(b)

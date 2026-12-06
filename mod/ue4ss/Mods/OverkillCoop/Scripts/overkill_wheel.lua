@@ -398,6 +398,8 @@ local function areaOf(i, size)
     return w, h
 end
 state.wheelAreaOf = areaOf
+-- (whether a player's game HUD is up, as the meter last saw it: others can skip their own look)
+state.wheelGameHudShown = function(i) return P[i] and P[i].gameHudShown end
 
 local function onFoot(pawn)
     return valid(pawn) and OK.nameOf(pawn):find("CharacterPlayer") ~= nil
@@ -5550,14 +5552,19 @@ OK.addTickJob("mindWheel", 0.0, function()
                 end
                 local ltVis = (p.power or 1) ~= 1 and 4 or 2
                 if p.panel.ltWas ~= ltVis then p.panel.ltWas = ltVis; pcall(function() p.panel.lt:SetVisibility(ltVis) end) end
-                local c = concentration(pawn, p)
-                local cq = c and math.floor(c * 200 + 0.5) or -1
-                if p.panel.meterWas ~= cq then p.panel.meterWas = cq; setMeter(p.panel, c) end
                 local nowP = os.clock()
-                if nowP >= (p.panel.placeAt or 0) then p.panel.placeAt = nowP + 0.25; placePanel(i, p) end
+                -- (the meter read 10 times a second, not every frame; its place once a second:
+                -- it only moves when the screen is split or joined)
+                if nowP >= (p.panel.meterAt or 0) then
+                    p.panel.meterAt = nowP + (CFG.METER_EVERY or 0.1)
+                    local c = concentration(pawn, p)
+                    local cq = c and math.floor(c * 200 + 0.5) or -1
+                    if p.panel.meterWas ~= cq then p.panel.meterWas = cq; setMeter(p.panel, c) end
+                end
+                if nowP >= (p.panel.placeAt or 0) then p.panel.placeAt = nowP + (CFG.PANEL_PLACE_EVERY or 1.0); placePanel(i, p) end
                 -- the game's own HUD hidden (a cutscene, a menu): the meter goes too
                 if nowP >= (p.gameHudAt or 0) then
-                    p.gameHudAt = nowP + 0.25
+                    p.gameHudAt = nowP + (CFG.GAME_HUD_CHECK_EVERY or 0.5)
                     local shown = true
                     pcall(function() local hud = pc.MyHUD; if hud and valid(hud) and hud.bShowHUD == false then shown = false end end)
                     if shown then
@@ -5575,16 +5582,23 @@ OK.addTickJob("mindWheel", 0.0, function()
                     if shown and state.inCutscene and state.inCutscene(pc) then shown = false end
                     p.gameHudShown = shown
                 end
-                pcall(function()
-                    local w = p.panel.widget
-                    if p.overlay or state.hudAllHidden or (CFG.METER_WITH_GAME_HUD ~= false and p.gameHudShown == false) then w:SetVisibility(2)   -- only the wheel shows while it's open; nothing while every HUD is hidden or the game's own HUD is off
-                    else
-                        if not w:IsVisible() then w:SetVisibility(4) end
-                        w:SetRenderOpacity(1.0)
-                    end
-                end)
+                -- (shown or hidden only when that changes, and checked again once a second: the
+                -- borrowed widget hides itself now and then; every frame was wasted work)
+                local hideIt = p.overlay or state.hudAllHidden or (CFG.METER_WITH_GAME_HUD ~= false and p.gameHudShown == false)
+                if p.panel.hidWas ~= hideIt or nowP >= (p.panel.visAt or 0) then
+                    p.panel.hidWas, p.panel.visAt = hideIt, nowP + 1.0
+                    pcall(function()
+                        local w = p.panel.widget
+                        if hideIt then w:SetVisibility(2)   -- only the wheel shows while it's open; nothing while every HUD is hidden or the game's own HUD is off
+                        else
+                            if not w:IsVisible() then w:SetVisibility(4) end
+                            if w:GetRenderOpacity() < 1 then w:SetRenderOpacity(1.0) end
+                        end
+                    end)
+                end
             end
-        elseif p.panel and valid(p.panel.widget) then
+        elseif p.panel and valid(p.panel.widget) and p.panel.hidWas ~= true then
+            p.panel.hidWas = true
             pcall(function() p.panel.widget:SetVisibility(2) end)
         end
         state.fxCost = state.fxCost or {}
@@ -6735,6 +6749,7 @@ end)()
         end
     end)
     OK.addTickJob("effectChainProbe", 1.0, function()
+        if CFG.EFFECT_PROBE ~= true then return end   -- (research only: off by default)
         if CFG.CHAIN_PROBE == false then return end
         local pawn = getPawn(OK.player1Controller())
         if not valid(pawn) then return end
@@ -7603,6 +7618,9 @@ end)()
     end
     local function holdOnWeapon(h)
         if CFG.HAND_GUN_ON_WEAPON == false or not valid(h.pawn) then return false end
+        -- (attached already: only looked at again twice a second, for a gun change)
+        if h.onWeapon and os.clock() < (h.weaponCheckAt or 0) then return true end
+        h.weaponCheckAt = os.clock() + 0.5
         local _, cur = weaponsOf(h.pawn)
         if not valid(cur) then return false end
         local k = OK.keyOf(cur)

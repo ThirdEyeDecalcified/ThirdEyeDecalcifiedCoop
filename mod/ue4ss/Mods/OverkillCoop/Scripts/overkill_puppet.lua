@@ -1132,8 +1132,17 @@ end
 -- crosshair on it), and a boss that runs out of health drops as a ragdoll instead of standing
 -- there spinning.
 local bossDown = {}
+local bossSize = {}
+OK.onWorldChange(function() bossSize = {} end)
 OK.addTickJob("bossOnFoot", 0.25, function()
     if CFG.BOSS_FOOT_DAMAGE == false or CFG.BOSS_FOOT_DAMAGE == 0 then return end
+    -- (nobody firing: nothing to look for; it went through every person on the map 4 times a
+    -- second before checking a trigger)
+    local anyFire = false
+    for _, pc in ipairs(state.wx and state.wx.controllers and state.wx.controllers() or { OK.player1Controller() }) do
+        if down(pc, "Gamepad_RightTrigger") or down(pc, "LeftMouseButton") then anyFire = true break end
+    end
+    if not anyFire then return end
     local bosses = {}
     for _, n in ipairs(state.wheelNpcs and state.wheelNpcs() or {}) do
         if valid(n) and isBoss(n) then bosses[#bosses + 1] = n end
@@ -1148,7 +1157,10 @@ OK.addTickJob("bossOnFoot", 0.25, function()
             if at then
                 for _, b in ipairs(bosses) do
                     local l = locOf(b)
-                    local h, r = sizeOf(b)
+                    -- (measured once per boss: the measuring wrote a log line every time)
+                    local bk = OK.keyOf(b)
+                    if not bossSize[bk] then local h0, r0 = sizeOf(b); bossSize[bk] = { h0, r0 } end
+                    local h, r = bossSize[bk][1], bossSize[bk][2]
                     if l and not (state.deadChar and state.deadChar(b)) and math.abs(at.Z - l.Z) < h * 1.3 and math.sqrt((at.X - l.X) ^ 2 + (at.Y - l.Y) ^ 2) < r * 2.2 then
                         local hp = OK.healthRatio(b)
                         if type(hp) == "number" and hp > 0 then
