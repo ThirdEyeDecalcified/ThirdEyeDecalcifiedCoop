@@ -889,13 +889,29 @@ local function Tick(pc)
         State.dropMode = not State.dropMode
         log(State.label .. (State.dropMode and ": PK release mode (let go of RB to drop)" or ": PK throw mode"))
     end
+    -- release mode: the game's own throw made forceless (its throw strength set to nothing
+    -- while in release mode), so letting go of RB lets it go instead of throwing it
+    if valid(pk) then
+        if State.dropMode and not State.forceSaved then
+            pcall(function()
+                State.forceSaved = { pk.m_fPKMinimumForce, pk.m_fPKMaximumForce }
+                pk.m_fPKMinimumForce = 0
+                pk.m_fPKMaximumForce = 0
+            end)
+            State.forceAbility = pk
+        elseif not State.dropMode and State.forceSaved and not (State.cancelUntil and now() < State.cancelUntil + 0.5) then
+            local ab = valid(State.forceAbility) and State.forceAbility or pk
+            pcall(function() ab.m_fPKMinimumForce, ab.m_fPKMaximumForce = State.forceSaved[1], State.forceSaved[2] end)
+            State.forceSaved, State.forceAbility = nil, nil
+        end
+    end
     State.lbWasDown = lbDown
     -- (RB let go in release mode: the stop starts that moment, not when the game has already
     -- thrown it; it was still thrown)
     if State.rbWasDown and not rbDown and State.dropMode and not State.cancelUntil then
         local held = valid(target) and target or State.target
         -- (the game's own PK told to stop holding, not to throw)
-        if valid(pk) then pcall(function() pk:ForceStop() end) end
+        if valid(pk) and Config.Hud.DropForceStop == true then pcall(function() pk:ForceStop() end) end
         if valid(held) then
             State.target = held
             State.dropAt = nil

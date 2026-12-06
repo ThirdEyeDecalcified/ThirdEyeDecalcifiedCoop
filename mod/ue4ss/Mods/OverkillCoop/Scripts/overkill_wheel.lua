@@ -7694,6 +7694,8 @@ end)()
         for _, pn in ipairs(names) do pcall(function() mid:SetTextureParameterValue(FName(pn), rt) end) end
         for _, vn in ipairs(uiParams.vec) do pcall(function() mid:SetVectorParameterValue(FName(vn), CFG.GUN_UI_TINT or { R = 1, G = 1, B = 1, A = 1 }) end) end
         uiMids[k] = mid
+        state.gunMidKeys = state.gunMidKeys or {}
+        state.gunMidKeys[OK.keyOf(mid)] = true
         return mid
     end
     -- put a gun picture in an image: through the material when there is one
@@ -7932,7 +7934,9 @@ end)()
                         if state.gunSlotAim then state.gunSlotAim(pawn, false) end
                         p.gunAiming = nil
                         p.gunAimOffUntil = os.clock() + 2
-                    elseif p.gunAimOffUntil and os.clock() < p.gunAimOffUntil and not kbDown(pc, "Gamepad_LeftTrigger") then
+                    elseif not kbDown(pc, "Gamepad_LeftTrigger") and not kbDown(pc, "RightMouseButton") then
+                        -- (a human gun out, neither trigger held: never left "aiming"; he walked
+                        -- backwards, turned to the camera, after the Xbox button mid-shot)
                         pcall(function() if pawn.m_bPlayerIsADS then pawn.m_bPlayerIsADS = false end end)
                     end
                     -- (its own label: the power panel's line is the LT power's)
@@ -7962,14 +7966,28 @@ end)()
         if valid(h.img) and h.oldTint then pcall(function() h.img:SetColorAndOpacity(h.oldTint) end) end
         if valid(h.pct) and h.pctVis then pcall(function() h.pct:SetVisibility(h.pctVis) end) end
         if valid(h.pct) and h.pctText and h.pctName then pcall(function() h.pct:SetText(FText(h.pctText)) end); h.pctName = nil end
+        if valid(h.pct) and h.pctSize0 then pcall(function() local f = h.pct.Font; f.Size = h.pctSize0; h.pct:SetFont(f) end) end
         if valid(h.zap) and h.zapVis then pcall(function() h.zap:SetVisibility(h.zapVis) end) end
         -- (every icon that got a gun picture: its own picture back)
-        for _, e in pairs((state.gunTouched or {})[i] or {}) do
-            if valid(e.w) then
-                if e.res then pcall(function() e.w:SetBrushResourceObject(e.res) end) end
-                if e.tint then pcall(function() e.w:SetColorAndOpacity(e.tint) end) end
+        local list = (state.gunTouched or {})[i] or {}
+        local function putBack(final)
+            for _, e in pairs(list) do
+                if valid(e.w) then
+                    local cur = nil
+                    pcall(function() cur = e.w.Brush.ResourceObject end)
+                    local ours = valid(cur) and state.gunMidKeys and state.gunMidKeys[OK.keyOf(cur)]
+                    local stale = e.res and state.gunMidKeys and state.gunMidKeys[OK.keyOf(e.res)]
+                    if (ours or not final) and e.res and not stale then pcall(function() e.w:SetBrushResourceObject(e.res) end) end
+                    if e.tint then pcall(function() e.w:SetColorAndOpacity(e.tint) end) end
+                    if final and ours then
+                        wlog("Gun slot HUD: an icon still showed a gun picture after putting back (%s)", stale and "its own picture was lost" or "set again")
+                    end
+                end
             end
         end
+        putBack(false)
+        -- (looked at again a moment later: on the pad the gun picture stayed till a key was hit)
+        for _, t in ipairs({ 0.3, 1.0 }) do OK.later(t, "gunIconBack" .. i .. t, function() putBack(true) end) end
         if state.gunTouched then state.gunTouched[i] = nil end
         for _, b in pairs(h.big or {}) do
             if valid(b.w) then
@@ -8213,6 +8231,16 @@ end)()
                         else
                             if h.pct:GetVisibility() ~= 4 then h.pct:SetVisibility(4) end
                             if h.pctName ~= nm or h.pct:GetText():ToString() ~= nm then h.pct:SetText(FText(nm)); h.pctName = nm end
+                            -- (small: it sits beside the picture now)
+                            if not h.pctSized then
+                                h.pctSized = true
+                                pcall(function()
+                                    local f = h.pct.Font
+                                    h.pctSize0 = f.Size
+                                    f.Size = CFG.GUN_HUD_NAME_SIZE or 16
+                                    h.pct:SetFont(f)
+                                end)
+                            end
                         end
                     end) end
                     -- the rounds left (the game writes its own gun's ammo here every so often)
@@ -8236,7 +8264,21 @@ end)()
     OK.addTickJob("handGunAim", 0.0, function()
         for i, h in pairs(hand) do
             if valid(h.actor) and valid(h.pc) and valid(h.pawn) and holdOnWeapon(h) then
-                -- (on his own gun: it moves with his hold; nothing to turn)
+                -- (on his own gun: it moves with his hold. Aiming (LT) or firing: turned to where
+                -- he aims too, his hold didn't lift it far enough)
+                local aiming = (P[i] and P[i].gunRtWas) or kbDown(h.pc, "Gamepad_LeftTrigger") or kbDown(h.pc, "RightMouseButton")
+                if aiming and CFG.HAND_GUN_AIM_TURN ~= false then
+                    pcall(function()
+                        local cr = h.pc.PlayerCameraManager:GetCameraRotation()
+                        local r = { Pitch = cr.Pitch - (h.fwdPitch or 0), Yaw = cr.Yaw - (h.fwdYaw or 0), Roll = 0 }
+                        h.actor:K2_SetActorRotation(r, false)
+                        if valid(h.actor2) then h.actor2:K2_SetActorRotation(r, false) end
+                    end)
+                    h.aimTurned = true
+                elseif h.aimTurned then
+                    h.aimTurned = nil
+                    h.onWeapon = nil   -- (back to his hold: fixed onto his gun again next frame)
+                end
             elseif valid(h.actor) and valid(h.pc) and valid(h.pawn) then
                 pcall(function()
                     local cr = h.pc.PlayerCameraManager:GetCameraRotation()

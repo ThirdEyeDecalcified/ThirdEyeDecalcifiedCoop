@@ -3193,7 +3193,11 @@ local function cycleSkin(pc, dir, label)
             -- the body takes its skin from the player state: the state is set to the new skin
             -- for a moment, the body told, and the state put straight back to what Player 1
             -- picked at the mothership (what the save keeps)
-            local was = { TagName = FName(cur ~= "" and cur or name) }
+            -- (the real saved pick, kept from the first change until it's been put back: a quick
+            -- second shuffle took the first shuffle's skin as "saved")
+            state.p1SavedSkin = state.p1SavedSkin or cur
+            local was = { TagName = FName(state.p1SavedSkin ~= "" and state.p1SavedSkin or name) }
+            if state.skinStyleRestore then pcall(state.skinStyleRestore, 1) end
             local okS = pcall(function() ps:SetSelectedSkin(tag, false, false) end)
             okE, errE = pcall(function() pawn:OnSkinChanged(tag) end)
             if not okE then okE, errE = pcall(function() pawn:OnSkinChanged() end) end
@@ -3206,9 +3210,14 @@ local function cycleSkin(pc, dir, label)
                     local okT = pcall(function() ps.m_oSelectedSkinTag.TagName = was.TagName end)
                     if not okT then pcall(function() ps.m_oSelectedSkinTag = was end) end
                     log("  P1 look: saved pick put back quietly: %s", tostring(tagNameOf(ps, "m_oSelectedSkinTag")))
+                    state.p1SavedSkin = nil
                 end)
             end
-            log("  P1 look: skin %s, body told %s, saved pick kept as %s", okS and "set" or "not set", okE and "yes" or ("no: " .. tostring(errE)), cur)
+            log("  P1 look: skin %s, body told %s, saved pick kept as %s", okS and "set" or "not set", okE and "yes" or ("no: " .. tostring(errE)), tostring(state.p1SavedSkin))
+            -- (the colour styles start again from the new skin's pictures once it has loaded)
+            for _, t in ipairs({ 2.5, 6 }) do
+                later(t, "p1StyleRefresh" .. t, function() if state.skinStyleRefresh then pcall(state.skinStyleRefresh, 1) end end)
+            end
         end
         if not extra then
             okE, errE = pcall(function() pawn:OnSkinChanged(tag) end)

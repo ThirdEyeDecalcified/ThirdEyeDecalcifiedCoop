@@ -514,7 +514,7 @@ end)()
                                 if OK.nameOf(mat):find("MaterialInstanceDynamic") then e.mid = mat
                                 else
                                     local okD, m2 = pcall(function() return mesh:CreateDynamicMaterialInstance(k, mat, FName("None")) end)
-                                    if okD and valid(m2) then e.mid = m2 end
+                                    if okD and valid(m2) then e.mid = m2; e.base = mat end
                                 end
                             end
                             if valid(e.mid) then
@@ -554,6 +554,28 @@ end)()
         end
     end
     OK.onWorldChange(function() texCache = {}; for s2 = 1, 4 do skin[s2].pawnKey = nil end end)
+    -- a new skin on a player: the colour styles start again from that skin's own pictures (they
+    -- were kept from the old skin and put the old skin back, recoloured)
+    state.skinStyleRefresh = function(slot)
+        local sk = skin[slot]
+        if not sk then return end
+        sk.mats, sk.applied = {}, nil
+    end
+    -- (before a new skin goes on: the body's own materials back, so the game's new skin lands
+    -- on them and not on the recoloured copies)
+    state.skinStyleRestore = function(slot)
+        local sk = skin[slot]
+        if not sk then return end
+        local pc = slotPc(slot)
+        local pw = valid(pc) and getPawn(pc)
+        local mesh = valid(pw) and subObj(pw, "Mesh")
+        if mesh then
+            for k, e in pairs(sk.mats or {}) do
+                if e.base and valid(e.base) then pcall(function() mesh:SetMaterial(k, e.base) end) end
+            end
+        end
+        sk.mats, sk.applied = {}, nil
+    end
     OK.addTickJob("funSkinStyle", 1.0, function()
         for slot = 1, 4 do
             if sigOf(skin[slot]) ~= NORMAL_SIG or skin[slot].applied ~= NORMAL_SIG then pcall(applySkin, slot) end
