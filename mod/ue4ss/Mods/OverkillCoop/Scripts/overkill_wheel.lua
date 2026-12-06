@@ -1307,16 +1307,26 @@ local function setFrozen(n, on)
                     for _, vn in ipairs(state.holoParamNames and state.holoParamNames().vec or {}) do
                         pcall(function() mid:SetVectorParameterValue(FName(vn), ice) end)
                     end
-                    pcall(function() mid:SetScalarParameterValue(FName("Hologram_Opacity"), CFG.ICE_OPACITY or 0.97) end)
+                    pcall(function() mid:SetScalarParameterValue(FName("Hologram_Opacity"), CFG.ICE_OPACITY or 1.0) end)
                     pcall(function() mid:SetScalarParameterValue(FName("HoloLine_Opacity"), 0.0) end)
-                    pcall(function() mid:SetScalarParameterValue(FName("HoloLine_GapOpacity"), CFG.ICE_OPACITY or 0.97) end)
-                    pcall(function() mid:SetScalarParameterValue(FName("Hologram_Emissive"), CFG.ICE_GLOW or 1.2) end)
+                    pcall(function() mid:SetScalarParameterValue(FName("HoloLine_GapOpacity"), CFG.ICE_OPACITY or 1.0) end)
+                    pcall(function() mid:SetScalarParameterValue(FName("Hologram_Emissive"), CFG.ICE_GLOW or 0.5) end)
                     pcall(function() mid:SetVectorParameterValue(FName("Holo_TintColor"), ice) end)
+                    -- (glassy ice, not a hologram: full tint, a bright frosty rim, a little
+                    -- refraction, no scan lines moving)
+                    pcall(function() mid:SetScalarParameterValue(FName("Hologram_TintAmount"), 1.0) end)
+                    pcall(function() mid:SetScalarParameterValue(FName("Hologram_BaseColorDesaturation"), 1.0) end)
+                    pcall(function() mid:SetScalarParameterValue(FName("Hologram_Fresnel_Exponent"), CFG.ICE_RIM or 2.0) end)
+                    pcall(function() mid:SetScalarParameterValue(FName("Hologram_BaseReflectFraction"), 0.35) end)
+                    pcall(function() mid:SetScalarParameterValue(FName("Hologram_Refraction_Index"), 1.31) end)
+                    pcall(function() mid:SetScalarParameterValue(FName("HoloLine_Speed"), 0.0) end)
                 end
             end
             iceSaved[k] = { mesh = mesh, mats = saved }
             -- and the game's stun stars over them, so frozen is plain to see
-            if state.playFx then iceSaved[k].fx = state.playFx(CFG.FROZEN_FX or "/Game/VFX/PFX/Gameplay/MentalAbilities/Hypno/Distract/PFX_Loop_Stun.PFX_Loop_Stun", nil, 1.0, mesh) end
+            -- (off: the stars sat at their feet and weren't wanted; CFG.FROZEN_FX = a path brings
+            -- an effect back)
+            if state.playFx and CFG.FROZEN_FX then iceSaved[k].fx = state.playFx(CFG.FROZEN_FX or "/Game/VFX/PFX/Gameplay/MentalAbilities/Hypno/Distract/PFX_Loop_Stun.PFX_Loop_Stun", nil, 1.0, mesh) end
         elseif not on and iceSaved[k] then
             local e = iceSaved[k]
             iceSaved[k] = nil
@@ -1856,6 +1866,10 @@ local function runAway(n, from, seconds)
     addJob("runAway", function()
         if not valid(n) or os.clock() - t0 > seconds or (state.deadChar and state.deadChar(n)) then return false end
         if state.wIsLimp and state.wIsLimp(n) then return false end
+        -- (someone sitting in a car: moving them dragged the car along and into the road)
+        local seated = false
+        pcall(function() seated = valid(n:GetAttachParentActor()) end)
+        if seated then return false end
         local l = locOf(n)
         if not (l and from) then return false end
         local dx, dy = l.X - from.X, l.Y - from.Y
@@ -2181,6 +2195,24 @@ CAST.blackhole = function(i, p, pc, pawn, pressed)
     if not c then return end
     letGo(ab, t)
     pcall(function() subObj(t, "CharacterMovement"):DisableMovement() end)
+    -- (its physics off while it's the black hole: moving it each frame lost to the physics
+    -- and the game's own throw, so it flew off instead of hanging there)
+    local frozenParts = {}
+    pcall(function()
+        for _, cpt in ipairs(t:K2_GetComponentsByClass(StaticFindObject("/Script/Engine.PrimitiveComponent")) or {}) do
+            local cc = cpt
+            if type(cpt) == "userdata" and not valid(cpt) then pcall(function() cc = cpt:get() end) end
+            if valid(cc) and not isNPC(t) then
+                local sim = false
+                pcall(function() sim = cc:IsSimulatingPhysics(FName("None")) end)
+                if sim then
+                    pcall(function() cc:SetAllPhysicsLinearVelocity({ X = 0, Y = 0, Z = 0 }, false) end)
+                    pcall(function() cc:SetSimulatePhysics(false) end)
+                    frozenParts[#frozenParts + 1] = cc
+                end
+            end
+        end
+    end)
     local hk = OK.keyOf(t)
     local core = spawnSphere(c, 0.4, BLACK)
     -- the Quantum Deconstructor's purple swirl on the core
@@ -2223,6 +2255,8 @@ CAST.blackhole = function(i, p, pc, pawn, pressed)
         local now = os.clock()
         local age = now - t0
         if valid(t) then pin(t, c) end
+        -- (a part that was simulating came loose from the object: held on the spot too)
+        for _, cc in ipairs(frozenParts) do if valid(cc) then pcall(function() cc:K2_SetWorldLocation(c, false, {}, true) end) end end
         if age < pullDelay then scaleTo(core, 0.3 + age * 1.2) return true end
         scaleTo(core, 0.9 + 0.25 * math.sin(age * 14) + age * 0.25)
         if valid(core) then pcall(function() core:K2_SetActorRotation({ Pitch = age * 300, Yaw = age * 520, Roll = 0 }, false) end) end
@@ -2255,6 +2289,7 @@ CAST.blackhole = function(i, p, pc, pawn, pressed)
             kill(t, pawn)
             pcall(function() t:K2_GetRootComponent():SetSimulatePhysics(true) end)
         end
+        for _, cc in ipairs(frozenParts) do if valid(cc) then pcall(function() cc:SetSimulatePhysics(true) end) end end
         local burst = 0
         addJob("blackholeBurst", function(dt2)
             burst = burst + dt2
@@ -2333,6 +2368,8 @@ CAST.pyro = function(i, p, pc, pawn, pressed)
                 end) end end)
             end
             local okF, pr = pcall(fireProjectile, cls, f2, t2, pawn, 3000, 0, { weapon = dis })
+            -- (the shot itself unseen: it showed flying out of the body; its hit still burns)
+            if okF and pr and CFG.PYRO_SHOT_SEEN ~= true then pcall(function() pr:SetActorHiddenInGame(true) end) end
             if okF and pr then state.flyShot(pr, f2, t2, 3000, pawn, nil, 1, function() end) end
         end
         -- 1:1 with the gun: a real Disintegrator hit and nothing else of the mod's (the
@@ -2373,6 +2410,11 @@ CAST.pyro = function(i, p, pc, pawn, pressed)
                 if not state.pyroOnFireLogged then state.pyroOnFireLogged = true; wlog("Pyrokinesis: the on-fire flames %s", okF and "on" or "couldn't be started") end
             end
             -- and they run, burning, away from whoever set them alight, till the ash
+            -- (someone in a scripted pose or animation only yelled where they stood: out of it
+            -- first, walking again, then they run)
+            pcall(function() n:StopAnimMontage(nil) end)
+            pcall(function() n.Mesh:SetAnimationMode(0) end)
+            pcall(function() if n.CharacterMovement.MovementMode == 0 then n.CharacterMovement:SetMovementMode(1, 0) end end)
             if CFG.PYRO_RUN ~= false then pcall(runAway, n, locOf(pawn), CFG.PYRO_ASH_SECONDS or 6) end
             pcall(function() n:OnSetOnFire() end)
             local tB = os.clock()
@@ -2893,6 +2935,10 @@ CAST.freefear = function(i, p, pc, pawn, pressed)
     if #hit == 0 then if not flashed then wlog("P%d Free Fear: nobody in front of you", i) end return end
     for _, e in ipairs(hit) do
         local n = e.n
+        -- (drivers and passengers stay put: Mind Flash throws them out)
+        local seated = false
+        pcall(function() seated = valid(n:GetAttachParentActor()) end)
+        if not seated then
         makeCoward(n)
         mark(n, "Free Fear", CFG.FEAR_SECONDS)
         -- really run: away from Crypto, with the game's own scared run (not the crouch)
@@ -2920,6 +2966,7 @@ CAST.freefear = function(i, p, pc, pawn, pressed)
                 pcall(function() n:GetController().BrainComponent:RestartLogic() end)
             end
         end)
+        end
     end
     wlog("P%d Free Fear: %d running scared", i, #hit)
 end
@@ -3106,7 +3153,8 @@ local function goBerserk(n, by, depth)
     local person = false
     pcall(function() local cn = OK.nameOf(n:GetClass()); person = cn:find("/Humanoids/", 1, true) ~= nil or cn:find("BP_Character_", 1, true) ~= nil end)
     if OK.nameOf(n):find("Animal", 1, true) then person = false end
-    if not armed and person and CFG.HYSTERIA_PISTOL ~= false and state.npcGuns then
+    -- (off unless asked for: they shot with no pistol in their hand)
+    if not armed and person and CFG.HYSTERIA_PISTOL == true and state.npcGuns then
         for _, nm in ipairs(CFG.HYSTERIA_PISTOL_GUNS or { "BP_Weapon_CopPistol", "BP_Weapon_EnemyCopPistol", "BP_Weapon_EnemyMajesticRevolver" }) do
             if state.npcGuns[nm] and state.npcGuns[nm].proj then pistol = state.npcGuns[nm]; break end
         end
@@ -3398,6 +3446,48 @@ local function radioactiveGlow(n)
     end)
     return light
 end
+-- The game's own skeleton models (the zap's and the Ion Detonator's deaths use them): loaded
+-- in the main menu, so a body can turn into a glowing skeleton (Overload's green one)
+CFG.SKELETON_MESHES = CFG.SKELETON_MESHES or {
+    male = "/Game/Meshes/Characters/Skeleton_Models/Skeleton_male_skeletal_mesh.Skeleton_male_skeletal_mesh",
+    female = "/Game/Meshes/Characters/Skeleton_Models/Skeleton_female_skeletal_mesh.Skeleton_female_skeletal_mesh",
+}
+if state.bankAdd then for _, sp in pairs(CFG.SKELETON_MESHES) do pcall(state.bankAdd, sp) end end
+-- a body becomes a glowing skeleton of that colour; false if the model isn't loaded
+state.glowSkeleton = function(n, col, seconds)
+    if not valid(n) then return false end
+    local female = OK.nameOf(n):find("Female", 1, true) ~= nil
+    local sk = StaticFindObject(female and CFG.SKELETON_MESHES.female or CFG.SKELETON_MESHES.male)
+    if not valid(sk) then
+        if not state.skelMissLogged then state.skelMissLogged = true; wlog("Skeleton look: the skeleton model isn't loaded") end
+        return false
+    end
+    local mesh = n.Mesh
+    local ok = pcall(function() mesh:SetSkeletalMesh(sk, false) end)
+    if not ok then return false end
+    local holo = StaticFindObject("/Game/VFX/Materials/Meshes/M_Hologram_01.M_Hologram_01")
+    if valid(holo) then
+        local okN, cnt = pcall(function() return mesh:GetNumMaterials() end)
+        for slot = 0, (okN and cnt or 1) - 1 do
+            pcall(function() mesh:SetMaterial(slot, holo) end)
+            local okD, mid = pcall(function() return mesh:CreateDynamicMaterialInstance(slot, holo, FName("None")) end)
+            if okD and valid(mid) then
+                local c = { R = col.R, G = col.G, B = col.B, A = 1 }
+                pcall(function() mid:SetVectorParameterValue(FName("Holo_TintColor"), c) end)
+                pcall(function() mid:SetScalarParameterValue(FName("Hologram_TintAmount"), 1.0) end)
+                pcall(function() mid:SetScalarParameterValue(FName("Hologram_Opacity"), 0.9) end)
+                pcall(function() mid:SetScalarParameterValue(FName("HoloLine_Opacity"), 0.3) end)
+                pcall(function() mid:SetScalarParameterValue(FName("Hologram_Emissive"), CFG.SKELETON_GLOW or 6) end)
+            end
+        end
+    end
+    if not state.skelLogged then state.skelLogged = true; wlog("Skeleton look: %s turned into a glowing skeleton", OK.nameOf(n)) end
+    -- gone after a while, like the bodies the game clears
+    if seconds then after(seconds, function()
+        if valid(n) then pcall(function() n:SetActorHiddenInGame(true) end); pcall(function() n:SetActorEnableCollision(false) end) end
+    end) end
+    return true
+end
 -- Overload on one person (from the power, or caught in another overload's blast: gen counts
 -- the links of the chain)
 state.overloaded = {}
@@ -3444,8 +3534,16 @@ state.overloadOn = function(i, pawn, n, gen)
                     after(0.35 + math.random() * 0.4, function() if valid(m) then overloadOn(i, pawn, m, (gen or 0) + 1) end end)
                 end
                 wlog("Overload Mutation went off (%s): %d caught in it, %d overloaded by it (link %d)", how or "mod blast", cnt, #caught, gen or 0)
-                -- blown up: the body is gone (and its green glow with it)
-                if CFG.OVERLOAD_BODY_GONE ~= false then
+                -- blown up: a glowing green skeleton is left (as the Ion Detonator leaves a
+                -- purple one), or, without the skeleton model, the body is gone
+                local skel = false
+                if CFG.OVERLOAD_SKELETON ~= false then
+                    if valid(light) then pcall(function() light:K2_DestroyActor() end) end
+                    pcall(function() setOutline(n, false) end)
+                    if state.glowOwnMats then state.glowOwnMats[key] = nil end   -- (not put back on a skeleton)
+                    skel = state.glowSkeleton(n, { R = 0.25, G = 1.0, B = 0.15 }, CFG.OVERLOAD_SKELETON_SECONDS or 12)
+                end
+                if not skel and CFG.OVERLOAD_BODY_GONE ~= false then
                     if valid(light) then pcall(function() light:K2_DestroyActor() end) end
                     pcall(function() setOutline(n, false) end)
                     after(0.12, function()
@@ -4051,11 +4149,19 @@ CAST.psibarrage = function(i, p, pc, pawn, pressed)
     local targets = {}
     for _, e in ipairs(hit) do if isEnemy(e.n) and #targets < 3 then targets[#targets + 1] = e.n end end
     if #targets == 0 then for _, e in ipairs(hit) do if #targets < 3 then targets[#targets + 1] = e.n end end end
-    if #targets == 0 then wlog("P%d Psi-Barrage: nobody in front of you", i) return end
+    -- (nobody in front: one grenade where you aim, instead of nothing at all)
+    local aimSpot = nil
+    if #targets == 0 then
+        aimSpot = state.aimHit and state.aimHit(pc, pawn, 4000)
+        if not aimSpot then wlog("P%d Psi-Barrage: nothing in front of you to aim at", i) return end
+        targets[1] = { spot = aimSpot }
+    end
     if not spend(p, 2) then wlog("P%d: not enough concentration", i) return end
     for k, n in ipairs(targets) do
         after(0.2 * (k - 1), function()
-            local me, l = locOf(pawn), valid(n) and locOf(n)
+            local me, l = locOf(pawn), nil
+            if type(n) == "table" and n.spot then l = n.spot; n = nil
+            else l = valid(n) and locOf(n) end
             if not (me and l) then return end
             local fx0, fy0 = camDir(pc)
             local from = { X = me.X + fx0 * 80, Y = me.Y + fy0 * 80, Z = me.Z + 110 }
@@ -4109,14 +4215,18 @@ CAST.psibarrage = function(i, p, pc, pawn, pressed)
                     hideBody(); noRing()
                     after(0.05, function() hideBody() end)
                     -- every frame while the grenade lives (the ring is made when the fuse starts)
-                    local tEnd = os.clock() + 6
-                    local lastAt = nil
+                    -- (it waited up to 6 s for the grenade to disappear, long after it had
+                    -- gone off: now when it goes off, hides, or after its fuse at most)
+                    local t0b = os.clock()
+                    local tEnd = t0b + (CFG.PSI_BARRAGE_FUSE or 2.0)
+                    local lastAt = { X = l.X, Y = l.Y, Z = l.Z }
                     -- when it goes off: what Mutant Shockwave did, on the spot (people and cars
                     -- around it thrown up and out, people hurt)
                     local function blast()
                         if CFG.PSI_BARRAGE_SHOCK == false then return end
                         local c = lastAt or (valid(n) and locOf(n))
                         if not c then return end
+                        if not state.psiBlastLogged then state.psiBlastLogged = true; wlog("Psi-Barrage: went off %.1f s after landing", os.clock() - t0b) end
                         local R, up = CFG.PSI_BARRAGE_SHOCK_RADIUS or 450, CFG.PSI_BARRAGE_SHOCK_UP or 1000
                         local skip = playerKeys()
                         local function hitIt(a, car)
@@ -4137,6 +4247,9 @@ CAST.psibarrage = function(i, p, pc, pawn, pressed)
                     addJob("psiNoRing", function()
                         if not valid(pr) then blast() return false end
                         if os.clock() > tEnd then blast() return false end
+                        local gone = false
+                        pcall(function() gone = pr.bHidden == true or pr:IsActorBeingDestroyed() end)
+                        if gone then blast() return false end
                         pcall(function() local l = pr:K2_GetActorLocation(); if type(l.X) == "number" then lastAt = { X = l.X, Y = l.Y, Z = l.Z } end end)
                         noRing()
                         return true
@@ -4147,7 +4260,7 @@ CAST.psibarrage = function(i, p, pc, pawn, pressed)
             -- (the seen-grenade version: a share of health on landing; the hidden one hurts
             -- when it goes off, the Mutant Shockwave way)
             if CFG.PSI_BARRAGE_SEEN_GRENADE or CFG.PSI_BARRAGE_SHOCK == false then
-                after(tt, function() if valid(n) then sliceHurt(n, CFG.PSI_BARRAGE_SLICE or 0.4, pawn) end end)
+                after(tt, function() if n and valid(n) then sliceHurt(n, CFG.PSI_BARRAGE_SLICE or 0.4, pawn) end end)
             end
             if not state.psiLogged then state.psiLogged = true; wlog("Psi-Barrage: grenade %s", pr and "thrown" or "couldn't be made") end
         end)
@@ -6629,6 +6742,21 @@ end)()
                     s.holo = makeHolo(getPawn(pc), s.drone)
                     wlog("P%d drone hologram %s", i, s.holo and "on" or "couldn't be made")
                 end
+                -- (the cow re-centred over the drone as it goes: centred once, it swung off to
+                -- the side when the drone turned and as it danced)
+                if state.droneHoloPick == "Cow" and s.holo and valid(s.holo) and CFG.HOLO_COW_RECENTRE ~= false then pcall(function()
+                    local sk = s.holo.SkeletalMeshComponent
+                    if not valid(sk) then return end
+                    local o, e, r = {}, {}, {}
+                    StaticFindObject("/Script/Engine.Default__KismetSystemLibrary"):GetComponentBounds(sk, o, e, r)
+                    local dl = s.drone:K2_GetActorLocation()
+                    if type(o.X) == "number" and type(dl.X) == "number" then
+                        local dx, dy = dl.X - o.X, dl.Y - o.Y
+                        if dx * dx + dy * dy > 4 then
+                            s.holo:K2_AddActorWorldOffset({ X = dx * 0.6, Y = dy * 0.6, Z = 0 }, false, {}, true)
+                        end
+                    end
+                end) end
                 -- (Pox's models come with his own drone: the sentry's own is hidden under them,
                 -- it was a drone on a drone)
                 local ownDrone = (state.droneHoloPick == "Pox" or state.droneHoloPick == "Pox hologram") and s.holo and valid(s.holo)
@@ -6830,7 +6958,65 @@ end)()
         state.bankAdd("/Game/VFX/Materials/Meshes/M_Hypnotize_Link.M_Hypnotize_Link")
     end
     local linkParams, linkAxis = nil, nil
+    -- The chain as a plain straight beam: a thin glowing cylinder (the hologram look the
+    -- spheres use) stretched from Crypto's hand to the person's head every frame. The game's
+    -- own link material bends itself out to a point of its own and never landed right (a red
+    -- ring, a curl at his feet, a line along the ground), and it was far too bright.
+    local function handPoint(pawn)
+        local p0 = nil
+        for _, sn in ipairs({ CFG.MIND_CHAIN_HAND or "r_hand_item_01_01SHJntSocket", "r_hand_item_01_01SHJnt", "hand_r", "RightHand" }) do
+            if not p0 then pcall(function()
+                if pawn.Mesh:DoesSocketExist(FName(sn)) then p0 = pawn.Mesh:GetSocketLocation(FName(sn)) end
+            end) end
+        end
+        if not (p0 and (p0.X ~= 0 or p0.Y ~= 0)) then
+            local l = locOf(pawn)
+            p0 = l and { X = l.X, Y = l.Y, Z = l.Z + 40 } or nil
+        end
+        return p0
+    end
+    local function headPoint(n)
+        local p1 = nil
+        pcall(function() p1 = n.Mesh:GetSocketLocation(FName("head")) end)
+        if not (p1 and (p1.X ~= 0 or p1.Y ~= 0)) then
+            local l = locOf(n)
+            p1 = l and { X = l.X, Y = l.Y, Z = l.Z + 60 } or nil
+        end
+        return p1
+    end
+    local function beamLink(pawn, n, col, secs)
+        local cyl = StaticFindObject(CYLINDER)
+        local at = locOf(pawn)
+        if not (valid(cyl) and at) then return false end
+        local a = spawnSphere(at, 0.05, { R = col.R, G = col.G, B = col.B, A = 1, op = CFG.MIND_CHAIN_OPACITY or 0.6,
+            glow = CFG.MIND_CHAIN_GLOW or 3, lines = 0.25 }, true)
+        if not valid(a) then return false end
+        pcall(function() a.StaticMeshComponent:SetStaticMesh(cyl) end)
+        pcall(function() a.StaticMeshComponent:SetCastShadow(false) end)
+        local thick = (CFG.MIND_CHAIN_WIDTH or 3) / 100
+        local t0 = os.clock()
+        addJob("mindLinkMesh", function()
+            if not (valid(a) and valid(pawn) and valid(n)) then return false end
+            local p0, p1 = handPoint(pawn), headPoint(n)
+            if not (p0 and p1) then return false end
+            local dx, dy, dz = p1.X - p0.X, p1.Y - p0.Y, p1.Z - p0.Z
+            local d = math.sqrt(dx * dx + dy * dy + dz * dz)
+            if d < 1 then return os.clock() - t0 < secs end
+            local yaw = math.deg(math.atan(dy, dx))
+            local pitch = math.deg(math.atan(dz, math.sqrt(dx * dx + dy * dy)))
+            -- (the cylinder stands along Z, 1 m tall, centred: tipped over to point at them,
+            -- placed half way)
+            local mid3 = { X = (p0.X + p1.X) / 2, Y = (p0.Y + p1.Y) / 2, Z = (p0.Z + p1.Z) / 2 }
+            pcall(function()
+                a:K2_SetActorLocationAndRotation(mid3, { Pitch = pitch - 90, Yaw = yaw, Roll = 0 }, false, {}, true)
+                a:SetActorScale3D({ X = thick, Y = thick, Z = d / 100 })
+            end)
+            return os.clock() - t0 < secs
+        end, function() if valid(a) then pcall(function() a:K2_DestroyActor() end) end end)
+        return true
+    end
     local function linkMesh(pawn, n, col, secs)
+        if CFG.MIND_CHAIN_BEAM ~= false and beamLink(pawn, n, col, secs) then return end
         local mesh, mat = StaticFindObject(LINK_MESH), StaticFindObject(CFG.MIND_LINK_MATERIAL or LINK_MAT)
         if not (valid(mesh) and valid(mat)) then
             if not state.linkMeshMissLogged then state.linkMeshMissLogged = true; wlog("Mind link: the link model or its material isn't loaded") end
@@ -6860,7 +7046,7 @@ end)()
             for _, pn in ipairs(linkParams) do
                 local l = pn:lower()
                 if #linkParams == 1 or l:find("col") or l:find("tint") or l:find("emis") then
-                    pcall(function() mid:SetVectorParameterValue(FName(pn), { R = col.R * 4, G = col.G * 4, B = col.B * 4, A = 1 }) end)
+                    pcall(function() mid:SetVectorParameterValue(FName(pn), { R = col.R, G = col.G, B = col.B, A = 1 }) end)
                 end
             end
         end
@@ -7007,7 +7193,9 @@ end)()
             -- that, not the values above, which it wrote over every frame. So his Hypnotize
             -- ability is held "linking" to the person, its timer kept at the start so it
             -- never takes hold, and let go after)
-            if CFG.MIND_POSE_ABILITY ~= false and valid(e.pawn) and e.ab == nil then
+            -- (off unless asked for: borrowing Distract never lifted his hand, and it made the
+            -- people the powers hit do the distraction dance)
+            if CFG.MIND_POSE_ABILITY == true and valid(e.pawn) and e.ab == nil then
                 e.ab = false
                 pcall(function()
                     local mental = subObj(e.pawn, "m_pMentalAbilityComponent")
