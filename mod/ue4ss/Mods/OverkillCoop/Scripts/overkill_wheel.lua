@@ -125,7 +125,7 @@ local POWERS = {
       desc = "Hold LT to charge (3 stages), let go: a ground wave rolls out and launches everyone skyward. (To become the psi mutants' own shockwave.)" },
     { name = "Psi-Barrage",        cost = "2",         ready = true, beta = true, cast = "psibarrage",
       desc = "LT: the psi mutants' own psychic grenades, thrown at up to 3 enemies in front of you. (Meet a psi mutant once first.)" },
-    { name = "Super Baller Disc",  cost = "2",         ready = true, beta = true, cast = "baller",
+    { name = "Super Baller Disc",  cost = "2",         ready = true, beta = true, cast = "baller", hidden = true,
       desc = "LT: a purple disc like the second game's Dislocator. It skims to your target, latches on and drags them, bowling over anyone in the way, then bounces to the next one." },
     { name = "Black Hole PK",      cost = "3",         ready = true, beta = true, cast = "blackhole",
       desc = "LT while holding something with PK: it becomes a black hole. Everything nearby slams into it, then it blows." },
@@ -1940,7 +1940,7 @@ end
 ------------------------------------------------------------------------------------------
 local POWER_COLOR = {
     ["Riot Hysteria"] = { R = 1.0, G = 0.15, B = 0.1 },  ["Overload Mutation"] = { R = 0.3, G = 1.0, B = 0.2 },
-    ["Kinetic Overload"] = { R = 0.6, G = 0.2, B = 1.0 }, ["Cryokinesis"] = { R = 0.3, G = 0.9, B = 1.0 },
+    ["Kinetic Overload"] = { R = 1.0, G = 0.72, B = 0.08 }, ["Cryokinesis"] = { R = 0.3, G = 0.9, B = 1.0 },
     ["Pyrokinesis"] = { R = 1.0, G = 0.5, B = 0.05 },     ["Free Love"] = { R = 1.0, G = 0.4, B = 0.8 },
     ["Free Fear"] = { R = 1.0, G = 0.9, B = 0.1 },        ["Zero-G Cone"] = { R = 0.9, G = 0.9, B = 1.0 },
     ["Psychic Tether"] = { R = 1.0, G = 0.75, B = 0.2 },  ["Body Snatch"] = { R = 0.2, G = 1.0, B = 0.6 },
@@ -2449,7 +2449,7 @@ CAST.kinetic = function(i, p, pc, pawn, pressed, held, dt)
             k.size = size
             local at = { X = me.X + fx0 * (120 + 50 * size), Y = me.Y + fy0 * (120 + 50 * size), Z = me.Z - 40 + 50 * size }
             if not valid(k.ball) then
-                k.ball = spawnSphere(at, size, PURPLE, true)
+                k.ball = spawnSphere(at, size, CFG.KINETIC_COLOR or PURPLE, true)
                 -- charging: the brain-extract charge-up ripple around the ball
                 if valid(k.ball) then k.ballFx = playFx(CFG.KINETIC_CHARGE_FX or "/Game/VFX/PFX/Gameplay/MentalAbilities/BrainExtract/PFX_BrainExtract_ripple_chargeUp.PFX_BrainExtract_ripple_chargeUp", nil, 1, k.ball:K2_GetRootComponent()) end
             end
@@ -2499,9 +2499,10 @@ CAST.kinetic = function(i, p, pc, pawn, pressed, held, dt)
     if not spend(p, 3) then destroy(k.ball); wlog("P%d: not enough concentration", i) return end
     local size = k.size or 1
     local pos = { X = me.X + fx0 * (120 + 50 * size), Y = me.Y + fy0 * (120 + 50 * size), Z = me.Z - 40 + 50 * size }
-    local ball = valid(k.ball) and k.ball or spawnSphere(pos, size, PURPLE, true)
-    -- a purple energy ball: the psi mutants' purple charge glow riding on it
-    if valid(ball) then pcall(playFx, CFG.KINETIC_BALL_FX or "mutantCharge", nil, size * (CFG.KINETIC_FX_SCALE or 1.2), ball:K2_GetRootComponent()) end
+    local ball = valid(k.ball) and k.ball or spawnSphere(pos, size, CFG.KINETIC_COLOR or PURPLE, true)
+    -- (the psi mutants' purple charge glow rode on it: left off now the ball is yellow,
+    -- CFG.KINETIC_BALL_FX = "mutantCharge" puts it back)
+    if valid(ball) and CFG.KINETIC_BALL_FX then pcall(playFx, CFG.KINETIC_BALL_FX or "mutantCharge", nil, size * (CFG.KINETIC_FX_SCALE or 1.2), ball:K2_GetRootComponent()) end
     local hitAt, spin, t0, n, arcsAt = {}, 0, os.clock(), 0, 0
     local skip = playerKeys()
     local speed = CFG.BALL_SPEED * (0.8 + size / CFG.BALL_SIZE * 0.5)
@@ -2719,7 +2720,8 @@ default("DISC_DRAG_SECONDS", 1.0)
 default("DISC_BOWL_RADIUS", 260)
 default("DISC_DAMAGE", 35)           -- per bounce, +25% every bounce
 default("DISC_SIZE", 0.9)
-default("DISC_BALL", true)           -- a glowing yellow energy ball (its icon), not the flat purple disc
+default("DISC_BALL", false)          -- (the disc as a yellow ball: off, the yellow went to Kinetic Overload)
+default("KINETIC_COLOR", { R = 1.0, G = 0.72, B = 0.08, A = 1 })   -- the bowling ball: yellow, like its icon
 default("DISC_BALL_SIZE", 0.6)
 default("DISC_COLOR", { R = 1.0, G = 0.72, B = 0.08, A = 1 })
 local CYLINDER = "/Engine/BasicShapes/Cylinder.Cylinder"
@@ -5921,6 +5923,13 @@ end
                 pcall(closeGameWheel, pawn)          -- in case the game's own wheel still opens
                 if lb then
                     p.ufoLbAt = p.ufoLbAt or os.clock()
+                    -- the saucer's own buttons pause the moment LB goes down, as on foot: waiting
+                    -- till the wheel opened let the game's own saucer wheel open first, and
+                    -- shutting that cleared every held button, LB too (it closed after 0.7 s)
+                    if not p.ufoInputOff and CFG.UFO_PAUSE_ON_LB ~= false then
+                        pcall(function() pawn:DisableInput(pc) end)
+                        p.ufoInputOff = { pawn = pawn, pc = pc }
+                    end
                     if not p.ufoOverlay and os.clock() - p.ufoLbAt >= tapT then
                         local okB, ov = pcall(buildUfoOverlay, i, pc)
                         p.ufoOverlay = okB and ov or nil
@@ -6124,17 +6133,19 @@ end)()
           desc = "LT: teleport to wherever you aim (a wall stops you just short of it)." },
         { name = "Swap Places", cost = "1", ready = true, beta = true, cast = "swap",
           desc = "LT on someone: you swap places with them." },
-        { name = "Call Saucer", cost = "free", ready = true, beta = true, cast = "callsaucer",
+        { name = "Call Saucer", cost = "free", ready = true, beta = true, cast = "callsaucer", hidden = true,
           desc = "LT: your saucer comes to you, anywhere (LT again in the saucer: back on foot). Experimental." },
     }
     -- back on the wheel (they were taken off earlier; the code was kept)
     NEW[#NEW + 1] = { name = "Zero-G Cone", cost = "3", ready = true, beta = true, cast = "zerog",
         desc = "LT: everyone in a cone in front of you floats up and drifts." }
     NEW[#NEW + 1] = { name = "Kinetic Overload", cost = "1-2", ready = true, beta = true, cast = "kinetic",
-        desc = "Tap LT: the person you aim at can't stop bouncing. Hold LT: a purple bowling ball grows; let go to roll it." }
+        desc = "Tap LT: the person you aim at can't stop bouncing. Hold LT: a yellow bowling ball grows; let go to roll it." }
     NEW[#NEW + 1] = { name = "Psychic Tether", cost = "1", ready = true, beta = true, cast = "tether",
         desc = "LT: a psychic grapple where you look; it pulls you to what it hits. LT again lets go." }
     for _, e in ipairs(NEW) do POWERS[#POWERS + 1] = e end
+    -- (taken off the wheel: Super Baller Disc, and Call Saucer, which is L3 + R3 now)
+    for k = #POWERS, 1, -1 do if POWERS[k].hidden then table.remove(POWERS, k) end end
     POWER_COLOR["Blink"] = { R = 0.4, G = 0.8, B = 1.0, A = 1 }
     POWER_COLOR["Swap Places"] = { R = 0.9, G = 0.5, B = 1.0, A = 1 }
 
@@ -6271,6 +6282,23 @@ end)()
         local ok, err = pcall(fn, inSaucer and "On foot" or "Fly a saucer")
         wlog("P%d Call Saucer: %s (%s)", i, inSaucer and "back on foot" or "saucer called", ok and "ok" or tostring(err))
     end
+    -- L3 + R3 together (on foot, in the saucer, wheel open or not): call the saucer / back
+    -- on foot. It was a power on the grid.
+    local callHeld = {}
+    OK.addTickJob("callSaucerPad", 0.05, function()
+        if CFG.CALL_SAUCER_PAD == false then return end
+        for i, pc in ipairs(controllers()) do
+            local both = kbDown(pc, "Gamepad_LeftThumbstick") and kbDown(pc, "Gamepad_RightThumbstick")
+            if both and not callHeld[i] then
+                local pawn = getPawn(pc)
+                if valid(pawn) and P[i] then
+                    -- (Select + L3 / Select + R3 are other shortcuts)
+                    if not kbDown(pc, "Gamepad_Special_Left") then pcall(CAST.callsaucer, i, P[i], pc, pawn, true) end
+                end
+            end
+            callHeld[i] = both
+        end
+    end)
 
     ------------------------------------------------------------------------------------------
     -- PK costs concentration (trainer): the bar drains while you hold something; when it's
@@ -7224,8 +7252,10 @@ end)()
             -- (their own slot by default: LB + RB, D-pad left / right; the power grid stays
             -- for the mind powers. CFG.GUNS_IN_POWERS = true puts them back on the grid)
             local hasModel = state.handMeshFor and state.handMeshFor(n)
-            if CFG.GUNS_IN_POWERS == true or not hasModel then POWERS[#POWERS + 1] = e
-            else state.gunSlot[#state.gunSlot + 1] = n end
+            -- (the ones with no gun model used to go on the power grid: off it now, only
+            -- CFG.GUNS_IN_POWERS = true puts guns there)
+            if CFG.GUNS_IN_POWERS == true then POWERS[#POWERS + 1] = e
+            elseif hasModel then state.gunSlot[#state.gunSlot + 1] = n end
             inList[n] = e
         end
         -- (a player on a power that moved keeps a valid square)
