@@ -6839,7 +6839,12 @@ end)()
         addJob("mindLinkMesh", function()
             if not (valid(a) and valid(pawn) and valid(n)) then return false end
             local p0, p1 = nil, nil
-            pcall(function() p0 = pawn.Mesh:GetSocketLocation(FName(CFG.MIND_CHAIN_HAND or "hand_r")) end)
+            -- (Crypto's hand: his skeleton has no "hand_r"; the link started at his feet)
+            for _, sn in ipairs({ CFG.MIND_CHAIN_HAND or "r_hand_item_01_01SHJntSocket", "r_hand_item_01_01SHJnt", "hand_r", "RightHand" }) do
+                if not p0 then pcall(function()
+                    if pawn.Mesh:DoesSocketExist(FName(sn)) then p0 = pawn.Mesh:GetSocketLocation(FName(sn)) end
+                end) end
+            end
             if not (p0 and (p0.X ~= 0 or p0.Y ~= 0)) then p0 = locOf(pawn) end
             pcall(function() p1 = n.Mesh:GetSocketLocation(FName("head")) end)
             if not (p1 and (p1.X ~= 0 or p1.Y ~= 0)) then p1 = locOf(n) end
@@ -6862,7 +6867,11 @@ end)()
                 -- at the hand, facing the person, its own size; the material reaches the rest
                 -- of the way to Target_Position (as the game's own links)
                 pcall(function() a:K2_SetActorLocationAndRotation(p0, rot, false, {}, true) end)
-                if valid(mid) then pcall(function() mid:SetVectorParameterValue(FName("Target_Position"), { R = p1.X, G = p1.Y, B = p1.Z, A = 1 }) end) end
+                -- (the far end, in the link's own space: told in world space it curled up short
+                -- by his feet)
+                local tp = { R = p1.X, G = p1.Y, B = p1.Z, A = 1 }
+                if CFG.MIND_LINK_TARGET_SPACE ~= "world" then tp = { R = d, G = 0, B = 0, A = 1 } end
+                if valid(mid) then pcall(function() mid:SetVectorParameterValue(FName("Target_Position"), tp) end) end
             end
             return os.clock() - t0 < secs
         end, function() if valid(a) then pcall(function() a:K2_DestroyActor() end) end end)
@@ -6937,7 +6946,9 @@ end)()
             end
         end
         if CFG.MIND_LINK_MESH ~= false then pcall(linkMesh, pawn, n, col, CFG.MIND_LINK_SECONDS or 1.5) end
-        poses[OK.keyOf(pawn)] = { pawn = pawn, untilT = os.clock() + (CFG.MIND_LINK_SECONDS or 1.5), target = n }
+        -- (the borrowed ability carried over to a new cast, so it's always let go after)
+        local oldPose = poses[OK.keyOf(pawn)]
+        poses[OK.keyOf(pawn)] = { pawn = pawn, untilT = os.clock() + (CFG.MIND_LINK_SECONDS or 1.5), target = n, ab = oldPose and oldPose.ab or nil }
         if not state.linkLogged then
             state.linkLogged = true
             wlog("Mind-link look: Crypto's effect %s, the target's %s (%s)", okS and "started" or "not started", okT and "started" or "not started", power)
@@ -6949,6 +6960,31 @@ end)()
         for k, e in pairs(poses) do
             local v = nil
             pcall(function() v = e.pawn.Mesh:GetAnimInstance().m_pVariables end)
+            -- (his raised hand comes from a mental ability that's linking: the animation reads
+            -- that, not the values above, which it wrote over every frame. So his Hypnotize
+            -- ability is held "linking" to the person, its timer kept at the start so it
+            -- never takes hold, and let go after)
+            if CFG.MIND_POSE_ABILITY ~= false and valid(e.pawn) and e.ab == nil then
+                e.ab = false
+                pcall(function()
+                    local mental = subObj(e.pawn, "m_pMentalAbilityComponent")
+                    for _, ab in ipairs(state.p2Abilities(mental)) do
+                        if valid(ab) and OK.nameOf(ab):find(CFG.MIND_POSE_FROM or "Hypnotize_Distract", 1, true) and (ab.m_eAbilityState or 0) == 0 then e.ab = ab break end
+                    end
+                end)
+                if not state.poseAbLogged then state.poseAbLogged = true; wlog("Mind pose: %s", e.ab and ("from " .. OK.shortName(e.ab:GetClass())) or "no ability to borrow") end
+            end
+            if e.ab and valid(e.ab) then
+                if now > e.untilT or not valid(e.pawn) then
+                    pcall(function() e.ab.m_eAbilityState = 0; e.ab.m_pActiveTarget = nil; e.ab.m_fMentalLinkTimer = 0 end)
+                else
+                    pcall(function()
+                        e.ab.m_eAbilityState = 1
+                        if valid(e.target) then e.ab.m_pActiveTarget = e.target end
+                        e.ab.m_fMentalLinkTimer = 0
+                    end)
+                end
+            end
             if now > e.untilT or not valid(e.pawn) then
                 if v then pcall(function() v.m_bMentalAbilityIsActive = false end) end
                 poses[k] = nil
