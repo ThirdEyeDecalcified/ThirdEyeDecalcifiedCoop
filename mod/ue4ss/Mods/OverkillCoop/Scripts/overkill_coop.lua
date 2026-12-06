@@ -10110,7 +10110,9 @@ log("Keys: Ctrl+Y add Player 2 | Ctrl+I remove Player 2 | Ctrl+T bring P2 to P1 
             local ok, sl = pcall(function() return listBox:AddChildToVerticalBox(w) end)
             return ok and sl or nil
         end
-        pcall(function() border:SetBrushColor({ R = CY.R, G = CY.G, B = CY.B, A = 0.85 }) end)
+        -- (the edge frame is a whole panel behind the background: it fades with it, or a
+        -- see-through background only showed the frame's cyan)
+        pcall(function() border:SetBrushColor({ R = CY.R, G = CY.G, B = CY.B, A = math.min(0.85, (BG.A or 0.93) * 0.9) }) end)
         pcall(function() border:SetPadding({ Left = 0, Top = 2, Right = 2, Bottom = 0 }) end)
         pcall(function() inner:SetBrushColor(BG) end)
         pcall(function() inner:SetPadding({ Left = 30, Top = 22, Right = 30, Bottom = 18 }) end)
@@ -10386,7 +10388,13 @@ log("Keys: Ctrl+Y add Player 2 | Ctrl+I remove Player 2 | Ctrl+T bring P2 to P1 
                 local opts = state.trOpts and state.trOpts[k]
                 local def = state.trDefault and state.trDefault[k]
                 if def == nil then def = opts and opts[1] end
-                if not SKIP[k] and opts and v ~= def and not tostring(v):find("^%(") then keys[#keys + 1] = k end
+                -- (anything saved is always listed; so is anything set this session that isn't the
+                -- row's first choice: the defaults could be taken after a saved one was already on,
+                -- which hid "NPCs ignore you" and others)
+                local set = state.trSet and state.trSet[k]
+                local saved = state.trIsSaved and state.trIsSaved(k)
+                local on = v ~= def or saved or (set ~= nil and set ~= opts[1] and set ~= def)
+                if not SKIP[k] and opts and on and not tostring(v):find("^%(") then keys[#keys + 1] = k end
             end
             table.sort(keys)
             for _, k in ipairs(keys) do

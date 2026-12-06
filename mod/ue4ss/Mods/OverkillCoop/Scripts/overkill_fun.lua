@@ -146,7 +146,8 @@ add({ key = "c_contagious", page = P_COMBAT, label = "Overload Mutation is conta
 add({ key = "c_linklook", page = P_COMBAT, label = "Mind-link look and Crypto's hand pose on the mod's powers", options = { "On", "Off" },
     get = function() return CFG.MIND_LINK_LOOK == false and "Off" or "On" end,
     set = function(v) CFG.MIND_LINK_LOOK = (v ~= "Off") end })
-add({ key = "c_droneholo", page = P_COMBAT, label = "Pox's hologram rides the Sentry drone (after a visit to the mothership)", options = { "Off", "On" },
+-- (row removed: "Sentry drone hologram" covers it)
+;(function(e) end)({ key = "c_droneholo", page = P_COMBAT, label = "Pox's hologram rides the Sentry drone (after a visit to the mothership)", options = { "Off", "On" },
     get = function() return CFG.DRONE_HOLO == true and "On" or "Off" end,
     set = function(v) CFG.DRONE_HOLO = (v == "On") end })
 
@@ -179,7 +180,7 @@ local function applyBrain()
     return n
 end
 OK.onWorldChange(function() brainBase = {} end)
-add({ key = "c_brain", page = P_COMBAT, label = "TEST  Brain extraction speed", options = { "Normal", "Slower", "Much slower", "Faster" },
+add({ key = "c_brain", page = P_COMBAT, label = "Brain extraction speed", options = { "Normal", "Slower", "Much slower", "Faster" },
     get = function() return brainPick end,
     set = function(v) brainPick = v; flog("brain extraction %s (%d abilities)", v, applyBrain()) end })
 OK.addTickJob("funBrainSpeed", 3.0, function() if brainPick ~= "Normal" then applyBrain() end end)
@@ -1229,6 +1230,8 @@ end)()
                     local base = dm.base[id]
                     local s = tonumber((dm.scale[w] or "1x"):match("[%d%.]+")) or 1
                     local val = base * s
+                    -- (armour 8 = Crypto on foot, 9 = his saucer: "Damage to Crypto" scales those)
+                    if (a == 8 or a == 9) and dm.toCrypto then val = val * dm.toCrypto end
                     if dm.buildings == "On" and base == 0 and (a == BUILDING[1] or a == BUILDING[2]) and w >= 2 and w ~= 5 then val = s end
                     if v:get() ~= val then v:set(val) end
                 end)
@@ -1260,15 +1263,23 @@ end)()
     add({ key = "x_gunreal", page = P_COMBAT, label = "Human guns vs people", options = { "Game's own damage", "Realistic (deadly, head hits 4x)" },
         get = function() return state.humanGunReal == true and "Realistic (deadly, head hits 4x)" or "Game's own damage" end,
         set = function(v) state.humanGunReal = v:find("Realistic", 1, true) ~= nil; flog("Human guns vs people: %s", v) end })
+    add({ key = "x_dmgcrypto", page = P_COMBAT, label = "Damage to Crypto (on foot and in the saucer)", options = OPTS,
+        get = function() return dm.toCryptoLabel or "1x" end,
+        set = function(v)
+            dm.toCryptoLabel = v
+            dm.toCrypto = tonumber(v:match("[%d%.]+")) or 1
+            apply(); flog("Damage to Crypto %s", v)
+        end })
     add({ key = "x_dmghuman", page = P_COMBAT, label = "Damage: human guns Crypto fires", options = OPTS,
         get = function() return dm.human or "1x" end,
         set = function(v) dm.human = v; state.humanGunDmg = tonumber(v:match("[%d%.]+")) or 1; flog("Damage human guns %s", v) end })
-    add({ key = "x_dmgbuild", page = P_COMBAT, label = "Every weapon hurts buildings (TEST)", options = { "Off", "On" },
+    -- (row removed: redundant)
+    ;(function(e) end)({ key = "x_dmgbuild", page = P_COMBAT, label = "Every weapon hurts buildings (TEST)", options = { "Off", "On" },
         get = function() return dm.buildings end, set = function(v) dm.buildings = v; apply() end })
     OK.onWorldChange(function() dm.base, dm.logged = {}, false end)
     -- (re-applied now and then: a new map brings a new game state)
     OK.addTickJob("dmgSliders", 3.0, function()
-        local any = dm.buildings == "On"
+        local any = dm.buildings == "On" or (dm.toCrypto ~= nil and dm.toCrypto ~= 1)
         for _, v in pairs(dm.scale) do if v ~= "1x" then any = true end end
         if any or not dm.logged then apply() end
     end)
@@ -1356,7 +1367,7 @@ end)()
     end)
 
     local pkp = { mode = "On", grab = {} }   -- (on: with one other player, RB at them lifts them)   -- grab[grabber slot] = { v = victim entry, dist }
-    add({ key = "x_pkplayers", page = 12, label = "PK can grab the other players (TEST)", options = { "Off", "On" },
+    add({ key = "x_pkplayers", page = 12, label = "PK can grab the other players", options = { "Off", "On" },
         get = function() return pkp.mode end, set = function(v) pkp.mode = v; flog("PK grabs players %s", v) end })
     local function letGo(slot, throw)
         local g = pkp.grab[slot]
@@ -1384,6 +1395,8 @@ end)()
             local wasHeld = pkp.was[me.i]
             pkp.was[me.i] = holding
             local g = pkp.grab[me.i]
+            state.pvpGrab = state.pvpGrab or {}
+            state.pvpGrab[me.i] = g ~= nil
             if g then
                 if not holding or not valid(g.v.pw) then letGo(me.i, true)
                 else

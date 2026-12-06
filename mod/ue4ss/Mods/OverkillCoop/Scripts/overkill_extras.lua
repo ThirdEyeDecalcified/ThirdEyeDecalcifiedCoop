@@ -461,7 +461,7 @@ add({ key = "x_pkblue", page = 3, label = "Shrink / grow ray (blue PK: L3 / R3 s
 local rain = { mode = "Off", list = {}, at = 0 }
 local RAIN = { ["Off"] = 0, ["Light"] = 1.2, ["Heavy"] = 0.35 }
 OK.onWorldChange(function() rain.list = {} end)
-add({ key = "x_rain", page = 4, label = "TEST  Raining people", options = { "Off", "Light", "Heavy" },
+add({ key = "x_rain", page = 4, label = "Raining people", options = { "Off", "Light", "Heavy" },
     get = function() return rain.mode end,
     set = function(v) rain.mode = v; log("Trainer: raining people %s", v) end,
     reset = function() rain.mode = "Off" end })
@@ -726,7 +726,7 @@ pcall(state.realBind or RegisterKeyBind, Key.MULTIPLY, function()
         log("NumPad *: everyone %s", slow.mode == "Off" and "moving again" or "frozen")
     end)
 end)
-add({ key = "x_slow", page = 4, label = "TEST  Bullet time for people near you (NumPad * = frozen)", options = { "Off", "Half speed", "Slow", "Crawl", "Frozen (filming)" },
+add({ key = "x_slow", page = 4, label = "Bullet time for people near you (NumPad * = frozen)", options = { "Off", "Half speed", "Slow", "Crawl", "Frozen (filming)" },
     get = function() return slow.mode end,
     set = function(v) slow.mode = v; applySlow(); log("Trainer: bullet time %s", v) end,
     reset = function()
@@ -1226,7 +1226,7 @@ end)()
         end)
         log("Brain mode: %s", okH and "watching brain extractions" or "couldn't watch brain extractions")
     end
-    add({ key = "x_brainmode", page = 11, label = "Brains make you bigger, you shrink without them (TEST)", options = { "Off", "On", "Big gains" },
+    add({ key = "x_brainmode", page = 11, label = "Brains make you bigger, you shrink without them", options = { "Off", "On", "Big gains" },
         get = function() return bm.mode end,
         set = function(v)
             bm.mode = v

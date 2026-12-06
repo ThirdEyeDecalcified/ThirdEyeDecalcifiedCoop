@@ -6567,7 +6567,7 @@ end)()
     end
     state.trainerExtras = state.trainerExtras or {}
     state.trainerExtras[#state.trainerExtras + 1] = { key = "x_dronegun", page = 10,
-        label = "Sentry drone shoots (TEST)",
+        label = "Sentry drone shoots",
         options = function()
             local o = { "Blue zap bolts" }
             local names = {}
@@ -6583,7 +6583,7 @@ end)()
             wlog("Trainer: drone shoots %s", state.droneGunPick or "blue zap bolts")
         end }
     state.trainerExtras[#state.trainerExtras + 1] = { key = "x_droneholo", page = 10,
-        label = "Sentry drone hologram (TEST)", options = { "Off", "Pox hologram", "Pox", "Cow", "Chicken", "Crypto", "Psi mutant" },
+        label = "Sentry drone hologram", options = { "Off", "Pox hologram", "Pox", "Cow", "Chicken", "Crypto", "Psi mutant" },
         get = function() return state.droneHoloPick or "Off" end,
         set = function(v) state.droneHoloPick = v; wlog("Trainer: drone hologram %s", v) end }
     OK.addTickJob("droneHolo", 0.25, function()

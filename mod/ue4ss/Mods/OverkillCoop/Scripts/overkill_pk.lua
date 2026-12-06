@@ -890,8 +890,11 @@ local function Tick(pc)
         pcall(function() local c = pk:GetCurrentChargeRatio(); if type(c) == "number" then charge = c end end)
         local delay = 0.3
         pcall(function() local d = pk.m_fChargeUpDelay; if type(d) == "number" and d > 0 then delay = d end end)
-        if charge ~= nil then State.redPK = charge > 0.001
-        else State.redPK = State.rbDownAt ~= nil and now() - State.rbDownAt >= delay end
+        -- (the game's charge starts within a frame of any press, a tap too: red needs RB
+        -- really held past a tap as well)
+        local held = State.rbDownAt ~= nil and now() - State.rbDownAt or 0
+        local after = math.max(delay, Config.Hud.RedAfter or 0.45)
+        State.redPK = held >= after and (charge == nil or charge > 0.001)
         if State.redPK ~= State.redLogged then
             State.redLogged = State.redPK
             log(string.format("%s PK %s (charge %s, after %.2fs)", State.label, State.redPK and "red: will throw" or "not red",
@@ -1236,7 +1239,7 @@ local function Tick(pc)
         State.prevVel, State.prevSpeed = vel, speed
 
         -- HUD
-        if flying then hudHide()
+        if flying or State.liftsPlayer then hudHide()
         elseif camRot then
             local text, color = nil, "green"
             if resize then text = dir < 0 and Config.Hud.TextShrink or Config.Hud.TextGrow; color = "blue"
@@ -1304,6 +1307,8 @@ local function runTick()
             States[i].pcKey = key
         end
         State = States[i]
+        -- (this player is lifting another player: no PK words on whatever's near)
+        State.liftsPlayer = OverkillCoop and OverkillCoop.state and OverkillCoop.state.pvpGrab and OverkillCoop.state.pvpGrab[i] or false
         if pcs[i] then
             local ok, err = pcall(Tick, pcs[i])
             if not ok then dbg("Tick error: " .. tostring(err)) end
