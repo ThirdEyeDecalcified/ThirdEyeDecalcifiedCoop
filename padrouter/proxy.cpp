@@ -587,7 +587,7 @@ struct ExtraRoute
     LARGE_INTEGER last{};
     uintptr_t input = 0;     // the input these held buttons were sent to
     bool logged = false;
-    bool selLeft = false, selRight = false;
+    bool selLeft = false, selRight = false, selUp = false, selDown = false;
 };
 static ExtraRoute g_Extra[2];                        // [0] = Player 3 (pad slot 2), [1] = Player 4 (pad slot 3)
 static std::atomic<int> g_SkinRequestX[2] = {0, 0};  // Select + D-pad on pads 3 / 4
@@ -624,12 +624,19 @@ static void RouteExtraPad(int which, uintptr_t input, const XINPUT_GAMEPAD* pad)
             // Select + D-pad left/right: that player's skin; the D-pad doesn't reach the game
             const bool l = (g.wButtons & XINPUT_GAMEPAD_DPAD_LEFT) != 0;
             const bool rr = (g.wButtons & XINPUT_GAMEPAD_DPAD_RIGHT) != 0;
+            const bool u = (g.wButtons & XINPUT_GAMEPAD_DPAD_UP) != 0;
+            const bool d = (g.wButtons & XINPUT_GAMEPAD_DPAD_DOWN) != 0;
             if (l && !r.selLeft) { g_SkinRequestX[which] = -1; }
             if (rr && !r.selRight) { g_SkinRequestX[which] = 1; }
-            r.selLeft = l; r.selRight = rr;
-            g.wButtons &= ~WORD(XINPUT_GAMEPAD_DPAD_UP | XINPUT_GAMEPAD_DPAD_DOWN | XINPUT_GAMEPAD_DPAD_LEFT | XINPUT_GAMEPAD_DPAD_RIGHT);
+            if (u && !r.selUp) { g_SkinRequestX[which] = 2; }     // Select + up: next colour variant
+            if (d && !r.selDown) { g_SkinRequestX[which] = 3; }   // Select + down: mixed colours
+            r.selLeft = l; r.selRight = rr; r.selUp = u; r.selDown = d;
+            // Select is the mod's shortcut button: while it's held nothing else reaches the
+            // game (the sticks' clicks stay: Select + L3 / R3 are shortcuts too)
+            g.wButtons &= WORD(XINPUT_GAMEPAD_BACK | XINPUT_GAMEPAD_LEFT_THUMB | XINPUT_GAMEPAD_RIGHT_THUMB);
+            g.bLeftTrigger = 0; g.bRightTrigger = 0;
         }
-        else { r.selLeft = r.selRight = false; }
+        else { r.selLeft = r.selRight = r.selUp = r.selDown = false; }
         ComputeButtons(g, buttons);
         ComputeAxes(g, axes);
         buttons[BK_Start] = false;   // only Player 1 pauses the game
@@ -879,13 +886,20 @@ extern "C" DWORD WINAPI Proxy_XInputGetState(DWORD userIndex, XINPUT_STATE* stat
     // a skin change can't also fire the D-pad's own action
     if (connected && fromGame && (pad.wButtons & XINPUT_GAMEPAD_BACK))
     {
-        static bool leftWas = false, rightWas = false;
+        static bool leftWas = false, rightWas = false, upWas = false, downWas = false;
         const bool l = (pad.wButtons & XINPUT_GAMEPAD_DPAD_LEFT) != 0;
         const bool r = (pad.wButtons & XINPUT_GAMEPAD_DPAD_RIGHT) != 0;
+        const bool u = (pad.wButtons & XINPUT_GAMEPAD_DPAD_UP) != 0;
+        const bool d = (pad.wButtons & XINPUT_GAMEPAD_DPAD_DOWN) != 0;
         if (l && !leftWas) { g_SkinRequest = -1; }
         if (r && !rightWas) { g_SkinRequest = 1; }
-        leftWas = l; rightWas = r;
-        pad.wButtons &= ~WORD(XINPUT_GAMEPAD_DPAD_UP | XINPUT_GAMEPAD_DPAD_DOWN | XINPUT_GAMEPAD_DPAD_LEFT | XINPUT_GAMEPAD_DPAD_RIGHT);
+        if (u && !upWas) { g_SkinRequest = 2; }      // Select + up: next colour variant
+        if (d && !downWas) { g_SkinRequest = 3; }    // Select + down: mixed colours
+        leftWas = l; rightWas = r; upWas = u; downWas = d;
+        // Select is the mod's shortcut button: while it's held nothing else reaches the game
+        // (the sticks' clicks stay: Select + L3 / R3 are shortcuts too)
+        pad.wButtons &= WORD(XINPUT_GAMEPAD_BACK | XINPUT_GAMEPAD_LEFT_THUMB | XINPUT_GAMEPAD_RIGHT_THUMB);
+        pad.bLeftTrigger = 0; pad.bRightTrigger = 0;
     }
     if (fromGame && InjectionReady()) { RoutePad(connected ? &pad : nullptr); }
     return result;
@@ -2425,7 +2439,7 @@ static DWORD WINAPI Worker(LPVOID)
             const std::wstring paths[] = {L"padrouter_skin_request.txt", g_ExeDir + L"\\ue4ss\\padrouter_skin_request.txt"};
             for (const auto& path : paths)
             {
-                if (FILE* f = _wfopen(path.c_str(), L"a")) { std::fputs(dir > 0 ? "next\n" : "prev\n", f); std::fclose(f); break; }
+                if (FILE* f = _wfopen(path.c_str(), L"a")) { std::fputs(dir == 2 ? "up\n" : dir == 3 ? "down\n" : dir > 0 ? "next\n" : "prev\n", f); std::fclose(f); break; }
             }
         }
         for (int which = 0; which < 2; ++which)
@@ -2451,7 +2465,7 @@ static DWORD WINAPI Worker(LPVOID)
                 {
                     if (FILE* f = _wfopen(path.c_str(), L"a"))
                     {
-                        std::fprintf(f, "%s%d\n", dir > 0 ? "next" : "prev", which + 3);
+                        std::fprintf(f, "%s%d\n", dir == 2 ? "up" : dir == 3 ? "down" : dir > 0 ? "next" : "prev", which + 3);
                         std::fclose(f);
                         break;
                     }

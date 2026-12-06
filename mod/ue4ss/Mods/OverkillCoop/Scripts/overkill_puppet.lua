@@ -429,6 +429,7 @@ local function stop(i, why)
         if pp.faction0 ~= nil then pcall(function() n.m_faction = pp.faction0 end) end
         if pp.ctrlYaw0 ~= nil then pcall(function() n.bUseControllerRotationYaw = pp.ctrlYaw0 end) end
         if pp.orient ~= nil then pcall(function() n.CharacterMovement.bOrientRotationToMovement = pp.orient end) end
+        if pp.desired0 ~= nil then pcall(function() n.CharacterMovement.bUseControllerDesiredRotation = pp.desired0 end) end
         if pp.rotRate0 then pcall(function() n.CharacterMovement.RotationRate = pp.rotRate0 end) end
         if CFG.PUPPET_MIND_BACK ~= false then brain(n, true) end
     end
@@ -629,6 +630,21 @@ local function start(i, p, pc, pawn, n)
     pcall(function() pp.ctrlYaw0 = n.bUseControllerRotationYaw; n.bUseControllerRotationYaw = false end)
     pcall(function() local em = equipOf(n); if em then em:RequestFirstWeaponEquipped(0, false) end end)
     pcall(function() pp.orient = n.CharacterMovement.bOrientRotationToMovement; n.CharacterMovement.bOrientRotationToMovement = true end)
+    -- (taken in the middle of a fight: they stayed in their combat stance, turned to where
+    -- their AI looked and aiming, and couldn't turn freely)
+    pcall(function() pp.desired0 = n.CharacterMovement.bUseControllerDesiredRotation; n.CharacterMovement.bUseControllerDesiredRotation = false end)
+    state.puppetCalm = state.puppetCalm or function(n2)
+        pcall(function()
+            local em = n2.m_pEquipmentManagerComponent
+            for _, w in ipairs(em and em:GetCurrentWeapons() or {}) do
+                local ww = w
+                if type(w) == "userdata" and not valid(w) then pcall(function() ww = w:get() end) end
+                if valid(ww) and ww.m_bIsAiming then pcall(function() ww:SetAiming(false, 0) end) end
+            end
+        end)
+        pcall(function() if n2.CharacterMovement.bUseControllerDesiredRotation then n2.CharacterMovement.bUseControllerDesiredRotation = false end end)
+    end
+    pcall(state.puppetCalm, n)
     -- (some bodies turn very slowly or not at all on their own: a boss's turn rate is raised
     -- while driven, put back after)
     pcall(function()
@@ -746,7 +762,7 @@ OK.addTickJob("puppet", 0.0, function()
                 if now >= pp.stopAt then
                     pp.stopAt = now + 0.25
                     -- (no target or focus held while you walk them: they turn the way you go)
-                    if not pp.aiUntil then pcall(function() n:GetController():K2_ClearFocus() end) end
+                    if not pp.aiUntil then pcall(function() n:GetController():K2_ClearFocus() end); pcall(state.puppetCalm, n) end
                     -- (not while their own attack runs: stopping their mind every quarter second
                     -- cut the attack routine off before it got going)
                     if not pp.aiUntil then brain(n, false) end

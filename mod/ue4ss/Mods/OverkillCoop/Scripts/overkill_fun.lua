@@ -554,43 +554,56 @@ end)()
                 set = function(v) skin[slot].parts[part] = BYLABEL[v] or "Normal"; changed() end })
         end
     end
-    -- Select + D-pad on any pad, for that player only:
+    -- Select + D-pad, for that player only:
     --   Up    = next colour variant, the whole skin (body, head and jetpack together)
     --   Down  = a random mix of variants (body / head / jetpack each their own), same skin
-    --   Left / Right (Player 1; pads 2-4 already have it) = previous / next skin, the look
-    --   only: the skin picked at the mothership stays saved
+    --   Left / Right (Player 1; pads 2-4 go through the pad DLL) = previous / next skin, the
+    --   look only: the skin picked at the mothership stays saved
+    -- Pads 2-4 come from the pad DLL (padrouter_skin_request.txt: "up2", "down3"...)
+    state.skinVariant = function(slot, how)
+        local sk = skin[slot]
+        if not sk then return end
+        if how == "up" then
+            local cur, idx = LABEL[sk.parts.body] or "Normal", 1
+            for n, o in ipairs(OPTS) do if o == cur then idx = n end end
+            local nxt = BYLABEL[OPTS[(idx % #OPTS) + 1]] or "Normal"
+            for _, part in ipairs(PARTS) do sk.parts[part] = nxt end
+            if state.toast then pcall(state.toast, string.format("Player %d: %s", slot, LABEL[nxt] or nxt), 2) end
+        else
+            for _, part in ipairs(PARTS) do sk.parts[part] = BYLABEL[OPTS[math.random(#OPTS)]] or "Normal" end
+            if state.toast then pcall(state.toast, string.format("Player %d: mixed colours", slot), 2) end
+        end
+        sk.applied = nil
+        pcall(applySkin, slot)
+        flog("Player %d skin colours: Select + %s", slot, how)
+    end
     local padWas = {}
-    OK.addTickJob("skinPad", 0.05, function()
-        if CFG.SKIN_PAD == false or state.trainerOpen then return end
-        local pcs = controllers()
-        for slot2 = 3, 4 do if state.extraPlayers and valid(state.extraPlayers[slot2]) then pcs[slot2] = state.extraPlayers[slot2] end end
-        for slot, pc in pairs(pcs) do
-            if valid(pc) then
-                local sel = OK.kbDown(pc, "Gamepad_Special_Left")
-                padWas[slot] = padWas[slot] or {}
-                local w = padWas[slot]
-                for _, k in ipairs({ "Gamepad_DPad_Up", "Gamepad_DPad_Down", "Gamepad_DPad_Left", "Gamepad_DPad_Right" }) do
-                    local d = sel and OK.kbDown(pc, k) or false
-                    if d and not w[k] then
-                        local sk = skin[slot]
-                        if k == "Gamepad_DPad_Up" and sk then
-                            local cur, idx = LABEL[sk.parts.body] or "Normal", 1
-                            for n, o in ipairs(OPTS) do if o == cur then idx = n end end
-                            local nxt = BYLABEL[OPTS[(idx % #OPTS) + 1]] or "Normal"
-                            for _, part in ipairs(PARTS) do sk.parts[part] = nxt end
-                            sk.applied = nil; pcall(applySkin, slot)
-                            if state.toast then pcall(state.toast, string.format("Player %d: %s", slot, LABEL[nxt] or nxt), 2) end
-                        elseif k == "Gamepad_DPad_Down" and sk then
-                            for _, part in ipairs(PARTS) do sk.parts[part] = BYLABEL[OPTS[math.random(#OPTS)]] or "Normal" end
-                            sk.applied = nil; pcall(applySkin, slot)
-                            if state.toast then pcall(state.toast, string.format("Player %d: mixed colours", slot), 2) end
-                        elseif slot == 1 and state.cycleP1Look then
-                            pcall(state.cycleP1Look, k == "Gamepad_DPad_Right" and 1 or -1)
-                        end
-                    end
-                    w[k] = d
-                end
+    local selOff = nil      -- Player 1's body while Select is held (its own buttons paused)
+    OK.addTickJob("skinPad", 0.03, function()
+        local pc = OK.player1Controller()
+        if CFG.SKIN_PAD == false or not valid(pc) then return end
+        local sel = OK.kbDown(pc, "Gamepad_Special_Left") and not state.trainerOpen
+        -- Select is the mod's shortcut button: while it's held, Player 1's own buttons are
+        -- paused on foot (in the saucer that made the game drop every held button)
+        if CFG.SELECT_BLOCKS_GAME ~= false then
+            local pawn = getPawn(pc)
+            local onFoot = valid(pawn) and not OK.nameOf(pawn):find("UFO", 1, true)
+            if sel and onFoot and not selOff then
+                pcall(function() pawn:DisableInput(pc) end)
+                selOff = { pawn = pawn, pc = pc }
+            elseif selOff and (not sel or not valid(selOff.pawn)) then
+                if valid(selOff.pawn) then pcall(function() selOff.pawn:EnableInput(selOff.pc) end) end
+                selOff = nil
             end
+        end
+        for _, k in ipairs({ "Gamepad_DPad_Up", "Gamepad_DPad_Down", "Gamepad_DPad_Left", "Gamepad_DPad_Right" }) do
+            local d = sel and OK.kbDown(pc, k) or false
+            if d and not padWas[k] then
+                if k == "Gamepad_DPad_Up" then state.skinVariant(1, "up")
+                elseif k == "Gamepad_DPad_Down" then state.skinVariant(1, "down")
+                elseif state.cycleP1Look then pcall(state.cycleP1Look, k == "Gamepad_DPad_Right" and 1 or -1) end
+            end
+            padWas[k] = d
         end
     end)
     OK.onWorldChange(function() texCache = {}; for s2 = 1, 4 do skin[s2].pawnKey = nil end end)
@@ -1009,7 +1022,7 @@ add({ key = "f_braincol", page = P_FUN, label = "Brain colours and DNA like the 
 -- the brain's own colour picture, swapped for one of the game's unused coloured ones
 local function paintBrain(b, colour)
     local tex = StaticFindObject(string.format(BRAIN_TEX, colour, colour))
-    if not valid(tex) then return false end
+    if not valid(tex) then logOnce("brainTexMiss", "brain colours: the %s brain picture isn't loaded", colour) return false end
     local done = false
     pcall(function()
         local arr = b:K2_GetComponentsByClass(StaticFindObject("/Script/Engine.PrimitiveComponent"))
@@ -1022,21 +1035,38 @@ local function paintBrain(b, colour)
                 for m = 0, nmat - 1 do
                     pcall(function()
                         local mat = v:GetMaterial(m)
-                        local base = mat:GetBaseMaterial()
-                        local names = {}
-                        for k = 0, 8 do
-                            local e = StaticFindObject(OK.nameOf(base):gsub("^%S+%s+", "") .. ":MaterialExpressionTextureSampleParameter2D_" .. k)
-                            if valid(e) then pcall(function() names[#names + 1] = e.ParameterName:ToString() end) end
-                        end
+                        -- the material instance's own picture settings (name and picture): the one
+                        -- holding a brain picture is the colour
+                        local slots = {}
+                        pcall(function()
+                            mat.TextureParameterValues:ForEach(function(_, e)
+                                local ev = e:get()
+                                local pn, pv = nil, nil
+                                pcall(function() pn = ev.ParameterInfo.Name:ToString() end)
+                                pcall(function() pv = ev.ParameterValue end)
+                                if pn then slots[#slots + 1] = { name = pn, tex = valid(pv) and OK.nameOf(pv) or "" } end
+                            end)
+                        end)
+                        local desc = {}
+                        for _, sl in ipairs(slots) do desc[#desc + 1] = sl.name .. "=" .. (sl.tex:match("([^/%.]+)$") or sl.tex) end
+                        logOnce("brainSlots", "brain material %s: pictures %s", OK.nameOf(mat), table.concat(desc, ", "))
                         local mid = v:CreateDynamicMaterialInstance(m, mat)
-                        for _, pn in ipairs(names) do
-                            local cur = nil
-                            pcall(function() cur = mid:K2_GetTextureParameterValue(FName(pn)) end)
-                            local cn = valid(cur) and OK.nameOf(cur) or ""
-                            -- (only the colour picture: the brain's normal and other maps stay)
-                            if cn:find("Brain", 1, true) and (cn:find("_c", 1, true) or cn:find("_C", 1, true)) then
-                                mid:SetTextureParameterValue(FName(pn), tex)
+                        for _, sl in ipairs(slots) do
+                            local t = sl.tex:lower()
+                            -- (the colour picture: Pickup_Brain_c..., not its _n / _s maps)
+                            if t:find("brain", 1, true) and t:find("_c", 1, true) then
+                                mid:SetTextureParameterValue(FName(sl.name), tex)
                                 done = true
+                            end
+                        end
+                        -- (no picture named like a brain's colour: the setting named like one)
+                        if not done then
+                            for _, sl in ipairs(slots) do
+                                local nl = sl.name:lower()
+                                if nl:find("color", 1, true) or nl:find("colour", 1, true) or nl:find("diffuse", 1, true) or nl:find("albedo", 1, true) or nl:find("base", 1, true) then
+                                    mid:SetTextureParameterValue(FName(sl.name), tex)
+                                    done = true
+                                end
                             end
                         end
                     end)
@@ -1045,6 +1075,27 @@ local function paintBrain(b, colour)
         end
     end)
     return done
+end
+-- who a brain came from: its owner or instigator if the game set one, else the nearest
+-- person, dead or alive (dead bodies weren't in the list before, so every brain was "nobody")
+local function brainSource(b)
+    local who = nil
+    pcall(function() local o = b:GetOwner(); if valid(o) and o.Mesh then who = o end end)
+    if not who then pcall(function() local o = b:GetInstigator(); if valid(o) then who = o end end) end
+    if who then return who end
+    local bl = locOf(b)
+    if not bl then return nil end
+    local best, bd = nil, 700 * 700
+    for _, n in ipairs(FindAllOf("Character") or {}) do
+        if valid(n) and not OK.nameOf(n):find("CharacterPlayer", 1, true) then
+            local l = locOf(n)
+            if l then
+                local d = dist2(l, bl)
+                if d < bd then best, bd = n, d end
+            end
+        end
+    end
+    return best
 end
 OK.addTickJob("funBrains", 0.25, function()
     if brains.mode ~= "On" then return end
@@ -1063,16 +1114,7 @@ OK.addTickJob("funBrains", 0.25, function()
         local k = valid(b) and OK.keyOf(b)
         if k and not brains.done[k] then
             brains.done[k] = true
-            local bl = locOf(b)
-            -- who it came from: the nearest body
-            local who, bd = nil, 600 * 600
-            for _, n in ipairs(wx().npcList and wx().npcList() or {}) do
-                local l = valid(n) and locOf(n)
-                if l and bl then
-                    local d = dist2(l, bl)
-                    if d < bd then who, bd = n, d end
-                end
-            end
+            local who = brainSource(b)
             local pick = alive and { "green", 25 } or { "blue", 10 }   -- civilians and anyone else
             if who then
                 local nm = OK.nameOf(who):lower()

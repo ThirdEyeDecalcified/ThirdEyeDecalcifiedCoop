@@ -205,7 +205,7 @@ local CFG = {
     P2_BRACKET_SHARED = false,        -- (off: it turned Player 2's cyan bracket gold)
     P2_ARCS_FOLLOW_GAME = true,       -- the arcs go on what the game's PK is aimed at for Player 2 (what RB grabs), when it has one
     CAM_WATCH_AUTO = false,           -- (test) once per session, 40 s after Player 2 joins: the DLL logs which game code reads Player 1's camera
-    KEEP_PRIMARY_P1 = true,           -- keep the game's primary player on Player 1: the game hands it to Player 2 when they join, and then the NPCs and cars around Player 1 stopped being real (no hits, cars driven through), both radars followed P2 and P1's jetpack reacted to P2's boost
+    KEEP_PRIMARY_P1 = false,          -- (off again: it didn't fix the radars or the half-real NPCs, and the crashes came back with it on)            -- keep the game's primary player on Player 1: the game hands it to Player 2 when they join, and then the NPCs and cars around Player 1 stopped being real (no hits, cars driven through), both radars followed P2 and P1's jetpack reacted to P2's boost
     RADAR_OWN_CENTER = true,          -- (test) each radar is updated around its own player (P1's followed P2)
     RADAR_OWN_TURN = false,           -- (test, off) also turn each radar with its own player's camera
     TEST_RECORDER = true,             -- (test) remember the last 12 s of targeting; Guide button / Ctrl+F8 writes it to the log
@@ -261,8 +261,22 @@ state.onP2Leave = function(fn) state.p2Leaves[#state.p2Leaves + 1] = fn end
 -- overkill_coop_log_prev.txt), so the log survives a crash and a restart.
 local LogFile = nil
 pcall(function()
-    os.remove("overkill_coop_log_prev.txt")
-    os.rename("overkill_coop_log.txt", "overkill_coop_log_prev.txt")
+    -- the last five runs are kept: overkill_coop_log_prev.txt (the run before), then _prev2 to
+    -- _prev5. Copied, not renamed: a rename failed while the file was still open, and the run
+    -- before a crash was lost.
+    local function copyFile(from, to)
+        local f = io.open(from, "rb")
+        if not f then return false end
+        local data = f:read("*a")
+        f:close()
+        local g = io.open(to, "wb")
+        if not g then return false end
+        g:write(data or "")
+        g:close()
+        return true
+    end
+    for n = 5, 2, -1 do copyFile("overkill_coop_log_prev" .. (n == 2 and "" or (n - 1)) .. ".txt", "overkill_coop_log_prev" .. n .. ".txt") end
+    copyFile("overkill_coop_log.txt", "overkill_coop_log_prev.txt")
     LogFile = io.open("overkill_coop_log.txt", "w")
     if LogFile then LogFile:setvbuf("line") end
 end)
@@ -720,6 +734,15 @@ end
 ------------------------------------------------------------------------------------------
 local function spawnPlayer2()
     log("=== SPAWN PLAYER 2 requested ===")
+    -- (joining and leaving over and over, quickly, crashed the game: a few seconds between
+    -- each, so the last one is fully set up or taken apart first)
+    local gap = CFG.JOIN_LEAVE_GAP or 6
+    if os.clock() - (state.joinLeaveAt or -100) < gap then
+        log("Player 2 join: too soon after the last join / leave (%.0f s), wait a moment", gap)
+        if state.toast then pcall(state.toast, "Wait a moment before joining again", 3) end
+        return
+    end
+    state.joinLeaveAt = os.clock()
 
     local world = getWorld()
     if not world then log("FAIL: no World found (are you in a map?)"); return end
@@ -857,6 +880,7 @@ end
 
 local function removePlayer2()
     log("=== REMOVE PLAYER 2 requested ===")
+    state.joinLeaveAt = os.clock()
     -- Players 3 and 4 go first (otherwise they'd move up into Player 2's place)
     if state.removeExtraPlayers then pcall(state.removeExtraPlayers) end
     if not valid(state.p2) then
@@ -956,7 +980,17 @@ RegisterKeyBind(Key.T, { ModifierKey.CONTROL }, function() state.teleportToP1() 
 
 RegisterKeyBind(Key.T, { ModifierKey.CONTROL, ModifierKey.SHIFT }, function() state.teleportToP2() end)
 
+-- (pressed too soon after a join: refused, see spawnPlayer2)
+state.leaveTooSoon = function()
+    if valid(state.p2) and os.clock() - (state.joinLeaveAt or -100) < (CFG.JOIN_LEAVE_GAP or 6) then
+        log("Player leave: too soon after the last join, wait a moment")
+        if state.toast then pcall(state.toast, "Wait a moment before leaving again", 3) end
+        return true
+    end
+    return false
+end
 state.removeLastPlayer = function()
+    if state.leaveTooSoon() then return end
     runGame("removePlayer2", function()
         local ex = state.extraPlayers or {}
         if state.partyRemove and valid(ex[4]) then state.partyRemove(4) return end
@@ -4180,6 +4214,8 @@ state.recBuf = {}
 state.snapshot = function(why)
     state.snapN = (state.snapN or 0) + 1
     log("===== SNAPSHOT %d (%s): the last 12 seconds, oldest first =====", state.snapN, why or "?")
+    -- and a screenshot, with the HUD, the game's own way (DH\Saved\Screenshots\WindowsNoEditor)
+    if CFG.SNAPSHOT_SCREENSHOT ~= false then pcall(runConsole, CFG.SNAPSHOT_SHOT_CMD or "shot showui") end
     local now = os.clock()
     for _, e in ipairs(state.recBuf) do log("  -%4.1fs  %s", now - e.t, e.s) end
     pcall(function()
@@ -7378,8 +7414,10 @@ addTickJob("padSpawn", 0.25, function()
         d:close()
         os.remove("padrouter_dropout_request.txt")
         if valid(state.p2) then
-            log("Start held on pad 2: Player 2 drops out (Start again to rejoin)")
-            runGame("padDropOut", removePlayer2)
+            if not state.leaveTooSoon() then
+                log("Start held on pad 2: Player 2 drops out (Start again to rejoin)")
+                runGame("padDropOut", removePlayer2)
+            end
         end
     end
     -- the DLL: Select + D-pad left/right on pad 2 = Player 2's skin (the D-pad is kept from the game)
@@ -7391,6 +7429,11 @@ addTickJob("padSpawn", 0.25, function()
         for word, who in text:gmatch("(%a+)(%d?)") do
             local dir = word == "next" and 1 or (word == "prev" and -1 or nil)
             local slot = tonumber(who)
+            -- Select + up / down: that player's colour variants
+            if (word == "up" or word == "down") and state.skinVariant then
+                local sl = slot or 2
+                runGame("padVariant" .. sl, function() state.skinVariant(sl, word) end)
+            end
             if dir and slot and slot >= 3 then
                 runGame("padSkin" .. slot, function() state.extraSkin(slot, dir) end)   -- pads 3 / 4
             elseif dir and valid(state.p2) and state.cycleP2Skin then
@@ -8347,8 +8390,13 @@ log("Keys: Ctrl+Y add Player 2 | Ctrl+I remove Player 2 | Ctrl+T bring P2 to P1 
                 made = made + 1
                 if state.trGuards == "On" and state.makeGuard then pcall(state.makeGuard, a, pawn) end
                 -- (the trainer's spawn size)
+                -- (a moment after it's made, and never a boss: shrinking Robo-Prez as he was made
+                -- crashed the game)
                 local sx = tonumber((state.trSpawnScale or ""):match("x([%d%.]+)"))
-                if sx and sx ~= 1 then pcall(function() a:SetActorScale3D({ X = sx, Y = sx, Z = sx }) end) end
+                local boss = label:find("Boss", 1, true) or label:find("Robo", 1, true) or label:find("Armquist", 1, true) or label:find("Silhouette", 1, true)
+                if sx and sx ~= 1 and (not boss or CFG.SCALE_BOSSES == true) then
+                    later(1.0, "spawnScale", function() if valid(a) then pcall(function() a:SetActorScale3D({ X = sx, Y = sx, Z = sx }) end) end end)
+                elseif sx and sx ~= 1 then log("Trainer: %s keeps its own size (bosses aren't resized)", label) end
             elseif i == 1 then
                 log("Trainer: spawning %s failed: %s", label, tostring(a))
             end
@@ -9780,7 +9828,7 @@ log("Keys: Ctrl+Y add Player 2 | Ctrl+I remove Player 2 | Ctrl+T bring P2 to P1 
                 pcall(function() state.p2:Possess(p2walker) end)
                 pcall(function() p2walker:SetActorHiddenInGame(false) end)
                 pcall(function() p2walker:SetActorEnableCollision(true) end)
-                if okL then teleportPawn(p2walker, { X = loc.X, Y = loc.Y, Z = loc.Z - 600 }, { Pitch = 0, Yaw = 0, Roll = 0 }) end
+                if okL then teleportPawn(p2walker, state.exitSpot(p2ufo, p2walker, loc), { Pitch = 0, Yaw = 0, Roll = 0 }) end
             end
             pcall(function() p2ufo:K2_DestroyActor() end)
             p2ufo, p2walker = nil, nil
@@ -9788,6 +9836,25 @@ log("Keys: Ctrl+Y add Player 2 | Ctrl+I remove Player 2 | Ctrl+T bring P2 to P1 
         end
     end
 
+    -- the ground under a spot (a trace straight down, past the saucer and the walker): where
+    -- Crypto is put when he gets out (6 m under a landed saucer was under the ground)
+    state.groundBelow = function(loc, ignore)
+        local hitAt = nil
+        pcall(function()
+            local hit = {}
+            local okT = StaticFindObject("/Script/Engine.Default__KismetSystemLibrary"):LineTraceSingle(getWorld(),
+                { X = loc.X, Y = loc.Y, Z = loc.Z + 50 }, { X = loc.X, Y = loc.Y, Z = loc.Z - 30000 }, 0, false, ignore or {}, 0, hit, true,
+                { R = 0, G = 0, B = 0, A = 0 }, { R = 0, G = 0, B = 0, A = 0 }, 0)
+            local hp = hit.ImpactPoint or hit.Location
+            if okT and hp and type(hp.Z) == "number" then hitAt = { X = hp.X, Y = hp.Y, Z = hp.Z } end
+        end)
+        return hitAt
+    end
+    state.exitSpot = function(ufo, walker, loc)
+        local g = state.groundBelow(loc, { ufo, walker })
+        if g then return { X = g.X, Y = g.Y, Z = g.Z + (CFG.EXIT_LIFT or 120) } end
+        return { X = loc.X, Y = loc.Y, Z = loc.Z - 300 }
+    end
     -- Player 1 saucer (same idea as Player 2's, for a quick saucer anywhere).
     local p1ufo, p1walker = nil, nil
     onWorldChange(function() p1ufo, p1walker = nil, nil end)
@@ -9823,7 +9890,7 @@ log("Keys: Ctrl+Y add Player 2 | Ctrl+I remove Player 2 | Ctrl+T bring P2 to P1 
                 pcall(function() pc:Possess(p1walker) end)
                 pcall(function() p1walker:SetActorHiddenInGame(false) end)
                 pcall(function() p1walker:SetActorEnableCollision(true) end)
-                if okL then teleportPawn(p1walker, { X = loc.X, Y = loc.Y, Z = loc.Z - 600 }, { Pitch = 0, Yaw = 0, Roll = 0 }) end
+                if okL then teleportPawn(p1walker, state.exitSpot(p1ufo, p1walker, loc), { Pitch = 0, Yaw = 0, Roll = 0 }) end
             end
             pcall(function() p1ufo:K2_DestroyActor() end)
             p1ufo, p1walker = nil, nil
@@ -10421,7 +10488,12 @@ log("Keys: Ctrl+Y add Player 2 | Ctrl+I remove Player 2 | Ctrl+T bring P2 to P1 
                 local ak = "act_" .. k
                 PAGE_OF[ak] = page
                 local def = (state.trDefault and state.trDefault[k]) or opts[1]
-                row(ak, state.trLabel[k] or k, { cur, def }, cur, function(v)
+                -- (the row's whole list, as on its own page: { now, default } alone couldn't change
+                -- a saved row that's on its default, both choices were the same)
+                local full = {}
+                for _, o in ipairs(opts) do full[#full + 1] = o end
+                if #full == 0 then full = { cur, def } end
+                row(ak, state.trLabel[k] or k, full, cur, function(v)
                     if v == nil or v == "" then return end
                 local ok, err = pcall(state.trApply[k], v)
                     if ok then
@@ -10798,7 +10870,8 @@ log("Keys: Ctrl+Y add Player 2 | Ctrl+I remove Player 2 | Ctrl+T bring P2 to P1 
         -- Y: this row back to its default (the first choice in its list)
         if edge(pc, "Gamepad_FaceButton_Top") and c and opts and opts[1] and not NO_DEFAULT[key] and menu.actions[key] then
             local def = opts[1]
-            if key:sub(1, 4) == "act_" then def = opts[2] or opts[1] end   -- Active page: { now, default }
+            -- (Active page: the row's own default)
+            if key:sub(1, 4) == "act_" then def = (state.trDefault and state.trDefault[key:sub(5)]) or opts[1] end
             if not def:find("^%(") then
                 pcall(function() c:SetSelectedOption(def) end)
                 menu.last[key] = def
