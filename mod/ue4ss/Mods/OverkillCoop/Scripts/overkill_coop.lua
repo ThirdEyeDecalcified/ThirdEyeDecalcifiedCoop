@@ -10858,7 +10858,10 @@ OverkillCoop = {
                     f:close()
                     os.remove(path)
                     local pad = txt:match("snapshot(%d)")
-                    if pad then state.snapshot("Guide button, pad " .. pad) end
+                    if pad then
+                        state.snapshot("Guide button, pad " .. pad)
+                        if state.toast then pcall(state.toast, string.format("Bug marked in the log (#%d)", state.snapN or 0), 3) end
+                    end
                 end
             end
         end
