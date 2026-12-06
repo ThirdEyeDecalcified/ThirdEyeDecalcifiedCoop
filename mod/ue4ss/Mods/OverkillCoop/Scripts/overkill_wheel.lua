@@ -6249,6 +6249,12 @@ end)()
         { name = "Call Saucer", cost = "free", ready = true, beta = true, cast = "callsaucer", hidden = true,
           desc = "LT: your saucer comes to you, anywhere (LT again in the saucer: back on foot). Experimental." },
     }
+    -- made from two enemy weapons (their own shots, a separate power: the bosses' and turrets'
+    -- weapons are left as they are)
+    NEW[#NEW + 1] = { name = "Mass Pyro", cost = "3", ready = true, beta = true, cast = "masspyro",
+        desc = "LT: the Navy's shelling, called down where you aim. Everyone caught in the blast catches fire and runs." }
+    NEW[#NEW + 1] = { name = "Ball Lightning", cost = "2", ready = true, beta = true, cast = "balllightning",
+        desc = "LT: a gold and blue ball of lightning (the Tesla coil's) at who you aim at; it jumps to a few more, people first, then cars." }
     -- back on the wheel (they were taken off earlier; the code was kept)
     NEW[#NEW + 1] = { name = "Zero-G Cone", cost = "3", ready = true, beta = true, cast = "zerog",
         desc = "LT: everyone in a cone in front of you floats up and drifts." }
@@ -6260,6 +6266,8 @@ end)()
     -- (taken off the wheel: Super Baller Disc, and Call Saucer, which is L3 + R3 now)
     for k = #POWERS, 1, -1 do if POWERS[k].hidden then table.remove(POWERS, k) end end
     POWER_COLOR["Blink"] = { R = 0.4, G = 0.8, B = 1.0, A = 1 }
+    POWER_COLOR["Mass Pyro"] = { R = 1.0, G = 0.45, B = 0.05, A = 1 }
+    POWER_COLOR["Ball Lightning"] = { R = 1.0, G = 0.8, B = 0.2, A = 1 }
     POWER_COLOR["Swap Places"] = { R = 0.9, G = 0.5, B = 1.0, A = 1 }
 
     local function flash(at)
@@ -6402,6 +6410,159 @@ end)()
         local ok, err = pcall(fn, inSaucer and "On foot" or "Fly a saucer")
         wlog("P%d Call Saucer: %s (%s)", i, inSaucer and "back on foot" or "saucer called", ok and "ok" or tostring(err))
     end
+    -- the shot of one of the enemy weapons the mod knows (npc_guns.txt), by part of its name
+    local function enemyShot(part)
+        for nm, g in pairs(state.npcGuns or {}) do
+            if nm:find(part, 1, true) and g.proj then
+                local c = StaticFindObject(g.proj)
+                if valid(c) then return c end
+            end
+        end
+        return nil
+    end
+
+    -- Mass Pyro: the Navy support shelling (the boss's), brought down where you aim; whoever is
+    -- in the blast catches fire (the game's own burning: they flail and run)
+    CAST.masspyro = function(i, p, pc, pawn, pressed)
+        if not pressed then return end
+        local me = locOf(pawn)
+        local at, dir = aimHit(pc, pawn, CFG.MASS_PYRO_RANGE or 5000)
+        if not (me and dir) then return end
+        if not at then local r = 2500; at = { X = me.X + dir.X * r, Y = me.Y + dir.Y * r, Z = me.Z } end
+        if not spend(p, CFG.MASS_PYRO_COST or 3) then wlog("P%d: not enough concentration", i) return end
+        local cls = enemyShot("NavySupport")
+        local shot = nil
+        if cls then
+            local okF, pr = pcall(fireProjectile, cls, { X = at.X, Y = at.Y, Z = at.Z + 1200 }, at, pawn, 3500, 0)
+            shot = okF and pr or nil
+        end
+        local R = CFG.MASS_PYRO_RADIUS or 900
+        pcall(lightningRing, function() return { X = at.X, Y = at.Y, Z = at.Z + 20 } end, 6, function(f) return R * (0.3 + 0.7 * f) end, 0.6, 0)
+        after(CFG.MASS_PYRO_DELAY or 0.6, function()
+            local skip = playerKeys()
+            local n = 0
+            for _, m in ipairs(npcList()) do
+                local mk = valid(m) and OK.keyOf(m)
+                local ml = mk and not skip[mk] and locOf(m)
+                if ml and dist(ml, at) < R and math.abs(ml.Z - at.Z) < 400 and not (state.deadChar and state.deadChar(m)) then
+                    -- (out of any scripted pose first, so they can run)
+                    pcall(function() m:StopAnimMontage(nil) end)
+                    pcall(function() m.Mesh:SetAnimationMode(0) end)
+                    if ignite(m, pawn) then
+                        n = n + 1
+                        pcall(runAway, m, at, CFG.PYRO_ASH_SECONDS or 6)
+                    end
+                end
+            end
+            if not cls then pcall(gameExplosion, at, pawn) end
+            wlog("P%d Mass Pyro: %d set alight (%s)", i, n, cls and "the Navy's shelling" or "no Navy shot known yet: a plain blast")
+        end)
+    end
+
+    -- Ball Lightning: the Tesla coil's shot, gold and blue, jumping from one to the next
+    -- (people first, then cars); a person it kills is left a glowing yellow skeleton, and
+    -- everyone it hits flashes one for a moment, the Zap-O-Matic's way
+    local function flashSkeleton(n, col)
+        if not (valid(n) and state.glowSkeleton) then return end
+        local mesh = n.Mesh
+        local oldMesh, mats = nil, {}
+        pcall(function() oldMesh = mesh.SkeletalMesh end)
+        pcall(function()
+            local cnt = mesh:GetNumMaterials()
+            for k = 0, cnt - 1 do mats[k] = mesh:GetMaterial(k) end
+        end)
+        if not state.glowSkeleton(n, col, nil) then return end
+        after(CFG.BALL_FLASH_SECONDS or 0.35, function()
+            if not valid(n) then return end
+            if state.deadChar and state.deadChar(n) then
+                -- dead: stays a skeleton, cleared after a while
+                after(CFG.BALL_SKELETON_SECONDS or 10, function()
+                    if valid(n) then pcall(function() n:SetActorHiddenInGame(true) end); pcall(function() n:SetActorEnableCollision(false) end) end
+                end)
+                return
+            end
+            if valid(oldMesh) then pcall(function() mesh:SetSkeletalMesh(oldMesh, false) end) end
+            for k, m in pairs(mats) do if valid(m) then pcall(function() mesh:SetMaterial(k, m) end) end end
+        end)
+    end
+    CAST.balllightning = function(i, p, pc, pawn, pressed)
+        if not pressed then return end
+        local first = aimedNPC(pc, pawn, CFG.BALL_LIGHTNING_RANGE or 3000) or aimedCar(pc, pawn, CFG.BALL_LIGHTNING_RANGE or 3000)
+        if not first then wlog("P%d Ball Lightning: nobody in front of you", i) return end
+        if not spend(p, CFG.BALL_LIGHTNING_COST or 2) then wlog("P%d: not enough concentration", i) return end
+        local cls = enemyShot("TeslaCoil")
+        local GOLD = { R = 1.0, G = 0.78, B = 0.15, A = 1, op = 0.85, glow = 25 }
+        local BLUE = { R = 0.25, G = 0.6, B = 1.0, A = 1, op = 0.6, glow = 25 }
+        local hit, chain = {}, { first }
+        hit[OK.keyOf(first)] = true
+        local skip = playerKeys()
+        -- the jumps: nearest next one, people first, then cars
+        local jumps, reach = CFG.BALL_LIGHTNING_JUMPS or 4, CFG.BALL_LIGHTNING_REACH or 1300
+        for _ = 1, jumps do
+            local from = locOf(chain[#chain])
+            if not from then break end
+            local best, bd = nil, reach
+            for _, m in ipairs(npcList()) do
+                local mk = valid(m) and OK.keyOf(m)
+                if mk and not hit[mk] and not skip[mk] and not (state.deadChar and state.deadChar(m)) then
+                    local ml = locOf(m)
+                    if ml and dist(ml, from) < bd then best, bd = m, dist(ml, from) end
+                end
+            end
+            if not best then
+                bd = reach
+                for _, v in ipairs(carList()) do
+                    local vk = valid(v) and OK.keyOf(v)
+                    if vk and not hit[vk] then
+                        local vl = locOf(v)
+                        if vl and dist(vl, from) < bd then best, bd = v, dist(vl, from) end
+                    end
+                end
+            end
+            if not best then break end
+            hit[OK.keyOf(best)] = true
+            chain[#chain + 1] = best
+        end
+        local prev = pawn
+        for k, t in ipairs(chain) do
+            local src = prev
+            after(0.18 * (k - 1), function()
+                if not valid(t) then return end
+                local a0, b0 = locOf(src), locOf(t)
+                if not (a0 and b0) then return end
+                -- the Tesla coil's own shot along the jump
+                if cls then pcall(fireProjectile, cls, { X = a0.X, Y = a0.Y, Z = a0.Z + 60 }, { X = b0.X, Y = b0.Y, Z = b0.Z + 40 }, pawn, 4000, 0) end
+                -- the ball itself: gold, with a blue shell, flying the jump
+                local ball = spawnSphere(a0, 0.35, GOLD, true)
+                local shell = spawnSphere(a0, 0.55, BLUE, true)
+                local t0 = os.clock()
+                addJob("ballLightning", function()
+                    local f = math.min(1, (os.clock() - t0) / 0.16)
+                    local bl = valid(t) and locOf(t) or b0
+                    local at = { X = a0.X + (bl.X - a0.X) * f, Y = a0.Y + (bl.Y - a0.Y) * f, Z = a0.Z + 60 + (bl.Z - a0.Z - 20) * f }
+                    moveTo(ball, at); moveTo(shell, at)
+                    return f < 1
+                end, function() destroy(ball); destroy(shell) end)
+                pcall(arcTo, src, t, 0.3, { force = true })
+                after(0.16, function()
+                    if not valid(t) then return end
+                    pcall(lightningRing, function() return locOf(t) end, 4, function() return 90 end, 0.3, 0)
+                    local person = false
+                    pcall(function() person = valid(t.CharacterMovement) end)
+                    if person then
+                        hurt(t, CFG.BALL_LIGHTNING_DAMAGE or 45, pawn)
+                        pcall(flashSkeleton, t, { R = 1.0, G = 0.85, B = 0.1 })
+                    else
+                        hurt(t, CFG.BALL_LIGHTNING_CAR_DAMAGE or 120, pawn)
+                        pcall(fling, t, { X = 0, Y = 0, Z = 250 }, true)
+                    end
+                end)
+            end)
+            prev = t
+        end
+        wlog("P%d Ball Lightning: %d hit", i, #chain)
+    end
+
     -- L3 + R3 together (on foot, in the saucer, wheel open or not): call the saucer / back
     -- on foot. It was a power on the grid.
     local callHeld = {}
@@ -6971,7 +7132,8 @@ end)()
     -- ring, a curl at his feet, a line along the ground), and it was far too bright.
     local function handPoint(pawn)
         local p0 = nil
-        for _, sn in ipairs({ CFG.MIND_CHAIN_HAND or "r_hand_item_01_01SHJntSocket", "r_hand_item_01_01SHJnt", "hand_r", "RightHand" }) do
+        -- (his LEFT hand: the one the game's own mind powers lift)
+        for _, sn in ipairs({ CFG.MIND_CHAIN_HAND or "l_hand_item_01_01SHJntSocket", "l_hand_item_01_01SHJnt", "hand_l", "LeftHand" }) do
             if not p0 then pcall(function()
                 if pawn.Mesh:DoesSocketExist(FName(sn)) then p0 = pawn.Mesh:GetSocketLocation(FName(sn)) end
             end) end
@@ -7184,55 +7346,80 @@ end)()
         if CFG.MIND_LINK_MESH ~= false then pcall(linkMesh, pawn, n, col, CFG.MIND_LINK_SECONDS or 1.5) end
         -- (the borrowed ability carried over to a new cast, so it's always let go after)
         local oldPose = poses[OK.keyOf(pawn)]
-        poses[OK.keyOf(pawn)] = { pawn = pawn, untilT = os.clock() + (CFG.MIND_LINK_SECONDS or 1.5), target = n, ab = oldPose and oldPose.ab or nil }
+        poses[OK.keyOf(pawn)] = { pawn = pawn, untilT = os.clock() + (CFG.MIND_LINK_SECONDS or 1.5), target = n, ab = oldPose and oldPose.ab or nil,
+            linked = oldPose and oldPose.linked or false, dummy = oldPose and oldPose.dummy or nil }
         if not state.linkLogged then
             state.linkLogged = true
             wlog("Mind-link look: Crypto's effect %s, the target's %s (%s)", okS and "started" or "not started", okT and "started" or "not started", power)
         end
     end
     -- the hand pose: Crypto's animation is told a mental ability is on (Hypnotize's pose)
+    -- the hand pose: one of Crypto's own mind abilities (Forget's, by default) is really put
+    -- into "linking" the game's way (SetState with the change sent out, StartedMentalLink),
+    -- so his animation lifts his LEFT hand as it does for Forget. Its link points at an
+    -- invisible stand-in at the person's head, not the person (linking to a person made them
+    -- do the distraction dance), and its timer is held at the start, so its own effect never
+    -- happens: our power's effect is the real one. Let go after, the same way.
+    local function poseDummy(e)
+        if e.dummy and valid(e.dummy) then return e.dummy end
+        local at = locOf(e.pawn)
+        if not at then return nil end
+        local okD, d = pcall(function() return OK.getWorld():SpawnActor(StaticFindObject("/Script/Engine.StaticMeshActor"), at, { Pitch = 0, Yaw = 0, Roll = 0 }) end)
+        if not (okD and valid(d)) then return nil end
+        pcall(function() d.StaticMeshComponent:SetMobility(2) end)
+        pcall(function() d:SetActorEnableCollision(false) end)
+        pcall(function() d:SetActorHiddenInGame(true) end)
+        e.dummy = d
+        return d
+    end
+    local function poseRelease(e)
+        if e.ab and valid(e.ab) and e.linked then
+            pcall(function() e.ab:StoppedMentalLink(false) end)
+            pcall(function() e.ab:SetState(0, true) end)
+            pcall(function() e.ab.m_eAbilityState = 0; e.ab.m_pActiveTarget = nil; e.ab.m_fMentalLinkTimer = 0 end)
+        end
+        e.linked = false
+        if e.dummy and valid(e.dummy) then pcall(function() e.dummy:K2_DestroyActor() end) end
+        e.dummy = nil
+    end
     OK.addTickJob("mindPose", 0.0, function()
         local now = os.clock()
         for k, e in pairs(poses) do
-            local v = nil
-            pcall(function() v = e.pawn.Mesh:GetAnimInstance().m_pVariables end)
-            -- (his raised hand comes from a mental ability that's linking: the animation reads
-            -- that, not the values above, which it wrote over every frame. So his Hypnotize
-            -- ability is held "linking" to the person, its timer kept at the start so it
-            -- never takes hold, and let go after)
-            -- (off unless asked for: borrowing Distract never lifted his hand, and it made the
-            -- people the powers hit do the distraction dance)
-            if CFG.MIND_POSE_ABILITY == true and valid(e.pawn) and e.ab == nil then
+            if CFG.MIND_POSE_ABILITY ~= false and valid(e.pawn) and e.ab == nil then
                 e.ab = false
                 pcall(function()
                     local mental = subObj(e.pawn, "m_pMentalAbilityComponent")
                     for _, ab in ipairs(state.p2Abilities(mental)) do
-                        if valid(ab) and OK.nameOf(ab):find(CFG.MIND_POSE_FROM or "Hypnotize_Distract", 1, true) and (ab.m_eAbilityState or 0) == 0 then e.ab = ab break end
+                        if valid(ab) and OK.nameOf(ab):find(CFG.MIND_POSE_FROM or "Forget", 1, true) and (ab.m_eAbilityState or 0) == 0 then e.ab = ab break end
                     end
                 end)
                 if not state.poseAbLogged then state.poseAbLogged = true; wlog("Mind pose: %s", e.ab and ("from " .. OK.shortName(e.ab:GetClass())) or "no ability to borrow") end
             end
+            local over = now > e.untilT or not valid(e.pawn)
             if e.ab and valid(e.ab) then
-                if now > e.untilT or not valid(e.pawn) then
-                    pcall(function() e.ab.m_eAbilityState = 0; e.ab.m_pActiveTarget = nil; e.ab.m_fMentalLinkTimer = 0 end)
+                if over then poseRelease(e)
                 else
+                    local d = poseDummy(e)
+                    -- the stand-in follows the person's head
+                    if d and valid(e.target) then pcall(function()
+                        local h = e.target.Mesh:GetSocketLocation(FName("head"))
+                        if h and (h.X ~= 0 or h.Y ~= 0) then d:K2_SetActorLocation(h, false, {}, true) end
+                    end) end
                     pcall(function()
-                        e.ab.m_eAbilityState = 1
-                        if valid(e.target) then e.ab.m_pActiveTarget = e.target end
+                        if d then e.ab.m_pActiveTarget = d end
                         e.ab.m_fMentalLinkTimer = 0
+                        if not e.linked then
+                            e.ab:SetState(1, true)
+                            pcall(function() e.ab:StartedMentalLink() end)
+                            e.linked = true
+                            if not state.poseLinkLogged then state.poseLinkLogged = true; wlog("Mind pose: %s linking (state %s)", OK.shortName(e.ab:GetClass()), tostring(e.ab.m_eAbilityState)) end
+                        elseif e.ab.m_eAbilityState ~= 1 then
+                            e.ab:SetState(1, true)
+                        end
                     end)
                 end
             end
-            if now > e.untilT or not valid(e.pawn) then
-                if v then pcall(function() v.m_bMentalAbilityIsActive = false end) end
-                poses[k] = nil
-            elseif v then
-                pcall(function()
-                    v.m_bMentalAbilityIsActive = true
-                    v.m_eMentalAbilityPosture = POSTURE_HYPNO
-                    if valid(e.target) then v.m_pMentalAbilityCurrentTarget = e.target end
-                end)
-            end
+            if over then poses[k] = nil end
         end
     end)
     local plainMark = mark

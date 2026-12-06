@@ -3371,6 +3371,9 @@ state.setSkinFor = function(slot, tag)
     idx = idx or 1
     if idx ~= want then runGame("skin", function() cycleSkin(pc, want - idx, label) end) end
 end
+-- Player 1's look one skin on (Select + D-pad left / right on pad 1): the look only, never
+-- the save
+state.cycleP1Look = function(dir) runGame("skin", function() cycleSkin(player1Controller(), dir, "P1V") end) end
 state.skinOf = function(slot)
     local list = loadSkinList()
     local idx = state.skinIdx and state.skinIdx[slot == 1 and "P1V" or ("P" .. slot)]

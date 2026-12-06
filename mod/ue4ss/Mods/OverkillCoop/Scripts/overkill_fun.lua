@@ -554,6 +554,45 @@ end)()
                 set = function(v) skin[slot].parts[part] = BYLABEL[v] or "Normal"; changed() end })
         end
     end
+    -- Select + D-pad on any pad, for that player only:
+    --   Up    = next colour variant, the whole skin (body, head and jetpack together)
+    --   Down  = a random mix of variants (body / head / jetpack each their own), same skin
+    --   Left / Right (Player 1; pads 2-4 already have it) = previous / next skin, the look
+    --   only: the skin picked at the mothership stays saved
+    local padWas = {}
+    OK.addTickJob("skinPad", 0.05, function()
+        if CFG.SKIN_PAD == false or state.trainerOpen then return end
+        local pcs = controllers()
+        for slot2 = 3, 4 do if state.extraPlayers and valid(state.extraPlayers[slot2]) then pcs[slot2] = state.extraPlayers[slot2] end end
+        for slot, pc in pairs(pcs) do
+            if valid(pc) then
+                local sel = OK.kbDown(pc, "Gamepad_Special_Left")
+                padWas[slot] = padWas[slot] or {}
+                local w = padWas[slot]
+                for _, k in ipairs({ "Gamepad_DPad_Up", "Gamepad_DPad_Down", "Gamepad_DPad_Left", "Gamepad_DPad_Right" }) do
+                    local d = sel and OK.kbDown(pc, k) or false
+                    if d and not w[k] then
+                        local sk = skin[slot]
+                        if k == "Gamepad_DPad_Up" and sk then
+                            local cur, idx = LABEL[sk.parts.body] or "Normal", 1
+                            for n, o in ipairs(OPTS) do if o == cur then idx = n end end
+                            local nxt = BYLABEL[OPTS[(idx % #OPTS) + 1]] or "Normal"
+                            for _, part in ipairs(PARTS) do sk.parts[part] = nxt end
+                            sk.applied = nil; pcall(applySkin, slot)
+                            if state.toast then pcall(state.toast, string.format("Player %d: %s", slot, LABEL[nxt] or nxt), 2) end
+                        elseif k == "Gamepad_DPad_Down" and sk then
+                            for _, part in ipairs(PARTS) do sk.parts[part] = BYLABEL[OPTS[math.random(#OPTS)]] or "Normal" end
+                            sk.applied = nil; pcall(applySkin, slot)
+                            if state.toast then pcall(state.toast, string.format("Player %d: mixed colours", slot), 2) end
+                        elseif slot == 1 and state.cycleP1Look then
+                            pcall(state.cycleP1Look, k == "Gamepad_DPad_Right" and 1 or -1)
+                        end
+                    end
+                    w[k] = d
+                end
+            end
+        end
+    end)
     OK.onWorldChange(function() texCache = {}; for s2 = 1, 4 do skin[s2].pawnKey = nil end end)
     -- a new skin on a player: the colour styles start again from that skin's own pictures (they
     -- were kept from the old skin and put the old skin back, recoloured)
@@ -947,18 +986,79 @@ end)
 ------------------------------------------------------------------------------------------
 -- FUN: brain colours worth different DNA (by who the brain came from)
 ------------------------------------------------------------------------------------------
-local brains = { mode = "Off", done = {} }
+local brains = { mode = "Off", done = {}, extractAt = {} }
 OK.onWorldChange(function() brains.done = {} end)
-local BRAIN_KINDS = {
-    { words = { "majestic", "agent" }, col = "Gold", mult = 5 },
-    { words = { "scientist" }, col = "Purple", mult = 3 },
-    { words = { "soldier", "military", "army" }, col = "Green", mult = 2 },
-    { words = { "police", "cop" }, col = "Blue", mult = 1.5 },
+-- the original game's tiers: what a brain is worth and its colour, by who it came from and
+-- whether they were alive (Extract Brain) or dead (dropped)
+--   blue 10: dead civilians | green 25: living civilians, police, dead soldiers, dead Majestic
+--   yellow 50: living soldiers, scientists, dead psi mutants | purple 100 / 150: living
+--   Majestic / living psi mutants
+local BRAIN_TIERS = {
+    { words = { "psi_mutant", "psimutant", "mutant" }, dead = { "yellow", 50 }, alive = { "purple", 150 } },
+    { words = { "majestic", "agent" }, dead = { "green", 25 }, alive = { "purple", 100 } },
+    { words = { "scientist", "repent" }, dead = { "yellow", 50 }, alive = { "yellow", 50 } },
+    { words = { "soldier", "military", "army" }, dead = { "green", 25 }, alive = { "yellow", 50 } },
+    { words = { "police", "cop", "sheriff" }, dead = { "green", 25 }, alive = { "green", 25 } },
 }
-add({ key = "f_braincol", page = P_FUN, label = "TEST  Brain colours (gold Majestic x5, purple scientists x3, green soldiers x2, blue police x1.5)", options = { "Off", "On" },
+local BRAIN_TEX = "/Game/Textures/Items/Pickup_Brain_c_%s.Pickup_Brain_c_%s"
+for _, c in ipairs({ "blue", "green", "yellow", "purple", "orange", "turquoise" }) do
+    if state.bankAdd then pcall(state.bankAdd, string.format(BRAIN_TEX, c, c)) end
+end
+add({ key = "f_braincol", page = P_FUN, label = "Brain colours and DNA like the original game (blue 10, green 25, yellow 50, purple 100-150)", options = { "Off", "On" },
     get = function() return brains.mode end, set = function(v) brains.mode = v end })
-OK.addTickJob("funBrains", 1.0, function()   -- (a new brain on the map can wait a second)
+-- the brain's own colour picture, swapped for one of the game's unused coloured ones
+local function paintBrain(b, colour)
+    local tex = StaticFindObject(string.format(BRAIN_TEX, colour, colour))
+    if not valid(tex) then return false end
+    local done = false
+    pcall(function()
+        local arr = b:K2_GetComponentsByClass(StaticFindObject("/Script/Engine.PrimitiveComponent"))
+        for _, c in ipairs(arr or {}) do
+            local v = c
+            if type(c) == "userdata" and not valid(c) then pcall(function() v = c:get() end) end
+            if valid(v) then
+                local nmat = 0
+                pcall(function() nmat = v:GetNumMaterials() end)
+                for m = 0, nmat - 1 do
+                    pcall(function()
+                        local mat = v:GetMaterial(m)
+                        local base = mat:GetBaseMaterial()
+                        local names = {}
+                        for k = 0, 8 do
+                            local e = StaticFindObject(OK.nameOf(base):gsub("^%S+%s+", "") .. ":MaterialExpressionTextureSampleParameter2D_" .. k)
+                            if valid(e) then pcall(function() names[#names + 1] = e.ParameterName:ToString() end) end
+                        end
+                        local mid = v:CreateDynamicMaterialInstance(m, mat)
+                        for _, pn in ipairs(names) do
+                            local cur = nil
+                            pcall(function() cur = mid:K2_GetTextureParameterValue(FName(pn)) end)
+                            local cn = valid(cur) and OK.nameOf(cur) or ""
+                            -- (only the colour picture: the brain's normal and other maps stay)
+                            if cn:find("Brain", 1, true) and (cn:find("_c", 1, true) or cn:find("_C", 1, true)) then
+                                mid:SetTextureParameterValue(FName(pn), tex)
+                                done = true
+                            end
+                        end
+                    end)
+                end
+            end
+        end
+    end)
+    return done
+end
+OK.addTickJob("funBrains", 0.25, function()
     if brains.mode ~= "On" then return end
+    -- when a player last pulled a brain out of someone alive (Extract Brain running)
+    for i, pc in ipairs(controllers()) do
+        pcall(function()
+            local mental = getPawn(pc).m_pMentalAbilityComponent
+            for _, ab in ipairs(state.p2Abilities(mental)) do
+                if valid(ab) and OK.nameOf(ab):find("ExtractBrain", 1, true) and (ab.m_eAbilityState or 0) ~= 0 then brains.extractAt[i] = os.clock() end
+            end
+        end)
+    end
+    local alive = false
+    for _, t in pairs(brains.extractAt) do if os.clock() - t < 2.0 then alive = true end end
     for _, b in ipairs(FindAllOf("BP_ItemDNABrain_C") or {}) do
         local k = valid(b) and OK.keyOf(b)
         if k and not brains.done[k] then
@@ -973,38 +1073,19 @@ OK.addTickJob("funBrains", 1.0, function()   -- (a new brain on the map can wait
                     if d < bd then who, bd = n, d end
                 end
             end
-            local kind = nil
+            local pick = alive and { "green", 25 } or { "blue", 10 }   -- civilians and anyone else
             if who then
                 local nm = OK.nameOf(who):lower()
-                for _, e in ipairs(BRAIN_KINDS) do
-                    for _, w in ipairs(e.words) do if nm:find(w) then kind = e break end end
-                    if kind then break end
+                for _, e in ipairs(BRAIN_TIERS) do
+                    local hit = false
+                    for _, w in ipairs(e.words) do if nm:find(w, 1, true) then hit = true end end
+                    if hit then pick = alive and e.alive or e.dead break end
                 end
             end
-            if kind then
-                pcall(function() b.m_fValueAmount = b.m_fValueAmount * kind.mult end)
-                local col = lin(COLOURS[kind.col])
-                pcall(function()
-                    local arr = b:K2_GetComponentsByClass(StaticFindObject("/Script/Engine.PrimitiveComponent"))
-                    for _, c in ipairs(arr or {}) do
-                        local v = c
-                        if type(c) == "userdata" and not valid(c) then pcall(function() v = c:get() end) end
-                        if valid(v) then
-                            local nmat = 0
-                            pcall(function() nmat = v:GetNumMaterials() end)
-                            for m = 0, nmat - 1 do
-                                pcall(function()
-                                    local mid = v:CreateDynamicMaterialInstance(m, v:GetMaterial(m))
-                                    for _, pn in ipairs({ "Color", "BaseColor", "Base Color", "Tint", "EmissiveColor", "Emissive Color", "GlowColor" }) do
-                                        pcall(function() mid:SetVectorParameterValue(FName(pn), col) end)
-                                    end
-                                end)
-                            end
-                        end
-                    end
-                end)
-                logOnce("braincol", "a %s brain (x%.1f DNA) from %s", kind.col, kind.mult, OK.nameOf(who))
-            end
+            pcall(function() b.m_fValueAmount = pick[2] end)
+            local painted = paintBrain(b, pick[1])
+            logOnce("braincol" .. pick[1], "a %s brain (%d DNA, %s) from %s%s", pick[1], pick[2], alive and "extracted" or "dropped",
+                who and OK.nameOf(who) or "someone", painted and "" or " (colour picture not swapped)")
         end
     end
 end)
