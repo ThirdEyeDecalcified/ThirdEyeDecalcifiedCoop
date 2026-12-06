@@ -1875,9 +1875,16 @@ local function runAway(n, from, seconds)
         if not valid(n) or os.clock() - t0 > seconds or (state.deadChar and state.deadChar(n)) then return false end
         if state.wIsLimp and state.wIsLimp(n) then return false end
         -- (someone sitting in a car: moving them dragged the car along and into the road)
-        local seated = false
-        pcall(function() seated = valid(n:GetAttachParentActor()) end)
-        if seated then return false end
+        -- (in a car: left alone, moving them dragged the car. Sat on a bench or in a scripted
+        -- spot: taken off it so they can run)
+        local par = nil
+        pcall(function() par = n:GetAttachParentActor() end)
+        if valid(par) then
+            local pn = OK.nameOf(par)
+            if pn:find("Vehicle", 1, true) or pn:find("Car", 1, true) or pn:find("Truck", 1, true) then return false end
+            pcall(function() n:K2_DetachFromActor(1, 1, 1) end)
+            pcall(function() n.CharacterMovement:SetMovementMode(1, 0) end)
+        end
         local l = locOf(n)
         if not (l and from) then return false end
         local dx, dy = l.X - from.X, l.Y - from.Y
@@ -2973,7 +2980,10 @@ CAST.freefear = function(i, p, pc, pawn, pressed)
         local n = e.n
         -- (drivers and passengers stay put: Mind Flash throws them out)
         local seated = false
-        pcall(function() seated = valid(n:GetAttachParentActor()) end)
+        pcall(function()
+            local par = n:GetAttachParentActor()
+            if valid(par) then local pn = OK.nameOf(par); seated = pn:find("Vehicle", 1, true) or pn:find("Car", 1, true) or pn:find("Truck", 1, true) end
+        end)
         if not seated then
         makeCoward(n)
         mark(n, "Free Fear", CFG.FEAR_SECONDS)
@@ -3845,9 +3855,13 @@ CAST.cloak = function(i, p, pc, pawn, pressed, held, dt)
                     pcall(function() a:K2_SetActorRelativeLocation({ X = 0, Y = 0, Z = CFG.DEFLECT_FF_Z or 0 }, false, {}, true) end)
                     pcall(function() a:SetActorScale3D({ X = CFG.DEFLECT_FF_SCALE or 1, Y = CFG.DEFLECT_FF_SCALE or 1, Z = CFG.DEFLECT_FF_SCALE or 1 }) end)
                     local show = {}
-                    local okList, prims = pcall(function() return a:K2_GetComponentsByClass(StaticFindObject("/Script/Engine.PrimitiveComponent")) end)
-                    if not okList then wlog("Deflector: shield bubble parts couldn't be listed: %s", tostring(prims)); prims = {} end
-                    for _, c in ipairs(prims or {}) do
+                    -- (its parts by their names: listing them failed on a freshly made one)
+                    local prims = {}
+                    for _, pn in ipairs({ "SM_Crypto_ForceField_02_static_sphere", "SM_rippleMesh_01", "SM_Crypto_ForceField_water_occlusion",
+                        "prototyping_impact_point_A", "prototyping_impact_point_B", "prototyping_impact_point_C" }) do
+                        pcall(function() local cc = a[pn]; if valid(cc) then prims[#prims + 1] = cc end end)
+                    end
+                    for _, c in ipairs(prims) do
                         local cc = c
                         if type(c) == "userdata" and not valid(c) then pcall(function() cc = c:get() end) end
                         if valid(cc) then
@@ -3861,8 +3875,11 @@ CAST.cloak = function(i, p, pc, pawn, pressed, held, dt)
                     end
                     -- (its lights off: they stayed on as a red glow at Crypto's feet, and didn't go
                     -- with it)
-                    local okL2, lights = pcall(function() return a:K2_GetComponentsByClass(StaticFindObject("/Script/Engine.LightComponent")) end)
-                    for _, c in ipairs(okL2 and lights or {}) do
+                    local lights = {}
+                    for _, ln in ipairs({ "Impact_Light_1", "Impact_Light_2", "Impact_Light_3", "water_light" }) do
+                        pcall(function() local cc = a[ln]; if valid(cc) then lights[#lights + 1] = cc end end)
+                    end
+                    for _, c in ipairs(lights) do
                         local cc = c
                         if type(c) == "userdata" and not valid(c) then pcall(function() cc = c:get() end) end
                         if valid(cc) then
@@ -6677,18 +6694,20 @@ end)()
         local prev = pawn
         for k, t in ipairs(chain) do
             local src = prev
-            after(0.18 * (k - 1), function()
+            after((CFG.BALL_LIGHTNING_HOP or 0.45) * (k - 1), function()
                 if not valid(t) then return end
                 local a0, b0 = locOf(src), locOf(t)
                 if not (a0 and b0) then return end
                 -- the Tesla coil's own shot along the jump
-                if cls then pcall(fireProjectile, cls, { X = a0.X, Y = a0.Y, Z = a0.Z + 60 }, { X = b0.X, Y = b0.Y, Z = b0.Z + 40 }, pawn, 4000, 0) end
+                -- (the Tesla coil's shot on the first jump only: it splits by itself, and one on
+                -- every jump looked like many)
+                if cls and k == 1 and CFG.BALL_LIGHTNING_TESLA ~= false then pcall(fireProjectile, cls, { X = a0.X, Y = a0.Y, Z = a0.Z + 60 }, { X = b0.X, Y = b0.Y, Z = b0.Z + 40 }, pawn, 4000, 0) end
                 -- the ball itself: gold, with a blue shell, flying the jump
                 local ball = spawnSphere(a0, 0.5, GOLD, true)
                 local shell = spawnSphere(a0, 0.75, BLUE, true)
                 local t0 = os.clock()
                 addJob("ballLightning", function()
-                    local f = math.min(1, (os.clock() - t0) / 0.16)
+                    local f = math.min(1, (os.clock() - t0) / (CFG.BALL_LIGHTNING_FLY or 0.4))
                     local bl = valid(t) and locOf(t) or b0
                     local at = { X = a0.X + (bl.X - a0.X) * f, Y = a0.Y + (bl.Y - a0.Y) * f, Z = a0.Z + 60 + (bl.Z - a0.Z - 20) * f }
                     moveTo(ball, at); moveTo(shell, at)
@@ -6696,7 +6715,7 @@ end)()
                     return f < 1
                 end, function() destroy(ball); destroy(shell) end)
                 pcall(arcTo, src, t, 0.3, { force = true })
-                after(0.16, function()
+                after(CFG.BALL_LIGHTNING_FLY or 0.4, function()
                     if not valid(t) then return end
                     pcall(lightningRing, function() return locOf(t) end, 4, function() return 90 end, 0.3, 0)
                     local person = false
@@ -7423,7 +7442,7 @@ end)()
             local dx, dy, dz = p1.X - p0.X, p1.Y - p0.Y, p1.Z - p0.Z
             local d = math.sqrt(dx * dx + dy * dy + dz * dz)
             local rot = { Pitch = math.deg(math.atan(dz, math.sqrt(dx * dx + dy * dy))), Yaw = math.deg(math.atan(dy, dx)), Roll = 0 }
-            if CFG.TETHER_LINK_MODE == "stretch" then
+            if (CFG.TETHER_LINK_MODE or "stretch") == "stretch" then
                 -- stretched hand to point, the material told the far end in the world
                 pcall(function()
                     a:K2_SetActorLocationAndRotation({ X = (p0.X + p1.X) / 2, Y = (p0.Y + p1.Y) / 2, Z = (p0.Z + p1.Z) / 2 }, rot, false, {}, true)

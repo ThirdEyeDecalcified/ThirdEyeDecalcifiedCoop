@@ -3239,7 +3239,9 @@ local function cycleSkin(pc, dir, label)
         -- Player 1's look only: the body is told its new skin straight (OnSkinChanged with the
         -- tag), never the player state (that's what reached the save); the variation alone
         -- only changed the colours, not the skin
-        if label == "P1V" and CFG.P1_LOOK_ONSKIN ~= false then
+        -- (off: P1 now changes the way Players 3 and 4 do, the body's variation only, which
+        -- never touches the player state or the save; this way raced with its own put-back)
+        if label == "P1V" and CFG.P1_LOOK_ONSKIN == true then
             -- the body takes its skin from the player state: the state is set to the new skin
             -- for a moment, the body told, and the state put straight back to what Player 1
             -- picked at the mothership (what the save keeps)
@@ -9896,6 +9898,14 @@ log("Keys: Ctrl+Y add Player 2 | Ctrl+I remove Player 2 | Ctrl+T bring P2 to P1 
                 pcall(function() p1walker:SetActorHiddenInGame(false) end)
                 pcall(function() p1walker:SetActorEnableCollision(true) end)
                 if okL then teleportPawn(p1walker, state.exitSpot(p1ufo, p1walker, loc), { Pitch = 0, Yaw = 0, Roll = 0 }) end
+                -- (he couldn't move after, and the saucer's HUD stayed: his buttons on, walking,
+                -- the camera on him and the HUD told he's back on foot)
+                local w = p1walker
+                pcall(function() w:EnableInput(pc) end)
+                pcall(function() w.CharacterMovement:SetMovementMode(1, 0) end)
+                pcall(function() pc:SetViewTargetWithBlend(w, 0, 0, 0, false) end)
+                pcall(function() pc:ClientRestart(w) end)
+                later(0.3, "p1FootFix", function() if valid(w) then pcall(function() w:EnableInput(pc) end); pcall(function() w.CharacterMovement:SetMovementMode(1, 0) end) end end)
             end
             pcall(function() p1ufo:K2_DestroyActor() end)
             p1ufo, p1walker = nil, nil
@@ -9923,6 +9933,8 @@ log("Keys: Ctrl+Y add Player 2 | Ctrl+I remove Player 2 | Ctrl+T bring P2 to P1 
         local mgr = alertMgr()
         if not mgr then return end
         local want = state.trWanted
+        -- (NPCs ignore you: never wanted either, the saucer's blasts still raised the alert)
+        if state.trIgnore == "On" and (not want or want == "Game decides" or want:find("set, then")) then want = "Never wanted (locked)" end
         if not want or want == "Game decides" or want:find("set, then") then return end
         local level = want:find("^Never") and 0 or tonumber(want:match("(%d+)")) or 0
         local okC, cur = pcall(function() return mgr:GetCurrentResponseLevelIndex() end)
@@ -9956,7 +9968,7 @@ log("Keys: Ctrl+Y add Player 2 | Ctrl+I remove Player 2 | Ctrl+T bring P2 to P1 
         log("Trainer: wanted level %s (now %s)", label, okC and tostring(cur) or "?")
     end
     addTickJob("trainerWanted", 1.0, function()
-        if state.trWanted and state.trWanted ~= "Game decides" and not state.trWanted:find("set, then") then holdWanted() end
+        if (state.trWanted and state.trWanted ~= "Game decides" and not state.trWanted:find("set, then")) or state.trIgnore == "On" then holdWanted() end
     end)
 
     -- The wanted / alert system: write its layout once per map so the wanted slider can use it.
@@ -9980,6 +9992,13 @@ log("Keys: Ctrl+Y add Player 2 | Ctrl+I remove Player 2 | Ctrl+T bring P2 to P1 
     local function closeMenu()
         if not menu then return end
         state.trainerOpen = false
+        -- (the world goes on again: as it was, or at the speed picked while the menu was open)
+        if state.trPausedFrom then
+            local back = state.trPausedFrom
+            state.trPausedFrom = nil
+            if state.trSpeed and state.trApply and state.trApply.speed then pcall(state.trApply.speed, state.trSpeed)
+            else pcall(function() getStatics():SetGlobalTimeDilation(getWorld(), back) end) end
+        end
         local pc = player1Controller()
         pcall(function() menu.widget:RemoveFromParent() end)
         local wbl = StaticFindObject("/Script/UMG.Default__WidgetBlueprintLibrary")
@@ -10537,6 +10556,13 @@ log("Keys: Ctrl+Y add Player 2 | Ctrl+I remove Player 2 | Ctrl+T bring P2 to P1 
         if type(sc0) == "number" and sc0 >= 1 and sc0 <= #menu.order then menu.cursor = sc0 end
         highlight()
         state.trainerOpen = true
+        -- (the world holds still while the trainer is open: things kept happening behind it)
+        if CFG.TRAINER_PAUSE ~= false and not collect and not state.trPausedFrom then
+            local cur = 1.0
+            pcall(function() cur = getStatics():GetGlobalTimeDilation(getWorld()) end)
+            state.trPausedFrom = (type(cur) == "number" and cur > 0.001) and cur or 1.0
+            pcall(function() getStatics():SetGlobalTimeDilation(getWorld(), 0.0001) end)
+        end
         state.trainerWidget = w
         log("Trainer menu open (%s, %d landing pads)", padMode and "controller" or "mouse", #pads - 1)
     end

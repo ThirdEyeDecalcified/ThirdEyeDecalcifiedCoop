@@ -143,6 +143,18 @@ end)
 add({ key = "c_contagious", page = P_COMBAT, label = "Overload Mutation is contagious (people its blast catches get it too)", options = { "On", "Off" },
     get = function() return CFG.OVERLOAD_CONTAGIOUS == false and "Off" or "On" end,
     set = function(v) CFG.OVERLOAD_CONTAGIOUS = (v ~= "Off") end })
+-- (test) the mod's mind powers press one of the game's own mind abilities on the person, its
+-- link held at the start so its own effect never lands: his raised hand and the game's chain.
+-- Brain Extract / Transmogrify lift his hand and chain from his brain to their head, but
+-- their link may light the person's head green
+add({ key = "c_poselook", page = P_COMBAT, label = "Mind powers borrow the game's link look (hand + chain)", options = { "Off", "Brain Extract", "Transmogrify", "Forget" },
+    get = function() return CFG.MIND_POSE_ABILITY == true and (CFG.MIND_POSE_LABEL or "Forget") or "Off" end,
+    set = function(v)
+        CFG.MIND_POSE_ABILITY = v ~= "Off"
+        CFG.MIND_POSE_LABEL = v
+        CFG.MIND_POSE_FROM = ({ ["Brain Extract"] = "ExtractBrain", ["Transmogrify"] = "Transmogrify", ["Forget"] = "Forget" })[v] or "Forget"
+        flog("Mind powers borrow %s", v)
+    end })
 add({ key = "c_linklook", page = P_COMBAT, label = "Mind-link look and Crypto's hand pose on the mod's powers", options = { "On", "Off" },
     get = function() return CFG.MIND_LINK_LOOK == false and "Off" or "On" end,
     set = function(v) CFG.MIND_LINK_LOOK = (v ~= "Off") end })
@@ -1032,7 +1044,7 @@ local function paintBrain(b, colour)
         brains.partsLogged = true
         local parts = {}
         local okP, errP = pcall(function()
-            for _, c in ipairs(b:K2_GetComponentsByClass(StaticFindObject("/Script/Engine.ActorComponent")) or {}) do
+            for _, c in ipairs({ b.SkeletalMesh }) do
                 local v = c
                 if type(c) == "userdata" and not valid(c) then pcall(function() v = c:get() end) end
                 if valid(v) then
@@ -1047,8 +1059,10 @@ local function paintBrain(b, colour)
         flog("brain parts: %s%s", table.concat(parts, ", "), okP and "" or (" | error " .. tostring(errP)))
     end
     pcall(function()
-        local arr = b:K2_GetComponentsByClass(StaticFindObject("/Script/Engine.PrimitiveComponent"))
-        for _, c in ipairs(arr or {}) do
+        -- (its mesh by name, "SkeletalMesh": listing its parts failed on brains)
+        local arr = {}
+        pcall(function() local sm = b.SkeletalMesh; if valid(sm) then arr[1] = sm end end)
+        for _, c in ipairs(arr) do
             local v = c
             if type(c) == "userdata" and not valid(c) then pcall(function() v = c:get() end) end
             if valid(v) then
@@ -1312,7 +1326,7 @@ log("Update 3 trainer options loaded (Combat & Powers, Fun, World, Players)")
                         local c0 = StaticFindObject(ap)
                         local short = ap:match("%.([^%.]+)$") or ""
                         -- (one already walking this map only: a menu-warmed one still hung the game)
-                        if valid(c0) and (#(FindAllOf(short) or {}) > 0 or (CFG.MATRIX_USE_WARMED == true and state.warmed and state.warmed[ap])) then ready[#ready + 1] = c0 end
+                        if valid(c0) and (#(FindAllOf(short) or {}) > 0 or (CFG.MATRIX_USE_WARMED ~= false and state.warmed and state.warmed[ap])) then ready[#ready + 1] = c0 end
                     end
                     local cls = ready[1] and ready[math.random(#ready)] or nil
                     if not cls then
@@ -1548,6 +1562,21 @@ end)()
             local g = pkp.grab[me.i]
             state.pvpGrab = state.pvpGrab or {}
             state.pvpGrab[me.i] = g ~= nil
+            -- (prototype crosshair 9, the PSI lock, over the player being lifted, on every
+            -- player's screen; not in free cam)
+            if state.texMarkerAt then
+                local id = "pvpLock" .. me.i
+                local victim = g and valid(g.v.pw) and g.v.pw or nil
+                local hl = nil
+                if victim and not state.freecamOn then
+                    pcall(function() hl = victim.Mesh:GetSocketLocation(FName("head")) end)
+                    if not (hl and (hl.X ~= 0 or hl.Y ~= 0)) then hl = locOf(victim) end
+                end
+                for _, v in ipairs(list) do
+                    if hl then pcall(state.texMarkerAt, id .. "_" .. v.i, v.pc, CFG.PVP_LOCK_MARKER or "Crosshair_PSI_Lock", { X = hl.X, Y = hl.Y, Z = hl.Z + 60 }, CFG.PVP_LOCK_SIZE or 64)
+                    elseif state.texMarkerHide then pcall(state.texMarkerHide, id .. "_" .. v.i) end
+                end
+            end
             if g then
                 if not holding or not valid(g.v.pw) then letGo(me.i, true)
                 else
