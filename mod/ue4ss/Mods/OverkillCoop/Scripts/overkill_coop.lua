@@ -2537,8 +2537,10 @@ end
                         pcall(function() sn.vis = card:GetVisibility() end)
                         pcall(function() local c = card.ColorAndOpacity; sn.col = { R = c.R, G = c.G, B = c.B, A = c.A } end)
                         snaps[k] = sn
-                    elseif level >= 2 then
-                        local sn = snaps[k] or { rt = { Translation = { X = 0, Y = 0 }, Scale = { X = 1, Y = 1 }, Shear = { X = 0, Y = 0 }, Angle = 0 }, op = 1, vis = 4 }
+                    elseif level >= 2 and snaps[k] then
+                        -- (only once its lit look at level 1 has been seen: held without one, it
+                        -- sat at its unlit spot off to the left, and looked gone)
+                        local sn = snaps[k]
                         pcall(function() card:StopAllAnimations() end)
                         if sn.rt then pcall(function() card:SetRenderTransform(sn.rt) end) end
                         if sn.op then pcall(function() if card:GetRenderOpacity() ~= sn.op then card:SetRenderOpacity(sn.op) end end) end
@@ -3304,7 +3306,28 @@ local function cycleSkin(pc, dir, label)
     state.skinIdx[label] = idx
     local name = list[idx]
     local tag = { TagName = FName(name) }
-    local extra = label == "P3" or label == "P4" or label == "P1V"   -- P1V: Player 1's look only (no save)
+    -- (Player 1 now changes exactly the way Player 2 does: the player state, the body and its
+    -- variation. The mothership pick goes back quietly on the next map change, so the save
+    -- keeps it. CFG.P1_SKIN_LIKE_P2 = false brings back the look-only way)
+    local p1LikeP2 = label == "P1V" and CFG.P1_SKIN_LIKE_P2 ~= false
+    if p1LikeP2 then
+        state.p1SavedSkin = state.p1SavedSkin or cur
+        if state.skinStyleRestore then pcall(state.skinStyleRestore, 1) end
+        if not state.p1SkinBackHooked then
+            state.p1SkinBackHooked = true
+            onWorldChange(function()
+                local keep = state.p1SavedSkin
+                state.p1SavedSkin = nil
+                if not keep or keep == "" then return end
+                pcall(function()
+                    local ps0 = subObj(getP1(getWorld(), getStatics()), "PlayerState")
+                    if ps0 then ps0.m_oSelectedSkinTag.TagName = FName(keep) end
+                end)
+                log("Skins: Player 1's mothership pick kept for the save: %s", keep)
+            end)
+        end
+    end
+    local extra = label == "P3" or label == "P4" or (label == "P1V" and not p1LikeP2)   -- P1V: Player 1's look only (no save)
     local ok, err = true, nil
     if extra then
         -- Players 3 and 4: the game's skin call also changed Player 1, so only their own body's
@@ -3325,7 +3348,7 @@ local function cycleSkin(pc, dir, label)
         -- only changed the colours, not the skin
         -- (off: P1 now changes the way Players 3 and 4 do, the body's variation only, which
         -- never touches the player state or the save; this way raced with its own put-back)
-        if label == "P1V" and CFG.P1_LOOK_ONSKIN ~= false then   -- (back on: the body-variation way left Player 1's look unchanged)
+        if label == "P1V" and not p1LikeP2 and CFG.P1_LOOK_ONSKIN ~= false then
             -- the body takes its skin from the player state: the state is set to the new skin
             -- for a moment, the body told, and the state put straight back to what Player 1
             -- picked at the mothership (what the save keeps)
@@ -3360,12 +3383,17 @@ local function cycleSkin(pc, dir, label)
                 later(t, "p1StyleRefresh" .. t, function() if state.skinStyleRefresh then pcall(state.skinStyleRefresh, 1) end end)
             end
         end
+        if p1LikeP2 then
+            for _, t in ipairs({ 2.5, 6 }) do
+                later(t, "p1StyleRefresh" .. t, function() if state.skinStyleRefresh then pcall(state.skinStyleRefresh, 1) end end)
+            end
+        end
         if not extra then
             okE, errE = pcall(function() pawn:OnSkinChanged(tag) end)
             if not okE then okE, errE = pcall(function() pawn:OnSkinChanged() end) end
             log("  pawn OnSkinChanged: %s", okE and "called" or ("failed: " .. tostring(errE)))
         end
-        if ((not okE) or label ~= "P1") and not (label == "P1V" and okE) then   -- P2, P3 and P4 need the variation pushed too
+        if ((not okE) or label ~= "P1") and not (label == "P1V" and okE and not p1LikeP2) then   -- P2, P3 and P4 need the variation pushed too
             local vc = subObj(pawn, "m_pVariationComponent")
             if vc then
                 pcall(function() vc.m_VariationForStartup = FName(name) end)
@@ -11445,6 +11473,16 @@ state.radarReport = function()
         local gs = FindFirstOf("GameStateBase")
         log("  game's primary player: %s", shortName(gs.m_pLastKnownPrimaryPlayerPawn))
     end)
+    -- what Crypto's animation is told (P1's left arm stayed raised: which of these is stuck)
+    for i, pc in ipairs({ player1Controller(), state.p2 }) do
+        pcall(function()
+            local v = getPawn(pc).Mesh:GetAnimInstance().m_pVariables
+            local function b(f) local okF, x = pcall(function() return v[f] end); return okF and tostring(x) or "?" end
+            log("  P%d animation: mental ability on %s, posture %s, PK button held %s, PK throw/drop %s, aim mode %s, weapon aiming %s, RB down %s",
+                i, b("m_bMentalAbilityIsActive"), b("m_eMentalAbilityPosture"), b("m_bIsPKButtonBeeingHeld"), b("m_bPKWillBeThrowOrDrop"),
+                b("m_bUseAimMode"), b("m_bWeaponAiming"), tostring(kbDown and kbDown(pc, "Gamepad_RightShoulder")))
+        end)
+    end
     for i, pc in ipairs({ player1Controller(), state.p2 }) do
         if valid(pc) then
             for _, hud in ipairs(hudWidgetsOf(pc)) do

@@ -807,17 +807,7 @@ end)()
     local rw = { primary = "Game decides (Player 2 once they join)", keep = "On", held = {}, flip = false, swapAt = 0, logAt = 0 }
     local SWAP = { ["Swap between players every 2 s"] = 2, ["Swap between players every 5 s"] = 5 }
     local function keyOf(o) local k = nil; pcall(function() k = tostring(o:GetAddress()) end); return k end
-    local function release(all)
-        local n = 0
-        for k, h in pairs(rw.held) do
-            if all or h.drop then
-                if valid(h.c) then pcall(function() h.c:SetLODEnabled(h.was ~= false) end) end
-                rw.held[k] = nil
-                n = n + 1
-            end
-        end
-        return n
-    end
+    local release   -- (made below, with the distance steps)
     OK.onWorldChange(function() rw.held = {} end)
     add({ key = "w_mainplayer", page = P_WORLD or 4, label = "Main player (the game builds people and traffic around them)",
         options = { "Game decides (Player 2 once they join)", "Player 1", "Swap between players every 2 s", "Swap between players every 5 s" },
@@ -857,55 +847,110 @@ end)()
             pcall(function() gs.m_pLastKnownPrimaryPlayerPawn = want end)
         end
     end)
-    -- people and cars near any player stay real
-    OK.addTickJob("keepReal", 1.5, function()
+    -- people and cars near any player stay real. Each person or car picks its real or simple
+    -- version by its distance to one camera (the main player's, it seems): its distance steps
+    -- are stretched so it picks as if the NEAREST player's camera were the one measuring.
+    -- (the first try switched the game's per-agent switch off instead: that froze the far
+    -- side's people in their simple version, so P1's civilians stayed fake)
+    local function lodItems(c)
+        local items = {}
+        pcall(function()
+            local arr = c.m_lodInfo.LevelsOfDetail
+            local n = arr:GetArrayNum()
+            for i = 1, n do
+                local e = arr[i]
+                items[#items + 1] = { d = e.DistanceToCamera, t = e.Threshold, cls = (function() local cn = "?"; pcall(function() cn = OK.shortName(e.Actortype) end); return cn end)() }
+            end
+        end)
+        return items
+    end
+    local function stretch(h, k)
+        -- (each step looked up again every time: a kept reference could point at old memory)
+        pcall(function()
+            local arr = h.c.m_lodInfo.LevelsOfDetail
+            if arr:GetArrayNum() ~= #h.items then return end
+            for i, it in ipairs(h.items) do
+                local e = arr[i]
+                if type(it.d) == "number" then e.DistanceToCamera = it.d * k end
+                if type(it.t) == "number" then e.Threshold = it.t * k end
+            end
+        end)
+        h.k = k
+    end
+    release = function(all)
+        local n = 0
+        for key, h in pairs(rw.held) do
+            if all or h.drop then
+                if valid(h.c) then stretch(h, 1) end
+                rw.held[key] = nil
+                n = n + 1
+            end
+        end
+        return n
+    end
+    OK.addTickJob("keepReal", 1.0, function()
         local locs = playerLocs()
         if rw.keep ~= "On" or #locs < 2 then
             if next(rw.held) then
                 local n = release(true)
-                flog("Keep real: %d people and cars let go (one player now, or switched off)", n)
+                flog("Keep real: %d people and cars back to normal (one player now, or switched off)", n)
             end
             return
         end
-        local R = (CFG.KEEP_REAL_RADIUS or 20000) ^ 2         -- held within 200 m of any player
-        local R2 = (CFG.KEEP_REAL_RELEASE or 26000) ^ 2       -- let go past 260 m from every player
+        local R = (CFG.KEEP_REAL_RADIUS or 15000) ^ 2
         local comps = nil
         pcall(function() comps = FindAllOf("BFGNetworkPathAgentComponent") end)
         local seen, added, kept = {}, 0, 0
         for _, c in ipairs(comps or {}) do
             if valid(c) then
-                local k = keyOf(c)
+                local key = keyOf(c)
                 local okO, owner = pcall(function() return c:GetOwner() end)
                 local l = okO and valid(owner) and locOf(owner)
-                if k and l then
-                    seen[k] = true
-                    local best = math.huge
-                    for _, pl in ipairs(locs) do local d = dist2(l, pl.l); if d < best then best = d end end
-                    local h = rw.held[k]
-                    if best < R then
+                -- (never the dead: bodies were thrown about)
+                local dead = l and state.deadChar and state.deadChar(owner)
+                if key and l and not dead then
+                    seen[key] = true
+                    local near, far = math.huge, 0
+                    for _, pl in ipairs(locs) do local d = dist2(l, pl.l); if d < near then near = d end; if d > far then far = d end end
+                    local h = rw.held[key]
+                    if near < R then
+                        local k = math.min(CFG.KEEP_REAL_MAX_STRETCH or 40, math.max(1, math.sqrt(far) / math.max(500, math.sqrt(near))))
                         if not h then
-                            local was = true
-                            pcall(function() was = c.m_bLODEnabled end)
-                            pcall(function() c:SetLODEnabled(false) end)
-                            h = { c = c, was = was }
-                            rw.held[k] = h
+                            h = { c = c, items = lodItems(c), k = 1 }
+                            rw.held[key] = h
                             added = added + 1
+                            if not rw.lodLogged and #h.items > 0 then
+                                rw.lodLogged = true
+                                local d = {}
+                                for _, it in ipairs(h.items) do d[#d + 1] = string.format("%s at %.0f (+%.0f)", it.cls, it.d or -1, it.t or -1) end
+                                flog("Keep real: a %s picks its version by distance: %s", OK.shortName(owner:GetClass()), table.concat(d, ", "))
+                            end
+                        end
+                        h.drop = nil
+                        if #h.items > 0 and math.abs(k - h.k) > 0.15 * h.k then
+                            stretch(h, k)
+                            if not rw.writeLogged then
+                                rw.writeLogged = true
+                                local back = nil
+                                pcall(function() back = c.m_lodInfo.LevelsOfDetail[1].DistanceToCamera end)
+                                flog("Keep real: distance steps stretched x%.1f (reads back %.0f, was %.0f)", k, back or -1, h.items[1].d or -1)
+                            end
                         end
                         -- (and not counted as out of sight, which clears people away)
                         pcall(function() local ag = c.m_pAgent; if valid(ag) then ag.m_fTimeSinceNotVisible = 0 end end)
                         kept = kept + 1
-                    elseif h and best > R2 then
+                    elseif h then
                         h.drop = true
                     end
                 end
             end
         end
-        for k, h in pairs(rw.held) do if not seen[k] then rw.held[k] = nil end end
+        for key in pairs(rw.held) do if not seen[key] then rw.held[key] = nil end end
         local dropped = release(false)
         local now = os.clock()
         if (added > 0 or dropped > 0) and now >= rw.logAt then
             rw.logAt = now + 30
-            flog("Keep real: %d people and cars held near the players (+%d, -%d), of %d", kept, added, dropped, #(comps or {}))
+            flog("Keep real: %d people and cars near the players (+%d, -%d), of %d", kept, added, dropped, #(comps or {}))
         end
     end)
 end)()
@@ -1291,6 +1336,34 @@ local function paintBrain(b, colour)
                             -- (the colour picture: Pickup_Brain_c..., not its _n / _s maps)
                             if t:find("brain", 1, true) and t:find("_c", 1, true) then
                                 mid:SetTextureParameterValue(FName(sl.name), tex)
+                                done = true
+                            end
+                        end
+                        -- (the dropped brain's material is the plain M_Brain, with no picture
+                        -- settings at all: its colour settings are tinted instead)
+                        if not done and #slots == 0 then
+                            local BRAIN_RGB = { blue = { 0.1, 0.35, 1.0 }, green = { 0.2, 1.0, 0.25 }, yellow = { 1.0, 0.85, 0.1 },
+                                purple = { 0.7, 0.2, 1.0 }, orange = { 1.0, 0.45, 0.05 }, turquoise = { 0.1, 0.95, 0.85 } }
+                            local rgb = BRAIN_RGB[colour] or { 1, 1, 1 }
+                            if not brains.vecNames then
+                                brains.vecNames, brains.scalNames = {}, {}
+                                local base = OK.nameOf(mat):match("^%S+%s+(.+)$") or OK.nameOf(mat)
+                                for i = 0, 7 do
+                                    pcall(function()
+                                        local ex = StaticFindObject(base .. ":MaterialExpressionVectorParameter_" .. i)
+                                        if valid(ex) then brains.vecNames[#brains.vecNames + 1] = ex.ParameterName:ToString() end
+                                    end)
+                                end
+                                for i = 0, 15 do
+                                    pcall(function()
+                                        local ex = StaticFindObject(base .. ":MaterialExpressionScalarParameter_" .. i)
+                                        if valid(ex) then brains.scalNames[#brains.scalNames + 1] = ex.ParameterName:ToString() end
+                                    end)
+                                end
+                                flog("brain material colour settings: %s | number settings: %s", table.concat(brains.vecNames, ", "), table.concat(brains.scalNames, ", "))
+                            end
+                            for _, vn in ipairs(brains.vecNames) do
+                                mid:SetVectorParameterValue(FName(vn), { R = rgb[1], G = rgb[2], B = rgb[3], A = 1 })
                                 done = true
                             end
                         end
