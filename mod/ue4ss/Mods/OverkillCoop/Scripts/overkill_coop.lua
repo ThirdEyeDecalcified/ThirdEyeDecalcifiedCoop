@@ -7746,7 +7746,7 @@ end)
     -- in batches (the bosses and the power suit first, on their own), each given a few seconds
     -- to set itself up before what it uses is kept: all at once was one long freeze
     local function warmBatch(list, from)
-        if from > #list then state.bankWarming = false; state.warmMark(nil); log("Warm-up: all %d kinds ready", #list) return end
+        if from > #list then state.bankWarming = false; state.warmMark(nil); pcall(os.remove, "ue4ss/Mods/OverkillCoop/warm_suspect.txt"); log("Warm-up: all %d kinds ready", #list) return end
         if state.inLiveMap then state.bankWarming = false; log("Warm-up: stopped (a map started) at %d of %d", from - 1, #list) return end
         local heavy = list[from]:find("Boss", 1, true) or list[from]:find("PowerSuit", 1, true) or list[from]:find("Armquist", 1, true)
         local size = heavy and 1 or (CFG.WARM_BATCH or 8)
@@ -7839,11 +7839,21 @@ end)
         if c then
             local last = (c:read("*l") or ""):match("^(/%S+)")
             c:close()
-            if last and not warmSkip[last] then
+            -- (two launches in a row going down on the same one before it's skipped: one freeze
+            -- can be the PC, not that enemy, and skipping it also blocks it in the spawner)
+            local SUSPECT = "ue4ss/Mods/OverkillCoop/warm_suspect.txt"
+            local prev = nil
+            pcall(function() local sf = io.open(SUSPECT, "r"); if sf then prev = (sf:read("*l") or ""):match("^(/%S+)"); sf:close() end end)
+            if last and not warmSkip[last] and prev == last then
                 warmSkip[last] = true
                 local a = io.open(WARM_SKIP, "a")
                 if a then a:write(last .. "\n"); a:close() end
-                log("Warm-up: the game went down while keeping %s last time: it won't be warmed again (warm_skip.txt)", last)
+                os.remove(SUSPECT)
+                log("Warm-up: the game went down while keeping %s two launches running: it won't be warmed again (warm_skip.txt; delete that file to undo)", last)
+            elseif last and not warmSkip[last] then
+                local sf = io.open(SUSPECT, "w")
+                if sf then sf:write(last .. "\n"); sf:close() end
+                log("Warm-up: the game went down while keeping %s last time: trying it again (skipped only if it happens twice running)", last)
             end
             os.remove(WARM_CUR)
         end
