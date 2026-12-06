@@ -205,7 +205,7 @@ local CFG = {
     P2_BRACKET_SHARED = false,        -- (off: it turned Player 2's cyan bracket gold)
     P2_ARCS_FOLLOW_GAME = true,       -- the arcs go on what the game's PK is aimed at for Player 2 (what RB grabs), when it has one
     CAM_WATCH_AUTO = false,           -- (test) once per session, 40 s after Player 2 joins: the DLL logs which game code reads Player 1's camera
-    KEEP_PRIMARY_P1 = false,          -- keep the game's primary player on Player 1 (it moved to Player 2 after P1's jetpack: both radars followed P2)
+    KEEP_PRIMARY_P1 = true,           -- keep the game's primary player on Player 1: the game hands it to Player 2 when they join, and then the NPCs and cars around Player 1 stopped being real (no hits, cars driven through), both radars followed P2 and P1's jetpack reacted to P2's boost
     RADAR_OWN_CENTER = true,          -- (test) each radar is updated around its own player (P1's followed P2)
     RADAR_OWN_TURN = false,           -- (test, off) also turn each radar with its own player's camera
     TEST_RECORDER = true,             -- (test) remember the last 12 s of targeting; Guide button / Ctrl+F8 writes it to the log
@@ -2779,12 +2779,24 @@ local function rehomeReticles()
         end
         return
     end
+    local seen = {}
     for _, pc in ipairs({ getP1(world, statics), state.p2 }) do
         local pawn = getPawn(pc)
         if valid(pc) and valid(pawn) then
             for _, w in ipairs(weaponsOf(pawn)) do
                 local holder = subObj(w, "m_pHolder")
                 local xh = subObj(w, "m_CrosshairInstance")
+                if xh then
+                    local nm = nameOf(xh)
+                    seen[nm] = true
+                    -- (shown again after being hidden = its weapon was switched to: the game may
+                    -- have put it back on the whole screen, so it's moved again)
+                    local okV0, v0 = pcall(function() return xh:GetVisibility() end)
+                    local shown = okV0 and (v0 == 0 or v0 == 3 or v0 == 4)
+                    state.reticleShown = state.reticleShown or {}
+                    if shown and state.reticleShown[nm] == false then rehomed[nm] = nil end
+                    if okV0 then state.reticleShown[nm] = shown end
+                end
                 -- Only weapons this player really holds; a shared weapon is left alone.
                 if xh and holder and samePawn(holder, pawn) and rehomed[nameOf(xh)] ~= nameOf(pc) then
                     local okV, vis = pcall(function() return xh:GetVisibility() end)
@@ -2799,6 +2811,10 @@ local function rehomeReticles()
             end
         end
     end
+    -- (a weapon put away: its reticle is forgotten, so it's moved again when it comes back.
+    -- The game puts a re-equipped weapon's reticle back on the whole screen, and P2's Ion
+    -- Detonator and Probe reticles showed on Player 1's half)
+    for k in pairs(rehomed) do if not seen[k] then rehomed[k] = nil end end
 end
 
 addTickJob("rehomeReticles", 0.5, rehomeReticles)
@@ -11279,7 +11295,7 @@ end)()
 -- jetpack); put it back, except while Player 1 is down (then Player 2 stands in on purpose).
 ;(function()
     local fixes = 0
-    addTickJob("keepPrimaryP1", 0.25, function()
+    addTickJob("keepPrimaryP1", CFG.KEEP_PRIMARY_EVERY or 1.0, function()
         if not (CFG.KEEP_PRIMARY_P1 and valid(state.p2)) or state.p1Down then return end
         local gs = FindFirstOf("GameStateBase")
         local p1 = getPawn(player1Controller())
@@ -11288,7 +11304,7 @@ end)()
         if okC and valid(cur) and keyOf(cur) ~= keyOf(p1) then
             pcall(function() gs.m_pLastKnownPrimaryPlayerPawn = p1 end)
             fixes = fixes + 1
-            if fixes <= 5 then log("Primary player was %s: set back to Player 1", shortName(cur)) end
+            if fixes <= 5 or fixes % 50 == 0 then log("Primary player was %s: set back to Player 1 (%d times)", shortName(cur), fixes) end
         end
     end)
 end)()

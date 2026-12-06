@@ -6278,11 +6278,18 @@ end)()
         end
         if not spend(p, 1) then wlog("P%d: not enough concentration", i) return end
         -- just short of what was hit, a little above it
-        local dest = { X = at.X - dir.X * 90, Y = at.Y - dir.Y * 90, Z = at.Z - dir.Z * 90 + 60 }
+        -- (his middle is about 90 cm above his feet: 60 left him half in the ground)
+        local dest = { X = at.X - dir.X * 90, Y = at.Y - dir.Y * 90, Z = at.Z - dir.Z * 90 + (CFG.BLINK_LIFT or 115) }
         flash({ X = me.X, Y = me.Y, Z = me.Z })
         local okT = pcall(function() return pawn:K2_TeleportTo(dest, pawn:K2_GetActorRotation()) end)
         local now = locOf(pawn)
-        if not (now and dist(now, dest) < 150) then pcall(function() pawn:K2_SetActorLocation(dest, false, {}, true) end) end
+        -- (held back: tried a little higher, then a swept move that stops at the ground)
+        if not (now and dist(now, dest) < 150) then
+            local up = { X = dest.X, Y = dest.Y, Z = dest.Z + 100 }
+            pcall(function() pawn:K2_TeleportTo(up, pawn:K2_GetActorRotation()) end)
+            now = locOf(pawn)
+            if not (now and dist(now, up) < 150) then pcall(function() pawn:K2_SetActorLocation(up, true, {}, true) end) end
+        end
         pcall(function() subObj(pawn, "CharacterMovement").Velocity = { X = 0, Y = 0, Z = 0 } end)
         flash(dest)
         now = locOf(pawn)
@@ -8241,6 +8248,18 @@ end)()
                         -- (a human gun out, neither trigger held: never left "aiming"; he walked
                         -- backwards, turned to the camera, after the Xbox button mid-shot)
                         pcall(function() if pawn.m_bPlayerIsADS then pawn.m_bPlayerIsADS = false end end)
+                        -- (his hidden gun could stay "aiming" too, and he couldn't turn till another
+                        -- gun was picked: told it isn't, once a second while nothing's held)
+                        if os.clock() >= (p.gunAimClearAt or 0) and state.gunSlotAim then
+                            p.gunAimClearAt = os.clock() + 1.0
+                            pcall(function()
+                                for _, w in ipairs((weaponsOf(pawn))) do
+                                    local aiming = false
+                                    pcall(function() aiming = w.m_bIsAiming == true end)
+                                    if aiming then pcall(function() w:SetAiming(false, 0.2) end) end
+                                end
+                            end)
+                        end
                     end
                     -- (its own label: the power panel's line is the LT power's)
                     local pl, pli = p.powerLabel, p.powerLabelIdx
