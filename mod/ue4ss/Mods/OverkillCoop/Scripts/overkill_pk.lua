@@ -894,8 +894,12 @@ local function Tick(pc)
     -- thrown it; it was still thrown)
     if State.rbWasDown and not rbDown and State.dropMode and not State.cancelUntil then
         local held = valid(target) and target or State.target
+        -- (the game's own PK told to stop holding, not to throw)
+        if valid(pk) then pcall(function() pk:ForceStop() end) end
         if valid(held) then
             State.target = held
+            State.dropAt = nil
+            pcall(function() State.dropAt = held:K2_GetActorLocation() end)
             State.cancelUntil = now() + (Config.Hud.DropStopSeconds or 0.5)
             State.gentleUntil = now() + 3.0
         end
@@ -959,6 +963,23 @@ local function Tick(pc)
             pcall(function() held:LaunchCharacter(V(0, 0, 0), true, true) end)
             pcall(function() held:K2_GetRootComponent():SetPhysicsLinearVelocity(V(0, 0, 0), false, FName("None")) end)
             pcall(function() held.Mesh:SetAllPhysicsLinearVelocity(V(0, 0, 0), false) end)
+            -- (PK objects fly on their own movement part, not physics: that's stopped too)
+            pcall(function()
+                State.pmCls = State.pmCls or StaticFindObject("/Script/Engine.ProjectileMovementComponent")
+                for _, c in ipairs(held:K2_GetComponentsByClass(State.pmCls) or {}) do
+                    local m = c
+                    if m and not valid(m) and m.get then m = m:get() end
+                    if valid(m) then pcall(function() m:StopMovementImmediately() end); pcall(function() m.Velocity = V(0, 0, 0) end) end
+                end
+            end)
+            pcall(function()
+                local rc = held:K2_GetRootComponent()
+                rc:SetAllPhysicsLinearVelocity(V(0, 0, 0), false)
+                rc:SetPhysicsAngularVelocity(V(0, 0, 0), false, FName("None"))
+            end)
+            -- (and kept where it was let go, whatever pushed it)
+            if State.dropAt then pcall(function() held:K2_SetActorLocation(State.dropAt, false, {}, true) end) end
+            if not State.dropLogged then State.dropLogged = true; log(State.label .. ": PK drop: holding it still where it was let go") end
         else
             State.cancelUntil = nil
         end

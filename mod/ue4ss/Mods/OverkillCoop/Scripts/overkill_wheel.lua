@@ -6837,11 +6837,18 @@ end)()
             if ax == "Z" then rot = { Pitch = pitch - 90, Yaw = yaw, Roll = 0 }; sc = { X = thick, Y = thick, Z = d / len0 }
             elseif ax == "Y" then rot = { Pitch = 0, Yaw = yaw - 90, Roll = -pitch }; sc = { X = thick, Y = d / len0, Z = thick } end
             -- (the model's middle at the middle of the line: it's centred on its origin)
-            local mid3 = { X = (p0.X + p1.X) / 2, Y = (p0.Y + p1.Y) / 2, Z = (p0.Z + p1.Z) / 2 }
-            pcall(function()
-                a:K2_SetActorLocationAndRotation(mid3, rot, false, {}, true)
-                a:SetActorScale3D(sc)
-            end)
+            if CFG.MIND_LINK_STRETCH == true then
+                local mid3 = { X = (p0.X + p1.X) / 2, Y = (p0.Y + p1.Y) / 2, Z = (p0.Z + p1.Z) / 2 }
+                pcall(function()
+                    a:K2_SetActorLocationAndRotation(mid3, rot, false, {}, true)
+                    a:SetActorScale3D(sc)
+                end)
+            else
+                -- at the hand, facing the person, its own size; the material reaches the rest
+                -- of the way to Target_Position (as the game's own links)
+                pcall(function() a:K2_SetActorLocationAndRotation(p0, rot, false, {}, true) end)
+                if valid(mid) then pcall(function() mid:SetVectorParameterValue(FName("Target_Position"), { R = p1.X, G = p1.Y, B = p1.Z, A = 1 }) end) end
+            end
             return os.clock() - t0 < secs
         end, function() if valid(a) then pcall(function() a:K2_DestroyActor() end) end end)
     end
@@ -6853,6 +6860,8 @@ end)()
         local fc = { R = math.floor(col.R * 255), G = math.floor(col.G * 255), B = math.floor(col.B * 255), A = 255 }
         local src, dst = effectComp(pawn), effectComp(n)
         local okS, okT = false, false
+        -- (the symbols over Crypto and the person: off, only the chain itself is wanted)
+        if CFG.MIND_LINK_SYMBOLS ~= true then src, dst = nil, nil end
         for _, pair in ipairs({ { src, pawn, FX_LINK_SOURCE, n }, { dst, n, FX_LINK_TARGET, pawn } }) do
             local comp, owner, id, other = pair[1], pair[2], pair[3], pair[4]
             if comp then
@@ -7445,7 +7454,10 @@ end)()
         local snd = g.sound or (state.gunFireSound and state.gunFireSound(n))
         if snd then pcall(playSound, snd, start, 0.9) end
         if not W.logged then W.logged = true; wlog("P%d %s: %d of %d shot(s) out (speed %.0f)", i, label, fired, pellets, spd) end
-        W.shots = W.shots + 1
+        -- (the trainer's infinite ammo: a bottomless clip for Crypto's human guns)
+        local ia = state.trAmmo or "Off"
+        local bottomless = not opt and (ia == "On" or ia == "Both players" or (ia == "Player 1 only" and i == 1) or (ia == "Player 2 only" and i == 2))
+        if not bottomless then W.shots = W.shots + 1 end
         W.burstLeft = W.burstLeft - 1
         -- between bursts a short pause, like the enemy's own rhythm
         W.nextAt = now + ((W.burstLeft > 0) and g.gap or math.max(g.gap * 3, 0.35))

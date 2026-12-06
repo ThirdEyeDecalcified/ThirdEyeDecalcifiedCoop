@@ -1061,8 +1061,9 @@ end)()
 
 -- bodyguards: their routine loaded in the main menu; kept on the player's side
 if state.bankAdd and state.guardRoutine then state.bankAdd(state.guardRoutine) end
-state.trGuardSide = state.trGuardSide or "Their own side (can be hurt)"
-add({ key = "x_guardside", page = 11, label = "Bodyguards are on (TEST)", options = { "Their own side (can be hurt)", "Player's side (can't be hurt)" },
+-- (on the player's side by default: kept on their own side they still turned on the players)
+state.trGuardSide = state.trGuardSide or "Player's side (can't be hurt)"
+add({ key = "x_guardside", page = 11, label = "Bodyguards are on (TEST)", options = { "Player's side (can't be hurt)", "Their own side (can be hurt)" },
     get = function() return state.trGuardSide end, set = function(v) state.trGuardSide = v end })
 -- (twice a second: a bodyguard that has a player as its target loses it and goes back to
 -- guarding: a spawned cop turned on Player 1)
@@ -1115,8 +1116,18 @@ OK.addTickJob("guardKeep", 0.5, function()
             -- the hearts over their heads, as people Crypto has following him wear
             if CFG.GUARD_HEARTS ~= false and state.playFx and not (g.fx and valid(g.fx)) and os.clock() >= (g.fxAt or 0) then
                 g.fxAt = os.clock() + 5
-                local okF, fx = pcall(state.playFx, CFG.GUARD_HEARTS_FX or "loveHearts", nil, 1.0, subObj(g.a, "Mesh"))
-                if okF and fx then g.fx = fx end
+                local mesh = subObj(g.a, "Mesh")
+                local okF, fx = pcall(state.playFx, CFG.GUARD_HEARTS_FX or "loveHearts", nil, 1.0, mesh)
+                if okF and fx then
+                    g.fx = fx
+                    -- (over the head: attached to the body it sat at their feet)
+                    local okH = pcall(function() fx:K2_AttachToComponent(mesh, FName("head"), 2, 2, 2, false) end)
+                    local hl = nil
+                    pcall(function() hl = mesh:GetSocketLocation(FName("head")) end)
+                    if not (okH and hl and (hl.X ~= 0 or hl.Y ~= 0)) then
+                        pcall(function() fx:K2_SetRelativeLocation({ X = 0, Y = 0, Z = CFG.GUARD_HEARTS_HEIGHT or 190 }, false, {}, true) end)
+                    end
+                end
                 if not state.guardHeartsLogged then state.guardHeartsLogged = true; log("Bodyguard hearts: %s", (okF and fx) and "on" or "the effect wasn't there") end
             end
         end
