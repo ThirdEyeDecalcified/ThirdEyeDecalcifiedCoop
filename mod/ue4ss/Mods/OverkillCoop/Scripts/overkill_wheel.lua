@@ -314,6 +314,7 @@ local ICON_FILE = {
     ["Cloak & Deflector"] = "cloak", ["Psychic Tether"] = "tether", ["Kinetic Overload"] = "kinetic",
     ["Black Hole PK"] = "blackhole", ["Furon Sentry Probe"] = "sentry",
     ["Call Saucer"] = "callsaucer", ["Swap Places"] = "swap", ["Blink"] = "blink",
+    ["Ball Lightning"] = "balllightning", ["Mass Pyro"] = "masspyro",
     ["Psi-Barrage"] = "psibarrage", ["Super Baller Disc"] = "baller",
 }
 local iconDir = nil
@@ -1068,12 +1069,14 @@ local function cone(pc, pawn, range, cosMin)
     local yaw = math.rad(rot.Yaw)
     local fx, fy = math.cos(yaw), math.sin(yaw)
     for _, n in ipairs(npcList()) do
-        if valid(n) and not (state.deadChar and state.deadChar(n)) then
+        if valid(n) then
             local okN, l = pcall(function() return n:K2_GetActorLocation() end)
             if okN and l then
                 local dx, dy, dz = l.X - me.X, l.Y - me.Y, l.Z - me.Z
                 local d = math.sqrt(dx * dx + dy * dy)
-                if d < range and math.abs(dz) < 400 and d > 1 and (dx * fx + dy * fy) / d >= cosMin then
+                -- (the dead check last: it's the slow one)
+                if d < range and math.abs(dz) < 400 and d > 1 and (dx * fx + dy * fy) / d >= cosMin
+                   and not (state.deadChar and state.deadChar(n)) then
                     res[#res + 1] = { n = n, fx = dx / d, fy = dy / d }
                 end
             end
@@ -2680,7 +2683,14 @@ CAST.freelove = function(i, p, pc, pawn, pressed, held, dt)
     end
     local now = os.clock()
     local cosMin = CFG.FREE_LOVE_CONE or 0.8
-    if now >= L.waveAt then L.waveAt = now + 0.3; pcall(coneWave, pc, pawn, CFG.FREE_RANGE, cosMin, LOVE_PINK) end
+    if now >= L.waveAt then L.waveAt = now + (valid(state.p2) and 0.6 or 0.3); pcall(coneWave, pc, pawn, CFG.FREE_RANGE, cosMin, LOVE_PINK) end
+    -- (the beam looks for people 8 times a second, not every frame: with two players it was
+    -- the costliest thing running; the time in between still counts toward the love meter)
+    L.acc = (L.acc or 0) + (dt or 0.03)
+    if now < (L.scanAt or 0) then return end
+    L.scanAt = now + 0.12
+    dt = math.min(L.acc, 0.3)
+    L.acc = 0
     local me = locOf(pawn)
     local hit = cone(pc, pawn, CFG.FREE_RANGE, cosMin)
     local fell, filling = {}, 0
@@ -8563,7 +8573,7 @@ end)()
             -- (less glare, richer colour: they came out pale, as if under a bright lamp)
             pcall(function()
                 local pp = cc.PostProcessSettings
-                local sat = CFG.GUN_PREVIEW_SATURATION or 1.15
+                local sat = CFG.GUN_PREVIEW_SATURATION or 1.4
                 local con = CFG.GUN_PREVIEW_CONTRAST or 1.15
                 pcall(function() pp.bOverride_AutoExposureBias = true; pp.AutoExposureBias = CFG.GUN_PREVIEW_BIAS or 0 end)
                 pcall(function() pp.bOverride_ColorSaturation = true; pp.ColorSaturation = { X = sat, Y = sat, Z = sat, W = 1 } end)
@@ -8572,6 +8582,21 @@ end)()
                 pcall(function() pp.bOverride_VignetteIntensity = true; pp.VignetteIntensity = 0 end)
                 cc.PostProcessSettings = pp
             end)
+            -- (no sky, atmosphere or fog behind the gun: the horizon's glow was the light bottom
+            -- half of the picture; the picture is added on, so pure black behind is see-through)
+            if CFG.GUN_PREVIEW_NO_SKY ~= false then
+                local flags = {}
+                for _, fl in ipairs(CFG.GUN_PREVIEW_OFF_FLAGS or { "Atmosphere", "AtmosphericFog", "Fog", "VolumetricFog", "Bloom", "LensFlares" }) do
+                    flags[#flags + 1] = { ShowFlagName = fl, Enabled = false }
+                end
+                local okF, errF = pcall(function() cc.ShowFlagSettings = flags end)
+                local n2 = -1
+                pcall(function() n2 = cc.ShowFlagSettings:GetArrayNum() end)
+                if not state.gunFlagsLogged then
+                    state.gunFlagsLogged = true
+                    wlog("Gun pictures: sky and fog off for the photo: %s (%d settings)", okF and "set" or tostring(errF), n2)
+                end
+            end
             cc.PrimitiveRenderMode = 2           -- only what's on its list
             cc.bCaptureEveryFrame = false
             cc.bCaptureOnMovement = false

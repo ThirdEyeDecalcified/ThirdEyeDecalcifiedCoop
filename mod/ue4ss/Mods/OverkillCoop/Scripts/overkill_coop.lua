@@ -177,7 +177,7 @@ local CFG = {
     P2_PK_AIM_RAISE_COMP = true,      -- allow for the crosshair sitting above the aim point   -- share of the way to the target the aim moves each frame (lower = smoother)
     P2_CROSSHAIR_RAISE = -0.3,        -- the crosshair sits this far above the middle of the view (the game's m_fCrosshairOffsetY)
     P2_PK_USES_LOCK = false,          -- (off: setting PK's grab target crashed the game)
-    ZAP_WATCH = true,                 -- log the Zap-O-Matic's locked targets while zapping (temporary)              -- Player 2's yellow lock is also the lock PK and the Zap-O-Matic use
+    ZAP_WATCH = false,                -- log the Zap-O-Matic's locked targets while zapping (temporary)              -- Player 2's yellow lock is also the lock PK and the Zap-O-Matic use
     P2_MARKER_FOLLOW = true,          -- put Player 2's yellow lock-on marker over Player 2's target every frame           -- show each player's own equipped weapon in their HUD's big weapon icon
     ALERT_WATCH = false,              -- debug: log the alert system twice a second (slow, off for play)
     ALERT_CARD_HOOK = true,           -- co-op: never let the "!!" card drop while the seen hold is on
@@ -3325,7 +3325,7 @@ local function cycleSkin(pc, dir, label)
         -- only changed the colours, not the skin
         -- (off: P1 now changes the way Players 3 and 4 do, the body's variation only, which
         -- never touches the player state or the save; this way raced with its own put-back)
-        if label == "P1V" and CFG.P1_LOOK_ONSKIN == true then
+        if label == "P1V" and CFG.P1_LOOK_ONSKIN ~= false then   -- (back on: the body-variation way left Player 1's look unchanged)
             -- the body takes its skin from the player state: the state is set to the new skin
             -- for a moment, the body told, and the state put straight back to what Player 1
             -- picked at the mothership (what the save keeps)
@@ -5400,8 +5400,24 @@ do
         end)
         local pkRange = state.p2PKRange()
         local best, bestScore, alive, aliveScore = nil, nil, nil, nil
+        -- (quick first pass on the actor's position alone: with a big crowd, the full checks on
+        -- everyone were the costliest part of every frame)
+        local reach2 = (CFG.P2_LOCK_RANGE + 300) * (CFG.P2_LOCK_RANGE + 300)
+        local looseCos = math.min(CFG.P2_LOCK_COS, 0.85) - 0.1
         for _, c in ipairs(chars) do
+            local near = false
             if valid(c) then
+                local okL, a = pcall(function() return c:K2_GetActorLocation() end)
+                if okL and a then
+                    local ax, ay, az = a.X - me.X, a.Y - me.Y, a.Z - me.Z
+                    if ax * ax + ay * ay + az * az < reach2 then
+                        local bx, by, bz = a.X - cam.X, a.Y - cam.Y, a.Z - cam.Z
+                        local bd = math.sqrt(bx * bx + by * by + bz * bz)
+                        near = bd < 300 or (bx * fx + by * fy + bz * fz) / bd > looseCos
+                    end
+                end
+            end
+            if near then
                 local k = keyOf(c)
                 if k ~= pk and k ~= p1k and k ~= heldK and not state.notTargetable(c) then
                     local l = state.targetPoint(c)
@@ -5876,6 +5892,8 @@ do
     onWorldChange(function() zap = {}; arcs = {}; arcClass = nil end); state.onP2Leave(function() zap = {}; arcs = {}; arcClass = nil end)
     addTickJob("p2ZapChain", 0.0, function()
         if not valid(state.p2) then return end
+        -- (while nobody's zapping, look 10 times a second instead of every frame)
+        if not zap.links and os.clock() < (zap.idleAt or 0) then return end
         -- watcher (both players, a few lines only)
         if CFG.ZAP_WATCH and watchLines < 60 then
             for i, pc in ipairs({ player1Controller(), state.p2 }) do
@@ -5895,6 +5913,7 @@ do
         if not CFG.P2_ZAP_CHAIN or state.zapShotActive then return end
         local w = weaponOf(state.p2)
         if not (isZap(w) and shooting(w)) then
+            zap.idleAt = os.clock() + 0.1
             zap.main = nil; zap.links = nil; clearArcs()
             if not isZap(w) then zap.cfg = nil end
             return
@@ -7146,7 +7165,7 @@ do
     local probeSince = {}   -- probe address -> when it was first seen sitting on Player 2
     local probeLogged = {}
     onWorldChange(function() probeSince = {}; probeLogged = {} end); state.onP2Leave(function() probeSince = {}; probeLogged = {} end)
-    addTickJob("p2Pickups", 0.1, function()
+    addTickJob("p2Pickups", 0.2, function()
         if not (CFG.P2_PICKUPS and valid(state.p2)) then return end
         local p2pawn, p1pawn = getPawn(state.p2), getPawn(player1Controller())
         if not (valid(p2pawn) and valid(p1pawn)) then return end
