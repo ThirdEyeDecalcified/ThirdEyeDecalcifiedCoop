@@ -1324,7 +1324,7 @@ local function setFrozen(n, on)
                     pcall(function() mid:SetScalarParameterValue(FName("HoloLine_Speed"), 0.0) end)
                 end
             end
-            iceSaved[k] = { mesh = mesh, mats = saved }
+            iceSaved[k] = { mesh = mesh, mats = saved, n = n }
             -- and the game's stun stars over them, so frozen is plain to see
             -- (off: the stars sat at their feet and weren't wanted; CFG.FROZEN_FX = a path brings
             -- an effect back)
@@ -1355,6 +1355,12 @@ local function setFrozen(n, on)
         if on then n.Mesh:SetCustomDepthStencilValue(CFG.FROZEN_OUTLINE) end
     end)
 end
+-- (a frozen person who dies is thawed: they stayed stood there, frozen in time, looking normal)
+OK.addTickJob("frozenDead", 0.25, function()
+    for _, e in pairs(iceSaved) do
+        if e.n and valid(e.n) and state.deadChar and state.deadChar(e.n) then pcall(setFrozen, e.n, false) end
+    end
+end)
 CAST.cryo = function(i, p, pc, pawn, pressed, held, dt)
     if not held then return end
     if not spend(p, dt * (CFG.CRYO_COST or 0.4)) then return end   -- 0.4 of a dot per second while held
@@ -2283,7 +2289,10 @@ CAST.blackhole = function(i, p, pc, pawn, pressed)
             arcsAt = now + 0.4
             for k, a in ipairs(pulled) do if k <= 4 then arcTo(nil, a, 0.35, { fromFn = centerFn }) end end
         end
-        if age < CFG.BLACK_HOLE_SECONDS then return true end
+        -- (it blows once everything has been pulled in, not seconds later: things hit it and
+        -- blew, and the burst came long after)
+        local allIn = age > pullDelay + (CFG.BLACK_HOLE_MIN or 1.0) and #pulled == 0
+        if age < CFG.BLACK_HOLE_SECONDS and not allIn then return true end
         -- it blows: the core swells and bursts, everything near goes flying
         local n = blast(c, pawn, 1000, hk)
         if valid(t) then
@@ -2551,7 +2560,7 @@ CAST.kinetic = function(i, p, pc, pawn, pressed, held, dt)
     local skip = playerKeys()
     local speed = CFG.BALL_SPEED * (0.8 + size / CFG.BALL_SIZE * 0.5)
     wlog("P%d Kinetic Overload: ball rolling (size %.1f)", i, size)
-    local groundAt = 0
+    local groundAt, strikeAt = 0, 0
     addJob("ball", function(dt2)
         local now = os.clock()
         pos.X = pos.X + fx0 * speed * dt2
@@ -2562,13 +2571,18 @@ CAST.kinetic = function(i, p, pc, pawn, pressed, held, dt)
             groundAt = now + 0.1
             pcall(function()
                 local hit = {}
-                local from, to = { X = pos.X, Y = pos.Y, Z = pos.Z + 400 }, { X = pos.X, Y = pos.Y, Z = pos.Z - 900 }
+                local from, to = { X = pos.X, Y = pos.Y, Z = pos.Z + 120 }, { X = pos.X, Y = pos.Y, Z = pos.Z - 600 }
                 local skipA = {}
                 if valid(ball) then skipA[1] = ball end
                 local okT = StaticFindObject("/Script/Engine.Default__KismetSystemLibrary"):LineTraceSingle(OK.getWorld(), from, to, 0, false, skipA, 0, hit, true,
                     { R = 0, G = 0, B = 0, A = 0 }, { R = 0, G = 0, B = 0, A = 0 }, 0)
                 local hp = hit.ImpactPoint or hit.Location
-                if okT and hp and type(hp.Z) == "number" then pos.Z = hp.Z + 50 * size end
+                -- (only real ground near its own height: a roof, a tree or a car under the trace
+                -- had it jump up out of sight)
+                if okT and hp and type(hp.Z) == "number" then
+                    local want = hp.Z + 50 * size
+                    if math.abs(want - pos.Z) < (CFG.BALL_GROUND_STEP or 180) then pos.Z = pos.Z + (want - pos.Z) * 0.5 end
+                end
             end)
         end
         spin = spin - speed * dt2 / (50 * size) * 57.3
@@ -2601,8 +2615,12 @@ CAST.kinetic = function(i, p, pc, pawn, pressed, held, dt)
             end
             if valid(ball) and now >= arcsAt then arcsAt = now + 0.15; arcTo(ball, a, 0.25) end
         end
-        for _, a in ipairs(npcList()) do if valid(a) then strike(a, false) end end
-        for _, v in ipairs(carList()) do if valid(v) then strike(v, true) end end
+        -- (who's in its path, 20 times a second: every frame cost 160 ms a second)
+        if now >= (strikeAt or 0) then
+            strikeAt = now + 0.05
+            for _, a in ipairs(npcList()) do if valid(a) then strike(a, false) end end
+            for _, v in ipairs(carList()) do if valid(v) then strike(v, true) end end
+        end
         if now - t0 < CFG.BALL_SECONDS then return true end
         wlog("Kinetic Overload: %d in its path", n)
         return false
@@ -2732,7 +2750,7 @@ local function mindFlash(i, p, pawn)
                 runAway(n, c, CFG.FEAR_SECONDS or 8)
                 mark(n, "Free Fear", CFG.FEAR_SECONDS or 8)
                 out = out + 1
-            elseif l and dist(l, c) < R then
+            elseif l and dist(l, c) < R and not par then   -- (sitting in a car it doesn't know: left alone, launching them dragged the car)
                 local dx, dy = l.X - c.X, l.Y - c.Y
                 local d = math.max(1, math.sqrt(dx * dx + dy * dy))
                 local sp = (CFG.MIND_FLASH_PUSH or 750) * (1.3 - d / R)
@@ -3814,17 +3832,22 @@ CAST.cloak = function(i, p, pc, pawn, pressed, held, dt)
                 -- the shield bubble the game shows when Crypto is shot (BP_ForceField_Crypto), a
                 -- copy of his own kept up the whole time: its sphere shown and held on, not the
                 -- hit flashes (playing its effect over and over only flashed)
-                if CFG.DEFLECT_FF_ACTOR ~= false then pcall(function()
+                if CFG.DEFLECT_FF_ACTOR ~= false then local okFF, errFF = pcall(function()
                     local cls = StaticFindObject("/Game/VFX/Blueprints/Weapons/Crypto_ForceField/BP_ForceField_Crypto.BP_ForceField_Crypto_C")
                     if not valid(cls) then wlog("Deflector: the shield bubble isn't loaded") return end
                     local a = OK.getWorld():SpawnActor(cls, locOf(pawn), { Pitch = 0, Yaw = 0, Roll = 0 })
-                    if not valid(a) then return end
+                    if not valid(a) then wlog("Deflector: the shield bubble couldn't be made") return end
+                    -- (kept at once: a step failing later left it in the world, lights on, a red
+                    -- glow at his feet that never went)
+                    dome.ff = a
                     pcall(function() a:SetActorEnableCollision(false) end)
                     pcall(function() a:K2_AttachToActor(pawn, FName("None"), 2, 2, 1, false) end)
                     pcall(function() a:K2_SetActorRelativeLocation({ X = 0, Y = 0, Z = CFG.DEFLECT_FF_Z or 0 }, false, {}, true) end)
                     pcall(function() a:SetActorScale3D({ X = CFG.DEFLECT_FF_SCALE or 1, Y = CFG.DEFLECT_FF_SCALE or 1, Z = CFG.DEFLECT_FF_SCALE or 1 }) end)
                     local show = {}
-                    for _, c in ipairs(a:K2_GetComponentsByClass(StaticFindObject("/Script/Engine.PrimitiveComponent")) or {}) do
+                    local okList, prims = pcall(function() return a:K2_GetComponentsByClass(StaticFindObject("/Script/Engine.PrimitiveComponent")) end)
+                    if not okList then wlog("Deflector: shield bubble parts couldn't be listed: %s", tostring(prims)); prims = {} end
+                    for _, c in ipairs(prims or {}) do
                         local cc = c
                         if type(c) == "userdata" and not valid(c) then pcall(function() cc = c:get() end) end
                         if valid(cc) then
@@ -3834,6 +3857,17 @@ CAST.cloak = function(i, p, pc, pawn, pressed, held, dt)
                             pcall(function() cc:SetHiddenInGame(not want, false) end)
                             pcall(function() cc:SetVisibility(want and true or false, false) end)
                             pcall(function() cc:SetCollisionEnabled(0) end)
+                        end
+                    end
+                    -- (its lights off: they stayed on as a red glow at Crypto's feet, and didn't go
+                    -- with it)
+                    local okL2, lights = pcall(function() return a:K2_GetComponentsByClass(StaticFindObject("/Script/Engine.LightComponent")) end)
+                    for _, c in ipairs(okL2 and lights or {}) do
+                        local cc = c
+                        if type(c) == "userdata" and not valid(c) then pcall(function() cc = c:get() end) end
+                        if valid(cc) then
+                            pcall(function() cc:SetVisibility(false, false) end)
+                            pcall(function() cc:SetIntensity(0) end)
                         end
                     end
                     -- (what its material can be told, logged once for tuning)
@@ -3851,7 +3885,6 @@ CAST.cloak = function(i, p, pc, pawn, pressed, held, dt)
                             wlog("Deflector: shield bubble material %s: %s", OK.nameOf(mat), table.concat(names, ", "))
                         end)
                     end
-                    dome.ff = a
                     dome.ffShow = show
                     local d0 = dome
                     -- held showing: its own animation hides it again after a hit
@@ -3866,7 +3899,9 @@ CAST.cloak = function(i, p, pc, pawn, pressed, held, dt)
                         return true
                     end, function() if valid(a) then pcall(function() a:K2_DestroyActor() end) end end)
                     wlog("Deflector: shield bubble up (%d part(s) shown)", #show)
-                end) end
+                end)
+                if not okFF then wlog("Deflector: shield bubble step failed: %s", tostring(errFF)) end
+                end
                 -- a dome you can see: a see-through blue sphere around Crypto (only when the
                 -- game's shield bubble couldn't be had)
                 if CFG.DEFLECT_SPHERE ~= false and not (dome.ff and valid(dome.ff)) then
@@ -4327,6 +4362,15 @@ CAST.psibarrage = function(i, p, pc, pawn, pressed)
                         if not valid(pr) then blastOnce() return false end
                         if os.clock() > tEnd then blastOnce() end
                         if os.clock() > t0b + 6 then return false end
+                        -- (held where it was sent: it bounced and rolled off, so its blast, its ring and
+                        -- the knock-back were all in different places, not where you aimed)
+                        if os.clock() - t0b > 0.08 and CFG.PSI_BARRAGE_PIN ~= false then
+                            pcall(function()
+                                local pm = pr.ProjectileMovement or pr.ProjectileMovementComponent or pr.m_pProjectileMovementComponent
+                                if pm then pm.Velocity = { X = 0, Y = 0, Z = 0 }; pm.bShouldBounce = false end
+                            end)
+                            pcall(function() pr:K2_SetActorLocation({ X = at.X, Y = at.Y, Z = at.Z + 10 }, false, {}, true) end)
+                        end
                         pcall(function() local l = pr:K2_GetActorLocation(); if type(l.X) == "number" then lastAt = { X = l.X, Y = l.Y, Z = l.Z } end end)
                         noRing(); hideBody()
                         return true
@@ -5937,8 +5981,6 @@ end
     local UFO_WEAPONS = {
         { key = "Gamepad_FaceButton_Top",    btn = "Y", label = "Death Ray",             match = { "DeathRay", "Death_Ray" },
           icon = { { "icon", "deathray" }, { "icon", "death", "ray" }, { "ufo", "death" } } },
-        { key = "Gamepad_FaceButton_Left",   btn = "X", label = "Abducto-Beam",          match = { "Abduct" },
-          icon = { { "icon", "abduct" }, { "ufo", "abduct" } } },
         { key = "Gamepad_FaceButton_Right",  btn = "B", label = "Sonic Boom",            match = { "SonicBoom", "Sonic" },
           icon = { { "icon", "sonic" }, { "ufo", "sonic" } } },
         { key = "Gamepad_FaceButton_Bottom", btn = "A", label = "Quantum Deconstructor", match = { "Quantum", "Deconstruct", "Decontruct" },
@@ -7307,7 +7349,39 @@ end)()
         end, function() if valid(a) then pcall(function() a:K2_DestroyActor() end) end end)
         return true
     end
+    -- (once: what the game's own mind-link actor, BP_PSI_Link, can be told: to drive the
+    -- real chain next)
+    local function probePsiLink()
+        if state.psiLinkProbed then return end
+        state.psiLinkProbed = true
+        local cls = StaticFindObject("/Game/Blueprints/Weapon/PSI/BP_PSI_Link.BP_PSI_Link_C")
+        if not valid(cls) then wlog("PSI link probe: BP_PSI_Link isn't loaded") return end
+        local names = {}
+        pcall(function()
+            local c = cls
+            for _ = 1, 4 do
+                if not valid(c) then break end
+                local cn = OK.shortName(c)
+                pcall(function()
+                    c:ForEachProperty(function(pr)
+                        local okN, nm = pcall(function() return pr:GetFName():ToString() end)
+                        local okT, ty = pcall(function() return pr:GetClass():GetFName():ToString() end)
+                        if okN then names[#names + 1] = cn .. "." .. nm .. (okT and (":" .. ty) or "") end
+                    end)
+                end)
+                local okS, sup = pcall(function() return c:GetSuperStruct() end)
+                c = okS and sup or nil
+            end
+        end)
+        local fns = {}
+        pcall(function()
+            cls:ForEachFunction(function(f) pcall(function() fns[#fns + 1] = f:GetFName():ToString() end) end)
+        end)
+        wlog("PSI link probe: properties %s", table.concat(names, ", "))
+        wlog("PSI link probe: functions %s", table.concat(fns, ", "))
+    end
     local function linkMesh(pawn, n, col, secs)
+        pcall(probePsiLink)
         if CFG.MIND_CHAIN_BEAM ~= false and beamLink(pawn, n, col, secs) then return end
         local mesh, mat = StaticFindObject(LINK_MESH), StaticFindObject(CFG.MIND_LINK_MATERIAL or LINK_MAT)
         if not (valid(mesh) and valid(mat)) then
@@ -7468,7 +7542,7 @@ end)()
         end
         -- (the first person gets the game's own chain, from the real press below: the beam only
         -- for the others)
-        local realFirst = CFG.MIND_POSE_REAL ~= false and CFG.MIND_POSE_ABILITY ~= false and (ctx.links or 1) <= 1
+        local realFirst = CFG.MIND_POSE_REAL ~= false and CFG.MIND_POSE_ABILITY == true and (ctx.links or 1) <= 1
         if CFG.MIND_LINK_MESH ~= false and not realFirst then pcall(linkMesh, pawn, n, col, CFG.MIND_LINK_SECONDS or 1.5) end
         -- (the borrowed ability carried over to a new cast, so it's always let go after)
         local oldPose = poses[OK.keyOf(pawn)]
@@ -7524,7 +7598,9 @@ end)()
     OK.addTickJob("mindPose", 0.0, function()
         local now = os.clock()
         for k, e in pairs(poses) do
-            if CFG.MIND_POSE_ABILITY ~= false and valid(e.pawn) and e.ab == nil then
+            -- (off: the real Forget press put Forget's bubble on people's heads and held them
+            -- still (no Free Love dancing), and his hand still didn't lift)
+            if CFG.MIND_POSE_ABILITY == true and valid(e.pawn) and e.ab == nil then
                 e.ab = false
                 pcall(function()
                     local mental = subObj(e.pawn, "m_pMentalAbilityComponent")
@@ -8361,7 +8437,8 @@ end)()
             if state.keepObj then pcall(state.keepObj, rt) end
             -- (the photo is already in display colours: the picture is marked so, or it was read
             -- as plain light values and every colour came out pale and washed, as under a lamp)
-            if CFG.GUN_PREVIEW_SRGB ~= false then
+            -- (off: marking it so turned the pictures white)
+            if CFG.GUN_PREVIEW_SRGB == true then
                 pcall(function() rt.bForceLinearGamma = false end)
                 pcall(function() rt.SRGB = true end)
                 pcall(function() rt.TargetGamma = 2.2 end)

@@ -3253,8 +3253,13 @@ local function cycleSkin(pc, dir, label)
             if not okE then okE, errE = pcall(function() pawn:OnSkinChanged() end) end
             -- (the body loads its new skin in the background, reading the state when done: so
             -- the saved pick goes back a few seconds later, quietly)
+            -- (only the last change's put-back counts: a quick second press had the first one's
+            -- put-back land while the new skin was loading, and the saved skin came back)
+            state.p1LookGen = (state.p1LookGen or 0) + 1
+            local myGen = state.p1LookGen
             if okS and cur ~= "" then
-                later(CFG.P1_LOOK_RESTORE_DELAY or 4.0, "p1LookRestore", function()
+                later(CFG.P1_LOOK_RESTORE_DELAY or 4.0, "p1LookRestore" .. myGen, function()
+                    if state.p1LookGen ~= myGen then return end
                     -- (written straight into the field: the skin call tells the body again, which
                     -- put the old skin back on)
                     local okT = pcall(function() ps.m_oSelectedSkinTag.TagName = was.TagName end)

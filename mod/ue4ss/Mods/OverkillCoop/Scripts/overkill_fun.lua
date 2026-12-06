@@ -465,6 +465,7 @@ end)()
     local function applySkin(slot)
         local sk = skin[slot]
         if os.clock() < (state.mapQuietUntil or 0) + 5 then return end
+        if sk.holdUntil and os.clock() < sk.holdUntil then return end
         local pc = slotPc(slot)
         local pw = valid(pc) and getPawn(pc)
         local mesh = valid(pw) and subObj(pw, "Mesh")
@@ -628,6 +629,8 @@ end)()
             end
         end
         sk.mats, sk.applied = {}, nil
+        -- (the new skin loads for a moment: its colours wait, or the old skin's were put back)
+        sk.holdUntil = os.clock() + (CFG.SKIN_STYLE_WAIT or 3.0)
     end
     OK.addTickJob("funSkinStyle", 1.0, function()
         for slot = 1, 4 do
@@ -1024,6 +1027,25 @@ local function paintBrain(b, colour)
     local tex = StaticFindObject(string.format(BRAIN_TEX, colour, colour))
     if not valid(tex) then logOnce("brainTexMiss", "brain colours: the %s brain picture isn't loaded", colour) return false end
     local done = false
+    -- (what the brain is made of, once: nothing was swapped and nothing said why)
+    if not brains.partsLogged then
+        brains.partsLogged = true
+        local parts = {}
+        local okP, errP = pcall(function()
+            for _, c in ipairs(b:K2_GetComponentsByClass(StaticFindObject("/Script/Engine.ActorComponent")) or {}) do
+                local v = c
+                if type(c) == "userdata" and not valid(c) then pcall(function() v = c:get() end) end
+                if valid(v) then
+                    local nm2 = 0
+                    pcall(function() nm2 = v:GetNumMaterials() end)
+                    local m0 = ""
+                    pcall(function() m0 = OK.nameOf(v:GetMaterial(0)) end)
+                    parts[#parts + 1] = OK.shortName(v) .. "(" .. tostring(nm2) .. " " .. m0:match("[^%.]*$") .. ")"
+                end
+            end
+        end)
+        flog("brain parts: %s%s", table.concat(parts, ", "), okP and "" or (" | error " .. tostring(errP)))
+    end
     pcall(function()
         local arr = b:K2_GetComponentsByClass(StaticFindObject("/Script/Engine.PrimitiveComponent"))
         for _, c in ipairs(arr or {}) do
@@ -1289,7 +1311,8 @@ log("Update 3 trainer options loaded (Combat & Powers, Fun, World, Players)")
                     for _, ap in ipairs(AGENTS) do
                         local c0 = StaticFindObject(ap)
                         local short = ap:match("%.([^%.]+)$") or ""
-                        if valid(c0) and (#(FindAllOf(short) or {}) > 0 or (state.warmed and state.warmed[ap])) then ready[#ready + 1] = c0 end
+                        -- (one already walking this map only: a menu-warmed one still hung the game)
+                        if valid(c0) and (#(FindAllOf(short) or {}) > 0 or (CFG.MATRIX_USE_WARMED == true and state.warmed and state.warmed[ap])) then ready[#ready + 1] = c0 end
                     end
                     local cls = ready[1] and ready[math.random(#ready)] or nil
                     if not cls then
@@ -1299,7 +1322,12 @@ log("Update 3 trainer options loaded (Combat & Powers, Fun, World, Players)")
                     local l, r = n:K2_GetActorLocation(), n:K2_GetActorRotation()
                     local yaw = math.rad(r.Yaw or 0)
                     local xf = { Rotation = { X = 0, Y = 0, Z = math.sin(yaw / 2), W = math.cos(yaw / 2) }, Translation = { X = l.X, Y = l.Y, Z = l.Z + 10 }, Scale3D = { X = 1, Y = 1, Z = 1 } }
-                    pcall(function() n:K2_DestroyActor() end)
+                    -- (hidden and switched off, not destroyed: the crowd system still owns them, and
+                    -- destroying one under it hung the game)
+                    pcall(function() n:GetController().BrainComponent:StopLogic("Matrix") end)
+                    pcall(function() n:SetActorHiddenInGame(true) end)
+                    pcall(function() n:SetActorEnableCollision(false) end)
+                    pcall(function() n.CustomTimeDilation = 0.0 end)
                     local okS, a = pcall(function()   -- (the job runs on the game thread)
                         local st = OK.getStatics()
                         local d = st:BeginDeferredActorSpawnFromClass(OK.getWorld(), cls, xf, 1, nil)
