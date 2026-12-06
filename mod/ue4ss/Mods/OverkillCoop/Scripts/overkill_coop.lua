@@ -8006,7 +8006,10 @@ end)
     local warmSkip = {}
     pcall(function()
         local f = io.open(WARM_SKIP, "r")
-        if f then for line in f:lines() do if line:find("^/") then warmSkip[line] = true end end; f:close() end
+        if f then
+            for line in f:lines() do if line:find("^/") and CFG.WARM_SKIP_ON_CRASH == true then warmSkip[line] = true end end
+            f:close()
+        end
         local c = io.open(WARM_CUR, "r")
         if c then
             local last = (c:read("*l") or ""):match("^(/%S+)")
@@ -8016,7 +8019,13 @@ end)
             local SUSPECT = "ue4ss/Mods/OverkillCoop/warm_suspect.txt"
             local prev = nil
             pcall(function() local sf = io.open(SUSPECT, "r"); if sf then prev = (sf:read("*l") or ""):match("^(/%S+)"); sf:close() end end)
-            if last and not warmSkip[last] and prev == last then
+            -- (nothing is taken off the lists by itself any more: a kind that went down is only
+            -- written in the log, and still warmed and offered. CFG.WARM_SKIP_ON_CRASH = true
+            -- brings the old skipping back)
+            if last and not warmSkip[last] and prev == last and CFG.WARM_SKIP_ON_CRASH ~= true then
+                os.remove(SUSPECT)
+                log("NOTE Warm-up: the game went down while keeping %s two launches running. Left in the lists (tell Claude if it keeps happening)", last)
+            elseif last and not warmSkip[last] and prev == last then
                 warmSkip[last] = true
                 local a = io.open(WARM_SKIP, "a")
                 if a then a:write(last .. "\n"); a:close() end

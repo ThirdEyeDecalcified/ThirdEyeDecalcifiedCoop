@@ -796,6 +796,120 @@ end)()
     end)
 end)()
 
+-- Keeping the world real around every player (two players and more). The game builds the
+-- living world (people and cars that can be hit, bumped and talk) around one "main player"
+-- only, and hands that to Player 2 when they join, so Player 1's side went half-real.
+-- 1) Who the main player is: the game's choice, Player 1, or swapped between the players.
+-- 2) People and cars near any player are told not to drop to their simple far-away version
+--    (the game's own per-agent LOD switch), and not to be cleared away as out of sight, so a
+--    swap doesn't make anyone vanish. Let go again once no player is near.
+;(function()
+    local rw = { primary = "Game decides (Player 2 once they join)", keep = "On", held = {}, flip = false, swapAt = 0, logAt = 0 }
+    local SWAP = { ["Swap between players every 2 s"] = 2, ["Swap between players every 5 s"] = 5 }
+    local function keyOf(o) local k = nil; pcall(function() k = tostring(o:GetAddress()) end); return k end
+    local function release(all)
+        local n = 0
+        for k, h in pairs(rw.held) do
+            if all or h.drop then
+                if valid(h.c) then pcall(function() h.c:SetLODEnabled(h.was ~= false) end) end
+                rw.held[k] = nil
+                n = n + 1
+            end
+        end
+        return n
+    end
+    OK.onWorldChange(function() rw.held = {} end)
+    add({ key = "w_mainplayer", page = P_WORLD or 4, label = "Main player (the game builds people and traffic around them)",
+        options = { "Game decides (Player 2 once they join)", "Player 1", "Swap between players every 2 s", "Swap between players every 5 s" },
+        get = function() return rw.primary end,
+        set = function(v)
+            rw.primary = v
+            flog("Main player: %s", v)
+            if v:find("Game decides", 1, true) then
+                -- hand it back to whoever the game had picked: Player 2 while they're in
+                local gs = FindFirstOf("GameStateBase")
+                local p2pw = valid(state.p2) and getPawn(state.p2)
+                if valid(gs) and valid(p2pw) then pcall(function() gs.m_pLastKnownPrimaryPlayerPawn = p2pw end) end
+            end
+        end })
+    add({ key = "w_keepreal", page = P_WORLD or 4, label = "Keep people and cars real near every player (two players)", options = { "On", "Off" },
+        get = function() return rw.keep end,
+        set = function(v)
+            rw.keep = v
+            local n = (v ~= "On") and release(true) or 0
+            flog("Keep people and cars real near every player: %s%s", v, n > 0 and string.format(" (%d let go)", n) or "")
+        end })
+    -- who the main player is
+    OK.addTickJob("mainPlayer", 0.25, function()
+        if rw.primary:find("Game decides", 1, true) or not valid(state.p2) or state.p1Down then return end
+        local gs = FindFirstOf("GameStateBase")
+        local a, b = getPawn(OK.player1Controller()), getPawn(state.p2)
+        if not (valid(gs) and valid(a) and valid(b)) then return end
+        local want = a
+        local every = SWAP[rw.primary]
+        if every then
+            local now = os.clock()
+            if now >= rw.swapAt then rw.swapAt = now + every; rw.flip = not rw.flip end
+            want = rw.flip and b or a
+        end
+        local okC, cur = pcall(function() return gs.m_pLastKnownPrimaryPlayerPawn end)
+        if not (okC and valid(cur) and keyOf(cur) == keyOf(want)) then
+            pcall(function() gs.m_pLastKnownPrimaryPlayerPawn = want end)
+        end
+    end)
+    -- people and cars near any player stay real
+    OK.addTickJob("keepReal", 1.5, function()
+        local locs = playerLocs()
+        if rw.keep ~= "On" or #locs < 2 then
+            if next(rw.held) then
+                local n = release(true)
+                flog("Keep real: %d people and cars let go (one player now, or switched off)", n)
+            end
+            return
+        end
+        local R = (CFG.KEEP_REAL_RADIUS or 20000) ^ 2         -- held within 200 m of any player
+        local R2 = (CFG.KEEP_REAL_RELEASE or 26000) ^ 2       -- let go past 260 m from every player
+        local comps = nil
+        pcall(function() comps = FindAllOf("BFGNetworkPathAgentComponent") end)
+        local seen, added, kept = {}, 0, 0
+        for _, c in ipairs(comps or {}) do
+            if valid(c) then
+                local k = keyOf(c)
+                local okO, owner = pcall(function() return c:GetOwner() end)
+                local l = okO and valid(owner) and locOf(owner)
+                if k and l then
+                    seen[k] = true
+                    local best = math.huge
+                    for _, pl in ipairs(locs) do local d = dist2(l, pl.l); if d < best then best = d end end
+                    local h = rw.held[k]
+                    if best < R then
+                        if not h then
+                            local was = true
+                            pcall(function() was = c.m_bLODEnabled end)
+                            pcall(function() c:SetLODEnabled(false) end)
+                            h = { c = c, was = was }
+                            rw.held[k] = h
+                            added = added + 1
+                        end
+                        -- (and not counted as out of sight, which clears people away)
+                        pcall(function() local ag = c.m_pAgent; if valid(ag) then ag.m_fTimeSinceNotVisible = 0 end end)
+                        kept = kept + 1
+                    elseif h and best > R2 then
+                        h.drop = true
+                    end
+                end
+            end
+        end
+        for k, h in pairs(rw.held) do if not seen[k] then rw.held[k] = nil end end
+        local dropped = release(false)
+        local now = os.clock()
+        if (added > 0 or dropped > 0) and now >= rw.logAt then
+            rw.logAt = now + 30
+            flog("Keep real: %d people and cars held near the players (+%d, -%d), of %d", kept, added, dropped, #(comps or {}))
+        end
+    end)
+end)()
+
 ------------------------------------------------------------------------------------------
 -- WORLD
 ------------------------------------------------------------------------------------------
