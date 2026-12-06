@@ -8317,6 +8317,9 @@ log("Keys: Ctrl+Y add Player 2 | Ctrl+I remove Player 2 | Ctrl+T bring P2 to P1 
                 state.modSpawned = state.modSpawned or {}; state.modSpawned[keyOf(a)] = true
                 made = made + 1
                 if state.trGuards == "On" and state.makeGuard then pcall(state.makeGuard, a, pawn) end
+                -- (the trainer's spawn size)
+                local sx = tonumber((state.trSpawnScale or ""):match("x([%d%.]+)"))
+                if sx and sx ~= 1 then pcall(function() a:SetActorScale3D({ X = sx, Y = sx, Z = sx }) end) end
             elseif i == 1 then
                 log("Trainer: spawning %s failed: %s", label, tostring(a))
             end
@@ -9951,11 +9954,11 @@ log("Keys: Ctrl+Y add Player 2 | Ctrl+I remove Player 2 | Ctrl+T bring P2 to P1 
     end
     local PAGE_OF = { time = 4, set = 4, foreign = 4, fog = 4, speed = 4, gravity = 4, bounds = 4,
         ignore = 3, riot = 3, wanted = 3, holo = 3, ammo = 3, ufoweap = 3, p2ufo = 3, p1ufo = 3, god = 3, fuel = 3, hyp = 3, size1 = 3, size2 = 3,
-        spawncount = 5, spawn = 5, despawn = 5, tp = 5, start = 5, save = 1 }
+        spawncount = 5, spawnscale = 5, spawn = 5, despawn = 5, tp = 5, start = 5, save = 1 }
     -- the pages sorted by what they're for (every option kept): rows moved off the old pages
     local PAGE_REMAP = {
         -- the old Spawn & travel page: travel on World, spawning on Fun
-        tp = 4, start = 4, spawncount = 11, spawn = 11, despawn = 11, guards = 11,
+        tp = 4, start = 4, spawncount = 11, spawnscale = 11, spawn = 11, despawn = 11, guards = 11,
         -- Skins: looks, colours and the skin scan
         p1look = 13, x_aura1 = 13, x_aura2 = 13, x_aura3 = 13, x_aura4 = 13,
         p_skinstyle1 = 13, p_skinstyle2 = 13, p_skinbody1 = 13, p_skinbody2 = 13,
@@ -10309,6 +10312,8 @@ log("Keys: Ctrl+Y add Player 2 | Ctrl+I remove Player 2 | Ctrl+T bring P2 to P1 
             local list = { "(pick who to spawn)" }
             for _, t in ipairs(types) do list[#list + 1] = t end
             row("spawncount", "How many to spawn", { "1", "2", "3", "4", "5", "10" }, state.trSpawnCount or "1", function(v) state.trSpawnCount = v end)
+            row("spawnscale", "Size of the people spawned", { "Normal", "Tiny (x0.25)", "Small (x0.5)", "Big (x1.5)", "Huge (x2)", "Giant (x3)", "Colossal (x5)" },
+                state.trSpawnScale or "Normal", function(v) state.trSpawnScale = v end)
             row("guards", "Spawned people are bodyguards (follow and fight for you)", { "Off", "On" }, state.trGuards or "Off", function(v) state.trGuards = v end)
             row("spawn", "Spawn in front of Player 1 (every kind seen on any map)", list, list[1], spawnNpc)
             row("despawn", "Spawned NPCs", { "(keep them)", "Remove the ones I spawned" }, "(keep them)", despawnAll)

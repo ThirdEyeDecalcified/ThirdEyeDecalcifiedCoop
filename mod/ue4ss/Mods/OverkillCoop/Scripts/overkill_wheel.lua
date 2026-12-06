@@ -8270,7 +8270,19 @@ end)()
                 if aiming and CFG.HAND_GUN_AIM_TURN ~= false then
                     pcall(function()
                         local cr = h.pc.PlayerCameraManager:GetCameraRotation()
-                        local r = { Pitch = cr.Pitch - (h.fwdPitch or 0), Yaw = cr.Yaw - (h.fwdYaw or 0), Roll = 0 }
+                        -- (toward where the shot will land, from the gun itself: the camera's own
+                        -- angle looks down on him from above, and the gun pointed at the ground)
+                        local yaw, pitch = cr.Yaw, cr.Pitch
+                        if state.aimHit then
+                            local at = state.aimHit(h.pc, h.pawn, 20000)
+                            local gl = h.actor:K2_GetActorLocation()
+                            if at and gl then
+                                local dx, dy, dz = at.X - gl.X, at.Y - gl.Y, at.Z - gl.Z
+                                yaw = math.deg(math.atan(dy, dx))
+                                pitch = math.deg(math.atan(dz, math.sqrt(dx * dx + dy * dy)))
+                            end
+                        end
+                        local r = { Pitch = pitch - (h.fwdPitch or 0), Yaw = yaw - (h.fwdYaw or 0), Roll = 0 }
                         h.actor:K2_SetActorRotation(r, false)
                         if valid(h.actor2) then h.actor2:K2_SetActorRotation(r, false) end
                     end)

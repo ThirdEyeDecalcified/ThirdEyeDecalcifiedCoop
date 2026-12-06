@@ -149,8 +149,10 @@ local function sizeOf(n)
         if type(e.Z) == "number" and e.Z > 0 then ez, ex, how = e.Z, math.max(e.X or 0, e.Y or 0), "actor bounds" end
     end) end
     local nmB = OK.nameOf(n)
+    local scl = 1
+    pcall(function() local s3 = n:GetActorScale3D(); if type(s3.Z) == "number" and s3.Z > 0 then scl = s3.Z end end)
     for key, half in pairs(CFG.PUPPET_BOSS_HALF or { Roboprez = 480, Armquist = 330, Silhouette = 130 }) do
-        if nmB:find(key, 1, true) then ez, ex, how = half, half * 0.8, "known size" end
+        if nmB:find(key, 1, true) then ez, ex, how = half * scl, half * 0.8 * scl, scl ~= 1 and string.format("known size x%.2f", scl) or "known size" end
     end
     if ez and ez > h * 1.3 and ez < 3000 then h = ez end
     if ex and ex > r * 1.5 and ex < 3000 then r = ex * 0.6 end
@@ -265,7 +267,7 @@ function HUD.build(i, pp)
         pcall(function() glass:SetContent(row) end)
         pcall(function() rim:SetContent(glass) end)
         pcall(function() rim:SetRenderShear({ X = -12, Y = 0 }) end)
-        pcall(function() local sl = v:AddChildToVerticalBox(rim); sl:SetHorizontalAlignment(0); sl:SetPadding({ Left = 6, Top = 6, Right = 0, Bottom = 6 }) end)
+        pcall(function() local sl = v:AddChildToVerticalBox(rim); sl:SetHorizontalAlignment(1); sl:SetPadding({ Left = 6, Top = 6, Right = 0, Bottom = 6 }) end)
         -- a boss: its phases as lightning bolts under the bar, as the game's own boss bar
         -- (each phase's bar runs down to nothing, a bolt goes out, the bar starts full again)
         local bolts = {}
@@ -759,6 +761,18 @@ OK.addTickJob("puppet", 0.0, function()
                 pp.yaw = pp.yaw + rx * (CFG.PUPPET_TURN or 140) * dt
                 pp.pitch = math.max(-60, math.min(35, pp.pitch - ry * (CFG.PUPPET_TILT or 90) * (CFG.PUPPET_INVERT and -1 or 1) * dt))
                 local y, pt = math.rad(pp.yaw), math.rad(pp.pitch)
+                -- (their size changed while driven: the camera measures them again)
+                if now >= (pp.sizeAt or 0) then
+                    pp.sizeAt = now + 1
+                    local sc = 1
+                    pcall(function() sc = n:GetActorScale3D().Z end)
+                    if pp.scl == nil then pp.scl = sc
+                    elseif type(sc) == "number" and math.abs(sc - pp.scl) > 0.01 then
+                        pp.scl = sc
+                        local okS, h2, r2 = pcall(sizeOf, n)
+                        if okS and h2 then pp.h, pp.r = h2, r2 end
+                    end
+                end
                 local c = locOf(n)
                 if c then
                     local back = (CFG.PUPPET_CAM_BACK or 420) + pp.h * (CFG.PUPPET_CAM_SCALE or 3.2)
@@ -767,10 +781,23 @@ OK.addTickJob("puppet", 0.0, function()
                     -- (from their feet, where their body model stands, not their capsule's middle:
                     -- a boss's capsule sits low, and the camera was down at Robo-Prez's legs)
                     local mid = c.Z
-                    if OK.nameOf(n):find(CFG.PUPPET_CAM_FROM_FEET or "Roboprez", 1, true) then pcall(function()
-                        local mz = n.Mesh:K2_GetComponentLocation().Z
-                        if type(mz) == "number" and math.abs(mz - c.Z) < pp.h * 2 then mid = mz + pp.h end
-                    end) end
+                    if isBoss(n) and CFG.PUPPET_CAM_BONES ~= false then
+                        -- (once: which bone is their middle, then followed each frame)
+                        if pp.camBone == nil then
+                            pp.camBone = false
+                            for _, b in ipairs({ "pelvis", "Pelvis", "spine_01", "Spine", "spine_02", "hips", "Hips", "root" }) do
+                                local okB, l = pcall(function() return n.Mesh:GetSocketLocation(FName(b)) end)
+                                if okB and l and (l.X ~= 0 or l.Y ~= 0) and n.Mesh:DoesSocketExist(FName(b)) then pp.camBone = b break end
+                            end
+                            plog("camera centre for %s: %s", short(n:GetClass()), tostring(pp.camBone or "its capsule"))
+                        end
+                        if pp.camBone then pcall(function()
+                            local l = n.Mesh:GetSocketLocation(FName(pp.camBone))
+                            if pp.camBone == "root" then l = { X = l.X, Y = l.Y, Z = l.Z + pp.h } end
+                            c = { X = l.X, Y = l.Y, Z = l.Z }
+                            mid = l.Z
+                        end) end
+                    end
                     local tz = mid + pp.h * (CFG.PUPPET_CAM_HIGH or 1.35)
                     local side = pp.r + (CFG.PUPPET_CAM_SIDE or 70)
                     local sx, sy = -math.sin(y) * side, math.cos(y) * side
