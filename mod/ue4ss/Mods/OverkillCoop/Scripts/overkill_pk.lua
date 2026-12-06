@@ -882,6 +882,22 @@ local function Tick(pc)
     -- Holding RB with something grabbed: "HOLD TO THROW" (red). LB turns it blue: let go of
     -- RB and it's dropped where it is instead of thrown. Tap RB (the game's blue PK) as before.
     State.holdingRB = rbDown and valid(target)
+    -- red (will actually throw): the game's charge has started, i.e. RB held past its charge-up delay
+    if rbDown and not State.rbWasDown then State.rbDownAt = now() end
+    State.redPK = false
+    if State.holdingRB and not State.dropMode then
+        local charge = nil
+        pcall(function() local c = pk:GetCurrentChargeRatio(); if type(c) == "number" then charge = c end end)
+        local delay = 0.3
+        pcall(function() local d = pk.m_fChargeUpDelay; if type(d) == "number" and d > 0 then delay = d end end)
+        if charge ~= nil then State.redPK = charge > 0.001
+        else State.redPK = State.rbDownAt ~= nil and now() - State.rbDownAt >= delay end
+        if State.redPK ~= State.redLogged then
+            State.redLogged = State.redPK
+            log(string.format("%s PK %s (charge %s, after %.2fs)", State.label, State.redPK and "red: will throw" or "not red",
+                tostring(charge), State.rbDownAt and now() - State.rbDownAt or 0))
+        end
+    end
     State.rbRaw = rbDown
     State.pkAbility = pk
     local lbDown = isDown(pc, "Gamepad_LeftShoulder")
@@ -898,10 +914,23 @@ local function Tick(pc)
                 pk.m_fPKMinimumForce = 0
                 pk.m_fPKMaximumForce = 0
             end)
+            -- (the PK upgrades add their own throw speed on top, used for objects: zeroed too)
+            pcall(function()
+                if State.forceSaved then
+                    State.forceSaved[3] = pk.m_fSizeCompensationTherapy_ThrowSpeed
+                    State.forceSaved[4] = pk.m_fIntensificationTherapy_ThrowSpeed
+                    pk.m_fSizeCompensationTherapy_ThrowSpeed = 0
+                    pk.m_fIntensificationTherapy_ThrowSpeed = 0
+                end
+            end)
             State.forceAbility = pk
         elseif not State.dropMode and State.forceSaved and not (State.cancelUntil and now() < State.cancelUntil + 0.5) then
             local ab = valid(State.forceAbility) and State.forceAbility or pk
             pcall(function() ab.m_fPKMinimumForce, ab.m_fPKMaximumForce = State.forceSaved[1], State.forceSaved[2] end)
+            pcall(function()
+                if State.forceSaved[3] ~= nil then ab.m_fSizeCompensationTherapy_ThrowSpeed = State.forceSaved[3] end
+                if State.forceSaved[4] ~= nil then ab.m_fIntensificationTherapy_ThrowSpeed = State.forceSaved[4] end
+            end)
             State.forceSaved, State.forceAbility = nil, nil
         end
     end
@@ -916,7 +945,9 @@ local function Tick(pc)
             State.target = held
             State.dropAt = nil
             pcall(function() State.dropAt = held:K2_GetActorLocation() end)
-            State.cancelUntil = now() + (Config.Hud.DropStopSeconds or 0.5)
+            local isChar = false
+            pcall(function() isChar = held.CharacterMovement ~= nil and valid(held.CharacterMovement) end)
+            State.cancelUntil = now() + (isChar and (Config.Hud.DropStopSeconds or 0.5) or (Config.Hud.DropStopSecondsObject or 0.8))
             State.gentleUntil = now() + 3.0
         end
     end
@@ -986,6 +1017,17 @@ local function Tick(pc)
                     local m = c
                     if m and not valid(m) and m.get then m = m:get() end
                     if valid(m) then pcall(function() m:StopMovementImmediately() end); pcall(function() m.Velocity = V(0, 0, 0) end) end
+                end
+            end)
+            pcall(function()
+                State.primCls = State.primCls or StaticFindObject("/Script/Engine.PrimitiveComponent")
+                for _, c in ipairs(held:K2_GetComponentsByClass(State.primCls) or {}) do
+                    local m = c
+                    if m and not valid(m) and m.get then m = m:get() end
+                    if valid(m) then
+                        pcall(function() m:SetAllPhysicsLinearVelocity(V(0, 0, 0), false) end)
+                        pcall(function() m:SetPhysicsAngularVelocity(V(0, 0, 0), false, FName("None")) end)
+                    end
                 end
             end)
             pcall(function()
@@ -1201,7 +1243,7 @@ local function Tick(pc)
             elseif dir < 0 then text = Config.Hud.TextIn
             elseif dir > 0 then text = Config.Hud.TextOut
             elseif State.holdingRB and State.dropMode then text, color = Config.Hud.TextRelease, "blue"
-            elseif State.holdingRB then text, color = Config.Hud.TextThrow, "red"
+            elseif State.holdingRB and State.redPK then text, color = Config.Hud.TextThrow, "red"
             elseif Config.Hud.ShowDistanceWhenIdle and type(dist) == "number" then
                 text = string.format("%.0fm", dist / 100.0)
             end
