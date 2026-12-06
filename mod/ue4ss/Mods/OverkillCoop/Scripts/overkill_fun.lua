@@ -605,7 +605,9 @@ end)()
                 pcall(function() pawn:DisableInput(pc) end)
                 selOff = { pawn = pawn, pc = pc }
             elseif selOff and (not sel or not valid(selOff.pawn)) then
-                if valid(selOff.pawn) then pcall(function() selOff.pawn:EnableInput(selOff.pc) end) end
+                -- (never while the trainer is open: it keeps his buttons off itself, and letting go
+                -- of Select after Select + R3 turned them back on, so he moved behind the menu)
+                if valid(selOff.pawn) and not state.trainerOpen then pcall(function() selOff.pawn:EnableInput(selOff.pc) end) end
                 selOff = nil
             end
         end
@@ -708,6 +710,89 @@ end)()
             end
         end
         if done > 0 and not cutLogged then cutLogged = true; flog("Skin in cutscenes: %d copy/copies of Crypto painted", done) end
+    end)
+end)()
+
+------------------------------------------------------------------------------------------
+-- Extra real crowd around far players: the game makes the people and cars near Player 2
+-- only half real when Player 1 is far away. With this on, real people (kinds already on
+-- this map) are made around any player who is far from the others, and taken away again
+-- once no player is near them.
+------------------------------------------------------------------------------------------
+;(function()
+    local ec = { mode = "Off", made = {} }
+    local COUNTS = { ["Off"] = 0, ["Some (6)"] = 6, ["Lots (12)"] = 12, ["Packed (20)"] = 20 }
+    OK.onWorldChange(function() ec.made = {} end)
+    add({ key = "w_extracrowd", page = P_WORLD or 4, label = "Extra real crowd around far players (two players)", options = { "Off", "Some (6)", "Lots (12)", "Packed (20)" },
+        get = function() return ec.mode end, set = function(v) ec.mode = v; flog("Extra real crowd: %s", v) end })
+    local function groundAt(x, y, z)
+        local g = nil
+        pcall(function()
+            local hit = {}
+            local okT = StaticFindObject("/Script/Engine.Default__KismetSystemLibrary"):LineTraceSingle(OK.getWorld(),
+                { X = x, Y = y, Z = z + 800 }, { X = x, Y = y, Z = z - 2000 }, 0, false, {}, 0, hit, true,
+                { R = 0, G = 0, B = 0, A = 0 }, { R = 0, G = 0, B = 0, A = 0 }, 0)
+            local hp = hit.ImpactPoint or hit.Location
+            if okT and hp and type(hp.Z) == "number" then g = { X = hp.X, Y = hp.Y, Z = hp.Z } end
+        end)
+        return g
+    end
+    OK.addTickJob("extraCrowd", 2.0, function()
+        local want = COUNTS[ec.mode] or 0
+        local pcs = controllers()
+        local locs = {}
+        for _, pc in ipairs(pcs) do local pw = getPawn(pc); local l = valid(pw) and locOf(pw); if l then locs[#locs + 1] = l end end
+        -- away again once no player is within 150 m (or the option's off / one player)
+        local alive = {}
+        for _, e in ipairs(ec.made) do
+            local keep = false
+            local l = valid(e.a) and locOf(e.a)
+            if l and want > 0 and #locs > 1 then
+                for _, pl in ipairs(locs) do if dist2(l, pl) < (CFG.EXTRA_CROWD_KEEP or 15000) ^ 2 then keep = true end end
+            end
+            if keep then alive[#alive + 1] = e
+            elseif valid(e.a) then pcall(function() e.a:K2_DestroyActor() end) end
+        end
+        ec.made = alive
+        if want == 0 or #locs < 2 then return end
+        -- kinds already walking this map (all they need is loaded)
+        local kinds = {}
+        local seenK = {}
+        for _, n in ipairs(wx().npcList and wx().npcList() or {}) do
+            if #kinds < 12 and valid(n) then
+                local c = n:GetClass()
+                local cn = valid(c) and OK.nameOf(c) or ""
+                if cn:find("Civilian", 1, true) and not seenK[cn] then seenK[cn] = true; kinds[#kinds + 1] = c end
+            end
+        end
+        if #kinds == 0 then return end
+        for i, pl in ipairs(locs) do
+            -- far from every other player?
+            local far = true
+            for j, o in ipairs(locs) do if j ~= i and dist2(pl, o) < (CFG.EXTRA_CROWD_FAR or 6000) ^ 2 then far = false end end
+            if far then
+                local near = 0
+                for _, e in ipairs(ec.made) do local l = valid(e.a) and locOf(e.a); if l and dist2(l, pl) < 9000 ^ 2 then near = near + 1 end end
+                -- a few at a time, 15-45 m away, on the ground
+                for _ = 1, math.min(3, want - near) do
+                    local ang, r = math.random() * 2 * math.pi, 1500 + math.random() * 3000
+                    local g = groundAt(pl.X + math.cos(ang) * r, pl.Y + math.sin(ang) * r, pl.Z)
+                    if g then
+                        local cls = kinds[math.random(#kinds)]
+                        local xf = { Rotation = { X = 0, Y = 0, Z = 0, W = 1 }, Translation = { X = g.X, Y = g.Y, Z = g.Z + 100 }, Scale3D = { X = 1, Y = 1, Z = 1 } }
+                        local okS, a = pcall(function()
+                            local st = OK.getStatics()
+                            return st:FinishSpawningActor(st:BeginDeferredActorSpawnFromClass(OK.getWorld(), cls, xf, 1, nil), xf)
+                        end)
+                        if okS and valid(a) then
+                            pcall(function() a:SpawnDefaultController() end)
+                            ec.made[#ec.made + 1] = { a = a }
+                        end
+                    end
+                end
+                if not ec.logged then ec.logged = true; flog("Extra real crowd: %d around a far player", #ec.made) end
+            end
+        end
     end)
 end)()
 

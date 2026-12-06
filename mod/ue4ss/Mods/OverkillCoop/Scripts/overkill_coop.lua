@@ -235,7 +235,7 @@ local CFG = {
     AIM_CENTER_FIX = true,            -- left/right split: keep each player's crosshair value at the centre of their own half
     CROSSHAIR_ABSOLUTE_COORDS = false, -- false: aim point measured from each player's own half
     RETICLE_SHIFT_MODE = 0,           -- 0 = off (the DLL aim fix already puts reticles right; shifting broke lock-on)           -- 0 off, 1 all reticles, 2 weapon reticles, 3 the 3-star reticle (Ctrl+Q cycles)
-    FORCE_HIGH_LOD = false,           -- after spawning P2, force full mesh detail for all NPCs/cars (Ctrl+F3 re-applies)
+    FORCE_HIGH_LOD = true,            -- (on: Ctrl+F3's full detail from the start) after spawning P2, force full mesh detail for all NPCs/cars (Ctrl+F3 re-applies)
     LOD_COMMANDS = { "r.ForceLOD 0", "r.SkeletalMeshLODBias -4", "r.StaticMeshLODDistanceScale 0.2" },
     SKIN_MARK_USER_CHANGED = false,   -- false = preview the skin without recording it as a player choice (safer for saves)
     POP_PREPOP_EVERY = 0,             -- seconds between "fill in the area around P2" calls while apart (0 = off; froze the game at ~90 m apart and caused the flashing cars)
@@ -2442,6 +2442,43 @@ local function populationTick(gen)
                 log("Population: register P2 as a player obstacle proxy: %s", ok and "ok" or tostring(err))
                 state.popProxyFor = p2pawn
             end
+            -- the crowd manager's own list of players (m_pPlayers): what's real (people and cars
+            -- that can be hit and bumped) is worked out around the players on it, and it only
+            -- had Player 1. Player 2 goes on it too.
+            if CFG.CROWD_ADD_P2 ~= false then
+                -- (by address: keyOf is made further down this file)
+                local function keyOf(o) local k = nil; pcall(function() k = tostring(o:GetAddress()) end); return k or tostring(o) end
+                local has, n0, names = false, 0, {}
+                pcall(function()
+                    tm.m_pPlayers:ForEach(function(_, e)
+                        local v = e:get()
+                        n0 = n0 + 1
+                        if valid(v) then names[#names + 1] = shortName(v); if keyOf(v) == keyOf(p2pawn) then has = true end end
+                    end)
+                end)
+                if not has then
+                    local how = nil
+                    for _, try in ipairs({
+                        { "add at the end", function() tm.m_pPlayers[n0 + 1] = p2pawn end },
+                        { "whole list", function()
+                            local w_, st_ = getWorld(), getStatics()
+                            local p1p = getPawn(getP1(w_, st_))
+                            tm.m_pPlayers = { p1p, p2pawn }
+                        end },
+                    }) do
+                        if not how then
+                            local okA = pcall(try[2])
+                            local has2 = false
+                            pcall(function() tm.m_pPlayers:ForEach(function(_, e) local v = e:get(); if valid(v) and keyOf(v) == keyOf(p2pawn) then has2 = true end end) end)
+                            if okA and has2 then how = try[1] end
+                        end
+                    end
+                    if (state.crowdAddLogs or 0) < 3 then
+                        state.crowdAddLogs = (state.crowdAddLogs or 0) + 1
+                        log("Population: crowd manager's players were [%s]: Player 2 %s", table.concat(names, ", "), how and ("added (" .. how .. ")") or "couldn't be added")
+                    end
+                end
+            end
             local w_, st_ = getWorld(), getStatics()
             local p1pawn = (w_ and st_) and getPawn(getP1(w_, st_)) or nil
             local okD, far = pcall(function()
@@ -2466,6 +2503,53 @@ local function populationTick(gen)
     end
     later(1.0, "popTick", function() populationTick(gen) end)
 end
+
+-- Co-op alert cards: from wanted 2 up the bottom card (level 1) stays lit as in one player;
+-- in co-op it was thrown off when the higher cards came. Its lit look is taken while the
+-- level is 1, and held (its animations stopped) while the level is 2 or more.
+;(function()
+    local snaps, level, levelAt, readAt = {}, 0, 0, 0
+    onWorldChange(function() snaps = {} end)
+    addTickJob("alertCard1Hold", 0.0, function()
+        if CFG.ALERT_CARD1_HOLD == false or not valid(state.p2) then return end
+        local now = os.clock()
+        if now >= readAt then
+            readAt = now + 0.25
+            local lv = 0
+            pcall(function() lv = FindFirstOf("GameStateBase"):GetAlertSystemManager():GetCurrentResponseLevelIndex() end)
+            if lv ~= level then level, levelAt = lv or 0, now end
+        end
+        if level < 1 then return end
+        local w_, st_ = getWorld(), getStatics()
+        for _, pc in ipairs({ (w_ and st_) and getP1(w_, st_) or nil, state.p2 }) do
+            for _, hud in ipairs(valid(pc) and hudWidgetsOf(pc) or {}) do
+                local aw = subObj(hud, "BPW_UI_HUD_AlertLevel")
+                local card = aw and subObj(aw, "BP_UI_AlertLevel_1")
+                if card then
+                    local k = nil
+                    pcall(function() k = tostring(card:GetAddress()) end)
+                    k = k or tostring(card)
+                    if level == 1 and now - levelAt > 0.6 and not snaps[k] then
+                        -- its lit look, at level 1
+                        local sn = {}
+                        pcall(function() local t = card.RenderTransform; sn.rt = { Translation = { X = t.Translation.X, Y = t.Translation.Y }, Scale = { X = t.Scale.X, Y = t.Scale.Y }, Shear = { X = t.Shear.X, Y = t.Shear.Y }, Angle = t.Angle } end)
+                        pcall(function() sn.op = card:GetRenderOpacity() end)
+                        pcall(function() sn.vis = card:GetVisibility() end)
+                        pcall(function() local c = card.ColorAndOpacity; sn.col = { R = c.R, G = c.G, B = c.B, A = c.A } end)
+                        snaps[k] = sn
+                    elseif level >= 2 then
+                        local sn = snaps[k] or { rt = { Translation = { X = 0, Y = 0 }, Scale = { X = 1, Y = 1 }, Shear = { X = 0, Y = 0 }, Angle = 0 }, op = 1, vis = 4 }
+                        pcall(function() card:StopAllAnimations() end)
+                        if sn.rt then pcall(function() card:SetRenderTransform(sn.rt) end) end
+                        if sn.op then pcall(function() if card:GetRenderOpacity() ~= sn.op then card:SetRenderOpacity(sn.op) end end) end
+                        if sn.vis then pcall(function() if card:GetVisibility() ~= sn.vis then card:SetVisibility(sn.vis) end end) end
+                        if sn.col then pcall(function() card:SetColorAndOpacity(sn.col) end) end
+                    end
+                end
+            end
+        end
+    end)
+end)()
 
 local function makeP2ImmuneToProbe()
     local pawn = getPawn(state.p2)
