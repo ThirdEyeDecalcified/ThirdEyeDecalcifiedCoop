@@ -313,6 +313,7 @@ local ICON_FILE = {
     ["Riot Hysteria"] = "hysteria", ["Body Snatch"] = "bodysnatch", ["Puppet"] = "bodysnatch", ["Overload Mutation"] = "overload",
     ["Cloak & Deflector"] = "cloak", ["Psychic Tether"] = "tether", ["Kinetic Overload"] = "kinetic",
     ["Black Hole PK"] = "blackhole", ["Furon Sentry Probe"] = "sentry",
+    ["Call Saucer"] = "callsaucer", ["Swap Places"] = "swap", ["Blink"] = "blink",
     ["Psi-Barrage"] = "psibarrage", ["Super Baller Disc"] = "baller",
 }
 local iconDir = nil
@@ -1944,7 +1945,7 @@ local POWER_COLOR = {
     ["Free Fear"] = { R = 1.0, G = 0.9, B = 0.1 },        ["Zero-G Cone"] = { R = 0.9, G = 0.9, B = 1.0 },
     ["Psychic Tether"] = { R = 1.0, G = 0.75, B = 0.2 },  ["Body Snatch"] = { R = 0.2, G = 1.0, B = 0.6 },
     ["Smitten"] = { R = 1.0, G = 0.6, B = 0.85 },         ["Mind Flash"] = { R = 1.0, G = 1.0, B = 0.6 }, ["Psychic Shove"] = { R = 0.7, G = 0.6, B = 1.0 }, ["Puppet"] = { R = 1.0, G = 0.45, B = 0.9 },
-    ["Super Baller Disc"] = { R = 0.6, G = 0.2, B = 1.0 }, ["Furon Sentry Probe"] = { R = 0.3, G = 0.9, B = 1.0 },
+    ["Super Baller Disc"] = { R = 1.0, G = 0.72, B = 0.08 }, ["Furon Sentry Probe"] = { R = 0.3, G = 0.9, B = 1.0 },
 }
 local function tintArc(a, c)
     if not (valid(a) and c) then return end
@@ -2718,14 +2719,24 @@ default("DISC_DRAG_SECONDS", 1.0)
 default("DISC_BOWL_RADIUS", 260)
 default("DISC_DAMAGE", 35)           -- per bounce, +25% every bounce
 default("DISC_SIZE", 0.9)
+default("DISC_BALL", true)           -- a glowing yellow energy ball (its icon), not the flat purple disc
+default("DISC_BALL_SIZE", 0.6)
+default("DISC_COLOR", { R = 1.0, G = 0.72, B = 0.08, A = 1 })
 local CYLINDER = "/Engine/BasicShapes/Cylinder.Cylinder"
 local function spawnDisc(at)
     local m = StaticFindObject(CYLINDER)
     if not valid(m) then pcall(function() m = LoadAsset(CYLINDER) end) end
+    if CFG.DISC_BALL then m = sphereMesh() end
     local a = spawnMeshActor(at, valid(m) and m or sphereMesh())
     if not a then return nil end
     local sz = CFG.DISC_SIZE or 0.9
-    pcall(function() a:SetActorScale3D({ X = sz, Y = sz, Z = 0.08 }) end)
+    if CFG.DISC_BALL then
+        local b = CFG.DISC_BALL_SIZE or 0.6
+        pcall(function() a:SetActorScale3D({ X = b, Y = b, Z = b }) end)
+    else
+        pcall(function() a:SetActorScale3D({ X = sz, Y = sz, Z = 0.08 }) end)
+    end
+    local PURPLE = CFG.DISC_BALL and CFG.DISC_COLOR or PURPLE
     -- purple: the hologram look (loaded if the game hasn't yet), or the plain shape tinted
     local HOLO = "/Game/VFX/Materials/Meshes/M_Hologram_01.M_Hologram_01"
     local holo = StaticFindObject(HOLO)
@@ -2801,7 +2812,11 @@ CAST.baller = function(i, p, pc, pawn, pressed)
         local now = os.clock()
         if now - t0 > 12 or not valid(disc) then return false end
         spin = (spin + dt2 * 900) % 360
-        pcall(function() disc:K2_SetActorRotation({ Pitch = 0, Yaw = spin, Roll = 0 }, false) end)
+        if CFG.DISC_BALL then   -- rolls along the way it's going
+            pcall(function() disc:K2_SetActorRotation({ Pitch = 0, Yaw = math.deg(math.atan(hy, hx)) + 90, Roll = -spin * 0.5 }, false) end)
+        else
+            pcall(function() disc:K2_SetActorRotation({ Pitch = 0, Yaw = spin, Roll = 0 }, false) end)
+        end
         if carry then
             -- dragging: keep going the same way, the person stuck to the disc
             carry.t = carry.t + dt2
@@ -7732,6 +7747,10 @@ end)()
                     for _, ex in ipairs(FindAllOf(cls) or {}) do
                         if valid(ex) and OK.nameOf(ex):find("M_UI_AdditiveBasic", 1, true) then
                             pcall(function() list[#list + 1] = ex.ParameterName:ToString() end)
+                            pcall(function()
+                                local d = ex.DefaultValue
+                                wlog("Gun pictures: UI material %s default %.2f/%.2f/%.2f/%.2f", ex.ParameterName:ToString(), d.R, d.G, d.B, d.A)
+                            end)
                         end
                     end
                 end)
@@ -7809,6 +7828,18 @@ end)()
                 pp.bOverride_AutoExposureMaxBrightness = true; pp.AutoExposureMaxBrightness = CFG.GUN_PREVIEW_EXPOSURE or 1.0
                 cc.PostProcessSettings = pp
                 cc.PostProcessBlendWeight = 1
+            end)
+            -- (less glare, richer colour: they came out pale, as if under a bright lamp)
+            pcall(function()
+                local pp = cc.PostProcessSettings
+                local sat = CFG.GUN_PREVIEW_SATURATION or 1.45
+                local con = CFG.GUN_PREVIEW_CONTRAST or 1.15
+                pcall(function() pp.bOverride_AutoExposureBias = true; pp.AutoExposureBias = CFG.GUN_PREVIEW_BIAS or -0.7 end)
+                pcall(function() pp.bOverride_ColorSaturation = true; pp.ColorSaturation = { X = sat, Y = sat, Z = sat, W = 1 } end)
+                pcall(function() pp.bOverride_ColorContrast = true; pp.ColorContrast = { X = con, Y = con, Z = con, W = 1 } end)
+                pcall(function() pp.bOverride_BloomIntensity = true; pp.BloomIntensity = 0 end)
+                pcall(function() pp.bOverride_VignetteIntensity = true; pp.VignetteIntensity = 0 end)
+                cc.PostProcessSettings = pp
             end)
             cc.PrimitiveRenderMode = 2           -- only what's on its list
             cc.bCaptureEveryFrame = false
