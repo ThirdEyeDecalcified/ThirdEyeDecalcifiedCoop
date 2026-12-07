@@ -219,6 +219,16 @@ local function startPicture(pc, loc, rot)
     end)
     pcall(function() cc.PostProcessSettings.bOverride_MotionBlurAmount = true; cc.PostProcessSettings.MotionBlurAmount = 0 end)
     pcall(function() cc.bCaptureEveryFrame = true end)
+    -- (a filmed picture came out about a third of a stop darker than the game's own view, with
+    -- the same light: it's brightened by that much, adjustable on the trainer)
+    pcall(function()
+        local pp = cc.PostProcessSettings
+        local base = 0
+        if pp.bOverride_AutoExposureBias then base = pp.AutoExposureBias or 0 end
+        pp.bOverride_AutoExposureBias = true
+        pp.AutoExposureBias = base + (fc.ev or 0.35)
+        cc.PostProcessSettings = pp
+    end)
     cam, fc.isCapture, fc.rt = a, true, rt
     -- the world's health bars / tags are left out of the picture only
     for _, wc in ipairs(FindAllOf("WidgetComponent") or {}) do
@@ -240,7 +250,16 @@ local function startPicture(pc, loc, rot)
     log("Free camera on (picture %dx%d; Player 1's view and aim stay on Crypto)", w, h)
     return true
 end
+local function quietToasts()
+    -- (no pop-up messages in the film either, like "Bug marked in the log")
+    if state.toast and not state.toastQuietWrapped then
+        local orig = state.toast
+        state.toastQuietWrapped = true
+        state.toast = function(...) if state.hudAllHidden then return end return orig(...) end
+    end
+end
 local function start()
+    quietToasts()
     local pc = OK.player1Controller()
     if not valid(pc) then return end
     local loc, rot = nil, nil
@@ -309,6 +328,7 @@ local function setHudOff(on)
     if fc.hudOff == on then return end
     fc.hudOff = on
     if on then
+        quietToasts()
         state.hudAllHidden = true
         hideAll()
         hideWorldBars(true)
@@ -329,6 +349,31 @@ state.trainerExtras[#state.trainerExtras + 1] = { key = "x_hudoffall", page = 3,
     set = function(v) setHudOff(v == "On") end,
     reset = function() setHudOff(false) end }
 fc.colourWay = "Full colour"
+fc.ev = CFG.FREECAM_EV or 0.35
+local EVS = { "-0.5", "-0.25", "0", "+0.2", "+0.35", "+0.5", "+0.75", "+1" }
+state.trainerExtras[#state.trainerExtras + 1] = { key = "x_freecamev", page = 3,
+    label = "Free camera picture brightness (to match the normal view)",
+    options = EVS,
+    get = function()
+        local best, bd = "+0.35", 99
+        for _, o in ipairs(EVS) do
+            local d = math.abs((tonumber(o) or 0) - fc.ev)
+            if d < bd then best, bd = o, d end
+        end
+        return best
+    end,
+    set = function(v)
+        fc.ev = tonumber(v) or 0.35
+        log("Trainer: free camera brightness %s", v)
+        if fc.isCapture and valid(cam) then
+            pcall(function()
+                local pp = cam.CaptureComponent2D.PostProcessSettings
+                pp.bOverride_AutoExposureBias = true
+                pp.AutoExposureBias = fc.ev
+                cam.CaptureComponent2D.PostProcessSettings = pp
+            end)
+        end
+    end }
 state.trainerExtras[#state.trainerExtras + 1] = { key = "x_freecamcolour", page = 3,
     label = "Free camera picture (if it shows black, try the other)",
     options = { "Full colour", "UI material (black and white)" },

@@ -3781,6 +3781,14 @@ state.skinOf = function(slot)
 end
 -- Ctrl+Shift+L: shuffle everyone's look (F10 is the console, F1-F9 are Player 2's mind powers) - a random skin for each player (Player 1's look only), and
 -- random colours for their skin parts, eyes and suit lights (the trainer's rows for them)
+-- (shuffles: each body is hidden while its new skin goes on, and shown again together with
+-- its colours, so the skin and its colours appear at the same moment)
+state.shuffleHide = function(slot, hide)
+    local pc = slot == 1 and player1Controller() or slot == 2 and state.p2 or (state.extraPlayers and state.extraPlayers[slot])
+    local pawn = valid(pc) and getPawn(pc)
+    if not valid(pawn) then return end
+    pcall(function() pawn.Mesh:SetVisibility(not hide, true) end)
+end
 state.shuffleLooks = function()
     local list = loadSkinList()
     local SHUF = { "p_skinbody", "p_skinhead", "p_skinjetpack", "p_eyes", "p_lights" }
@@ -3792,6 +3800,7 @@ state.shuffleLooks = function()
     for slot = 1, 4 do
         local pc = slot == 1 and player1Controller() or slot == 2 and state.p2 or (state.extraPlayers and state.extraPlayers[slot])
         if valid(pc) then
+            pcall(state.shuffleHide, slot, true)
             if #list > 0 then pcall(state.setSkinFor, slot, list[math.random(#list)]) end
             local mine = {}
             for _, e in ipairs(state.trainerExtras or {}) do
@@ -3802,12 +3811,17 @@ state.shuffleLooks = function()
                     end
                 end
             end
-            if #mine > 0 then steps[#steps + 1] = function() for _, fn in ipairs(mine) do fn() end end end
+            local sl = slot
+            steps[#steps + 1] = function()
+                for _, fn in ipairs(mine) do fn() end
+                later(0.05, "shuffleShow" .. sl, function() pcall(state.shuffleHide, sl, false) end)
+            end
         end
     end
     for n, fn in ipairs(steps) do
-        later((CFG.SHUFFLE_COLOUR_DELAY or 1.2) + (n - 1) * (CFG.SHUFFLE_COLOUR_GAP or 0.1), "shuffleColour" .. n, fn)
+        later((CFG.SHUFFLE_COLOUR_DELAY or 1.0) + (n - 1) * (CFG.SHUFFLE_COLOUR_GAP or 0.0), "shuffleColour" .. n, fn)
     end
+    later(2.5, "shuffleShowAll", function() for sl = 1, 4 do pcall(state.shuffleHide, sl, false) end end)
     log("Looks shuffled (F6)")
 end
 -- Two more shuffles, a new random skin for every player each time, then:
@@ -3834,17 +3848,21 @@ state.shuffleLooksMode = function(mode)
     for slot = 1, 4 do
         local pc = slot == 1 and player1Controller() or slot == 2 and state.p2 or (state.extraPlayers and state.extraPlayers[slot])
         if valid(pc) then
+            pcall(state.shuffleHide, slot, true)
             if #list > 0 then pcall(state.setSkinFor, slot, list[math.random(#list)]) end
             local e = rowsBySlot[slot]
-            if e then
-                local pick = shared or opts[math.random(#opts)]
-                steps[#steps + 1] = function() pcall(e.set, pick) end
+            local pick = shared or opts[math.random(#opts)]
+            local sl = slot
+            steps[#steps + 1] = function()
+                if e then pcall(e.set, pick) end
+                later(0.05, "shuffleShow" .. sl, function() pcall(state.shuffleHide, sl, false) end)
             end
         end
     end
     for n, fn in ipairs(steps) do
-        later((CFG.SHUFFLE_COLOUR_DELAY or 1.2) + (n - 1) * (CFG.SHUFFLE_COLOUR_GAP or 0.1), "shuffleStyle" .. n, fn)
+        later((CFG.SHUFFLE_COLOUR_DELAY or 1.0) + (n - 1) * (CFG.SHUFFLE_COLOUR_GAP or 0.0), "shuffleStyle" .. n, fn)
     end
+    later(2.5, "shuffleShowAll", function() for sl = 1, 4 do pcall(state.shuffleHide, sl, false) end end)
     if state.toast then pcall(state.toast, mode == "same" and ("Everyone: " .. tostring(shared)) or "Random skins and colour styles", 2) end
     log("Looks shuffled (%s)%s", mode == "same" and "8, same colours" or "F9 / 7, own colours", shared and (": " .. tostring(shared)) or "")
 end
