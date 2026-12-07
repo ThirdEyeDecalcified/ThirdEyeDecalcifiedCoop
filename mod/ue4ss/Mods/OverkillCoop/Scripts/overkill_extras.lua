@@ -980,9 +980,13 @@ feature("f_coop", "Co-op extras (revive, shared pickups, tags, own shield bars, 
 ------------------------------------------------------------------------------------------
 ;(function()
     local NOW = "(as now)"
-    add({ key = "x_skinshuffle", page = 13, label = "Shuffle everyone's look (also Ctrl+Shift+L)", options = { "-", "Shuffle now" },
+    add({ key = "x_skinshuffle", page = 13, label = "Shuffle everyone's look (also Ctrl+Shift+L)", options = { "-", "Shuffle now", "Skins + own colour style (F9)", "Skins + everyone's colours the same (Shift+F9)" },
         get = function() return "-" end,
-        set = function(v) if v == "Shuffle now" and state.shuffleLooks then state.shuffleLooks() end end })
+        set = function(v)
+            if v == "Shuffle now" and state.shuffleLooks then state.shuffleLooks()
+            elseif v:find("own colour", 1, true) and state.shuffleLooksMode then state.shuffleLooksMode("full")
+            elseif v:find("the same", 1, true) and state.shuffleLooksMode then state.shuffleLooksMode("same") end
+        end })
     for slot = 1, 4 do
         add({ key = "x_skinpick" .. slot, page = 13, label = "Player " .. slot .. " skin" .. (slot == 1 and " (look only: not saved, the mothership pick stays)" or ""),
             options = function()
