@@ -8564,6 +8564,19 @@ end)()
             wlog("Hand guns: %s has no animations loaded yet (they load with the soldiers who carry it)", gunName)
         end
     end
+    -- (the spin stops a moment after the last shot; the gun is left as the shot leaves it)
+    OK.addTickJob("handGunSpinStop", 0.1, function()
+        local now = os.clock()
+        for _, h in pairs(hand) do
+            if h.animWhat == "spin" and now - (h.lastShot or 0) > (CFG.HAND_GUN_SPIN_STOP or 0.45) then
+                h.animWhat = nil
+                local t = gunAnims[h.gun]
+                local sh = t and t.shoot and StaticFindObject(t.shoot)
+                if valid(h.sk) then pcall(function() if valid(sh) then h.sk:PlayAnimation(sh, false) else h.sk:Stop() end end) end
+                if valid(h.sk2) then pcall(function() if valid(sh) then h.sk2:PlayAnimation(sh, false) else h.sk2:Stop() end end) end
+            end
+        end
+    end)
     -- what = "shoot" or "reload": played on the gun in that player's hand
     state.handGunAnim = function(i, what)
         if CFG.HAND_GUN_ANIMS == false then return end
@@ -8571,11 +8584,24 @@ end)()
         if not (h and valid(h.sk)) then return end
         findGunAnims(h.gun, h.sk)
         local t = gunAnims[h.gun]
+        local now = os.clock()
+        if what == "shoot" then h.lastShot = now end
+        -- (guns with a spin, like the Majestic ones: the shot opens it up, then while the
+        -- trigger keeps firing it spins, round and round, until the shooting stops)
+        if what == "shoot" and t and t.spin and (h.animWhat == "spin" or (h.animWhat == "shoot" and h.animUntil and now >= h.animUntil)) then
+            if h.animWhat ~= "spin" then
+                local sp = StaticFindObject(t.spin)
+                if valid(sp) and pcall(function() h.sk:PlayAnimation(sp, true) end) then
+                    h.animWhat = "spin"
+                    if valid(h.sk2) then pcall(function() h.sk2:PlayAnimation(sp, true) end) end
+                end
+            end
+            return
+        end
         local pth = t and (t[what] or (what == "shoot" and t.spin))
         if not pth then return end
         local an = StaticFindObject(pth)
         if not valid(an) then return end
-        local now = os.clock()
         -- (a shot while the last shot's animation still runs: it's let run, not restarted)
         if what == "shoot" and h.animUntil and now < h.animUntil and h.animWhat == "shoot" then return end
         local okP = pcall(function() h.sk:PlayAnimation(an, false) end)

@@ -3437,7 +3437,7 @@ local function cycleSkin(pc, dir, label)
             log("  P1 look: skin %s, body told %s, saved pick kept as %s", okS and "set" or "not set", okE and "yes" or ("no: " .. tostring(errE)), tostring(state.p1SavedSkin))
             -- (the colour styles start again from the new skin's pictures once it has loaded)
             for _, t in ipairs({ 2.5, 6 }) do
-                later(t, "p1StyleRefresh" .. t, function() if state.skinStyleRefresh then pcall(state.skinStyleRefresh, 1) end end)
+                later(t, "p1StyleRefresh" .. t, function() if (state.shuffleQuietUntil or 0) > os.clock() then return end if state.skinStyleRefresh then pcall(state.skinStyleRefresh, 1) end end)
             end
         end
         if p1LikeP2 then
@@ -3477,7 +3477,9 @@ local function cycleSkin(pc, dir, label)
             end
             -- the dressing component skips a skin it believes it already wears: it's told it
             -- wears nothing first, then given the skin (the same call that dresses Players 2-4)
-            if CFG.P1_SKIN_DIRECT ~= false then
+            -- (not during a shuffle: the mod has already dressed and coloured the body, and the
+            -- game's dressing landing a second later popped the colours off and on again)
+            if CFG.P1_SKIN_DIRECT ~= false and (state.shuffleQuietUntil or 0) < os.clock() then
                 later(0.2, "p1SkinDirect", function()
                     if state.p1SkinGen ~= myGen or not valid(pawn) then return end
                     local vc1 = subObj(pawn, "m_pVariationComponent")
@@ -3498,6 +3500,7 @@ local function cycleSkin(pc, dir, label)
             end
             later(4.0, "p1SkinCheck", function()
                 if state.p1SkinGen ~= myGen or not valid(pawn) then return end
+                if (state.shuffleQuietUntil or 0) > os.clock() then return end
                 local after = matNames(pawn)
                 log("  P1 body materials for %s: before [%s] -> now [%s]%s", name, before, after, after == before and "  (unchanged)" or "")
                 if after == before and state.skinMatsPut and state.skinMatsPut(pawn, name) then
@@ -3507,7 +3510,7 @@ local function cycleSkin(pc, dir, label)
                 end
             end)
             for _, t in ipairs({ 2.5, 6 }) do
-                later(t, "p1StyleRefresh" .. t, function() if state.skinStyleRefresh then pcall(state.skinStyleRefresh, 1) end end)
+                later(t, "p1StyleRefresh" .. t, function() if (state.shuffleQuietUntil or 0) > os.clock() then return end if state.skinStyleRefresh then pcall(state.skinStyleRefresh, 1) end end)
             end
         end
         -- Player 1's body doesn't take skins from these calls (the game dresses it from the
@@ -3633,7 +3636,10 @@ local function cycleSkin(pc, dir, label)
         elseif p1LikeP2 then
             -- (already known: put on straight away, after the game's own try)
             local pw1, nm1 = pawn, name
-            later(0.5, "p1SkinPut", function() if valid(pw1) and state.skinMatsPut(pw1, nm1) then log("  P1 body: dressed in %s by hand", nm1) end end)
+            later(0.5, "p1SkinPut", function()
+                if (state.shuffleQuietUntil or 0) > os.clock() then return end   -- (a shuffle dressed it already)
+                if valid(pw1) and state.skinMatsPut(pw1, nm1) then log("  P1 body: dressed in %s by hand", nm1) end
+            end)
         end
         if not extra then
             okE, errE = pcall(function() pawn:OnSkinChanged(tag) end)
@@ -3820,10 +3826,34 @@ state.shuffleSig = function(pawn)
     return table.concat(out, ",")
 end
 state.shuffleApply = function(slot, skin, colourFn)
+    state.shuffleQuietUntil = os.clock() + 6
     if skin then pcall(state.setSkinFor, slot, skin) end
+    -- (the skin change itself runs on the game's next turn, and clears the colours: this goes
+    -- in the queue right behind it, so both happen in the same frame)
+    runGame("shuffleApply", function() state.shuffleApplyNow(slot, skin, colourFn) end)
+end
+state.shuffleApplyNow = function(slot, skin, colourFn)
     local pawn = state.shufflePawn(slot)
     if not valid(pawn) then return end
     local list = skin and state.skinMats and state.skinMats[skin]
+    -- (not loaded into this session's list yet: straight from skin_mats.txt)
+    if skin and not list then
+        pcall(function()
+            local f = io.open("ue4ss/Mods/OverkillCoop/skin_mats.txt", "r")
+            if not f then return end
+            local l2, n2 = {}, 0
+            for line in f:lines() do
+                local sk, k, pth = line:match("^(%S+)%s+(%S+)%s+(/%S+)")
+                if sk == skin then
+                    local o = StaticFindObject(pth)
+                    if valid(o) then if k == "model" then l2.model = o else l2[tonumber(k)] = o; n2 = n2 + 1 end end
+                end
+            end
+            f:close()
+            if n2 > 0 then list = l2; state.skinMats = state.skinMats or {}; state.skinMats[skin] = l2 end
+        end)
+    end
+    state.shuffleQuietUntil = os.clock() + 6
     if list then
         pcall(function()
             local m = pawn.Mesh
@@ -3835,7 +3865,7 @@ state.shuffleApply = function(slot, skin, colourFn)
         end)
     end
     if colourFn then pcall(colourFn) end
-    state.shuffleWatch[slot] = { pawn = pawn, fn = colourFn, sig = state.shuffleSig(pawn), till = os.clock() + (CFG.SHUFFLE_WATCH or 3.0) }
+    state.shuffleWatch[slot] = { pawn = pawn, fn = colourFn, sig = state.shuffleSig(pawn), till = os.clock() + (CFG.SHUFFLE_WATCH or 6.0) }
 end
 addTickJob("shuffleWatch", 0.0, function()
     if not next(state.shuffleWatch) then return end
