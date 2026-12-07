@@ -8577,12 +8577,72 @@ end)()
             end
         end
     end)
+    -- What makes a soldier's gun open AND spin at once, and its charge-up glow: the gun on a
+    -- soldier is driven by its own animation blueprint (which mixes the pieces) and has its
+    -- own effects. Written to the log once per gun kind, from a soldier's gun in the world:
+    -- its model's animation blueprint and that blueprint's settings (on / off and numbers), and
+    -- every effect on the gun. With that, the gun in Crypto's hand can be driven the same way.
+    local gunLooked = {}
+    state.gunLookAtSoldiers = function(gunName)
+        if gunLooked[gunName] == true then return end
+        if gunLooked[gunName] and os.clock() - gunLooked[gunName] < 10 then return end
+        gunLooked[gunName] = os.clock()
+        local ws = FindAllOf(gunName .. "_C") or {}
+        local w = nil
+        for _, x in ipairs(ws) do
+            local own = nil
+            pcall(function() own = x:GetOwner() end)
+            if valid(x) and valid(own) and not OK.nameOf(own):find("Player", 1, true) then w = x break end
+        end
+        if not w then return end
+        gunLooked[gunName] = true
+        local lines = {}
+        pcall(function()
+            local comps = w:K2_GetComponentsByClass(StaticFindObject("/Script/Engine.SkeletalMeshComponent"))
+            for _, c in ipairs(comps or {}) do
+                local ac, ai = "-", nil
+                pcall(function() ac = OK.shortName(c.AnimClass) or "-" end)
+                pcall(function() ai = c:GetAnimInstance() end)
+                lines[#lines + 1] = string.format("model %s: animation blueprint %s, running %s", OK.shortName(c.SkeletalMesh) or "?", ac, valid(ai) and (OK.shortName(ai) or "?") or "none")
+                if valid(ai) then
+                    local props = {}
+                    pcall(function()
+                        local cls = ai:GetClass()
+                        cls:ForEachProperty(function(prop)
+                            local okF, full = pcall(function() return tostring(prop:GetFullName()) end)
+                            local kind = okF and full:match("^(%S+)") or ""
+                            if kind == "BoolProperty" or kind == "FloatProperty" or kind == "IntProperty" or kind == "ByteProperty" or kind == "EnumProperty" then
+                                local nm = prop:GetFName():ToString()
+                                local okV, v = pcall(function() return ai[nm] end)
+                                props[#props + 1] = nm .. "=" .. tostring(okV and v or "?")
+                            end
+                        end)
+                    end)
+                    lines[#lines + 1] = "  its settings: " .. table.concat(props, ", ")
+                end
+            end
+        end)
+        for _, cn in ipairs({ "/Script/Engine.ParticleSystemComponent", "/Script/Niagara.NiagaraComponent", "/Script/Engine.AudioComponent" }) do
+            pcall(function()
+                local comps = w:K2_GetComponentsByClass(StaticFindObject(cn))
+                for _, c in ipairs(comps or {}) do
+                    local tpl = "-"
+                    pcall(function() tpl = OK.shortName(c.Template) or OK.shortName(c.Asset) or OK.shortName(c.Sound) or "-" end)
+                    local act = false
+                    pcall(function() act = c:IsActive() end)
+                    lines[#lines + 1] = string.format("effect %s (%s): %s%s", OK.shortName(c) or "?", cn:match("[^.]+$"), tpl, act and " [on]" or "")
+                end
+            end)
+        end
+        wlog("Hand guns: how a soldier's %s works: %s", gunName, table.concat(lines, " | "))
+    end
     -- what = "shoot" or "reload": played on the gun in that player's hand
     state.handGunAnim = function(i, what)
         if CFG.HAND_GUN_ANIMS == false then return end
         local h = hand[i]
         if not (h and valid(h.sk)) then return end
         findGunAnims(h.gun, h.sk)
+        if state.gunLookAtSoldiers then pcall(state.gunLookAtSoldiers, h.gun) end
         local t = gunAnims[h.gun]
         local now = os.clock()
         if what == "shoot" then h.lastShot = now end

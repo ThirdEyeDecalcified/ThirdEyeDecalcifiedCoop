@@ -2555,7 +2555,8 @@ end
     end
     onWorldChange(function() snaps = {} end)
     addTickJob("alertCard1Hold", 0.0, function()
-        if CFG.ALERT_CARD1_HOLD == false or not valid(state.p2) then return end
+        -- (one player too: card 1 went dark at wanted 4 in a solo game as well)
+        if CFG.ALERT_CARD1_HOLD == false or (not valid(state.p2) and CFG.ALERT_CARD1_SOLO == false) then return end
         local now = os.clock()
         if now >= readAt then
             -- read often: the throw starts the moment the level goes up
@@ -2598,6 +2599,17 @@ end
                             log("Alert card 1 held at wanted %d (%s look)", level, snaps[k] and "its own lit" or (anySnap and "another player's lit" or "plain resting"))
                         end
                         pcall(function() card:StopAllAnimations() end)
+                        -- What the recorder showed: a lit card is its "Canvas_Alert" piece at full
+                        -- strength (yellow); the throw fades that piece out, leaving the blue
+                        -- "disabled" piece under it. So that piece is held at full strength.
+                        pcall(function()
+                            local ca = subObj(card, "Canvas_Alert")
+                            if ca and ca:GetRenderOpacity() < 0.99 then ca:SetRenderOpacity(1.0) end
+                            if ca and not state.hudAllHidden then
+                                local v = ca:GetVisibility()
+                                if v == 1 or v == 2 then ca:SetVisibility(4) end
+                            end
+                        end)
                         if sn.rt then pcall(function() card:SetRenderTransform(sn.rt) end) end
                         if sn.op then pcall(function() if card:GetRenderOpacity() ~= sn.op then card:SetRenderOpacity(sn.op) end end) end
                         -- (while every HUD is off for filming, it's held but left hidden)
@@ -3864,6 +3876,7 @@ state.shuffleApplyNow = function(slot, skin, colourFn)
             for i, mt in pairs(list) do if type(i) == "number" and valid(mt) then m:SetMaterial(i, mt) end end
         end)
     end
+    if state.skinStyleUnhold then pcall(state.skinStyleUnhold, slot) end
     if colourFn then pcall(colourFn) end
     state.shuffleWatch[slot] = { pawn = pawn, fn = colourFn, sig = state.shuffleSig(pawn), till = os.clock() + (CFG.SHUFFLE_WATCH or 6.0) }
 end
@@ -3876,7 +3889,7 @@ addTickJob("shuffleWatch", 0.0, function()
         else
             local sg = state.shuffleSig(w.pawn)
             if sg ~= w.sig then
-                if w.fn then pcall(w.fn) end
+                if state.skinStyleUnhold then pcall(state.skinStyleUnhold, slot) end; if w.fn then pcall(w.fn) end
                 w.sig = state.shuffleSig(w.pawn)
             end
         end
@@ -11465,6 +11478,14 @@ log("Keys: Ctrl+Y add Player 2 | Ctrl+I remove Player 2 | Ctrl+T bring P2 to P1 
                     local wk = nil
                     pcall(function() wk = tostring(world:GetAddress()) end)
                     if wk and state.logoWorld ~= wk then state.logoTex = nil; state.logoWorld = wk end
+                    -- (the kept picture can be thrown away by the game and another picture land
+                    -- in its place: the Welcome page then showed a loading-screen picture. It's
+                    -- checked to still be the logo's size, and made again if not)
+                    if valid(state.logoTex) then
+                        local okX, sx = pcall(function() return state.logoTex:Blueprint_GetSizeX() end)
+                        local okY, sy = pcall(function() return state.logoTex:Blueprint_GetSizeY() end)
+                        if not (okX and okY and sx == state.logoW and sy == state.logoH) then state.logoTex = nil end
+                    end
                     if not valid(state.logoTex) then
                         local krl = StaticFindObject("/Script/Engine.Default__KismetRenderingLibrary")
                         -- (the full path first, as the loading screen does, from where this file is)
@@ -11472,7 +11493,12 @@ log("Keys: Ctrl+Y add Player 2 | Ctrl+I remove Player 2 | Ctrl+T bring P2 to P1 
                         local full = (here:match("^(.*\\)Scripts\\[^\\]*$") or "") .. "logo.png"
                         for _, path in ipairs({ full, "ue4ss/Mods/OverkillCoop/logo.png", "Mods/OverkillCoop/logo.png" }) do
                             local okI, t = pcall(function() return krl:ImportFileAsTexture2D(world, path) end)
-                            if okI and valid(t) then state.logoTex = t break end
+                            if okI and valid(t) then
+                                state.logoTex = t
+                                pcall(function() state.logoW, state.logoH = t:Blueprint_GetSizeX(), t:Blueprint_GetSizeY() end)
+                                if state.keepObj then pcall(state.keepObj, t) end
+                                break
+                            end
                         end
                     end
                     if not valid(state.logoTex) then return end

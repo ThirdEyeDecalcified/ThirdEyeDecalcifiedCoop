@@ -675,6 +675,8 @@ end)()
     end
     -- (a new skin from Select + left / right: the colour style goes back to Normal, as Player
     -- 2's is, so the new skin shows as it is; Select + up / down recolours it again)
+    -- (a shuffle has already dressed the body in the new skin: its colours needn't wait)
+    state.skinStyleUnhold = function(slot) local sk = skin[slot]; if sk then sk.holdUntil = nil; sk.mats, sk.applied = {}, nil end end
     state.skinStyleClear = function(slot)
         local sk = skin[slot]
         if not sk then return end
