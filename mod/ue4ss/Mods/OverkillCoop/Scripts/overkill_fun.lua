@@ -1998,7 +1998,7 @@ end)()
         for _, v in ipairs(vals) do c[v] = (c[v] or 0) + 1; if c[v] > bn then best, bn = v, c[v] end end
         return best, bn, #vals
     end
-    local function b(fn) local ok, v = pcall(fn); if not ok then return "?" end; return tostring(v) end
+    local function b(fn) local ok, v = pcall(fn); if not ok then return "?" end; if type(v) == "userdata" then return "obj" end; return tostring(v) end
     local READ = {
         people = {
             hidden = function(a) return b(function() return a:IsHidden() end) end,
@@ -2089,4 +2089,63 @@ end)()
             log("  real-scan %s (%d near main player / %d near the other): %s", kind, #A, #B, #diffs > 0 and table.concat(diffs, " | ") or "no difference found")
         end
     end
+end)()
+
+------------------------------------------------------------------------------------------
+-- Wake the people near the other player. The real-scan found what differs: near the main
+-- player people tick (move, animate, think) and have an AI controller; near the other
+-- player they don't tick at all and have no controller (put to sleep, so P2's side felt
+-- fake). Here people (and cars) near any player who aren't ticking are woken: ticking,
+-- their mesh and movement ticking, and given their AI if they have none.
+------------------------------------------------------------------------------------------
+;(function()
+    local W = { mode = CFG.WAKE_DEFAULT or "On", woke = 0, logAt = 0 }
+    add({ key = "w_wake", page = P_WORLD or 4, label = "Wake sleeping people and cars near every player (test)", options = { "On", "Off" },
+        get = function() return W.mode end, set = function(v) W.mode = v; flog("Wake near every player: %s", v) end })
+    OK.addTickJob("wakeNear", 1.0, function()
+        if W.mode ~= "On" then return end
+        local locs = playerLocs()
+        if #locs < 2 then return end
+        local R2 = (CFG.WAKE_RADIUS or 12000) ^ 2
+        local woke, gave = 0, 0
+        local function near(l)
+            for _, pl in ipairs(locs) do if dist2(l, pl.l) < R2 then return true end end
+            return false
+        end
+        for _, n in ipairs(wx().npcList and wx().npcList() or {}) do
+            if valid(n) and not (state.deadChar and state.deadChar(n)) then
+                local okT, t = pcall(function() return n:IsActorTickEnabled() end)
+                if okT and t == false then
+                    local l = locOf(n)
+                    if l and near(l) then
+                        pcall(function() n:SetActorTickEnabled(true) end)
+                        pcall(function() n.Mesh:SetComponentTickEnabled(true) end)
+                        pcall(function() n.CharacterMovement:SetComponentTickEnabled(true) end)
+                        local okC, c = pcall(function() return n:GetController() end)
+                        if not (okC and valid(c)) then
+                            pcall(function() n:SpawnDefaultController() end)
+                            gave = gave + 1
+                        else
+                            pcall(function() c.BrainComponent:RestartLogic() end)
+                        end
+                        woke = woke + 1
+                    end
+                end
+            end
+        end
+        for _, v in ipairs(FindAllOf("BFGBasicVehicle") or {}) do
+            if valid(v) then
+                local okT, t = pcall(function() return v:IsActorTickEnabled() end)
+                if okT and t == false then
+                    local l = locOf(v)
+                    if l and near(l) then pcall(function() v:SetActorTickEnabled(true) end); woke = woke + 1 end
+                end
+            end
+        end
+        W.woke = W.woke + woke
+        if woke > 0 and os.clock() >= W.logAt then
+            W.logAt = os.clock() + 30
+            flog("Wake: %d woken just now (%d given their AI), %d so far", woke, gave, W.woke)
+        end
+    end)
 end)()

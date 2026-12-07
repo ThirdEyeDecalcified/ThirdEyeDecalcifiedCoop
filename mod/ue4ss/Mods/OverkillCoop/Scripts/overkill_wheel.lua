@@ -8831,15 +8831,21 @@ end)()
                                 if aiming then pcall(function() w:SetAiming(false, 0.2) end); did[#did + 1] = "gun aiming" end
                             end
                         end)
-                        pcall(function()
-                            local cm = pawn.CharacterMovement
-                            if cm.bUseControllerDesiredRotation ~= (CFG.TURN_TO_CONTROLLER ~= false) then
-                                cm.bUseControllerDesiredRotation = (CFG.TURN_TO_CONTROLLER ~= false)
-                                did[#did + 1] = "turning"
-                            end
-                        end)
-                        if #did > 0 and not fixed[i] then
-                            fixed[i] = true
+                        -- (the body faces where it walks again, the camera free to swing round it,
+                        -- as Player 2's does: the game only turns this back on through its own
+                        -- end-of-aiming, which never ran when the aiming was cleared by the mod.
+                        -- Its turn-to-controller switch is left alone: forcing that made it worse)
+                        if not (state.pkHolding and state.pkHolding[i]) then
+                            pcall(function()
+                                local cm = pawn.CharacterMovement
+                                if cm.bOrientRotationToMovement ~= true then
+                                    cm.bOrientRotationToMovement = true
+                                    did[#did + 1] = "facing where it walks"
+                                end
+                            end)
+                        end
+                        if #did > 0 and os.clock() >= (fixed[i] or 0) then
+                            fixed[i] = os.clock() + 20
                             wlog("P%d: turning put back to normal (%s were left on)", i, table.concat(did, ", "))
                         end
                     end
