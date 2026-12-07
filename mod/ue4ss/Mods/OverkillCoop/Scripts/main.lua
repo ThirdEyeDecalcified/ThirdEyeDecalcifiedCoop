@@ -11,6 +11,7 @@
       overkill_map.lua       the aerial map with pins (Trainer > World)
       overkill_fun.lua       update 3 trainer options (Combat & Powers, Fun, World, Players)
       overkill_wheel.lua     the mind & weapons wheel (hold LB), the power panel and the mind powers
+      overkill_radar.lua     each player's own radar in split screen
       overkill_jukebox.lua   the radio stations in the trainer (game music or the mod's songs)
       overkill_party.lua     Players 3 and 4 (groundwork)
       overkill_freecam.lua   free camera for filming (Ctrl+Shift+F12)
@@ -37,6 +38,7 @@ load("overkill_extras")
 load("overkill_fun")
 load("overkill_map")
 load("overkill_wheel")
+load("overkill_radar")
 load("overkill_jukebox")
 load("overkill_party")
 load("overkill_freecam")

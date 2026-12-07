@@ -849,6 +849,12 @@ end)()
         local want = many and (RANGES[rw.range] or 7000) or 7000
         if rw.appliedRange == want then return end
         rw.appliedRange = want
+        -- (everyone real also stops the game putting actors to sleep (hibernating: kept but
+        -- hidden), checking what the main camera can see, and switching far actors off)
+        local all = want < 0 and CFG.REAL_ALL_EXTRAS ~= false
+        console("bfg.Crowd.AllowHibernate " .. (all and "0" or "1"))
+        console("bfg.Crowd.DisableCameraChecks " .. (all and "1" or "0"))
+        console("bfg.ActorActivation.ForceAllActiveState " .. (all and "1" or "0"))
         if want < 0 then
             console("bfg.Crowd.LightWeightActors 0")
         else
