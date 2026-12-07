@@ -2515,6 +2515,32 @@ end
     -- card's plain resting look is used: in place, full strength, showing)
     local snaps, level, levelAt, readAt, anySnap = {}, 0, 0, 0, nil
     local PLAIN = { rt = { Translation = { X = 0, Y = 0 }, Scale = { X = 1, Y = 1 }, Shear = { X = 0, Y = 0 }, Angle = 0 }, op = 1, vis = 3, col = { R = 1, G = 1, B = 1, A = 1 }, plain = true }
+    -- (the lit look is saved the first time it's seen, and read back every session: card 1
+    -- is held in its real lit spot from the very first wanted 2, with no level 1 needed first)
+    local SNAPFILE = "ue4ss/Mods/OverkillCoop/alert_card1.txt"
+    pcall(function()
+        local f = io.open(SNAPFILE, "r")
+        if not f then return end
+        local t = {}
+        for v in f:read("*a"):gmatch("[-%d%.]+") do t[#t + 1] = tonumber(v) end
+        f:close()
+        if #t >= 13 then
+            anySnap = { rt = { Translation = { X = t[1], Y = t[2] }, Scale = { X = t[3], Y = t[4] }, Shear = { X = t[5], Y = t[6] }, Angle = t[7] },
+                op = t[8], vis = math.floor(t[9]), col = { R = t[10], G = t[11], B = t[12], A = t[13] } }
+            log("Alert card 1: lit look read from alert_card1.txt")
+        end
+    end)
+    local function saveSnap(sn)
+        if not (sn and sn.rt and sn.col) then return end
+        pcall(function()
+            local f = io.open(SNAPFILE, "w")
+            local r, c = sn.rt, sn.col
+            f:write(string.format("%f %f %f %f %f %f %f %f %d %f %f %f %f\n", r.Translation.X, r.Translation.Y, r.Scale.X, r.Scale.Y,
+                r.Shear.X, r.Shear.Y, r.Angle, sn.op or 1, sn.vis or 3, c.R, c.G, c.B, c.A))
+            f:close()
+            log("Alert card 1: lit look saved (translation %.1f, %.1f)", r.Translation.X, r.Translation.Y)
+        end)
+    end
     onWorldChange(function() snaps = {} end)
     addTickJob("alertCard1Hold", 0.0, function()
         if CFG.ALERT_CARD1_HOLD == false or not valid(state.p2) then return end
@@ -2547,7 +2573,10 @@ end
                         pcall(function() local c = card.ColorAndOpacity; sn.col = { R = c.R, G = c.G, B = c.B, A = c.A } end)
                         if sn.vis == 1 or sn.vis == 2 or (sn.op or 1) < 0.5 then sn = nil end   -- (not lit after all)
                         snaps[k] = sn
-                        if sn then anySnap = sn end
+                        if sn then
+                            if not state.alertSnapSaved then state.alertSnapSaved = true; saveSnap(sn) end
+                            anySnap = sn
+                        end
                     elseif level >= 2 then
                         -- wanted 2, 3 or 4: card 1 is held lit, always (as the game does with
                         -- one player), from its own lit look, another player's, or its resting look
