@@ -1,0 +1,146 @@
+--[[
+    Third Eye Decalcified Co-op - test plan settings
+    A few seconds into every map (after the saved trainer settings load), the trainer rows the
+    current test round depends on are set to what's recommended for it. Anything that was set
+    differently is written down, and so is any change made to those rows while playing, in the
+    mod log and in test_plan_changes.txt (next to the game exe), so a test run can be matched
+    to the settings it really had. Trainer > page 12 "Test plan settings" turns this off.
+]]
+
+local OK = OverkillCoop
+if not OK then return end
+local state, log = OK.state, OK.log
+local CFG = OK.CFG or {}
+
+-- key, recommended value, why (shown in the log)
+local PLAN = {
+    { "f_vanilla", "Off", "the mod's features on" },
+    { "f_pk", "On", "PK overhaul on" },
+    { "x_freecammode", "Picture (Crypto aims as normal)", "free camera test: Crypto aims from his own camera" },
+    { "x_hudoffall", "Off", "start with HUDs showing (Ctrl+Shift+F11 to test)" },
+    { "x_p34jobs", "On", "Players 3 / 4 get Player 2's lock-on, PK reach, zap chain" },
+    { "w_mainplayer", "Game decides (Player 2 once they join)", "main-player swap was dropped" },
+    { "w_realrange", "Everyone real (no stand-ins)", "no stand-ins test" },
+    { "w_wake", "On", "sleeping people / cars woken near every player" },
+    { "w_npcbars", "On", "people's health bars on every player's screen" },
+    { "w_ownradar", "Off", "game radars, re-hooked after jetpack / dash / saucer" },
+    { "x_bars", "Game's spot, each player's own (game look)", "shield bars in the vanilla spot" },
+    { "x_look_words", "Shown", "words over heads on (DEAD! shows either way)" },
+    { "c_tetherpull", "Spider (x2.5)", "the tether you liked" },
+    { "c_linklook", "On", "mind-link chains on the mod's powers" },
+}
+
+local enabled = CFG.TEST_PLAN ~= false
+local seen = {}      -- key -> last value seen
+local applyAt = nil
+
+local function row(key)
+    for _, e in ipairs(state.trainerExtras or {}) do
+        if e.key == key then return e end
+    end
+    return nil
+end
+local function note(line)
+    log("Test plan: %s", line)
+    pcall(function()
+        local f = io.open("test_plan_changes.txt", "a")
+        if f then f:write(os.date("%Y-%m-%d %H:%M:%S") .. "  " .. line .. "\n"); f:close() end
+    end)
+end
+
+local function apply()
+    local set, missing, already = 0, {}, 0
+    for _, p in ipairs(PLAN) do
+        local e = row(p[1])
+        if not e then
+            missing[#missing + 1] = p[1]
+        else
+            local okG, cur = pcall(e.get)
+            cur = okG and cur or "?"
+            if cur ~= p[2] then
+                local okS, err = pcall(e.set, p[2])
+                note(string.format("%s was '%s', set to '%s' (%s)%s", p[1], tostring(cur), p[2], p[3], okS and "" or (" FAILED: " .. tostring(err))))
+                set = set + 1
+            else
+                already = already + 1
+            end
+            local okG2, now = pcall(e.get)
+            seen[p[1]] = okG2 and now or p[2]
+        end
+    end
+    note(string.format("map start: %d setting(s) changed to the plan, %d already right%s", set, already,
+        #missing > 0 and (", not found: " .. table.concat(missing, ", ")) or ""))
+end
+
+OK.onWorldChange(function()
+    seen = {}
+    applyAt = os.clock() + (CFG.TEST_PLAN_DELAY or 8)
+end)
+
+OK.addTickJob("testPlan", 1.0, function()
+    if not enabled or not state.inLiveMap then return end
+    local now = os.clock()
+    if applyAt and now >= applyAt then applyAt = nil; apply() return end
+    if applyAt then return end
+    -- changes made while playing: written down (not undone)
+    for _, p in ipairs(PLAN) do
+        local e = seen[p[1]] ~= nil and row(p[1])
+        if e then
+            local okG, cur = pcall(e.get)
+            if okG and cur ~= seen[p[1]] then
+                note(string.format("you changed %s from '%s' to '%s'%s", p[1], tostring(seen[p[1]]), tostring(cur),
+                    cur == p[2] and " (back to the plan)" or (" (the plan says '" .. p[2] .. "')")))
+                seen[p[1]] = cur
+            end
+        end
+    end
+end)
+
+-- The "Test run" trainer page (15): a copy of every row in the plan (plus how many players),
+-- working the same as the original on its own page, with the plan's value in the label.
+local function shortVal(v) v = tostring(v); return #v > 22 and (v:sub(1, 20) .. "..") or v end
+local copied = false
+local function buildCopies()
+    if copied then return end
+    copied = true
+    local list = {}
+    for _, p in ipairs(PLAN) do list[#list + 1] = { p[1], p[2] } end
+    list[#list + 1] = { "x_party", nil }
+    local made, missing = 0, {}
+    for _, p in ipairs(list) do
+        local e = row(p[1])
+        if e then
+            state.trainerExtras[#state.trainerExtras + 1] = { key = "t_" .. p[1], page = 15,
+                label = e.label .. (p[2] and ("  [plan: " .. shortVal(p[2]) .. "]") or ""),
+                options = e.options, get = e.get, set = e.set, show = e.show, p2only = e.p2only }
+            made = made + 1
+        else
+            missing[#missing + 1] = p[1]
+        end
+    end
+    log("Test run page: %d row(s) copied%s", made, #missing > 0 and (", not found yet: " .. table.concat(missing, ", ")) or "")
+    if #missing > 0 then copied = false; state.testRowsRetry = true end
+end
+-- (built once every part of the mod has added its rows: the first map start)
+OK.onWorldChange(function()
+    if copied then return end
+    -- (a retry only adds rows that weren't copied before)
+    if state.testRowsRetry then
+        for i = #state.trainerExtras, 1, -1 do
+            local e = state.trainerExtras[i]
+            if e and type(e.key) == "string" and e.key:sub(1, 2) == "t_" then table.remove(state.trainerExtras, i) end
+        end
+    end
+    buildCopies()
+end)
+
+state.trainerExtras = state.trainerExtras or {}
+state.trainerExtras[#state.trainerExtras + 1] = { key = "x_testplan", page = 15,
+    label = "Test plan settings (set at each map start, changes written down)",
+    options = { "On", "Off" },
+    get = function() return enabled and "On" or "Off" end,
+    set = function(v)
+        enabled = v == "On"
+        log("Trainer: test plan settings %s", v)
+        if enabled then applyAt = os.clock() + 0.5 end
+    end }
