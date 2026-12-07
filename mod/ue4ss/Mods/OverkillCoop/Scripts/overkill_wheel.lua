@@ -6519,6 +6519,8 @@ end)()
         desc = "Tap LT: the person you aim at can't stop bouncing. Hold LT: a yellow bowling ball grows; let go to roll it." }
     NEW[#NEW + 1] = { name = "Psychic Tether", cost = "1", ready = true, beta = true, cast = "tether",
         desc = "LT: a psychic grapple where you look; it pulls you to what it hits. LT again lets go." }
+    NEW[#NEW + 1] = { name = "Silhouette Spin", cost = "3", ready = true, beta = true, cast = "tornado",
+        desc = "LT: Silhouette's spin attack. Crypto spins like a tornado for a few seconds, firing her atomizer shots in every direction." }
     for _, e in ipairs(NEW) do POWERS[#POWERS + 1] = e end
     -- (taken off the wheel: Super Baller Disc, and Call Saucer, which is L3 + R3 now)
     for k = #POWERS, 1, -1 do if POWERS[k].hidden then table.remove(POWERS, k) end end
@@ -6677,6 +6679,48 @@ end)()
         end
         return nil
     end
+
+    -- Silhouette Spin (her spin attack, seen when she fights): Crypto whirls on the spot like a
+    -- tornado and sprays her atomizer shots out all around, a ring of them every moment, with a
+    -- swirl of lightning around him. Her shots are borrowed from her weapon (meet her once);
+    -- until then the Tesla coil's or the soldiers' shots stand in.
+    CAST.tornado = function(i, p, pc, pawn, pressed)
+        if not pressed then return end
+        if (p.tornadoUntil or 0) > os.clock() then return end
+        if not spend(p, CFG.TORNADO_COST or 3) then wlog("P%d: not enough concentration", i) return end
+        local cls = enemyShot("AtomizerBeam") or enemyShot("Tesla") or enemyShot("SemiAutoRifle")
+        local dur = CFG.TORNADO_SECONDS or 3.5
+        local t0 = os.clock()
+        p.tornadoUntil = t0 + dur
+        local yaw0 = 0
+        pcall(function() yaw0 = pawn:K2_GetActorRotation().Yaw end)
+        local nextShot, ringN = 0, 0
+        wlog("P%d Silhouette Spin (%s)", i, cls and OK.shortName(cls) or "no shot known: swirl only")
+        addJob("tornado" .. i, function()
+            local now = os.clock()
+            if now > p.tornadoUntil or not valid(pawn) then return false end
+            local f = (now - t0) / dur
+            -- the spin: fast, slowing a touch at the end
+            local yaw = yaw0 + (now - t0) * (CFG.TORNADO_DEG_PER_SEC or 900) * (1 - 0.3 * f)
+            pcall(function() pawn:K2_SetActorRotation({ Pitch = 0, Yaw = yaw % 360, Roll = 0 }, false) end)
+            local me = locOf(pawn)
+            if me and now >= nextShot then
+                nextShot = now + (CFG.TORNADO_SHOT_EVERY or 0.12)
+                ringN = ringN + 1
+                local n = CFG.TORNADO_SHOTS_PER_RING or 3
+                for k = 0, n - 1 do
+                    local a = math.rad(yaw + k * 360 / n + ringN * 17)
+                    local from = { X = me.X + math.cos(a) * 80, Y = me.Y + math.sin(a) * 80, Z = me.Z + 40 }
+                    local to = { X = me.X + math.cos(a) * 3000, Y = me.Y + math.sin(a) * 3000, Z = me.Z + 20 + math.random(-60, 60) }
+                    if cls then pcall(fireProjectile, cls, from, to, pawn, CFG.TORNADO_SHOT_SPEED or 4000, 0) end
+                end
+                -- the tornado: a lightning swirl climbing around him
+                pcall(lightningRing, function() local l = locOf(pawn); return l and { X = l.X, Y = l.Y, Z = l.Z - 80 + (ringN % 6) * 40 } end, 1, function(g) return 90 + 40 * g end, 0.15, 0)
+            end
+            return true
+        end, function() if valid(pawn) then pcall(function() pawn:K2_SetActorRotation({ Pitch = 0, Yaw = yaw0, Roll = 0 }, false) end) end end)
+    end
+    POWER_COLOR["Silhouette Spin"] = { R = 0.7, G = 0.3, B = 1.0, A = 1 }
 
     -- Mass Pyro: the Navy support shelling (the boss's), brought down where you aim; whoever is
     -- in the blast catches fire (the game's own burning: they flail and run)
@@ -7161,7 +7205,7 @@ end)()
             StaticFindObject("/Script/Engine.Default__KismetSystemLibrary"):GetComponentBounds(sk, o, e, r)
             local dl = drone:K2_GetActorLocation()
             if o.X and e.Z then
-                local lift = CFG.HOLO_COW_LIFT or 8
+                local lift = CFG.HOLO_COW_LIFT or 35   -- (sat too low into the drone at half size)
                 a:K2_AddActorWorldOffset({ X = dl.X - o.X, Y = dl.Y - o.Y, Z = (dl.Z + lift) - (o.Z - e.Z) }, false, {}, true)
             end
         end) end
@@ -8530,7 +8574,7 @@ end)()
     local searched = {}
     local function findGunAnims(gunName, sk)
         if gunAnims[gunName] and gunAnims[gunName].shoot then return end
-        if searched[gunName] and os.clock() - searched[gunName] < 300 then return end
+        if searched[gunName] and os.clock() - searched[gunName] < 45 then return end
         searched[gunName] = os.clock()
         local skel = nil
         pcall(function() skel = sk.SkeletalMesh.Skeleton end)
@@ -8597,9 +8641,17 @@ end)()
         if not w then return end
         gunLooked[gunName] = true
         local lines = {}
+        -- (the game hands the list back as its own array: read item by item)
+        local function compsOf(cls)
+            local out = {}
+            local arr = nil
+            pcall(function() arr = w:K2_GetComponentsByClass(StaticFindObject(cls)) end)
+            if type(arr) == "table" then return arr end
+            pcall(function() arr:ForEach(function(_, e) local c = e:get(); if valid(c) then out[#out + 1] = c end end) end)
+            return out
+        end
         pcall(function()
-            local comps = w:K2_GetComponentsByClass(StaticFindObject("/Script/Engine.SkeletalMeshComponent"))
-            for _, c in ipairs(comps or {}) do
+            for _, c in ipairs(compsOf("/Script/Engine.SkeletalMeshComponent")) do
                 local ac, ai = "-", nil
                 pcall(function() ac = OK.shortName(c.AnimClass) or "-" end)
                 pcall(function() ai = c:GetAnimInstance() end)
@@ -8624,8 +8676,7 @@ end)()
         end)
         for _, cn in ipairs({ "/Script/Engine.ParticleSystemComponent", "/Script/Niagara.NiagaraComponent", "/Script/Engine.AudioComponent" }) do
             pcall(function()
-                local comps = w:K2_GetComponentsByClass(StaticFindObject(cn))
-                for _, c in ipairs(comps or {}) do
+                for _, c in ipairs(compsOf(cn)) do
                     local tpl = "-"
                     pcall(function() tpl = OK.shortName(c.Template) or OK.shortName(c.Asset) or OK.shortName(c.Sound) or "-" end)
                     local act = false

@@ -2505,3 +2505,55 @@ end)()
         end
     end)
 end)()
+
+------------------------------------------------------------------------------------------
+-- Silhouette's nasal probe could leave a player "nasal probed" for good: her beam's effect
+-- stayed on Crypto and he never got his weapons back (her ending of the attack, which lets
+-- go, didn't always run, e.g. for a spawned or hypnotized Silhouette). If a player is still
+-- marked as probed after a few seconds, the mark is cleared and the effect on his head put out.
+------------------------------------------------------------------------------------------
+;(function()
+    local since = {}
+    OK.onWorldChange(function() since = {} end)
+    OK.addTickJob("nasalUnstick", 0.5, function()
+        if CFG.NASAL_UNSTICK == false then return end
+        local now = os.clock()
+        for slot, pc in ipairs(controllers()) do
+            local pw = getPawn(pc)
+            local probed = false
+            if valid(pw) then pcall(function() probed = pw.m_bIsNasalProbed == true end) end
+            if not probed then
+                since[slot] = nil
+            else
+                since[slot] = since[slot] or now
+                if now - since[slot] > (CFG.NASAL_MAX_SECONDS or 6) then
+                    since[slot] = nil
+                    pcall(function() pw.m_bIsNasalProbed = false end)
+                    local sock, put = nil, 0
+                    pcall(function() sock = pw.m_sNasalEffectSocket:ToString() end)
+                    local mesh = valid(pw) and pw.Mesh
+                    for _, cn in ipairs({ "ParticleSystemComponent", "NiagaraComponent" }) do
+                        for _, c in ipairs(FindAllOf(cn) or {}) do
+                            local par, sn = nil, nil
+                            pcall(function() par = c:GetAttachParent() end)
+                            pcall(function() sn = c:GetAttachSocketName():ToString() end)
+                            if valid(par) and valid(mesh) and OK.keyOf(par) == OK.keyOf(mesh) and (sock == nil or sn == sock or (sn or ""):lower():find("nose") or (sn or ""):lower():find("head")) then
+                                local tn = ""
+                                pcall(function() tn = (OK.shortName(c.Template) or OK.shortName(c.Asset) or ""):lower() end)
+                                if tn:find("nasal") or tn:find("probe") or sn == sock then
+                                    pcall(function() c:DeactivateSystem() end)
+                                    pcall(function() c:Deactivate() end)
+                                    pcall(function() c:K2_DestroyComponent(c) end)
+                                    put = put + 1
+                                end
+                            end
+                        end
+                    end
+                    -- his weapons back in his hands
+                    pcall(function() pw:ShowWeapons() end)
+                    flog("Player %d was left nasal probed: let go (%d effect(s) put out)", slot, put)
+                end
+            end
+        end
+    end)
+end)()

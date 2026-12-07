@@ -1131,11 +1131,21 @@ OK.addTickJob("guardKeep", 0.5, function()
                 if okF and fx then
                     g.fx = fx
                     -- (over the head: attached to the body it sat at their feet)
-                    local okH = pcall(function() fx:K2_AttachToComponent(mesh, FName("head"), 2, 2, 2, false) end)
-                    local hl = nil
-                    pcall(function() hl = mesh:GetSocketLocation(FName("head")) end)
-                    if not (okH and hl and (hl.X ~= 0 or hl.Y ~= 0)) then
-                        pcall(function() fx:K2_SetRelativeLocation({ X = 0, Y = 0, Z = CFG.GUARD_HEARTS_HEIGHT or 190 }, false, {}, true) end)
+                    -- (bosses and mutants have no bone called "head": attached there, the hearts
+                    -- sat at their feet. The head bone under the names they use, or above the body)
+                    local sockName = nil
+                    for _, nm in ipairs({ "head", "Head", "head_jnt", "Head_jnt", "c_head_01_01SHJnt", "head_01", "neck_01" }) do
+                        local okE, ex = pcall(function() return mesh:DoesSocketExist(FName(nm)) end)
+                        if okE and ex then sockName = nm break end
+                    end
+                    if sockName then
+                        pcall(function() fx:K2_AttachToComponent(mesh, FName(sockName), 2, 2, 2, false) end)
+                        pcall(function() fx:K2_SetRelativeLocation({ X = 0, Y = 0, Z = 25 }, false, {}, true) end)
+                    else
+                        local hgt = CFG.GUARD_HEARTS_HEIGHT or 190
+                        pcall(function() local o, e, r = {}, {}, {}; StaticFindObject("/Script/Engine.Default__KismetSystemLibrary"):GetComponentBounds(mesh, o, e, r); if e.Z and e.Z > 10 then hgt = e.Z * 2 + 20 end end)
+                        pcall(function() fx:K2_AttachToComponent(mesh, FName("None"), 2, 2, 2, false) end)
+                        pcall(function() fx:K2_SetRelativeLocation({ X = 0, Y = 0, Z = hgt }, false, {}, true) end)
                     end
                 end
                 if not state.guardHeartsLogged then state.guardHeartsLogged = true; log("Bodyguard hearts: %s", (okF and fx) and "on" or "the effect wasn't there") end

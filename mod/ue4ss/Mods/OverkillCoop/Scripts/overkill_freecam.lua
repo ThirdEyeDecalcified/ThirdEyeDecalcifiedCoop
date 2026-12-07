@@ -1090,3 +1090,49 @@ OK.addTickJob("startedEarly", 3.0, function()
     state.startedEarly = nil
     pcall(state.toast, "Third Eye hadn't finished loading: quit to the main menu and let it finish", 10, { R = 1, G = 0.4, B = 0.3, A = 1 })
 end)
+
+-- The keyboard's arrow keys don't move or turn Player 1's Crypto (they fly the free camera
+-- and work the trainer). The game's own bindings on them are taken off at start (Trainer row
+-- puts them back). WASD and the mouse still move and turn him as normal.
+;(function()
+    local ARROWS = { Up = true, Down = true, Left = true, Right = true }
+    local removedAxis, removedAct = nil, nil
+    local function settings() return StaticFindObject("/Script/Engine.Default__InputSettings") end
+    local function unbind()
+        if removedAxis then return end
+        local s = settings()
+        if not valid(s) then return end
+        local ax, ac = {}, {}
+        pcall(function() s.AxisMappings:ForEach(function(_, e) local m = e:get(); if ARROWS[m.Key.KeyName:ToString()] then ax[#ax + 1] = m end end) end)
+        pcall(function() s.ActionMappings:ForEach(function(_, e) local m = e:get(); if ARROWS[m.Key.KeyName:ToString()] then ac[#ac + 1] = m end end) end)
+        local names = {}
+        for i, m in ipairs(ax) do
+            pcall(function() names[#names + 1] = m.AxisName:ToString() .. "/" .. m.Key.KeyName:ToString() end)
+            pcall(function() s:RemoveAxisMapping(m, i == #ax and #ac == 0) end)
+        end
+        for i, m in ipairs(ac) do
+            pcall(function() names[#names + 1] = m.ActionName:ToString() .. "/" .. m.Key.KeyName:ToString() end)
+            pcall(function() s:RemoveActionMapping(m, i == #ac) end)
+        end
+        removedAxis, removedAct = ax, ac
+        -- (the players' own copies of the key map are rebuilt from the settings)
+        pcall(function() for _, pc in ipairs(FindAllOf("PlayerController") or {}) do pcall(function() pc.PlayerInput:ForceRebuildingKeyMaps(true) end) end end)
+        log("Arrow keys: taken off Crypto (%d binding(s): %s)", #ax + #ac, #names > 0 and table.concat(names, ", ") or "none found")
+    end
+    local function rebind()
+        local s = settings()
+        if not (valid(s) and removedAxis) then return end
+        for i, m in ipairs(removedAxis) do pcall(function() s:AddAxisMapping(m, i == #removedAxis and #removedAct == 0) end) end
+        for i, m in ipairs(removedAct) do pcall(function() s:AddActionMapping(m, i == #removedAct) end) end
+        removedAxis, removedAct = nil, nil
+        pcall(function() for _, pc in ipairs(FindAllOf("PlayerController") or {}) do pcall(function() pc.PlayerInput:ForceRebuildingKeyMaps(true) end) end end)
+        log("Arrow keys: given back to Crypto")
+    end
+    local on = CFG.ARROWS_OFF_CRYPTO ~= false
+    OK.onWorldChange(function() if on then OK.later(3, "arrowsOff", function() removedAxis = nil; unbind() end) end end)
+    state.trainerExtras[#state.trainerExtras + 1] = { key = "x_arrows", page = 3,
+        label = "Keyboard arrow keys move / turn Crypto",
+        options = { "No (camera and trainer only)", "Yes (game's own)" },
+        get = function() return on and "No (camera and trainer only)" or "Yes (game's own)" end,
+        set = function(v) on = v:find("No", 1, true) ~= nil; if on then unbind() else rebind() end end }
+end)()

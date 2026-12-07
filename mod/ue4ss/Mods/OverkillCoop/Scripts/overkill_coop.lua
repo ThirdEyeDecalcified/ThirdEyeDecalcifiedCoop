@@ -2598,7 +2598,9 @@ end
                             state.alertHoldLogged = true
                             log("Alert card 1 held at wanted %d (%s look)", level, snaps[k] and "its own lit" or (anySnap and "another player's lit" or "plain resting"))
                         end
-                        pcall(function() card:StopAllAnimations() end)
+                        -- (the card's animations aren't stopped any more: stopped every frame they
+                        -- froze the card, and it stayed wrong after the wanted level went down)
+                        if CFG.ALERT_CARD1_STOP_ANIMS == true then pcall(function() card:StopAllAnimations() end) end
                         -- What the recorder showed: a lit card is its "Canvas_Alert" piece at full
                         -- strength (yellow); the throw fades that piece out, leaving the blue
                         -- "disabled" piece under it. So that piece is held at full strength.
@@ -2610,11 +2612,10 @@ end
                                 if v == 1 or v == 2 then ca:SetVisibility(4) end
                             end
                         end)
-                        if sn.rt then pcall(function() card:SetRenderTransform(sn.rt) end) end
-                        if sn.op then pcall(function() if card:GetRenderOpacity() ~= sn.op then card:SetRenderOpacity(sn.op) end end) end
-                        -- (while every HUD is off for filming, it's held but left hidden)
-                        if sn.vis and not state.hudAllHidden then pcall(function() if card:GetVisibility() ~= sn.vis then card:SetVisibility(sn.vis) end end) end
-                        if sn.col then pcall(function() card:SetColorAndOpacity(sn.col) end) end
+                        -- (the card itself is only made to show; its place and size are the game's:
+                        -- the recorder showed the game never moves the card itself)
+                        if not state.hudAllHidden then pcall(function() local v = card:GetVisibility(); if v == 1 or v == 2 then card:SetVisibility(4) end end) end
+                        pcall(function() if card:GetRenderOpacity() < 0.99 then card:SetRenderOpacity(1.0) end end)
                     end
                 end
             end
@@ -3825,6 +3826,19 @@ end
 -- the game's own skin change (which lands a moment later and would wipe the colours) is
 -- watched for: the frame it lands, the colours go straight back on.
 state.shuffleWatch = {}
+-- (no two players get the same skin in one shuffle: each pick comes out of a fresh bag; a new
+-- bag is started when the shuffle starts)
+state.shuffleBag, state.shuffleBagAt = nil, -10
+state.shufflePick = function(list)
+    if #list == 0 then return nil end
+    if not state.shuffleBag or os.clock() - state.shuffleBagAt > 0.5 then
+        state.shuffleBag = {}
+        for _, n in ipairs(list) do state.shuffleBag[#state.shuffleBag + 1] = n end
+    end
+    state.shuffleBagAt = os.clock()
+    if #state.shuffleBag == 0 then return list[math.random(#list)] end
+    return table.remove(state.shuffleBag, math.random(#state.shuffleBag))
+end
 state.shufflePawn = function(slot)
     local pc = slot == 1 and player1Controller() or slot == 2 and state.p2 or (state.extraPlayers and state.extraPlayers[slot])
     return valid(pc) and getPawn(pc) or nil
@@ -3906,7 +3920,7 @@ state.shuffleLooks = function()
     for slot = 1, 4 do
         local pc = slot == 1 and player1Controller() or slot == 2 and state.p2 or (state.extraPlayers and state.extraPlayers[slot])
         if valid(pc) then
-            local skin = #list > 0 and list[math.random(#list)] or nil
+            local skin = state.shufflePick(list)
             local mine = {}
             for _, e in ipairs(state.trainerExtras or {}) do
                 for _, pre in ipairs(SHUF) do
@@ -3954,7 +3968,7 @@ state.shuffleLooksMode = function(mode)
     for slot = 1, 4 do
         local pc = slot == 1 and player1Controller() or slot == 2 and state.p2 or (state.extraPlayers and state.extraPlayers[slot])
         if valid(pc) then
-            local skin = #list > 0 and list[math.random(#list)] or nil
+            local skin = state.shufflePick(list)
             local e = rowsBySlot[slot]
             local pick = shared or opts[math.random(#opts)]
             local tint = sharedTint or (tints and tints[math.random(#tints)]) or nil
