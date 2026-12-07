@@ -9211,7 +9211,15 @@ end)()
 end)()
 
 pcall(state.applySplit)
-log("Third Eye Decalcified Co-op 3.5 loaded. Pads: Start on pad 2 = join | Select + L3 = bring the other player to you")
+-- (the build number: Mods/OverkillCoop/build.txt, raised with every update)
+state.build = "?"
+pcall(function()
+    for _, path in ipairs({ "ue4ss/Mods/OverkillCoop/build.txt", "Mods/OverkillCoop/build.txt" }) do
+        local f = io.open(path, "r")
+        if f then state.build = (f:read("*l") or "?"):gsub("%s", ""); f:close() break end
+    end
+end)
+log("Third Eye Decalcified Co-op build " .. tostring(state.build) .. " loaded. Pads: Start on pad 2 = join | Select + L3 = bring the other player to you")
 log("Keys: Ctrl+Y add Player 2 | Ctrl+I remove Player 2 | Ctrl+T bring P2 to P1 | Ctrl+Shift+T bring P1 to P2")
 ------------------------------------------------------------------------------------------
 -- TRAINER MENU (Ctrl+Shift+M): drop-down lists clicked with the mouse. Player 1's controller

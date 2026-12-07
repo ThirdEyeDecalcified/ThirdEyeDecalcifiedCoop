@@ -1052,7 +1052,12 @@ OK.addTickJob("loadScreen", 0.0, function()
     local pr = state.bankProgress
     local love = CFG.LOAD_SCREEN_LOVE ~= false
     local hearts = love and string.rep("<3 ", (math.floor(os.clock() * 3) % 4) + 1) or ""
-    local txt = "Third Eye Decalcified Co-op 3.5\n" .. (love and (hearts .. "you've been hit with FREE LOVE " .. hearts .. "\n") or "")
+    state.loadShownAt = state.loadShownAt or os.clock()
+    local waited = os.clock() - state.loadShownAt
+    local estTotal = CFG.LOAD_SCREEN_EST or 40
+    local left = math.max(0, math.floor(estTotal - waited + 0.5))
+    local txt = "Third Eye Decalcified Co-op  build " .. tostring(state.build or "?") .. "\n"
+        .. (left > 0 and string.format("about %d seconds to go (it usually takes about %d)\n", left, estTotal) or "almost there...\n") .. (love and (hearts .. "you've been hit with FREE LOVE " .. hearts .. "\n") or "")
         .. "loading the mod  " .. (pr and string.format("%d / %d", pr.done, pr.total) or "...")
         .. (state.bankWarming and (state.warmProgress and string.format("\nwarming up the people and bosses  %d / %d", state.warmProgress.done, state.warmProgress.total) or "\nwarming up the people and bosses...") or "")
         .. (CFG.LOAD_SCREEN_ETA == true and ("\n" .. etaText()) or "")   -- (the time guess was off: off unless asked for)
