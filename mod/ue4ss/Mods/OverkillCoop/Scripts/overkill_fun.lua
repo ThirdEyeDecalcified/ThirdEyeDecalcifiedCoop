@@ -875,7 +875,7 @@ end)()
     local release   -- (made below, with the distance steps)
     OK.onWorldChange(function() rw.held = {} end)
     add({ key = "w_mainplayer", page = P_WORLD or 4, label = "Main player (the game builds people and traffic around them)",
-        options = { "Game decides (Player 2 once they join)", "Player 1", "Swap between players every 0.5 s", "Swap between players every 1 s", "Swap between players every 2 s", "Swap between players every 5 s" },
+        options = { "Game decides (Player 2 once they join)", "Player 1" },   -- (the swaps are gone: people popped in and out with their sounds)
         get = function() return rw.primary end,
         set = function(v)
             rw.primary = v

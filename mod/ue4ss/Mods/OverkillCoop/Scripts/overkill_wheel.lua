@@ -1054,7 +1054,10 @@ local function npcList()
             local v = a
             if type(a) == "userdata" and not valid(a) then pcall(function() v = a:get() end) end
             -- (never a saucer: a parked one got zapped to pieces by the drone)
-            if valid(v) and not pk[OK.keyOf(v)] and not OK.nameOf(v):find("UFO", 1, true) then list[#list + 1] = v end
+            -- (nor the explosive barrels and crates: they're characters too, and powers picked them)
+            local nm = valid(v) and OK.nameOf(v) or ""
+            if valid(v) and not pk[OK.keyOf(v)] and not nm:find("UFO", 1, true) and not nm:find("BP_Item_", 1, true)
+               and not nm:find("Explosive", 1, true) and not nm:find("DESTROYED_", 1, true) then list[#list + 1] = v end
         end
     end)
     npcCache = list
@@ -4670,7 +4673,9 @@ CAST.tether = function(i, p, pc, pawn, pressed)
             -- slack: a strong pull toward the hook so you keep flying
             pcall(function()
                 local gv = pawn:GetVelocity()
-                local pull = (CFG.TETHER_PULL or 3500) * dt
+                -- (eased in over the first moments, so the pull builds instead of jerking)
+                local ramp = math.min(1, 0.35 + elapsed / (CFG.TETHER_RAMP or 0.5))
+                local pull = (CFG.TETHER_PULL or 3500) * dt * ramp
                 local v2 = { X = gv.X - nx * pull, Y = gv.Y - ny * pull, Z = gv.Z - nz * pull + (CFG.TETHER_LIFT or 900) * dt }
                 -- the game's own launch (writing the speed straight into the movement didn't stick)
                 pawn:LaunchCharacter(v2, true, true)
@@ -4687,6 +4692,15 @@ CAST.tether = function(i, p, pc, pawn, pressed)
         v = { X = v.X - nx * fix, Y = v.Y - ny * fix, Z = v.Z - nz * fix }
         local sp = math.sqrt(v.X * v.X + v.Y * v.Y + v.Z * v.Z)
         if sp > CFG.TETHER_SPEED then local k = CFG.TETHER_SPEED / sp; v = { X = v.X * k, Y = v.Y * k, Z = v.Z * k } end
+        -- (eased toward the rope's speed rather than set at once: the snap from slack to taut
+        -- was the jerk in the pull)
+        if CFG.TETHER_SMOOTH ~= 0 then
+            pcall(function()
+                local gv = pawn:GetVelocity()
+                local a = math.min(1, (dt or 0.016) * (CFG.TETHER_SMOOTH or 10))
+                v = { X = gv.X + (v.X - gv.X) * a, Y = gv.Y + (v.Y - gv.Y) * a, Z = gv.Z + (v.Z - gv.Z) * a }
+            end)
+        end
         pcall(function() pawn:LaunchCharacter(v, true, true) end)
         return true
     end, function()
@@ -5684,7 +5698,19 @@ OK.addTickJob("mindWheel", 0.0, function()
         local tapT = CFG.LB_TAP_TIME or 0.25
         if lb then
             p.lbDownAt = p.lbDownAt or os.clock()
-            if not p.lbPressAt then p.lbPressAt, p.lbPicked = os.clock(), false end
+            if not p.lbPressAt then
+                p.lbPressAt, p.lbPicked, p.lbWasOpen = os.clock(), false, false
+                -- (the weapon in hand when LB went down: opening the wheel must never change it)
+                p.lbStartWi = nil
+                pcall(function()
+                    local list, cur = weaponsOf(pawn)
+                    for wi, e in ipairs(WEAPONS) do
+                        local w = findWeapon(list, e)
+                        if w and valid(cur) and OK.keyOf(w) == OK.keyOf(cur) then p.lbStartWi = wi end
+                    end
+                end)
+            end
+            if p.overlay then p.lbWasOpen = true end
             -- Crypto's own buttons pause from the moment LB goes down (the game's own wheel
             -- flashed open during the short wait for a tap)
             if onFoot(pawn) and not state.trainerOpen and not pkBusy and not p.inputOff then
@@ -5826,9 +5852,28 @@ OK.addTickJob("mindWheel", 0.0, function()
             local wi = p.pending
             p.pending = nil
             -- a short press that only flashed the wheel open (nothing picked): still a quick swap
-            if not wi and not p.lbPicked and p.lbPressAt and os.clock() - p.lbPressAt < (CFG.LB_TAP_TIME or 0.25) and onFoot(pawn) then
+            if not wi and not p.lbPicked and not p.lbWasOpen and p.lbPressAt and os.clock() - p.lbPressAt < (CFG.LB_TAP_TIME or 0.25) and onFoot(pawn) then
                 OK.later(0.15, "wheelQuickSwap", function() quickSwap(i, pawn) end)
+            elseif not wi and p.lbWasOpen and p.lbStartWi and onFoot(pawn) then
+                -- the wheel was open and nothing picked: the weapon from before goes back in
+                -- hand if anything switched it meanwhile (the game's own next-weapon on LB)
+                local back = p.lbStartWi
+                OK.later(0.2, "wheelKeepWeapon", function()
+                    local now = nil
+                    pcall(function()
+                        local list, cur = weaponsOf(pawn)
+                        for wj, e in ipairs(WEAPONS) do
+                            local w = findWeapon(list, e)
+                            if w and valid(cur) and OK.keyOf(w) == OK.keyOf(cur) then now = wj end
+                        end
+                    end)
+                    if now and now ~= back then
+                        wlog("P%d: the wheel was only looked at: back to %s", i, WEAPONS[back].label)
+                        equip(i, pawn, back)
+                    end
+                end)
             end
+            p.lbWasOpen = nil
             p.lbPressAt = nil
             if wi and onFoot(pawn) then
                 -- after the game has closed its own (hidden) wheel, so it doesn't undo the switch
@@ -6716,7 +6761,8 @@ end)()
                 -- the Tesla coil's own shot along the jump
                 -- (the Tesla coil's shot on the first jump only: it splits by itself, and one on
                 -- every jump looked like many)
-                if cls and k == 1 and CFG.BALL_LIGHTNING_TESLA ~= false then pcall(fireProjectile, cls, { X = a0.X, Y = a0.Y, Z = a0.Z + 60 }, { X = b0.X, Y = b0.Y, Z = b0.Z + 40 }, pawn, 4000, 0) end
+                -- (the Tesla shot off unless asked: its blue shot flew its own way, apart from the gold ball)
+                if cls and k == 1 and CFG.BALL_LIGHTNING_TESLA == true then pcall(fireProjectile, cls, { X = a0.X, Y = a0.Y, Z = a0.Z + 60 }, { X = b0.X, Y = b0.Y, Z = b0.Z + 40 }, pawn, 4000, 0) end
                 -- the ball itself: gold, with a blue shell, flying the jump
                 local ball = spawnSphere(a0, 0.5, GOLD, true)
                 local shell = spawnSphere(a0, 0.75, BLUE, true)
@@ -8664,6 +8710,23 @@ end)()
             cc.bCaptureOnMovement = false
             cc.FOVAngle = CFG.GUN_PREVIEW_FOV or 40
             cc:ShowOnlyActorComponents(ma)   -- (one value in this engine)
+            -- (a black wall behind the gun: the light bottom half was the horizon's haze, which
+            -- the sky and fog switches didn't take away; black is see-through on the HUD)
+            local wall = nil
+            if CFG.GUN_PREVIEW_WALL ~= false then
+                pcall(function()
+                    local cube = StaticFindObject("/Engine/BasicShapes/Cube.Cube")
+                    wall = valid(cube) and spawnMeshActor({ X = at.X, Y = at.Y + ext * 2.5, Z = at.Z }, cube) or nil
+                    if not wall then return end
+                    wall:SetActorScale3D({ X = ext * 0.6, Y = 0.05, Z = ext * 0.6 })
+                    local smc = wall.StaticMeshComponent
+                    smc:SetCollisionEnabled(0)
+                    smc:SetCastShadow(false)
+                    local mid = smc:CreateDynamicMaterialInstance(0, StaticFindObject(SHAPE_MAT))
+                    mid:SetVectorParameterValue(FName("Color"), { R = 0, G = 0, B = 0, A = 1 })
+                    cc:ShowOnlyActorComponents(wall)
+                end)
+            end
             -- (what's shown: a second picture, a solid card the photo is added onto, so the
             -- photo's own see-through values can't hide it)
             local card = krl:CreateRenderTarget2D(world, 384, 192, 2, CFG.GUN_PREVIEW_BG or { R = 0.02, G = 0.05, B = 0.08, A = 1 })
@@ -8675,7 +8738,7 @@ end)()
                 if previews[n] then previews[n].ready = true end
                 -- (a look at the photo: its middle and a corner, colour and see-through)
                 local px = {}
-                for _, xy in ipairs({ { 192, 96 }, { 4, 4 } }) do
+                for _, xy in ipairs({ { 192, 96 }, { 4, 4 }, { 192, 180 } }) do
                     pcall(function()
                         local c = krl:ReadRenderTargetPixel(OK.getWorld(), rt, xy[1], xy[2])
                         px[#px + 1] = string.format("(%d,%d)=%d/%d/%d a%d", xy[1], xy[2], c.R, c.G, c.B, c.A)
@@ -8700,6 +8763,7 @@ end)()
             OK.later(1.8, "gunPreviewTidy", function()
                 pcall(function() ca:K2_DestroyActor() end)
                 pcall(function() ma:K2_DestroyActor() end)
+                if wall then pcall(function() wall:K2_DestroyActor() end) end
             end)
         end)
         if not state.gunPreviewLogged then state.gunPreviewLogged = true; wlog("Gun pictures: %s", ok and "made" or ("couldn't be made: " .. tostring(err))) end

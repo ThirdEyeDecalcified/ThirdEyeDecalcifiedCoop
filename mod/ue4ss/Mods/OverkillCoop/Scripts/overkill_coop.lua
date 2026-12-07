@@ -206,7 +206,7 @@ local CFG = {
     P2_ARCS_FOLLOW_GAME = true,       -- the arcs go on what the game's PK is aimed at for Player 2 (what RB grabs), when it has one
     CAM_WATCH_AUTO = false,           -- (test) once per session, 40 s after Player 2 joins: the DLL logs which game code reads Player 1's camera
     KEEP_PRIMARY_P1 = false,          -- (off again: it didn't fix the radars or the half-real NPCs, and the crashes came back with it on)            -- keep the game's primary player on Player 1: the game hands it to Player 2 when they join, and then the NPCs and cars around Player 1 stopped being real (no hits, cars driven through), both radars followed P2 and P1's jetpack reacted to P2's boost
-    RADAR_OWN_CENTER = true,          -- (test) each radar is updated around its own player (P1's followed P2)
+    RADAR_OWN_CENTER = false,         -- (off: both radars still showed Player 2's; a trainer row turns it on)          -- (test) each radar is updated around its own player (P1's followed P2)
     RADAR_OWN_TURN = false,           -- (test, off) also turn each radar with its own player's camera
     TEST_RECORDER = true,             -- (test) remember the last 12 s of targeting; Guide button / Ctrl+F8 writes it to the log
     P2_TARGET_REPORT = false,         -- (test) log what the game and the mod pick for Player 2 every 2 s (Ctrl+F8 does it on demand)
@@ -3404,17 +3404,60 @@ local function cycleSkin(pc, dir, label)
                 if state.p1SkinGen ~= myGen or not valid(pawn) then return end
                 local after = matNames(pawn)
                 log("  P1 body materials for %s: before [%s] -> now [%s]%s", name, before, after, after == before and "  (unchanged)" or "")
-                if after == before then
-                    -- (one more try: the body told without the tag, so it reads the state itself)
-                    pcall(function() pawn:OnSkinChanged() end)
-                    later(3.0, "p1SkinCheck2", function()
-                        if valid(pawn) then log("  P1 body materials after a second try: [%s]", matNames(pawn)) end
-                    end)
+                if after == before and state.skinMatsPut and state.skinMatsPut(pawn, name) then
+                    log("  P1 body: dressed in %s with the materials another player's body wore for it", name)
+                elseif after == before then
+                    log("  P1 body: %s hasn't been worn by Player 2, 3 or 4 yet this session (change one of them to it once and Player 1 can use it)", name)
                 end
             end)
             for _, t in ipairs({ 2.5, 6 }) do
                 later(t, "p1StyleRefresh" .. t, function() if state.skinStyleRefresh then pcall(state.skinStyleRefresh, 1) end end)
             end
+        end
+        -- Player 1's body doesn't take skins from these calls (the game dresses it from the
+        -- save): the materials Players 2-4's bodies wear for each skin are kept, and Player 1
+        -- is dressed in them by hand
+        if not state.skinMatsPut then
+            state.skinMats = state.skinMats or {}
+            state.skinMatsTake = function(pw0, skinName)
+                local list, n = {}, 0
+                pcall(function()
+                    local m = pw0.Mesh
+                    for i = 0, m:GetNumMaterials() - 1 do
+                        local mt = m:GetMaterial(i)
+                        -- (a dynamic copy: its parent, the skin's own material)
+                        local okP, par = pcall(function() return mt.Parent end)
+                        if okP and valid(par) and (shortName(mt) or ""):find("MaterialInstanceDynamic", 1, true) then mt = par end
+                        list[i] = valid(mt) and mt or nil
+                        n = n + 1
+                    end
+                end)
+                if n > 0 then state.skinMats[skinName] = list end
+                return n
+            end
+            state.skinMatsPut = function(pw0, skinName)
+                local list = state.skinMats[skinName]
+                if not list then return false end
+                local done = 0
+                pcall(function()
+                    local m = pw0.Mesh
+                    for i, mt in pairs(list) do if valid(mt) then m:SetMaterial(i, mt); done = done + 1 end end
+                end)
+                return done > 0
+            end
+        end
+        if label == "P1V" and cur ~= "" and not state.skinMats[cur] then
+            -- (Player 1's own mothership skin, to go back to)
+            state.skinMatsTake(pawn, cur)
+        end
+        if label ~= "P1V" then
+            -- (this body's look, once it has loaded, kept for Player 1)
+            local pw1, nm1 = pawn, name
+            later(4.0, "skinMatsTake" .. label, function() if valid(pw1) then local n = state.skinMatsTake(pw1, nm1); log("  %s's materials for %s kept for Player 1 (%d)", label, nm1, n) end end)
+        elseif p1LikeP2 and state.skinMats[name] then
+            -- (already known: put on straight away, after the game's own try)
+            local pw1, nm1 = pawn, name
+            later(0.5, "p1SkinPut", function() if valid(pw1) and state.skinMatsPut(pw1, nm1) then log("  P1 body: dressed in %s by hand", nm1) end end)
         end
         if not extra then
             okE, errE = pcall(function() pawn:OnSkinChanged(tag) end)
@@ -4654,11 +4697,33 @@ local function overlayFor(pc, opacity, valign)
     pcall(function() text:SetJustification(1) end)
     pcall(function() text:SetColorAndOpacity({ SpecifiedColor = { R = 1, G = 1, B = 1, A = 1 }, ColorUseRule = 0 }) end)
     pcall(function() text:SetShadowOffset({ X = 2, Y = 2 }) end)
-    pcall(function() border:SetContent(text) end)
+    -- (the down screen: "DEAD!" in the logo's lettering above the words, when that picture is there)
+    local picTex = (valign == 2 and CFG.DOWN_PICTURE ~= false and not state.noWords) and state.deadPicture and state.deadPicture() or nil
+    local box = picTex and StaticConstructObject(StaticFindObject("/Script/UMG.VerticalBox"), tree, FName("DAH2P_Box")) or nil
+    local img = valid(box) and StaticConstructObject(StaticFindObject("/Script/UMG.Image"), tree, FName("DAH2P_Dead")) or nil
+    if valid(box) and valid(img) then
+        pcall(function() img:SetBrushFromTexture(picTex, true) end)
+        pcall(function() local sl = box:AddChildToVerticalBox(img); sl:SetHorizontalAlignment(2) end)
+        pcall(function() local sl = box:AddChildToVerticalBox(text); sl:SetHorizontalAlignment(2) end)
+        pcall(function() border:SetContent(box) end)
+    else
+        pcall(function() border:SetContent(text) end)
+    end
     pcall(function() tree.RootWidget = border end)
     pcall(function() w:SetVisibility(4) end)                     -- HitTestInvisible: never blocks input
     pcall(function() w:AddToPlayerScreen(100) end)
     return w, text
+end
+onWorldChange(function() later(3.0, "preloadDeadPic", function() pcall(function() if state.deadPicture then state.deadTex = nil; state.deadPicture() end end) end) end)
+state.deadPicture = function()
+    if state.deadTex and valid(state.deadTex) then return state.deadTex end
+    local dir = ((debug.getinfo(1, "S").source or ""):gsub("^@", ""):gsub("/", "\\"):match("^(.*\\)Scripts\\[^\\]*$") or "") .. "Words\\"
+    pcall(function()
+        local t = StaticFindObject("/Script/Engine.Default__KismetRenderingLibrary"):ImportFileAsTexture2D(getWorld(), dir .. "DEAD.png")
+        if valid(t) then state.deadTex = t; if state.keepObj then pcall(state.keepObj, t) end end
+    end)
+    if not state.deadTexLogged then state.deadTexLogged = true; log("Down screen: DEAD! picture %s", state.deadTex and "loaded" or "not found (Words\\DEAD.png)") end
+    return state.deadTex
 end
 local function setText(entry, msg)
     if not entry then return end
@@ -4772,12 +4837,22 @@ state.dsRagdoll = function(pawn, on, entry)
             entry.meshLoc = { X = rl.X, Y = rl.Y, Z = rl.Z }
             entry.meshRot = { Pitch = rr.Pitch, Yaw = rr.Yaw, Roll = rr.Roll }
         end)
-        pcall(function() mesh:SetCollisionProfileName(FName("Ragdoll"), true) end)
-        pcall(function() mesh:SetAllBodiesSimulatePhysics(true) end)
-        pcall(function() mesh:SetSimulatePhysics(true) end)
+        -- (the game's own ragdoll for Crypto first: the mesh switch alone left him standing)
+        local cp = subObj(pawn, "m_pCharacterPhysicsComponent")
+        local okG = cp and pcall(function() cp:SetPhysicsSimulationState(true, false) end)
+        entry.gameRagdoll = okG and cp or nil
+        if not okG then
+            pcall(function() mesh:SetCollisionProfileName(FName("Ragdoll"), true) end)
+            pcall(function() mesh:SetAllBodiesSimulatePhysics(true) end)
+            pcall(function() mesh:SetSimulatePhysics(true) end)
+        end
+        local sim = false
+        pcall(function() sim = mesh:IsSimulatingPhysics(FName("None")) end)
+        log("Downed system: ragdoll %s (%s)", sim and "on" or "not taken", okG and "the game's own" or "by hand")
         entry.ragdoll = true
     elseif entry and entry.ragdoll then
         entry.ragdoll = false
+        if entry.gameRagdoll and valid(entry.gameRagdoll) then pcall(function() entry.gameRagdoll:SetPhysicsSimulationState(false, true) end) end
         pcall(function() mesh:SetSimulatePhysics(false) end)
         pcall(function() mesh:SetAllBodiesSimulatePhysics(false) end)
         pcall(function() mesh:SetCollisionProfileName(FName("CharacterMesh"), true) end)
@@ -4971,6 +5046,55 @@ local function downedTick()
     end
 end
 addTickJob("downed", 0, downedTick)
+-- a downed player shows the mod's logo above them on everyone else's screen: they need saving
+;(function()
+    local shown = {}
+    addTickJob("downedLogo", 0.0, function()
+        if CFG.DOWNED_LOGO == false or not state.texMarkerAt then return end
+        if not (state.downLogoTex and valid(state.downLogoTex)) then
+            local wk = "?"
+            pcall(function() wk = tostring(getWorld():GetAddress()) end)
+            if state.downLogoTried == wk then return end
+            state.downLogoTried = wk
+            local dir = ((debug.getinfo(1, "S").source or ""):gsub("^@", ""):gsub("/", "\\"):match("^(.*\\)Scripts\\[^\\]*$") or "")
+            pcall(function()
+                local t = StaticFindObject("/Script/Engine.Default__KismetRenderingLibrary"):ImportFileAsTexture2D(getWorld(), dir .. "logo.png")
+                if valid(t) then
+                    state.downLogoTex = t
+                    if state.keepObj then pcall(state.keepObj, t) end
+                    -- (its own shape, about 120 wide)
+                    local w0, h0 = 1, 1
+                    pcall(function() w0, h0 = t:Blueprint_GetSizeX(), t:Blueprint_GetSizeY() end)
+                    local W = CFG.DOWNED_LOGO_SIZE or 120
+                    state.downLogoSize = { X = W, Y = math.floor(W * h0 / math.max(1, w0)) }
+                end
+            end)
+            log("Downed system: logo picture %s", state.downLogoTex and "loaded" or "not found (logo.png)")
+            if not state.downLogoTex then return end
+        end
+        local want = {}
+        for _, slot in ipairs(state.dsSlots()) do
+            if down[slot] then
+                local pawn = getPawn(state.dsCtrl(slot))
+                local okL, l = pcall(function() return pawn.Mesh:GetSocketLocation(FName("head")) end)
+                if not (okL and l and (l.X ~= 0 or l.Y ~= 0)) then okL, l = pcall(function() return pawn:K2_GetActorLocation() end) end
+                if okL and l then
+                    for _, o in ipairs(state.dsSlots()) do
+                        if o ~= slot then
+                            local id = "downLogo" .. slot .. "_" .. o
+                            want[id] = true
+                            pcall(state.texMarkerAt, id, state.dsCtrl(o), state.downLogoTex, { X = l.X, Y = l.Y, Z = l.Z + (CFG.DOWNED_LOGO_HEIGHT or 140) }, state.downLogoSize or 90, nil)
+                            shown[id] = true
+                        end
+                    end
+                end
+            end
+        end
+        for id in pairs(shown) do
+            if not want[id] then if state.texMarkerHide then pcall(state.texMarkerHide, id) end; shown[id] = nil end
+        end
+    end)
+end)()
 ------------------------------------------------------------------------------------------
 -- Per-player health/shield bars. The game's own health display reads one player only, so
 -- in split screen each player gets two slim upright bars (shield, health) along the split
