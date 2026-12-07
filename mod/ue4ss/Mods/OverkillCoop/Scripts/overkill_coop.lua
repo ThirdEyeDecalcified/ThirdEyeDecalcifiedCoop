@@ -5157,6 +5157,34 @@ local function getUp(slot, revived)
 end
 
 local function gameOver()
+    -- Co-op wipe without the game's reload: the reload after everyone went down crashed the
+    -- game (2 and 4 players; the last mod job written down was after every job had run, so it
+    -- went down inside the game's own reload). By default everyone now gets back up together
+    -- after a few seconds, unseen by enemies for a moment, and nothing reloads. The trainer row
+    -- "When everyone is down" brings back the game's checkpoint reload.
+    if (state.wipeMode or "Everyone gets back up (no reload)") ~= "Reload the checkpoint (game)" then
+        log("Downed system: everyone is down -> everyone gets back up together in %.0f s (no reload)", CFG.WIPE_UP_SECONDS or 5)
+        state.gameOverUntil = os.clock() + (CFG.WIPE_UP_SECONDS or 5) + 1
+        if state.toast then pcall(state.toast, "Everyone is down! Back up in a moment...", 4) end
+        later(CFG.WIPE_UP_SECONDS or 5, "coopWipeUp", function()
+            for _, slot in ipairs(state.dsSlots()) do
+                if down[slot] then pcall(getUp, slot, true) end
+            end
+            for _, slot in ipairs(state.dsSlots()) do
+                local pc = state.dsCtrl(slot)
+                local pawn = getPawn(pc)
+                if valid(pawn) then
+                    fillStat(stat(pawn, "m_pHealthStat"), 1.0)
+                    fillStat(stat(pawn, "m_pShieldStat"), 1.0)
+                    setTargetable(pawn, false)
+                    later(CFG.WIPE_HIDDEN_SECONDS or 6, "coopWipeSeen", function() if valid(pawn) then setTargetable(pawn, true) end end)
+                end
+            end
+            state.downProtect = { [1] = os.clock() + 8, [2] = os.clock() + 8, [3] = os.clock() + 8, [4] = os.clock() + 8 }
+            log("Downed system: everyone back up after the wipe (no reload)")
+        end)
+        return
+    end
     log("Downed system: everyone is down -> normal game over")
     -- (the game went down during the reload after a two-player game over: for the next 25 s
     -- every job and delayed task is written to last_job.txt before it runs, so the next time
@@ -5572,7 +5600,23 @@ addTickJob("playerBars", 0.1, barsTick)
         if img then
             local par = nil
             pcall(function() par = live.Parent end)
-            pcall(function() mid = StaticFindObject("/Script/Engine.Default__KismetMaterialLibrary"):CreateDynamicMaterialInstance(getWorld(), par) end)
+            local kml = StaticFindObject("/Script/Engine.Default__KismetMaterialLibrary")
+            -- (made from the bar's own material: its parent, or the live copy itself)
+            for _, base in ipairs({ par, live }) do
+                if not valid(mid) and valid(base) then
+                    pcall(function() mid = kml:CreateDynamicMaterialInstance(getWorld(), base) end)
+                    if not valid(mid) then pcall(function() mid = kml:CreateDynamicMaterialInstance(getWorld(), base, FName("None")) end) end
+                end
+            end
+            -- (or the picture makes its own copy, after being given the plain parent)
+            if not valid(mid) and valid(par) then
+                pcall(function() img:SetBrushFromMaterial(par); mid = img:GetDynamicMaterial() end)
+                if valid(mid) and keyOf(mid) == keyOf(live) then mid = nil end
+            end
+            if not valid(mid) and not state.shieldMidWhy then
+                state.shieldMidWhy = true
+                log("Player bars (game look): the shield's material is %s, made from %s: no copy could be made", shortName(live) or "?", valid(par) and (shortName(par) or "?") or "nothing")
+            end
             if valid(mid) then
                 if state.keepObj then pcall(state.keepObj, mid) end
                 pcall(function() mid:CopyParameterOverrides(live) end)
@@ -5581,7 +5625,8 @@ addTickJob("playerBars", 0.1, barsTick)
         end
         if not (img and valid(mid)) then
             own[k] = { failedAt = os.clock() }
-            log("Player bars (game look): no own copy of the shield picture yet (%s)", img and "material" or "picture not found")
+            state.shieldMidFails = (state.shieldMidFails or 0) + 1
+            if state.shieldMidFails <= 4 then log("Player bars (game look): no own copy of the shield picture yet (%s)", img and "material" or "picture not found") end
             return nil
         end
         own[k] = { img = img, mid = mid }
@@ -7137,7 +7182,7 @@ end
 ;(function()
     local last, n = nil, 0
     addTickJob("alertCardRecorder", 0.1, function()
-        if CFG.ALERT_RECORD == false or n >= (CFG.ALERT_RECORD_LINES or 500) then return end
+        if CFG.ALERT_RECORD == false or n >= (CFG.ALERT_RECORD_LINES or 1500) then return end
         local lv = -1
         pcall(function() lv = FindFirstOf("GameStateBase"):GetAlertSystemManager():GetCurrentResponseLevelIndex() end)
         local parts = { "level " .. tostring(lv) }
@@ -7161,38 +7206,47 @@ end
                 end
             end
         end
-        -- (the cards themselves never move: what lights, dims and throws a card happens to the
-        -- pictures inside it, so card 1's and card 2's pictures on Player 1's HUD are written too)
+        -- (the cards themselves never move, and the pictures inside cards 1-2 barely change
+        -- either: so every piece inside cards 1 and 2 on Player 1's HUD is written, of every
+        -- kind, coarsely (on / off, which page a switcher shows), only when that changes)
         pcall(function()
-            local inner = {}
-            -- (the pictures are looked up every 5 s; their values read every time)
-            if not state.alertImgs or os.clock() - (state.alertImgsAt or -10) > 5 then
-                state.alertImgsAt = os.clock()
-                state.alertImgs = {}
-                for _, im in ipairs(FindAllOf("Image") or {}) do
-                    local okF, full = pcall(function() return im:GetFullName() end)
-                    full = okF and full and tostring(full) or ""
-                    local c0 = full:match("%.BP_UI_AlertLevel_([12])%.")
-                    if c0 and full:find("BPW_HUD_Base_C_0", 1, true) then state.alertImgs[#state.alertImgs + 1] = { im = im, c = c0 } end
+            if not state.alertParts or os.clock() - (state.alertPartsAt or -10) > 20 then
+                state.alertPartsAt = os.clock()
+                state.alertParts = {}
+                for _, cls in ipairs({ "Image", "Overlay", "CanvasPanel", "WidgetSwitcher", "Border", "SizeBox", "TextBlock", "HorizontalBox", "VerticalBox", "ScaleBox", "UserWidget" }) do
+                    for _, w in ipairs(FindAllOf(cls) or {}) do
+                        local okF, full = pcall(function() return w:GetFullName() end)
+                        full = okF and full and tostring(full) or ""
+                        local c0 = full:match("%.BP_UI_AlertLevel_([12])%.")
+                        if c0 and full:find("BPW_HUD_Base_C_0", 1, true) then state.alertParts[#state.alertParts + 1] = { w = w, c = c0, cls = cls } end
+                    end
                 end
             end
-            for _, e in ipairs(state.alertImgs) do
-                local im, c = e.im, e.c
-                if valid(im) then
-                    local tx, ty, sc, op, vis = 0, 0, 1, 1, -1
-                    pcall(function() local t = im.RenderTransform; tx, ty, sc = t.Translation.X, t.Translation.Y, t.Scale.X end)
-                    pcall(function() op = im:GetRenderOpacity() end)
-                    pcall(function() vis = im:GetVisibility() end)
+            local inner = {}
+            for _, e in ipairs(state.alertParts) do
+                local w = e.w
+                if valid(w) then
+                    local op, vis, sw, sc = 1, -1, "", 1
+                    pcall(function() op = w:GetRenderOpacity() end)
+                    pcall(function() vis = w:GetVisibility() end)
+                    pcall(function() sc = w.RenderTransform.Scale.X end)
+                    if e.cls == "WidgetSwitcher" then pcall(function() sw = " page" .. tostring(w:GetActiveWidgetIndex()) end) end
                     local col = ""
-                    pcall(function() local k = im.ColorAndOpacity; col = string.format(" c%.1f/%.1f/%.1f/%.1f", k.R, k.G, k.B, k.A) end)
-                    inner[#inner + 1] = string.format("%s.%s (%.0f,%.0f) x%.2f a%.2f v%d%s", c, shortName(im) or "?", tx, ty, sc, op, vis, col)
+                    pcall(function() local k = w.ColorAndOpacity; col = string.format(" c%.1f,%.1f,%.1f,%.1f", k.R, k.G, k.B, k.A) end)
+                    -- (the blinking "investigating" picture left out: it pulses all the time)
+                    local nm = shortName(w) or "?"
+                    if not nm:find("Investigative", 1, true) then
+                        inner[#inner + 1] = string.format("%s.%s %s%s v%d x%.1f%s", e.c, nm, op > 0.5 and "on" or "off", sw, vis, sc, col)
+                    end
                 end
             end
             table.sort(inner)
             if #inner > 0 then parts[#parts + 1] = "inside P1 cards 1-2 [" .. table.concat(inner, " | ") .. "]" end
         end)
+        -- (the cards' own "anim" flags change all the time too: left out of the comparison)
         local line = table.concat(parts, "  ")
-        if line ~= last then last = line; n = n + 1; log("Alert cards: %s", line) end
+        local cmp = line:gsub(" anim", "")
+        if cmp ~= last then last = cmp; n = n + 1; log("Alert cards: %s", line) end
     end)
 end)()
 
@@ -7772,12 +7826,21 @@ state.ammoHandOver = function(picker)
     local ps2 = subObj(picker, "PlayerState")
     if not (ps1 and ps2) or keyOf(ps1) == keyOf(ps2) then return end
     local before = state.ammoRead(ps1)
+    if not state.ammoMapLogged then
+        state.ammoMapLogged = true
+        local n1, n2 = 0, 0
+        for _ in pairs(before) do n1 = n1 + 1 end
+        for _ in pairs(state.ammoRead(ps2)) do n2 = n2 + 1 end
+        log("Pickups: ammo kinds readable on the game's player %d, on the picker %d", n1, n2)
+    end
     later(0.8, "ammoHandOver", function()
         local after = state.ammoRead(ps1)
+        local moved = false
         for kind, v in pairs(after) do
             local d = v - (before[kind] or v)
             if d > 0 and state.ammoAdd(ps2, kind, d) then
                 state.ammoAdd(ps1, kind, -d)
+                moved = true
                 log("Pickups: %d ammo (kind %s) moved to the player who picked it up", d, tostring(kind))
             end
         end
@@ -7876,7 +7939,19 @@ do
                         local whoPc = ({ state.p2, state.extraPlayers and state.extraPlayers[3], state.extraPlayers and state.extraPlayers[4] })
                         local picker = nil
                         for _, c in ipairs(whoPc) do if valid(c) and keyOf(getPawn(c)) == keyOf(p2pawn) then picker = c end end
-                        if picker then pcall(state.ammoHandOver, picker) end
+                        if picker then
+                            local cn = classNameOf(e) or ""
+                            if cn:find("Brain", 1, true) then
+                                -- (a brain heals whoever walked over it, not the game's player)
+                                pcall(function()
+                                    local sh = shieldRatio(p2pawn) or 0
+                                    setRatio(stat(p2pawn, "m_pShieldStat"), math.min(1, sh + (CFG.BRAIN_PICKUP_HEAL or 0.3)))
+                                end)
+                                if not state.brainHealLogged then state.brainHealLogged = true; log("Pickups: a brain heals the player who picked it up") end
+                            else
+                                pcall(state.ammoHandOver, picker)
+                            end
+                        end
                     end
                     pcall(function() e:K2_SetActorLocation({ X = loc.X, Y = loc.Y, Z = loc.Z }, false, {}, true) end)
                     if oi > 1 and not state.pickupP34Logged then state.pickupP34Logged = true; log("Pickups: Player %d's pickup passed to the game's player", oi + 1) end

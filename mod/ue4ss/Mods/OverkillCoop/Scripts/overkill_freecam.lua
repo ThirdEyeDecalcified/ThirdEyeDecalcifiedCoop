@@ -209,6 +209,15 @@ local function startPicture(pc, loc, rot)
     end)
     pcall(function() cc.PostProcessSettings.bOverride_MotionBlurAmount = true; cc.PostProcessSettings.MotionBlurAmount = 0 end)
     pcall(function() cc.ShowFlagSettings = { { ShowFlagName = "MotionBlur", Enabled = false } } end)
+    -- the same look as the game's own camera: its eye adaptation (brightness) carries over
+    -- frame to frame like the real view's, and Crypto's camera's own picture settings are used
+    pcall(function() cc.bAlwaysPersistRenderingState = true end)
+    pcall(function()
+        local fcam = OK.getPawn(pc).m_pFollowCamera
+        cc.PostProcessSettings = fcam.PostProcessSettings
+        cc.PostProcessBlendWeight = fcam.PostProcessBlendWeight
+    end)
+    pcall(function() cc.PostProcessSettings.bOverride_MotionBlurAmount = true; cc.PostProcessSettings.MotionBlurAmount = 0 end)
     pcall(function() cc.bCaptureEveryFrame = true end)
     cam, fc.isCapture, fc.rt = a, true, rt
     -- the world's health bars / tags are left out of the picture only
@@ -537,6 +546,21 @@ OK.addTickJob("freecam", 0.0, function()
     local u = (key(pc, "PageUp") and 1 or 0) - (key(pc, "PageDown") and 1 or 0)
     if f ~= 0 or r ~= 0 or u ~= 0 or turn ~= 0 or tilt ~= 0 or math.abs(mx) > 0 or math.abs(my) > 0 then fc.flyAt = now end
     blockP1(CFG.FREECAM_HOLD_P1 ~= false and now - (fc.flyAt or -10) < 0.3)
+    -- Crypto fires where his body faces, not where his (unseen) camera looks: the moment a
+    -- fire button goes down, his camera is turned to face the way his body does
+    if fc.isCapture and CFG.FREECAM_FIRE_BODY ~= false then
+        local fireDown = key(pc, "Gamepad_RightTrigger") or key(pc, "LeftMouseButton") or key(pc, "Gamepad_LeftTrigger") or key(pc, "RightMouseButton")
+        if fireDown and not fc.fireWas then
+            pcall(function()
+                local pw = OK.getPawn(pc)
+                local r = pw:K2_GetActorRotation()
+                local cr = pc:GetControlRotation()
+                pc:SetControlRotation({ Pitch = cr.Pitch, Yaw = r.Yaw, Roll = 0 })
+            end)
+            if not fc.fireLogged then fc.fireLogged = true; log("Free camera: Crypto's aim turned to his body's facing as he fires") end
+        end
+        fc.fireWas = fireDown
+    end
     local sp = fc.speed * (key(pc, "LeftShift") and 4 or 1) * dt
     local y, p = math.rad(fc.yaw), math.rad(fc.pitch)
     local fx, fy, fz = math.cos(p) * math.cos(y), math.cos(p) * math.sin(y), math.sin(p)

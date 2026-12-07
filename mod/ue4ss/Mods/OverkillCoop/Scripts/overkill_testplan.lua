@@ -32,7 +32,7 @@ local PLAN = {
     { "w_farresponse", "On", "police / soldiers come for the far player too" },
 }
 -- rows copied to the Test tab without a plan value (this round's tests you switch yourself)
-local EXTRA = { "x_party", "w_radarcentre", "x_turnguard", "c_humananim" }
+local EXTRA = { "x_party", "w_radarcentre", "x_p34jobs", "x_wipe" }
 
 local enabled = CFG.TEST_PLAN ~= false
 local seen = {}      -- key -> last value seen
@@ -154,3 +154,43 @@ state.trainerExtras[#state.trainerExtras + 1] = { key = "x_testplan", page = 15,
         log("Trainer: test plan settings %s", v)
         if enabled then applyAt = os.clock() + 0.5 end
     end }
+
+-- When everyone is down (co-op): the game's checkpoint reload crashed the game with 2 and 4
+-- players, so by default everyone gets back up together instead (no reload)
+state.wipeMode = state.wipeMode or "Everyone gets back up (no reload)"
+state.trainerExtras[#state.trainerExtras + 1] = { key = "x_wipe", page = 12,
+    label = "When everyone is down (co-op)",
+    options = { "Everyone gets back up (no reload)", "Reload the checkpoint (game)" },
+    get = function() return state.wipeMode end,
+    set = function(v) state.wipeMode = v; log("Trainer: when everyone is down: %s", v) end }
+
+-- Players 3 / 4 running Player 2's lock-on, PK reach and zap code: off until a 3-player test
+-- shows whether it's what broke everyone's aim and Player 2's PK (On / Off on the Test tab)
+if state.p34Jobs == nil then state.p34Jobs = false end
+-- the Zap-O-Matic watcher: what each player's zap has locked, while they zap (a few lines)
+CFG.ZAP_WATCH = true
+
+-- Snapshots also say, for every player, where the game thinks their crosshair is and what
+-- their aim is on (3-4 players: nobody fired where they aimed)
+local origSnap = state.snapshot
+if origSnap then
+    state.snapshot = function(why)
+        origSnap(why)
+        pcall(function()
+            local pcs = { OK.player1Controller(), state.p2, state.extraPlayers and state.extraPlayers[3], state.extraPlayers and state.extraPlayers[4] }
+            for i = 1, 4 do
+                local pc = pcs[i]
+                if OK.valid(pc) then
+                    local pawn = OK.getPawn(pc)
+                    local tc = OK.subObj(pawn, "TargetComponent") or OK.subObj(pawn, "m_pTargetComponent") or OK.subObj(pawn, "m_pTargetSystemComponent")
+                    local cx, cy, off, vx, vy, tgt = "?", "?", "?", "?", "?", "-"
+                    pcall(function() local v = tc.m_vCrosshairScreenLocation; cx, cy = string.format("%.0f", v.X), string.format("%.0f", v.Y) end)
+                    pcall(function() off = string.format("%.3f", tc.m_fCrosshairOffsetY) end)
+                    pcall(function() local a, b = pc:GetViewportSize(); vx, vy = tostring(a), tostring(b) end)
+                    pcall(function() tgt = OK.shortName(tc.m_pCurrentTarget) or "-" end)
+                    log("  aim P%d: crosshair (%s, %s), height offset %s, viewport %s x %s, target %s", i, cx, cy, off, vx, vy, tgt)
+                end
+            end
+        end)
+    end
+end
