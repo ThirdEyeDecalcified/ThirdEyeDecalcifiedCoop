@@ -160,7 +160,7 @@ add({ key = "c_poselook", page = P_COMBAT, label = "Mind powers borrow the game'
 ;(function()
     local T = { ["Light (x0.7)"] = 0.7, ["Normal (x1)"] = 1.0, ["Strong (x1.4)"] = 1.4, ["Stronger (x1.8)"] = 1.8, ["Spider (x2.5)"] = 2.5 }
     local base = nil
-    local pick = CFG.TETHER_PULL_DEFAULT or "Strong (x1.4)"
+    local pick = CFG.TETHER_PULL_DEFAULT or "Spider (x2.5)"
     local function apply()
         base = base or { pull = CFG.TETHER_PULL or 3500, reel = CFG.TETHER_MAX_REEL or 1100, speed = CFG.TETHER_SPEED or 4500, kick = CFG.TETHER_MAX_KICK or 3600 }
         local k = T[pick] or 1

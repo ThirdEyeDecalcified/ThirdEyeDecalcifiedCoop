@@ -4674,7 +4674,7 @@ CAST.tether = function(i, p, pc, pawn, pressed)
             pcall(function()
                 local gv = pawn:GetVelocity()
                 -- (eased in over the first moments, so the pull builds instead of jerking)
-                local ramp = math.min(1, 0.35 + elapsed / (CFG.TETHER_RAMP or 0.5))
+                local ramp = CFG.TETHER_RAMP and math.min(1, 0.35 + elapsed / CFG.TETHER_RAMP) or 1   -- (off: the easing made buildings feel weak)
                 local pull = (CFG.TETHER_PULL or 3500) * dt * ramp
                 local v2 = { X = gv.X - nx * pull, Y = gv.Y - ny * pull, Z = gv.Z - nz * pull + (CFG.TETHER_LIFT or 900) * dt }
                 -- the game's own launch (writing the speed straight into the movement didn't stick)
@@ -4694,7 +4694,7 @@ CAST.tether = function(i, p, pc, pawn, pressed)
         if sp > CFG.TETHER_SPEED then local k = CFG.TETHER_SPEED / sp; v = { X = v.X * k, Y = v.Y * k, Z = v.Z * k } end
         -- (eased toward the rope's speed rather than set at once: the snap from slack to taut
         -- was the jerk in the pull)
-        if CFG.TETHER_SMOOTH ~= 0 then
+        if (CFG.TETHER_SMOOTH or 0) > 0 then   -- (off: the rope went soft on buildings)
             pcall(function()
                 local gv = pawn:GetVelocity()
                 local a = math.min(1, (dt or 0.016) * (CFG.TETHER_SMOOTH or 10))
@@ -8666,7 +8666,11 @@ end)()
                 at = { X = o.X or at.X, Y = o.Y or at.Y, Z = o.Z or at.Z }
             end)
             local dist = ext * (CFG.GUN_PREVIEW_DIST or 3.4)
-            local ca = world:SpawnActor(StaticFindObject("/Script/Engine.SceneCapture2D"), { X = at.X, Y = at.Y - dist, Z = at.Z }, { Pitch = 0, Yaw = 90, Roll = 0 })
+            -- (from a little below, looking up: the horizon's haze, the light lower half of the
+            -- picture, drops out of the frame; only dark sky is behind the gun)
+            local pit = math.rad(CFG.GUN_PREVIEW_PITCH or 28)
+            local ca = world:SpawnActor(StaticFindObject("/Script/Engine.SceneCapture2D"),
+                { X = at.X, Y = at.Y - dist * math.cos(pit), Z = at.Z - dist * math.sin(pit) }, { Pitch = math.deg(pit), Yaw = 90, Roll = 0 })
             local cc = ca.CaptureComponent2D
             cc.TextureTarget = rt
             cc.CaptureSource = CFG.GUN_PREVIEW_SOURCE or 2   -- the final picture's colours (tone-mapped)
@@ -8713,7 +8717,7 @@ end)()
             -- (a black wall behind the gun: the light bottom half was the horizon's haze, which
             -- the sky and fog switches didn't take away; black is see-through on the HUD)
             local wall = nil
-            if CFG.GUN_PREVIEW_WALL ~= false then
+            if CFG.GUN_PREVIEW_WALL == true then   -- (off: a second actor on the show-only list replaced the gun's)
                 pcall(function()
                     local cube = StaticFindObject("/Engine/BasicShapes/Cube.Cube")
                     wall = valid(cube) and spawnMeshActor({ X = at.X, Y = at.Y + ext * 2.5, Z = at.Z }, cube) or nil

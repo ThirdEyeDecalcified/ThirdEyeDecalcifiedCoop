@@ -3429,6 +3429,8 @@ local function cycleSkin(pc, dir, label)
                         local okP, par = pcall(function() return mt.Parent end)
                         if okP and valid(par) and (shortName(mt) or ""):find("MaterialInstanceDynamic", 1, true) then mt = par end
                         list[i] = valid(mt) and mt or nil
+                        -- (never while hurt: the game swaps in its damaged look then)
+                        if valid(mt) and (shortName(mt) or ""):find("_Hurt", 1, true) then n = -1000 end
                         n = n + 1
                     end
                 end)
@@ -3451,9 +3453,24 @@ local function cycleSkin(pc, dir, label)
             state.skinMatsTake(pawn, cur)
         end
         if label ~= "P1V" then
-            -- (this body's look, once it has loaded, kept for Player 1)
-            local pw1, nm1 = pawn, name
-            later(4.0, "skinMatsTake" .. label, function() if valid(pw1) then local n = state.skinMatsTake(pw1, nm1); log("  %s's materials for %s kept for Player 1 (%d)", label, nm1, n) end end)
+            -- (this body's look, once it has loaded, kept for Player 1; only if no other skin went
+            -- on meanwhile: a quick run through the skins kept each skin's look under the wrong name)
+            state.skinGenBy = state.skinGenBy or {}
+            state.skinAtBy = state.skinAtBy or {}
+            -- (the skin it wore until now, if it had a moment to load: that one is certain)
+            if cur ~= "" and os.clock() - (state.skinAtBy[label] or -100) > 1.5 then
+                local n0 = state.skinMatsTake(pawn, cur)
+                if n0 > 0 then log("  %s's materials for %s kept for Player 1 (%d)", label, cur, n0) end
+            end
+            state.skinGenBy[label] = (state.skinGenBy[label] or 0) + 1
+            state.skinAtBy[label] = os.clock()
+            local pw1, nm1, g1 = pawn, name, state.skinGenBy[label]
+            later(3.0, "skinMatsTake" .. label, function()
+                if valid(pw1) and state.skinGenBy[label] == g1 then
+                    local n = state.skinMatsTake(pw1, nm1)
+                    if n > 0 then log("  %s's materials for %s kept for Player 1 (%d)", label, nm1, n) end
+                end
+            end)
         elseif p1LikeP2 and state.skinMats[name] then
             -- (already known: put on straight away, after the game's own try)
             local pw1, nm1 = pawn, name
@@ -4698,7 +4715,7 @@ local function overlayFor(pc, opacity, valign)
     pcall(function() text:SetColorAndOpacity({ SpecifiedColor = { R = 1, G = 1, B = 1, A = 1 }, ColorUseRule = 0 }) end)
     pcall(function() text:SetShadowOffset({ X = 2, Y = 2 }) end)
     -- (the down screen: "DEAD!" in the logo's lettering above the words, when that picture is there)
-    local picTex = (valign == 2 and CFG.DOWN_PICTURE ~= false and not state.noWords) and state.deadPicture and state.deadPicture() or nil
+    local picTex = (valign == 2 and CFG.DOWN_PICTURE ~= false) and state.deadPicture and state.deadPicture() or nil
     local box = picTex and StaticConstructObject(StaticFindObject("/Script/UMG.VerticalBox"), tree, FName("DAH2P_Box")) or nil
     local img = valid(box) and StaticConstructObject(StaticFindObject("/Script/UMG.Image"), tree, FName("DAH2P_Dead")) or nil
     if valid(box) and valid(img) then
@@ -4837,6 +4854,11 @@ state.dsRagdoll = function(pawn, on, entry)
             entry.meshLoc = { X = rl.X, Y = rl.Y, Z = rl.Z }
             entry.meshRot = { Pitch = rr.Pitch, Yaw = rr.Yaw, Roll = rr.Roll }
         end)
+        -- (how he turns, kept: after the game's ragdoll he turned his whole body with the camera)
+        pcall(function()
+            local cm = pawn.CharacterMovement
+            entry.turn = { yaw = pawn.bUseControllerRotationYaw, orient = cm.bOrientRotationToMovement, desired = cm.bUseControllerDesiredRotation }
+        end)
         -- (the game's own ragdoll for Crypto first: the mesh switch alone left him standing)
         local cp = subObj(pawn, "m_pCharacterPhysicsComponent")
         local okG = cp and pcall(function() cp:SetPhysicsSimulationState(true, false) end)
@@ -4860,6 +4882,19 @@ state.dsRagdoll = function(pawn, on, entry)
         if entry.meshLoc then
             pcall(function() mesh:K2_SetRelativeLocationAndRotation(entry.meshLoc, entry.meshRot, false, {}, true) end)
         end
+        local turn = entry.turn
+        local function turnBack()
+            if not (turn and valid(pawn)) then return end
+            pcall(function()
+                local cm = pawn.CharacterMovement
+                pawn.bUseControllerRotationYaw = turn.yaw
+                cm.bOrientRotationToMovement = turn.orient
+                cm.bUseControllerDesiredRotation = turn.desired
+            end)
+        end
+        turnBack()
+        -- (and again once the game has finished standing him up)
+        for _, t in ipairs({ 0.5, 1.5 }) do later(t, "dsTurnBack", turnBack) end
     end
 end
 -- the nearest player who is still standing
@@ -5050,7 +5085,7 @@ addTickJob("downed", 0, downedTick)
 ;(function()
     local shown = {}
     addTickJob("downedLogo", 0.0, function()
-        if CFG.DOWNED_LOGO == false or not state.texMarkerAt then return end
+        if CFG.DOWNED_LOGO ~= true or not state.texMarkerAt then return end   -- (off: DEAD! on the down screen says it)
         if not (state.downLogoTex and valid(state.downLogoTex)) then
             local wk = "?"
             pcall(function() wk = tostring(getWorld():GetAddress()) end)
@@ -11638,6 +11673,10 @@ state.radarReport = function()
             log("  P%d animation: mental ability on %s, posture %s, PK button held %s, PK throw/drop %s, aim mode %s, weapon aiming %s, RB down %s",
                 i, b("m_bMentalAbilityIsActive"), b("m_eMentalAbilityPosture"), b("m_bIsPKButtonBeeingHeld"), b("m_bPKWillBeThrowOrDrop"),
                 b("m_bUseAimMode"), b("m_bWeaponAiming"), tostring(kbDown and kbDown(pc, "Gamepad_RightShoulder")))
+            local pw = getPawn(pc)
+            local cm = pw.CharacterMovement
+            log("  P%d turning: body follows camera %s, faces where it moves %s, turns to the controller %s", i,
+                tostring(pw.bUseControllerRotationYaw), tostring(cm.bOrientRotationToMovement), tostring(cm.bUseControllerDesiredRotation))
         end)
     end
     for i, pc in ipairs({ player1Controller(), state.p2 }) do

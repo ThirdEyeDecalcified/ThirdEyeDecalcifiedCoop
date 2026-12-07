@@ -68,7 +68,7 @@ end
 -- everything on the radar, by kind (read twice a second: the list changes slowly)
 local function refreshObjects()
     local now = os.clock()
-    if now - R.objsAt < 0.5 then return R.objs end
+    if now - R.objsAt < (CFG.OWN_RADAR_LIST_EVERY or 1.0) then return R.objs end
     R.objsAt = now
     local list = {}
     local gs = FindFirstOf("GameStateBase")
@@ -118,46 +118,52 @@ local function refreshObjects()
     return list
 end
 
--- the mod's own blip layer on one radar
+-- the mod's blips go into the game's own radar panel (its middle and scale are the game's),
+-- and the game's own blips there are made see-through each update
 local function setupRadar(slot, pc)
     local r = R.radars[slot]
     local radar = radarOf(pc)
     if not radar then return nil end
-    if r and valid(r.canvas) and r.radarKey == keyOf(radar) then return r end
-    if r then pcall(function() if valid(r.canvas) then r.canvas:RemoveFromParent() end end) end
-    r = { radarKey = keyOf(radar), radar = radar, pool = {}, used = 0 }
+    if r and valid(r.game) and r.radarKey == keyOf(radar) then return r end
+    if r then for _, bb in pairs(r.pool or {}) do pcall(function() if valid(bb.img) then bb.img:RemoveFromParent() end end) end end
+    r = { radarKey = keyOf(radar), radar = radar, pool = {}, mine = {} }
     local game = nil
     pcall(function() game = radar.m_pCanvasPanel end)
     if not valid(game) then game = subObj(radar, "Canvas_RadarPanel") end
     if not valid(game) then once("noCanvas" .. slot, "Player %d's radar panel wasn't found", slot) return nil end
-    r.game = game
+    r.game, r.canvas = game, game
     pcall(function() r.canvasR = radar.m_fCanvasRadius end)
     pcall(function() r.worldR = radar.m_fWorldRadius end)
     pcall(function() r.worldRUFO = radar.m_fWorldRadiusUFO end)
-    local tree = subObj(radar, "WidgetTree")
-    local parent = nil
-    pcall(function() parent = game:GetParent() end)
-    local canvas = tree and StaticConstructObject(StaticFindObject("/Script/UMG.CanvasPanel"), tree, FName("OK_OwnRadar" .. slot)) or nil
-    if not (valid(canvas) and valid(parent)) then once("noLayer" .. slot, "Player %d's radar: no room for the mod's blips", slot) return nil end
-    -- in the same place as the game's panel, on top of it
-    local okA, slotObj = pcall(function() return parent:AddChild(canvas) end)
-    if not okA then once("noAdd" .. slot, "Player %d's radar: blips couldn't be added", slot) return nil end
-    pcall(function()
-        local gs = game.Slot
-        local cs = canvas.Slot
-        pcall(function() cs:SetAnchors(gs:GetAnchors()) end)
-        pcall(function() cs:SetOffsets(gs:GetOffsets()) end)
-        pcall(function() cs:SetAlignment(gs:GetAlignment()) end)
-        pcall(function() cs:SetZOrder(gs:GetZOrder() + 1) end)
-        pcall(function() cs:SetHorizontalAlignment(gs.HorizontalAlignment); cs:SetVerticalAlignment(gs.VerticalAlignment) end)
-    end)
-    pcall(function() canvas:SetVisibility(4) end)
-    r.canvas = canvas
     R.radars[slot] = r
-    local pn = "?"
-    pcall(function() pn = OK.shortName(parent:GetClass()) end)
-    rlog("Player %d's own radar made (in a %s; canvas radius %s, world radius %s)", slot, pn, tostring(r.canvasR), tostring(r.worldR))
+    rlog("Player %d's own radar: drawing into the game's panel (canvas radius %s, world radius %s)", slot, tostring(r.canvasR), tostring(r.worldR))
     return r
+end
+
+-- the game's own blips on that radar: see-through (and back when the mod lets go)
+local function gameBlips(r, op)
+    local sample = nil
+    pcall(function()
+        r.radar.m_apWidgetsInUse:ForEach(function(_, e)
+            local pr = e:get()
+            local w = pr.m_pWidget
+            if valid(w) and not r.mine[keyOf(w)] then
+                if w:GetRenderOpacity() ~= op then w:SetRenderOpacity(op) end
+                if not sample then sample = pr.m_pSlot end
+            end
+        end)
+    end)
+    -- (how the game places its blips: copied once for the mod's)
+    if sample and not r.anch then
+        pcall(function()
+            local an, al = sample:GetAnchors(), sample:GetAlignment()
+            r.anch = { Minimum = { X = an.Minimum.X, Y = an.Minimum.Y }, Maximum = { X = an.Maximum.X, Y = an.Maximum.Y } }
+            r.align = { X = al.X, Y = al.Y }
+            local ps, sz = sample:GetPosition(), sample:GetSize()
+            once("sample", "the game places its blips with anchors %.2f,%.2f alignment %.2f,%.2f (one at %.0f,%.0f size %.0f x %.0f)",
+                r.anch.Minimum.X, r.anch.Minimum.Y, r.align.X, r.align.Y, ps.X, ps.Y, sz.X, sz.Y)
+        end)
+    end
 end
 
 local function blip(r, i)
@@ -169,8 +175,9 @@ local function blip(r, i)
     local sl = nil
     pcall(function() sl = r.canvas:AddChildToCanvas(img) end)
     if not sl then return nil end
-    pcall(function() sl:SetAnchors({ Minimum = { X = 0.5, Y = 0.5 }, Maximum = { X = 0.5, Y = 0.5 } }) end)
-    pcall(function() sl:SetAlignment({ X = 0.5, Y = 0.5 }) end)
+    r.mine[keyOf(img)] = true
+    pcall(function() sl:SetAnchors(r.anch or { Minimum = { X = 0.5, Y = 0.5 }, Maximum = { X = 0.5, Y = 0.5 } }) end)
+    pcall(function() sl:SetAlignment(r.align or { X = 0.5, Y = 0.5 }) end)
     pcall(function() img:SetVisibility(4) end)
     b = { img = img, slot = sl }
     r.pool[i] = b
@@ -187,8 +194,8 @@ end
 local function restore(slot)
     local r = R.radars[slot]
     if not r then return end
-    pcall(function() if valid(r.game) then r.game:SetRenderOpacity(1.0) end end)
-    pcall(function() if valid(r.canvas) then r.canvas:RemoveFromParent() end end)
+    pcall(gameBlips, r, 1.0)
+    for _, bb in pairs(r.pool or {}) do pcall(function() if valid(bb.img) then bb.img:RemoveFromParent() end end) end
     R.radars[slot] = nil
 end
 
@@ -203,7 +210,7 @@ local function drawRadar(slot, pc, objs)
     local inUFO = false
     pcall(function() inUFO = OK.nameOf(pawn):find("UFO", 1, true) ~= nil end)
     -- the game's own blips on this radar stay drawn but unseen (it keeps moving them)
-    pcall(function() if r.game:GetRenderOpacity() > 0 then r.game:SetRenderOpacity(0) end end)
+    gameBlips(r, 0.0)
     local cr = (type(r.canvasR) == "number" and r.canvasR > 1) and r.canvasR or (CFG.OWN_RADAR_CANVAS_R or 110)
     local wr = inUFO and r.worldRUFO or r.worldR
     wr = (type(wr) == "number" and wr > 1) and wr or (CFG.OWN_RADAR_WORLD_R or 10000)
@@ -212,11 +219,33 @@ local function drawRadar(slot, pc, objs)
     local fx, fy = math.cos(ry), math.sin(ry)
     local n = 0
     local myKey = keyOf(pawn)
-    for _, kind in ipairs(objs) do
+    -- (only what is near this player is looked at each update: the list held ~700 things,
+    -- and reading every position 20 times a second was most of the frame)
+    if r.candAt ~= R.objsAt then
+        r.candAt = R.objsAt
+        r.cand = {}
+        local reach = math.max(wr, (type(r.worldRUFO) == "number" and r.worldRUFO or 0)) * (CFG.OWN_RADAR_KEEP or 1.6)
+        local reach2 = reach * reach
+        for ki, kind in ipairs(objs) do
+            local inf0 = kind.inf or {}
+            local keep = {}
+            for _, o in ipairs(kind.objs) do
+                local l = nil
+                pcall(function() l = o:K2_GetActorLocation() end)
+                if l then
+                    local dx, dy = l.X - me.X, l.Y - me.Y
+                    -- (pinned to the edge when far: those kinds keep everything)
+                    if dx * dx + dy * dy < reach2 or ((not inf0.clip or inf0.closest) and #kind.objs <= 24) then keep[#keep + 1] = o end
+                end
+            end
+            r.cand[ki] = keep
+        end
+    end
+    for ki, kind in ipairs(objs) do
         local inf = kind.inf or {}
         if not (inf.hideCrypto and not inUFO) and not inf.poly then
             local picks = {}
-            for _, o in ipairs(kind.objs) do
+            for _, o in ipairs(r.cand and r.cand[ki] or {}) do
                 if valid(o) then
                     local l, oy = nil, 0
                     pcall(function() l = o:K2_GetActorLocation() end)
@@ -249,9 +278,18 @@ local function drawRadar(slot, pc, objs)
                             if not (type(size.X) == "number" and size.X > 1) then size = { X = 16, Y = 16 } end
                             local tint = (off and inf.tintOff) or inf.tint or { R = 1, G = 1, B = 1, A = 1 }
                             pcall(function()
-                                if b.res ~= res then b.img:SetBrushResourceObject(res); b.res = res end
+                                if b.res ~= res then
+                                    -- (the game's whole brush first: picture, size, tint, its drawing mode)
+                                    local okB = pcall(function() b.img:SetBrush(off and kind.info.m_brushOffRange or kind.info.m_brush) end)
+                                    if not okB then b.img:SetBrushResourceObject(res) end
+                                    b.res, b.whole = res, okB
+                                    if not R.logged["brush" .. tostring(inf.order)] then
+                                        R.logged["brush" .. tostring(inf.order)] = true
+                                        rlog("blip kind %s: picture %s, size %.0f x %.0f (%s)", tostring(inf.order), OK.shortName(res) or "?", size.X, size.Y, okB and "whole brush" or "picture only")
+                                    end
+                                end
                                 if not (b.sx == size.X and b.sy == size.Y) then b.slot:SetSize(size); b.sx, b.sy = size.X, size.Y end
-                                b.img:SetColorAndOpacity(tint)
+                                b.img:SetColorAndOpacity(b.whole and { R = 1, G = 1, B = 1, A = 1 } or tint)
                                 b.slot:SetPosition({ X = x, Y = y })
                                 b.slot:SetZOrder(inf.order or 0)
                                 local turn = (off and inf.rotOff) or (not off and inf.rot)
@@ -270,7 +308,7 @@ end
 
 OK.onWorldChange(function() R.radars = {}; R.objs = {}; R.objsAt = -10 end)
 
-OK.addTickJob("ownRadars", CFG.OWN_RADAR_EVERY or 0.05, function()
+OK.addTickJob("ownRadars", CFG.OWN_RADAR_EVERY or 0.066, function()
     local ps = players()
     local on = R.mode == "On" and #ps > 1
     if not on then
