@@ -5737,7 +5737,43 @@ end
 -- Player 2's lock-on marker, placed by the mod: the game positions it with Player 1's camera
 -- (so it never lands on Player 2's target). Each frame it's put over Player 2's current target,
 -- as seen by Player 2's camera, and shown only while there's a target.
-do
+-- Run a Player 2 job as Player 3 or 4: every "p2..." value the mod keeps (not the helper
+-- functions) is put aside, that player's own set put in, "Player 2" set to that player's
+-- controller, and everything swapped back after, even on an error. Player 2's pad-router aim
+-- channel is Player 2's alone, so for 3 and 4 the PK reach turns the camera instead.
+state.slotBlocks = {}
+state.slotStash = {}
+state.withSlot = function(slot, fn, ...)
+    local pc = state.extraPlayers and state.extraPlayers[slot]
+    if not valid(pc) then return end
+    local saved, mine = {}, state.slotStash[slot] or {}
+    for k, v in pairs(state) do
+        if type(k) == "string" and k:sub(1, 2) == "p2" and type(v) ~= "function" then saved[k] = v end
+    end
+    for k in pairs(saved) do state[k] = nil end
+    for k, v in pairs(mine) do state[k] = v end
+    state.p2 = pc
+    local dllWas, assistWas, pkaWas = state.dllAimOverride, CFG.P2_PK_CAMERA_ASSIST, state.pkAssist
+    state.dllAimOverride = function() return false end
+    CFG.P2_PK_CAMERA_ASSIST = CFG.P34_PK_CAMERA_ASSIST ~= false
+    state.pkAssist = mine.__pkAssist or {}
+    local ok, err = pcall(fn, ...)
+    mine = { __pkAssist = state.pkAssist }
+    for k, v in pairs(state) do
+        if type(k) == "string" and k:sub(1, 2) == "p2" and type(v) ~= "function" then mine[k] = v end
+    end
+    for k in pairs(mine) do if k ~= "__pkAssist" then state[k] = nil end end
+    for k, v in pairs(saved) do state[k] = v end
+    state.dllAimOverride, CFG.P2_PK_CAMERA_ASSIST, state.pkAssist = dllWas, assistWas, pkaWas
+    state.slotStash[slot] = mine
+    if not ok then
+        state.slotErrs = state.slotErrs or {}
+        local key = slot .. tostring(err)
+        if not state.slotErrs[key] then state.slotErrs[key] = true; log("Player %d (Player 2 part): %s", slot, tostring(err)) end
+    end
+end
+
+state.slotBlocks[#state.slotBlocks + 1] = function(addTickJob)
     local function asActorObj(o)
         if not valid(o) then return nil end
         local okA, isA = pcall(function() return o:IsA(StaticFindObject("/Script/Engine.Actor")) end)
@@ -6131,7 +6167,7 @@ end
 -- touches. While Player 2 zaps, the weapon's list of locked targets is filled from Player 2's
 -- own lock (the yellow arcs) plus the nearest people next to it. The watcher logs what the
 -- list looks like for both players while they zap, so it can be matched to Player 1's.
-do
+state.slotBlocks[#state.slotBlocks + 1] = function(addTickJob)
     local function weaponOf(pc)
         local eq = subObj(getPawn(pc), "m_pEquipmentManagerComponent")
         if not eq then return nil end
@@ -6397,7 +6433,7 @@ end
 -- Player 2's cyan Zap-O-Matic bracket. The game's one for Player 2 is placed from Player 1's
 -- view, so it's hidden and Player 2 gets a copy the mod places: on Player 2's zap lock (full
 -- strength) or, with nothing locked, at Player 2's aim point (faint, like the game's).
-do
+state.slotBlocks[#state.slotBlocks + 1] = function(addTickJob)
     local copy = nil
     onWorldChange(function() copy = nil end); state.onP2Leave(function() if copy and valid(copy) then pcall(function() copy:RemoveFromParent() end) end; copy = nil end)
     local function zapOf(pc)
@@ -6564,6 +6600,32 @@ do
         pcall(function() copy:SetVisibility(4) end)
     end)
 end
+
+-- Players 3 and 4 run the very same Player 2 code above (lock-on marker, PK reach, Zap-O-Matic
+-- chain and bracket): each block is built once more per player, so each has its own marker,
+-- targets and memory, and while it runs, "Player 2" means that player (state.withSlot).
+;(function()
+    local realAdd = addTickJob
+    for bi, block in ipairs(state.slotBlocks) do
+        block(realAdd)
+        for slot = 3, 4 do
+            block(function(name, every, fn)
+                realAdd(name .. "_P" .. slot, every, function(...)
+                    if CFG.P34_P2_JOBS == false or state.p34Jobs == false then return end
+                    if state.hudAllHidden and state.HUD_JOBS[name] then return end
+                    return state.withSlot(slot, fn, ...)
+                end)
+            end)
+        end
+    end
+    log("Players 3 and 4: %d Player 2 part(s) built for each (lock-on marker, PK reach, zap chain, zap bracket)", #state.slotBlocks)
+    state.trainerExtras = state.trainerExtras or {}
+    state.trainerExtras[#state.trainerExtras + 1] = { key = "x_p34jobs", page = 12,
+        label = "Players 3 and 4: own lock-on marker, PK reach, zap chain and bracket (as Player 2)",
+        options = { "On", "Off" },
+        get = function() return state.p34Jobs == false and "Off" or "On" end,
+        set = function(v) state.p34Jobs = (v == "On"); log("Trainer: P3/P4 Player 2 parts %s", v) end }
+end)()
 
 
 -- Weapon wheel off in split screen (it's one shared wheel; tapping to switch weapons still
@@ -6971,6 +7033,41 @@ do
         end
     end)
 end
+
+-- Alert card recorder (works with one player too): the four wanted cards' place, size,
+-- strength and visibility, written to the log whenever any of them changes, with the level.
+-- A solo run up to full wanted and back down shows exactly what the game does with card 1.
+;(function()
+    local last, n = nil, 0
+    addTickJob("alertCardRecorder", 0.1, function()
+        if CFG.ALERT_RECORD == false or n >= (CFG.ALERT_RECORD_LINES or 500) then return end
+        local lv = -1
+        pcall(function() lv = FindFirstOf("GameStateBase"):GetAlertSystemManager():GetCurrentResponseLevelIndex() end)
+        local parts = { "level " .. tostring(lv) }
+        for i, pc in ipairs({ player1Controller(), state.p2 }) do
+            for _, hud in ipairs(valid(pc) and hudWidgetsOf(pc) or {}) do
+                local aw = subObj(hud, "BPW_UI_HUD_AlertLevel")
+                if aw then
+                    local cards = {}
+                    for c = 1, 4 do
+                        local card = subObj(aw, "BP_UI_AlertLevel_" .. c)
+                        if card then
+                            local tx, ty, sc, op, vis, playing = 0, 0, 1, 1, -1, ""
+                            pcall(function() local t = card.RenderTransform; tx, ty, sc = t.Translation.X, t.Translation.Y, t.Scale.X end)
+                            pcall(function() op = card:GetRenderOpacity() end)
+                            pcall(function() vis = card:GetVisibility() end)
+                            pcall(function() if card:IsAnyAnimationPlaying() then playing = " anim" end end)
+                            cards[#cards + 1] = string.format("%d:(%.0f,%.0f) x%.2f a%.2f v%d%s", c, tx, ty, sc, op, vis, playing)
+                        end
+                    end
+                    parts[#parts + 1] = "P" .. i .. " [" .. table.concat(cards, " | ") .. "]"
+                end
+            end
+        end
+        local line = table.concat(parts, "  ")
+        if line ~= last then last = line; n = n + 1; log("Alert cards: %s", line) end
+    end)
+end)()
 
 -- Co-op "!!" card, the way Destroy All Humans! 2 does it for its own co-op (from its dump:
 -- the alert manager keeps a seen state and a last-seen time PER PLAYER, and each player's
@@ -8328,7 +8425,7 @@ end)
     -- in batches (the bosses and the power suit first, on their own), each given a few seconds
     -- to set itself up before what it uses is kept: all at once was one long freeze
     local function warmBatch(list, from)
-        if from > #list then state.bankWarming = false; state.warmMark(nil); pcall(os.remove, "ue4ss/Mods/OverkillCoop/warm_suspect.txt"); log("Warm-up: all %d kinds ready", #list) return end
+        if from > #list then state.bankWarming = false; state.warmMark(nil); pcall(os.remove, "ue4ss/Mods/OverkillCoop/warm_suspect.txt"); log("Warm-up: all %d kinds ready", #list); if state.skinLearn then later(2.0, "skinLearn", function() pcall(state.skinLearn) end) end return end
         if state.inLiveMap then state.bankWarming = false; log("Warm-up: stopped (a map started) at %d of %d", from - 1, #list) return end
         local heavy = list[from]:find("Boss", 1, true) or list[from]:find("PowerSuit", 1, true) or list[from]:find("Armquist", 1, true)
         local size = heavy and 1 or (CFG.WARM_BATCH or 8)
@@ -8463,6 +8560,114 @@ end)
         for _, p0 in ipairs(WARM) do if not warmSkip[p0] and not (p0:find("Boss", 1, true) or p0:find("PowerSuit", 1, true) or p0:find("Armquist", 1, true)) then list[#list + 1] = p0 end end
         log("Warm-up: %d kinds to make once in the menu", #list)
         warmBatch(list, 1)
+    end
+end)()
+
+
+-- Skin learner (main menu, after the warm-up): a spare Crypto body, hidden far above the menu,
+-- is dressed in every skin with the game's own dressing call (the one that works on Players
+-- 2-4), and what each skin wears (materials and model) is written to skin_mats.txt. Player 1
+-- is then dressed from that list, any time, with no other player needed. Skins already in the
+-- file are skipped, so after the first full run this does nothing. If the game goes down
+-- while it runs, it's not tried again (delete skin_learn_running.txt to retry).
+;(function()
+    local FILE, RUN = "ue4ss/Mods/OverkillCoop/skin_mats.txt", "ue4ss/Mods/OverkillCoop/skin_learn_running.txt"
+    local CLS = "/Game/Blueprints/Character/Player/BP_CharacterPlayer.BP_CharacterPlayer_C"
+    if state.bankAdd then state.bankAdd(CLS) end
+    state.skinLearn = function()
+        if CFG.SKIN_LEARN == false or state.skinLearnDone or state.inLiveMap then return end
+        state.skinLearnDone = true
+        local fr = io.open(RUN, "r")
+        if fr then fr:close(); log("Skin learner: the game went down during it last time, so it's off (delete skin_learn_running.txt to try again)") return end
+        local known, lines = {}, {}
+        local f = io.open(FILE, "r")
+        if f then
+            for line in f:lines() do
+                local sk = line:match("^(%S+)%s+%S+%s+/%S+")
+                if sk then known[sk] = true; lines[#lines + 1] = line end
+            end
+            f:close()
+        end
+        local todo = {}
+        for _, n in ipairs(loadSkinList()) do if not known[n] then todo[#todo + 1] = n end end
+        if #todo == 0 then log("Skin learner: every skin already known") return end
+        local cls = StaticFindObject(CLS)
+        if not valid(cls) then log("Skin learner: Crypto's body class isn't loaded in the menu") return end
+        local w = io.open(RUN, "w"); if w then w:write("running\n"); w:close() end
+        local statics, world = getStatics(), getWorld()
+        local xf = { Rotation = { X = 0, Y = 0, Z = 0, W = 1 }, Translation = { X = 0, Y = 0, Z = 250000 }, Scale3D = { X = 1, Y = 1, Z = 1 } }
+        local okS, body = pcall(function()
+            local d = statics:BeginDeferredActorSpawnFromClass(world, cls, xf, 1, nil)
+            return statics:FinishSpawningActor(d, xf)
+        end)
+        if not (okS and valid(body)) then os.remove(RUN); log("Skin learner: the spare body couldn't be made (%s)", tostring(body)) return end
+        pcall(function() body:SetActorHiddenInGame(true) end)
+        pcall(function() body.CharacterMovement:DisableMovement() end)
+        pcall(function() body:SetActorEnableCollision(false) end)
+        log("Skin learner: spare body made; learning %d skin(s)", #todo)
+        local function pathOf0(o)
+            local okF, full = pcall(function() return o:GetFullName() end)
+            return okF and full and tostring(full):match("^%S+%s+(/%S+)$") or nil
+        end
+        local function wearing()
+            local out, sig = {}, {}
+            pcall(function()
+                local m = body.Mesh
+                for i = 0, m:GetNumMaterials() - 1 do
+                    local mt = m:GetMaterial(i)
+                    local okP, par = pcall(function() return mt.Parent end)
+                    if okP and valid(par) and (shortName(mt) or ""):find("MaterialInstanceDynamic", 1, true) then mt = par end
+                    if valid(mt) then out[tostring(i)] = mt; sig[#sig + 1] = shortName(mt) or "?" end
+                end
+                local sk = m.SkeletalMesh
+                if valid(sk) then out.model = sk; sig[#sig + 1] = shortName(sk) or "?" end
+            end)
+            return out, table.concat(sig, ",")
+        end
+        local _, lastSig = wearing()
+        local startup = ""
+        pcall(function() startup = subObj(body, "m_pVariationComponent").m_ActiveVariation:ToString() end)
+        local learned, same = 0, 0
+        local function finish(why)
+            pcall(function() body:K2_DestroyActor() end)
+            local fw = io.open(FILE, "w")
+            if fw then
+                fw:write("# skin, material slot (or model), asset: learned by the mod, loaded in the main menu\n")
+                for _, l in ipairs(lines) do fw:write(l .. "\n") end
+                fw:close()
+            end
+            os.remove(RUN)
+            log("Skin learner: %s; %d skin(s) learned, %d looked the same as the one before (not kept)", why, learned, same)
+        end
+        local function step(i)
+            if state.inLiveMap then finish("stopped (a map started)") return end
+            if i > #todo then finish("done") return end
+            local name = todo[i]
+            local vc = subObj(body, "m_pVariationComponent")
+            if not vc then finish("the spare body has no dressing component") return end
+            pcall(function() vc.m_ActiveVariation = FName("None") end)
+            pcall(function() vc:AssignVariation(FName(name)) end)
+            -- (a few seconds: the skin's pictures load in the background)
+            later(CFG.SKIN_LEARN_WAIT or 3.0, "skinLearnStep", function()
+                if not valid(body) then finish("the spare body went away") return end
+                local got, sig = wearing()
+                local hurt = sig:find("_Hurt", 1, true) ~= nil
+                if sig ~= "" and (sig ~= lastSig or (i == 1 and name == startup)) and not hurt then
+                    for k, o in pairs(got) do
+                        local pth = pathOf0(o)
+                        if pth then lines[#lines + 1] = name .. " " .. k .. " " .. pth; if state.keepObj then pcall(state.keepObj, o) end end
+                    end
+                    learned = learned + 1
+                    log("Skin learner: %s = %s", name, sig)
+                else
+                    same = same + 1
+                    log("Skin learner: %s looked the same as before (%s), not kept", name, sig)
+                end
+                lastSig = sig
+                step(i + 1)
+            end)
+        end
+        step(1)
     end
 end)()
 
