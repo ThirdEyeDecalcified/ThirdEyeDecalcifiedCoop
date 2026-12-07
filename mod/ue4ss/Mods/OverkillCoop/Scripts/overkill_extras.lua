@@ -1047,6 +1047,9 @@ feature("f_coop", "Co-op extras (revive, shared pickups, tags, own shield bars, 
     for _, fp in pairs(state.MOD_FONTS or {}) do if fp and state.bankAdd then state.bankAdd(fp) end end
     -- (the logo-style font is the default for new players: "Game HUD font" picks the game's)
     if state.modFont == nil and CFG.DEFAULT_WORD_FONT ~= false then state.modFont = CFG.DEFAULT_WORD_FONT or "Dusk Demon (logo style)" end
+    add({ key = "x_look_words", page = 14, label = "Words over people's heads (FROZEN, BURNING, IN! / OUT!, THROW)", options = { "Shown", "None" },
+        get = function() return state.noWords and "None" or "Shown" end,
+        set = function(v) state.noWords = (v == "None") or nil; log("Trainer: words over people's heads %s", v) end })
     add({ key = "x_look_font", page = 14, label = "Font for the words over people's heads (FROZEN, BURNING, PK) and name tags",
         options = { "Game HUD font", "Dusk Demon (logo style)", "Wensley (world words)", "License plate (world words)", "Exo", "Gruppo", "Alien lines",
             "EB Garamond", "IM Fell English", "Lato Black", "League Gothic" },

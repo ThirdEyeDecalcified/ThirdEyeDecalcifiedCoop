@@ -3384,6 +3384,34 @@ local function cycleSkin(pc, dir, label)
             end
         end
         if p1LikeP2 then
+            -- (what Player 1's body wears, before and after: the calls all "worked" but the look
+            -- didn't change, so the log shows whether the body took the new skin at all)
+            local function matNames(pw0)
+                local out = {}
+                pcall(function()
+                    local m = pw0.Mesh
+                    for i = 0, math.min(3, m:GetNumMaterials() - 1) do
+                        local mt = m:GetMaterial(i)
+                        out[#out + 1] = valid(mt) and (shortName(mt) or "?") or "-"
+                    end
+                end)
+                return table.concat(out, ", ")
+            end
+            local before = matNames(pawn)
+            state.p1SkinGen = (state.p1SkinGen or 0) + 1
+            local myGen = state.p1SkinGen
+            later(4.0, "p1SkinCheck", function()
+                if state.p1SkinGen ~= myGen or not valid(pawn) then return end
+                local after = matNames(pawn)
+                log("  P1 body materials for %s: before [%s] -> now [%s]%s", name, before, after, after == before and "  (unchanged)" or "")
+                if after == before then
+                    -- (one more try: the body told without the tag, so it reads the state itself)
+                    pcall(function() pawn:OnSkinChanged() end)
+                    later(3.0, "p1SkinCheck2", function()
+                        if valid(pawn) then log("  P1 body materials after a second try: [%s]", matNames(pawn)) end
+                    end)
+                end
+            end)
             for _, t in ipairs({ 2.5, 6 }) do
                 later(t, "p1StyleRefresh" .. t, function() if state.skinStyleRefresh then pcall(state.skinStyleRefresh, 1) end end)
             end
@@ -11471,7 +11499,12 @@ end
 state.radarReport = function()
     pcall(function()
         local gs = FindFirstOf("GameStateBase")
-        log("  game's primary player: %s", shortName(gs.m_pLastKnownPrimaryPlayerPawn))
+        local pp = gs.m_pLastKnownPrimaryPlayerPawn
+        local who = "?"
+        pcall(function()
+            if keyOf(pp) == keyOf(getPawn(player1Controller())) then who = "Player 1" elseif valid(state.p2) and keyOf(pp) == keyOf(getPawn(state.p2)) then who = "Player 2" end
+        end)
+        log("  game's primary player: %s (%s)", shortName(pp), who)
     end)
     -- what Crypto's animation is told (P1's left arm stayed raised: which of these is stuck)
     for i, pc in ipairs({ player1Controller(), state.p2 }) do

@@ -362,6 +362,12 @@ local function hudShow(targetLoc, camLoc, camRot, text, color)
     if not Config.Hud.Enabled then return end
     -- the trainer's logo-style words: the label as a picture on this player's screen
     local st = OverkillCoop and OverkillCoop.state
+    -- (trainer: no words at all)
+    if st and st.noWords then
+        if valid(State.hudActor) then pcall(function() State.hudActor:SetActorHiddenInGame(true) end) end
+        if State.picShown and st.wordLabelHide then pcall(st.wordLabelHide, "pk" .. State.label); State.picShown = nil end
+        return
+    end
     local pw = PIC_WORD[text]
     if pw and st and st.wordLabelAt and State.pc then
         local okW, shown = pcall(st.wordLabelAt, "pk" .. State.label, State.pc, pw, vadd(targetLoc, V(0, 0, Config.Hud.HeightOffset)))

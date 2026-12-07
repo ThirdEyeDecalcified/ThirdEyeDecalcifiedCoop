@@ -2143,6 +2143,9 @@ local function marksTick()
         if now >= m.untilT or not valid(m.n) or (state.deadChar and state.deadChar(m.n)) then
             destroyLabels(m)
             marks[k] = nil
+        elseif state.noWords then
+            -- (trainer: no words over people's heads; the marks still count for the powers)
+            if next(m.labels or {}) or next(m.words or {}) then destroyLabels(m) end
         else
             local l = locOf(m.n)
             if l then
@@ -7430,6 +7433,38 @@ end)()
     -- The mind-link's lightning look (the game's link beam and its material) from Crypto's
     -- left hand to a point, kept up until stopFn says so: the Psychic Tether's rope
     state.linkToPoint = function(pawn, pointFn, col, stopFn)
+        -- (the straight glowing line the mind chains use, white: the game's link model curled
+        -- and swung about over long distances)
+        if CFG.TETHER_STRAIGHT ~= false then
+            local cyl = StaticFindObject(CYLINDER)
+            local at = locOf(pawn)
+            if valid(cyl) and at then
+                local a = spawnSphere(at, 0.05, { R = col.R, G = col.G, B = col.B, A = 1, op = CFG.TETHER_OPACITY or 0.75,
+                    glow = CFG.TETHER_GLOW or 3, lines = 0.25 }, true)
+                if valid(a) then
+                    pcall(function() a.StaticMeshComponent:SetStaticMesh(cyl) end)
+                    pcall(function() a.StaticMeshComponent:SetCastShadow(false) end)
+                    local thick = (CFG.TETHER_WIDTH or 4) / 100
+                    addJob("tetherLine", function()
+                        if not (valid(a) and valid(pawn)) or (stopFn and stopFn()) then return false end
+                        local p0, p1 = handPoint(pawn), pointFn()
+                        if not (p0 and p1) then return false end
+                        local dx, dy, dz = p1.X - p0.X, p1.Y - p0.Y, p1.Z - p0.Z
+                        local d = math.sqrt(dx * dx + dy * dy + dz * dz)
+                        if d < 1 then return true end
+                        local yaw = math.deg(math.atan(dy, dx))
+                        local pitch = math.deg(math.atan(dz, math.sqrt(dx * dx + dy * dy)))
+                        pcall(function()
+                            a:K2_SetActorLocationAndRotation({ X = (p0.X + p1.X) / 2, Y = (p0.Y + p1.Y) / 2, Z = (p0.Z + p1.Z) / 2 },
+                                { Pitch = pitch - 90, Yaw = yaw, Roll = 0 }, false, {}, true)
+                            a:SetActorScale3D({ X = thick, Y = thick, Z = d / 100 })
+                        end)
+                        return true
+                    end, function() if valid(a) then pcall(function() a:K2_DestroyActor() end) end end)
+                    return a
+                end
+            end
+        end
         local mesh, mat = StaticFindObject(LINK_MESH), StaticFindObject(CFG.MIND_LINK_MATERIAL or LINK_MAT)
         if not (valid(mesh) and valid(mat)) then return nil end
         local a = OK.getWorld():SpawnActor(StaticFindObject("/Script/Engine.StaticMeshActor"), locOf(pawn), { Pitch = 0, Yaw = 0, Roll = 0 })
@@ -7709,7 +7744,10 @@ end)()
                     if not e.linked and (e.ab.m_eAbilityState or 0) == 0 then
                         e.linked = true
                         e.linkAt = now
-                        e.real = CFG.MIND_POSE_REAL ~= false and e.mental and valid(e.mental)
+                        -- (Brain Extract's real press really pulled brains out and turned heads
+                        -- green: it's borrowed for its look only, the press never made)
+                        local isExtract = (CFG.MIND_POSE_FROM or ""):find("ExtractBrain", 1, true)
+                        e.real = CFG.MIND_POSE_REAL ~= false and not (isExtract and CFG.MIND_POSE_EXTRACT_REAL ~= true) and e.mental and valid(e.mental)
                         if e.real then
                             pcall(function() e.mental.m_pCurrentAimTarget = e.target end)
                             pcall(function() e.ab.m_pCurrentAimTarget = e.target end)

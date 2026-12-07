@@ -805,12 +805,12 @@ end)()
 --    swap doesn't make anyone vanish. Let go again once no player is near.
 ;(function()
     local rw = { primary = "Game decides (Player 2 once they join)", keep = "On", held = {}, flip = false, swapAt = 0, logAt = 0 }
-    local SWAP = { ["Swap between players every 2 s"] = 2, ["Swap between players every 5 s"] = 5 }
+    local SWAP = { ["Swap between players every 0.5 s"] = 0.5, ["Swap between players every 1 s"] = 1, ["Swap between players every 2 s"] = 2, ["Swap between players every 5 s"] = 5 }
     local function keyOf(o) local k = nil; pcall(function() k = tostring(o:GetAddress()) end); return k end
     local release   -- (made below, with the distance steps)
     OK.onWorldChange(function() rw.held = {} end)
     add({ key = "w_mainplayer", page = P_WORLD or 4, label = "Main player (the game builds people and traffic around them)",
-        options = { "Game decides (Player 2 once they join)", "Player 1", "Swap between players every 2 s", "Swap between players every 5 s" },
+        options = { "Game decides (Player 2 once they join)", "Player 1", "Swap between players every 0.5 s", "Swap between players every 1 s", "Swap between players every 2 s", "Swap between players every 5 s" },
         get = function() return rw.primary end,
         set = function(v)
             rw.primary = v
@@ -919,11 +919,20 @@ end)()
                             h = { c = c, items = lodItems(c), k = 1 }
                             rw.held[key] = h
                             added = added + 1
-                            if not rw.lodLogged and #h.items > 0 then
-                                rw.lodLogged = true
+                            -- (one of each kind: the first one written was a gun turret)
+                            local kind = OK.shortName(owner:GetClass()):match("Civilian") and "civ"
+                                or OK.shortName(owner:GetClass()):match("Vehicle") and "car" or nil
+                            rw.lodKinds = rw.lodKinds or {}
+                            if kind and not rw.lodKinds[kind] then
+                                rw.lodKinds[kind] = true
                                 local d = {}
                                 for _, it in ipairs(h.items) do d[#d + 1] = string.format("%s at %.0f (+%.0f)", it.cls, it.d or -1, it.t or -1) end
-                                flog("Keep real: a %s picks its version by distance: %s", OK.shortName(owner:GetClass()), table.concat(d, ", "))
+                                local lodOn = "?"
+                                pcall(function() lodOn = tostring(c.m_bLODEnabled) end)
+                                local mode = "?"
+                                pcall(function() mode = tostring(c.m_pAgent.m_eAgentMode) end)
+                                flog("Keep real: a %s (switch %s, agent mode %s) picks its version by distance: %s", OK.shortName(owner:GetClass()), lodOn, mode,
+                                    #d > 0 and table.concat(d, ", ") or "no distance steps")
                             end
                         end
                         h.drop = nil
