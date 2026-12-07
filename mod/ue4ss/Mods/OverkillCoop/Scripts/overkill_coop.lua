@@ -3521,7 +3521,7 @@ local function cycleSkin(pc, dir, label)
                 if n > 0 then
                     pcall(function() list.model = pw0.Mesh.SkeletalMesh end)
                     state.skinMats[skinName] = list
-                    if state.skinMatsSave then pcall(state.skinMatsSave, skinName, list) end
+                    if state.skinMatsSave then pcall(state.skinMatsSave, skinName, list, pw0) end
                 end
                 return n
             end
@@ -3541,7 +3541,13 @@ local function cycleSkin(pc, dir, label)
                 local okF, full = pcall(function() return o:GetFullName() end)
                 return okF and full and tostring(full):match("^%S+%s+(/%S+)$") or nil
             end
-            state.skinMatsSave = function(skinName, list)
+            state.skinMatsSave = function(skinName, list, pw0)
+                -- (one writer for the file: the skin learner's, when it's there)
+                if state.skinRecord and pw0 then
+                    local m0 = nil
+                    pcall(function() m0 = pw0.Mesh end)
+                    if valid(m0) then state.skinRecord(skinName, m0, "worn by a player") return end
+                end
                 local row, changed = known[skinName] or {}, false
                 for i, mt in pairs(list) do
                     local key = (i == "model") and "model" or tostring(i)
@@ -8425,7 +8431,7 @@ end)
     -- in batches (the bosses and the power suit first, on their own), each given a few seconds
     -- to set itself up before what it uses is kept: all at once was one long freeze
     local function warmBatch(list, from)
-        if from > #list then state.bankWarming = false; state.warmMark(nil); pcall(os.remove, "ue4ss/Mods/OverkillCoop/warm_suspect.txt"); log("Warm-up: all %d kinds ready", #list); if state.skinLearn then later(2.0, "skinLearn", function() pcall(state.skinLearn) end) end return end
+        if from > #list then state.bankWarming = false; state.warmMark(nil); pcall(os.remove, "ue4ss/Mods/OverkillCoop/warm_suspect.txt"); log("Warm-up: all %d kinds ready", #list) return end
         if state.inLiveMap then state.bankWarming = false; log("Warm-up: stopped (a map started) at %d of %d", from - 1, #list) return end
         local heavy = list[from]:find("Boss", 1, true) or list[from]:find("PowerSuit", 1, true) or list[from]:find("Armquist", 1, true)
         local size = heavy and 1 or (CFG.WARM_BATCH or 8)
@@ -8564,111 +8570,186 @@ end)
 end)()
 
 
--- Skin learner (main menu, after the warm-up): a spare Crypto body, hidden far above the menu,
--- is dressed in every skin with the game's own dressing call (the one that works on Players
--- 2-4), and what each skin wears (materials and model) is written to skin_mats.txt. Player 1
--- is then dressed from that list, any time, with no other player needed. Skins already in the
--- file are skipped, so after the first full run this does nothing. If the game goes down
--- while it runs, it's not tried again (delete skin_learn_running.txt to retry).
+-- Skin learner. (The first try made a spare player body in the main menu, which crashed the
+-- game, so that's gone.) Two safe ways now, both writing to skin_mats.txt and to this
+-- session's skin list, so Player 1 can wear any learned skin with no other player needed:
+--  1) In a map: a plain display model of Crypto (a statue-like model with none of the player
+--     setup), hidden far above, with only the game's skin-dressing part added to it, pointed at
+--     Player 1's skin table. It's dressed in each skin not known yet and what it wears is kept.
+--  2) Watching: whenever any model the game itself dresses in a Crypto skin shows up (the
+--     mothership's skin menu preview, Players 2-4), what it wears is kept. Only reads.
+-- Each has its own "running" file: if the game goes down during one, it isn't tried again
+-- (delete skin_learn2_running.txt to retry the first).
 ;(function()
-    local FILE, RUN = "ue4ss/Mods/OverkillCoop/skin_mats.txt", "ue4ss/Mods/OverkillCoop/skin_learn_running.txt"
-    local CLS = "/Game/Blueprints/Character/Player/BP_CharacterPlayer.BP_CharacterPlayer_C"
-    if state.bankAdd then state.bankAdd(CLS) end
-    state.skinLearn = function()
-        if CFG.SKIN_LEARN == false or state.skinLearnDone or state.inLiveMap then return end
-        state.skinLearnDone = true
-        local fr = io.open(RUN, "r")
-        if fr then fr:close(); log("Skin learner: the game went down during it last time, so it's off (delete skin_learn_running.txt to try again)") return end
-        local known, lines = {}, {}
+    local FILE = "ue4ss/Mods/OverkillCoop/skin_mats.txt"
+    local RUN2 = "ue4ss/Mods/OverkillCoop/skin_learn2_running.txt"
+    local known, lines, loaded = {}, {}, false
+    local function load()
+        if loaded then return end
+        loaded = true
         local f = io.open(FILE, "r")
-        if f then
-            for line in f:lines() do
-                local sk = line:match("^(%S+)%s+%S+%s+/%S+")
-                if sk then known[sk] = true; lines[#lines + 1] = line end
-            end
-            f:close()
+        if not f then return end
+        for line in f:lines() do
+            local sk = line:match("^(%S+)%s+%S+%s+/%S+")
+            if sk then known[sk] = true; lines[#lines + 1] = line end
         end
-        local todo = {}
-        for _, n in ipairs(loadSkinList()) do if not known[n] then todo[#todo + 1] = n end end
-        if #todo == 0 then log("Skin learner: every skin already known") return end
-        local cls = StaticFindObject(CLS)
-        if not valid(cls) then log("Skin learner: Crypto's body class isn't loaded in the menu") return end
-        local w = io.open(RUN, "w"); if w then w:write("running\n"); w:close() end
-        local statics, world = getStatics(), getWorld()
-        local xf = { Rotation = { X = 0, Y = 0, Z = 0, W = 1 }, Translation = { X = 0, Y = 0, Z = 250000 }, Scale3D = { X = 1, Y = 1, Z = 1 } }
-        local okS, body = pcall(function()
-            local d = statics:BeginDeferredActorSpawnFromClass(world, cls, xf, 1, nil)
-            return statics:FinishSpawningActor(d, xf)
+        f:close()
+    end
+    local function pathOf0(o)
+        local okF, full = pcall(function() return o:GetFullName() end)
+        return okF and full and tostring(full):match("^%S+%s+(/%S+)$") or nil
+    end
+    -- what a model wears: materials by slot (a dynamic copy counts as its parent) and its model
+    local function wearing(mesh)
+        local out, sig = {}, {}
+        pcall(function()
+            for i = 0, mesh:GetNumMaterials() - 1 do
+                local mt = mesh:GetMaterial(i)
+                local okP, par = pcall(function() return mt.Parent end)
+                if okP and valid(par) and (shortName(mt) or ""):find("MaterialInstanceDynamic", 1, true) then mt = par end
+                if valid(mt) then out[i] = mt; sig[#sig + 1] = shortName(mt) or "?" end
+            end
+            local sk = mesh.SkeletalMesh
+            if valid(sk) then out.model = sk; sig[#sig + 1] = shortName(sk) or "?" end
         end)
-        if not (okS and valid(body)) then os.remove(RUN); log("Skin learner: the spare body couldn't be made (%s)", tostring(body)) return end
-        pcall(function() body:SetActorHiddenInGame(true) end)
-        pcall(function() body.CharacterMovement:DisableMovement() end)
-        pcall(function() body:SetActorEnableCollision(false) end)
-        log("Skin learner: spare body made; learning %d skin(s)", #todo)
-        local function pathOf0(o)
-            local okF, full = pcall(function() return o:GetFullName() end)
-            return okF and full and tostring(full):match("^%S+%s+(/%S+)$") or nil
-        end
-        local function wearing()
-            local out, sig = {}, {}
-            pcall(function()
-                local m = body.Mesh
-                for i = 0, m:GetNumMaterials() - 1 do
-                    local mt = m:GetMaterial(i)
-                    local okP, par = pcall(function() return mt.Parent end)
-                    if okP and valid(par) and (shortName(mt) or ""):find("MaterialInstanceDynamic", 1, true) then mt = par end
-                    if valid(mt) then out[tostring(i)] = mt; sig[#sig + 1] = shortName(mt) or "?" end
-                end
-                local sk = m.SkeletalMesh
-                if valid(sk) then out.model = sk; sig[#sig + 1] = shortName(sk) or "?" end
-            end)
-            return out, table.concat(sig, ",")
-        end
-        local _, lastSig = wearing()
-        local startup = ""
-        pcall(function() startup = subObj(body, "m_pVariationComponent").m_ActiveVariation:ToString() end)
-        local learned, same = 0, 0
-        local function finish(why)
-            pcall(function() body:K2_DestroyActor() end)
-            local fw = io.open(FILE, "w")
-            if fw then
-                fw:write("# skin, material slot (or model), asset: learned by the mod, loaded in the main menu\n")
-                for _, l in ipairs(lines) do fw:write(l .. "\n") end
-                fw:close()
+        return out, table.concat(sig, ",")
+    end
+    local function save()
+        local fw = io.open(FILE, "w")
+        if not fw then return end
+        fw:write("# skin, material slot (or model), asset: learned by the mod\n")
+        for _, l in ipairs(lines) do fw:write(l .. "\n") end
+        fw:close()
+    end
+    -- keep one skin: in the file, and in this session's list (Player 1 uses it at once)
+    state.skinRecord = function(name, mesh, how)
+        load()
+        if known[name] then return false end
+        local got, sig = wearing(mesh)
+        if sig == "" or sig:find("_Hurt", 1, true) then return false end
+        local list, n = {}, 0
+        for k, o in pairs(got) do
+            local pth = pathOf0(o)
+            if pth then
+                lines[#lines + 1] = name .. " " .. (k == "model" and "model" or tostring(k)) .. " " .. pth
+                if state.keepObj then pcall(state.keepObj, o) end
+                list[k] = o
+                if k ~= "model" then n = n + 1 end
             end
-            os.remove(RUN)
-            log("Skin learner: %s; %d skin(s) learned, %d looked the same as the one before (not kept)", why, learned, same)
         end
-        local function step(i)
-            if state.inLiveMap then finish("stopped (a map started)") return end
+        if n == 0 then return false end
+        known[name] = true
+        state.skinMats = state.skinMats or {}
+        state.skinMats[name] = list
+        save()
+        log("Skin learner (%s): %s = %s", how, name, sig)
+        return true
+    end
+
+    -- 1) the plain model, in a map
+    local function learnInMap()
+        if CFG.SKIN_LEARN == false or state.skinLearn2Done or not state.inLiveMap then return end
+        state.skinLearn2Done = true
+        local fr = io.open(RUN2, "r")
+        if fr then fr:close(); log("Skin learner (model): the game went down during it last time, so it's off (delete skin_learn2_running.txt to try again)") return end
+        load()
+        local todo = {}
+        for _, nm in ipairs(loadSkinList()) do if not known[nm] then todo[#todo + 1] = nm end end
+        if #todo == 0 then log("Skin learner: every skin already known (%d)", #loadSkinList()) return end
+        local pawn = getPawn(player1Controller())
+        local pvc = subObj(pawn, "m_pVariationComponent")
+        local tbl, sk = nil, nil
+        pcall(function() tbl = pvc.m_pDataTable end)
+        pcall(function() sk = pawn.Mesh.SkeletalMesh end)
+        if not (valid(tbl) and valid(sk)) then log("Skin learner (model): Player 1's skin table or model not found") return end
+        local w = io.open(RUN2, "w"); if w then w:write("running\n"); w:close() end
+        local at = nil
+        pcall(function() local l = pawn:K2_GetActorLocation(); at = { X = l.X, Y = l.Y, Z = l.Z + 30000 } end)
+        local okA, model = pcall(function() return getWorld():SpawnActor(StaticFindObject("/Script/Engine.SkeletalMeshActor"), at, { Pitch = 0, Yaw = 0, Roll = 0 }) end)
+        if not (okA and valid(model)) then os.remove(RUN2); log("Skin learner (model): the display model couldn't be made") return end
+        local mesh = model.SkeletalMeshComponent
+        pcall(function() mesh:SetSkeletalMesh(sk, false) end)
+        pcall(function() model:SetActorEnableCollision(false) end)
+        pcall(function() model:SetActorHiddenInGame(true) end)
+        local dc = nil
+        pcall(function() dc = StaticConstructObject(StaticFindObject("/Script/BFGCore.BFGVariationDressingComponent"), model, FName("OK_SkinDresser")) end)
+        if not valid(dc) then pcall(function() model:K2_DestroyActor() end); os.remove(RUN2); log("Skin learner (model): the dressing part couldn't be made") return end
+        pcall(function() dc.m_pDataTable = tbl end)
+        local learned, same = 0, 0
+        local _, lastSig = wearing(mesh)
+        local function finish(why)
+            pcall(function() model:K2_DestroyActor() end)
+            os.remove(RUN2)
+            log("Skin learner (model): %s; %d learned, %d didn't change the model", why, learned, same)
+        end
+        local function step(i, tries)
+            if not state.inLiveMap or not valid(model) then finish("stopped (map change)") return end
             if i > #todo then finish("done") return end
-            local name = todo[i]
-            local vc = subObj(body, "m_pVariationComponent")
-            if not vc then finish("the spare body has no dressing component") return end
-            pcall(function() vc.m_ActiveVariation = FName("None") end)
-            pcall(function() vc:AssignVariation(FName(name)) end)
-            -- (a few seconds: the skin's pictures load in the background)
-            later(CFG.SKIN_LEARN_WAIT or 3.0, "skinLearnStep", function()
-                if not valid(body) then finish("the spare body went away") return end
-                local got, sig = wearing()
-                local hurt = sig:find("_Hurt", 1, true) ~= nil
-                if sig ~= "" and (sig ~= lastSig or (i == 1 and name == startup)) and not hurt then
-                    for k, o in pairs(got) do
-                        local pth = pathOf0(o)
-                        if pth then lines[#lines + 1] = name .. " " .. k .. " " .. pth; if state.keepObj then pcall(state.keepObj, o) end end
-                    end
-                    learned = learned + 1
-                    log("Skin learner: %s = %s", name, sig)
+            local nm = todo[i]
+            if tries == 0 then
+                pcall(function() dc.m_ActiveVariation = FName("None") end)
+                local okV, err = pcall(function() dc:AssignVariation(FName(nm)) end)
+                if not okV and i == 1 then log("Skin learner (model): dressing call failed: %s", tostring(err)) end
+            end
+            later(CFG.SKIN_LEARN_WAIT or 2.5, "skinLearn2", function()
+                if not valid(model) then finish("the model went away") return end
+                local _, sig = wearing(mesh)
+                if sig ~= lastSig and state.skinRecord(nm, mesh, "model") then
+                    learned = learned + 1; lastSig = sig
+                    step(i + 1, 0)
+                elseif tries < 1 then
+                    step(i, tries + 1)   -- (a second wait: big skins load in the background)
                 else
                     same = same + 1
-                    log("Skin learner: %s looked the same as before (%s), not kept", name, sig)
+                    log("Skin learner (model): %s didn't change the model (%s)", nm, sig)
+                    step(i + 1, 0)
                 end
-                lastSig = sig
-                step(i + 1)
             end)
         end
-        step(1)
+        log("Skin learner (model): learning %d skin(s) on a hidden display model", #todo)
+        step(1, 0)
     end
+    onWorldChange(function()
+        state.skinLearn2Done = nil
+        later(CFG.SKIN_LEARN_DELAY or 20, "skinLearn2Start", function() pcall(learnInMap) end)
+    end)
+
+    -- 2) watching what the game dresses itself (every 2 s, only while the skin menu is open,
+    -- or every 10 s otherwise), never Player 1's own body
+    local nextAt, seenAt = 0, {}
+    addTickJob("skinWatch", 2.0, function()
+        if CFG.SKIN_WATCH == false then return end
+        local menu = FindFirstOf("BFGWidget_Archive_SkinMenu")
+        local open = false
+        if valid(menu) then pcall(function() open = menu:IsVisible() end) end
+        local now = os.clock()
+        if not open and now < nextAt then return end
+        nextAt = now + 10
+        local p1k = keyOf(getPawn(player1Controller()))
+        for _, dc in ipairs(FindAllOf("BFGVariationDressingComponent") or {}) do
+            local v = nil
+            pcall(function() v = dc.m_ActiveVariation:ToString() end)
+            if v and v:find("^Skin%.Crypto%.") then
+                load()
+                if not known[v] then
+                    local owner = nil
+                    pcall(function() owner = dc:GetOwner() end)
+                    if valid(owner) and keyOf(owner) ~= p1k then
+                        local mesh = nil
+                        pcall(function() mesh = owner.Mesh end)
+                        if not valid(mesh) then pcall(function() mesh = owner:GetComponentByClass(StaticFindObject("/Script/Engine.SkeletalMeshComponent")) end) end
+                        -- (seen wearing it twice in a row: it has finished loading)
+                        local k = keyOf(owner) .. v
+                        if valid(mesh) and seenAt[k] then
+                            state.skinRecord(v, mesh, open and "skin menu" or "watching")
+                        else
+                            seenAt[k] = true
+                        end
+                    end
+                end
+            end
+        end
+    end)
 end)()
 
 -- Freeze finder (testing): a second timer that only reads two values. If the game stops
