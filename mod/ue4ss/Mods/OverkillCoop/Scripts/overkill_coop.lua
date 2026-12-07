@@ -4373,6 +4373,7 @@ addTickJob("p2AutoAim", 1.0, function() if state.p2AutoAimOff then setP2AutoAim(
 -- dies for real and the game reloads the checkpoint as usual.
 ------------------------------------------------------------------------------------------
 local down = {}    -- [slot] = { since, widget, text, reviveTime }
+state.dsIsDown = function(slot) return down[slot] ~= nil end
 local armed = {}   -- [slot] = health ratio last tick
 local hints = {}   -- [slot] = { widget, text } message on the partner's screen
 
@@ -4868,6 +4869,11 @@ state.dsRagdoll = function(pawn, on, entry)
             pcall(function() mesh:SetAllBodiesSimulatePhysics(true) end)
             pcall(function() mesh:SetSimulatePhysics(true) end)
         end
+        -- (the body stays put while the ragdoll lies there: its capsule and movement kept
+        -- fighting the ragdoll, and the other player saw it bounce up and down)
+        pcall(function() entry.capColl = pawn.CapsuleComponent:GetCollisionEnabled() end)
+        pcall(function() pawn.CapsuleComponent:SetCollisionEnabled(0) end)
+        pcall(function() pawn.CharacterMovement:DisableMovement() end)
         local sim = false
         pcall(function() sim = mesh:IsSimulatingPhysics(FName("None")) end)
         log("Downed system: ragdoll %s (%s)", sim and "on" or "not taken", okG and "the game's own" or "by hand")
@@ -4875,6 +4881,8 @@ state.dsRagdoll = function(pawn, on, entry)
     elseif entry and entry.ragdoll then
         entry.ragdoll = false
         if entry.gameRagdoll and valid(entry.gameRagdoll) then pcall(function() entry.gameRagdoll:SetPhysicsSimulationState(false, true) end) end
+        pcall(function() pawn.CapsuleComponent:SetCollisionEnabled(entry.capColl or 3) end)
+        pcall(function() pawn.CharacterMovement:SetMovementMode(1, 0) end)
         pcall(function() mesh:SetSimulatePhysics(false) end)
         pcall(function() mesh:SetAllBodiesSimulatePhysics(false) end)
         pcall(function() mesh:SetCollisionProfileName(FName("CharacterMesh"), true) end)

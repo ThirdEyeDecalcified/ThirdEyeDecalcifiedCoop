@@ -8666,9 +8666,10 @@ end)()
                 at = { X = o.X or at.X, Y = o.Y or at.Y, Z = o.Z or at.Z }
             end)
             local dist = ext * (CFG.GUN_PREVIEW_DIST or 3.4)
-            -- (from a little below, looking up: the horizon's haze, the light lower half of the
-            -- picture, drops out of the frame; only dark sky is behind the gun)
-            local pit = math.rad(CFG.GUN_PREVIEW_PITCH or 28)
+            -- (from a little above, looking down: below the horizon nothing is drawn (black, which
+            -- is see-through on the HUD); above it the sky is blue, which was the light half.
+            -- Looking up filled the whole picture with sky)
+            local pit = math.rad(CFG.GUN_PREVIEW_PITCH or -30)
             local ca = world:SpawnActor(StaticFindObject("/Script/Engine.SceneCapture2D"),
                 { X = at.X, Y = at.Y - dist * math.cos(pit), Z = at.Z - dist * math.sin(pit) }, { Pitch = math.deg(pit), Yaw = 90, Roll = 0 })
             local cc = ca.CaptureComponent2D
@@ -8742,7 +8743,7 @@ end)()
                 if previews[n] then previews[n].ready = true end
                 -- (a look at the photo: its middle and a corner, colour and see-through)
                 local px = {}
-                for _, xy in ipairs({ { 192, 96 }, { 4, 4 }, { 192, 180 } }) do
+                for _, xy in ipairs({ { 192, 96 }, { 4, 4 }, { 192, 180 }, { 192, 8 }, { 380, 100 } }) do
                     pcall(function()
                         local c = krl:ReadRenderTargetPixel(OK.getWorld(), rt, xy[1], xy[2])
                         px[#px + 1] = string.format("(%d,%d)=%d/%d/%d a%d", xy[1], xy[2], c.R, c.G, c.B, c.A)
@@ -8802,6 +8803,48 @@ end)()
             end
         end)
     end
+
+    -- Turning guard: after firing a human gun, Crypto could stay "aiming" (his hidden gun, the
+    -- ADS flag, and the movement's turn-to-controller switch left off) and kept it after going
+    -- back to the alien guns. While nothing is held, all three are put back to normal.
+    ;(function()
+        local fixed = {}
+        OK.addTickJob("turnGuard", 0.25, function()
+            if CFG.TURN_GUARD == false then return end
+            for i, pc in ipairs(controllers()) do
+                local pawn = getPawn(pc)
+                if valid(pawn) and onFoot(pawn) and not (state.puppetBusy and state.puppetBusy(i))
+                   and not (state.dsIsDown and state.dsIsDown(i)) and not (P[i] and P[i].grapple) then
+                    local held = kbDown(pc, "Gamepad_LeftTrigger") or kbDown(pc, "RightMouseButton")
+                        or kbDown(pc, "Gamepad_RightTrigger") or kbDown(pc, "LeftMouseButton")
+                    if held then
+                        fixed[i] = nil
+                    else
+                        local did = {}
+                        pcall(function() if pawn.m_bPlayerIsADS then pawn.m_bPlayerIsADS = false; did[#did + 1] = "aim-down-sights" end end)
+                        pcall(function()
+                            for _, w in ipairs((weaponsOf(pawn))) do
+                                local aiming = false
+                                pcall(function() aiming = w.m_bIsAiming == true end)
+                                if aiming then pcall(function() w:SetAiming(false, 0.2) end); did[#did + 1] = "gun aiming" end
+                            end
+                        end)
+                        pcall(function()
+                            local cm = pawn.CharacterMovement
+                            if cm.bUseControllerDesiredRotation ~= (CFG.TURN_TO_CONTROLLER ~= false) then
+                                cm.bUseControllerDesiredRotation = (CFG.TURN_TO_CONTROLLER ~= false)
+                                did[#did + 1] = "turning"
+                            end
+                        end)
+                        if #did > 0 and not fixed[i] then
+                            fixed[i] = true
+                            wlog("P%d: turning put back to normal (%s were left on)", i, table.concat(did, ", "))
+                        end
+                    end
+                end
+            end
+        end)
+    end)()
 
     -- THE GUN SLOT: the picked enemy gun fires on RT (P1 also the left mouse button); the
     -- game's own fire is switched off while any player has one picked (in the on-foot control

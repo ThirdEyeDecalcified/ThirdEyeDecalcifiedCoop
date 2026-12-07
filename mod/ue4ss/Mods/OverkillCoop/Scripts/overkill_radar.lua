@@ -147,8 +147,11 @@ local function gameBlips(r, op)
         r.radar.m_apWidgetsInUse:ForEach(function(_, e)
             local pr = e:get()
             local w = pr.m_pWidget
-            if valid(w) and not r.mine[keyOf(w)] then
-                if w:GetRenderOpacity() ~= op then w:SetRenderOpacity(op) end
+            local wk = valid(w) and keyOf(w)
+            if wk and not r.mine[wk] then
+                -- (each game blip told once; a new one when the game adds it)
+                r.hid = r.hid or {}
+                if r.hid[wk] ~= op then w:SetRenderOpacity(op); r.hid[wk] = op end
                 if not sample then sample = pr.m_pSlot end
             end
         end)
@@ -194,7 +197,7 @@ end
 local function restore(slot)
     local r = R.radars[slot]
     if not r then return end
-    pcall(gameBlips, r, 1.0)
+    r.hid = {}; pcall(gameBlips, r, 1.0)
     for _, bb in pairs(r.pool or {}) do pcall(function() if valid(bb.img) then bb.img:RemoveFromParent() end end) end
     R.radars[slot] = nil
 end
@@ -210,7 +213,7 @@ local function drawRadar(slot, pc, objs)
     local inUFO = false
     pcall(function() inUFO = OK.nameOf(pawn):find("UFO", 1, true) ~= nil end)
     -- the game's own blips on this radar stay drawn but unseen (it keeps moving them)
-    gameBlips(r, 0.0)
+    if os.clock() >= (r.hideAt or 0) then r.hideAt = os.clock() + 0.25; gameBlips(r, 0.0) end
     local cr = (type(r.canvasR) == "number" and r.canvasR > 1) and r.canvasR or (CFG.OWN_RADAR_CANVAS_R or 110)
     local wr = inUFO and r.worldRUFO or r.worldR
     wr = (type(wr) == "number" and wr > 1) and wr or (CFG.OWN_RADAR_WORLD_R or 10000)
@@ -289,11 +292,18 @@ local function drawRadar(slot, pc, objs)
                                     end
                                 end
                                 if not (b.sx == size.X and b.sy == size.Y) then b.slot:SetSize(size); b.sx, b.sy = size.X, size.Y end
-                                b.img:SetColorAndOpacity(b.whole and { R = 1, G = 1, B = 1, A = 1 } or tint)
-                                b.slot:SetPosition({ X = x, Y = y })
-                                b.slot:SetZOrder(inf.order or 0)
+                                -- (only what changed is told to the picture: every call costs)
+                                if b.tintRes ~= res then
+                                    b.tintRes = res
+                                    b.img:SetColorAndOpacity(b.whole and { R = 1, G = 1, B = 1, A = 1 } or tint)
+                                    b.slot:SetZOrder(inf.order or 0)
+                                end
+                                if not (b.px and math.abs(b.px - x) < 0.3 and math.abs(b.py - y) < 0.3) then
+                                    b.slot:SetPosition({ X = x, Y = y }); b.px, b.py = x, y
+                                end
                                 local turn = (off and inf.rotOff) or (not off and inf.rot)
-                                b.img:SetRenderTransformAngle(turn and ((p.yaw or 0) - yaw) or (off and math.deg(math.atan(y, x)) + 90 or 0))
+                                local ang = turn and ((p.yaw or 0) - yaw) or (off and math.deg(math.atan(y, x)) + 90 or 0)
+                                if not (b.ang and math.abs(b.ang - ang) < 1) then b.img:SetRenderTransformAngle(ang); b.ang = ang end
                                 if b.shown ~= true then b.img:SetVisibility(4); b.shown = true end
                             end)
                         end
@@ -318,6 +328,12 @@ OK.addTickJob("ownRadars", CFG.OWN_RADAR_EVERY or 0.066, function()
     local gs = FindFirstOf("GameStateBase")
     local mainKey = nil
     pcall(function() mainKey = keyOf(gs.m_pLastKnownPrimaryPlayerPawn) end)
+    if not R.logged.mainKey and mainKey then
+        R.logged.mainKey = true
+        local ks = {}
+        for _, p in ipairs(ps) do ks[#ks + 1] = string.format("P%d %s", p.slot, tostring(keyOf(getPawn(p.pc)))) end
+        rlog("main player %s; players %s", tostring(mainKey), table.concat(ks, ", "))
+    end
     local objs = refreshObjects()
     for _, p in ipairs(ps) do
         local pawn = getPawn(p.pc)

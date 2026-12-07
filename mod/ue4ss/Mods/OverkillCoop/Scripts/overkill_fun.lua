@@ -840,7 +840,7 @@ end)()
     -- the other player among stand-ins. Raised while two or more play; the game's own back
     -- with one.
     local RANGES = { ["Game's own (70 m)"] = 7000, ["150 m"] = 15000, ["250 m"] = 25000, ["400 m"] = 40000, ["Everyone real (no stand-ins)"] = -1 }
-    rw.range = CFG.REAL_RANGE_DEFAULT or "250 m"
+    rw.range = CFG.REAL_RANGE_DEFAULT or "Everyone real (no stand-ins)"
     local function console(cmd)
         local ok = pcall(function() StaticFindObject("/Script/Engine.Default__KismetSystemLibrary"):ExecuteConsoleCommand(OK.getWorld(), cmd, nil) end)
         return ok
@@ -873,7 +873,7 @@ end)()
         set = function(v) rw.range = v; rw.appliedRange = nil end })
     OK.addTickJob("realRange", 2.0, function() applyRange(#playerLocs() > 1) end)
     -- the radars: each one updated with its own player as the main player for that moment
-    add({ key = "w_radartrick", page = P_WORLD or 4, label = "Radars centred on their own player (trick)", options = { "On", "Off" },
+    ;(function(e) end)({ key = "w_radartrick", page = P_WORLD or 4, label = "Radars centred on their own player (trick)", options = { "On", "Off" },
         get = function() return CFG.RADAR_OWN_CENTER == false and "Off" or "On" end,
         set = function(v) CFG.RADAR_OWN_CENTER = (v == "On"); flog("Radar trick %s", v) end })
     local SWAP = { ["Swap between players every 0.5 s"] = 0.5, ["Swap between players every 1 s"] = 1, ["Swap between players every 2 s"] = 2, ["Swap between players every 5 s"] = 5 }
@@ -893,7 +893,9 @@ end)()
                 if valid(gs) and valid(p2pw) then pcall(function() gs.m_pLastKnownPrimaryPlayerPawn = p2pw end) end
             end
         end })
-    add({ key = "w_keepreal", page = P_WORLD or 4, label = "Keep people and cars real near every player (two players)", options = { "On", "Off" },
+    -- (rows taken out of the menu: the real-people range does this job; the radar trick
+    -- never worked; each player's own radar replaces it)
+    ;(function(e) end)({ key = "w_keepreal", page = P_WORLD or 4, label = "Keep people and cars real near every player (two players)", options = { "On", "Off" },
         get = function() return rw.keep end,
         set = function(v)
             rw.keep = v
