@@ -3312,7 +3312,7 @@ local function cycleSkin(pc, dir, label)
     local p1LikeP2 = label == "P1V" and CFG.P1_SKIN_LIKE_P2 ~= false
     if p1LikeP2 then
         state.p1SavedSkin = state.p1SavedSkin or cur
-        if state.skinStyleRestore then pcall(state.skinStyleRestore, 1) end
+        if state.skinStyleClear then pcall(state.skinStyleClear, 1) elseif state.skinStyleRestore then pcall(state.skinStyleRestore, 1) end
         if not state.p1SkinBackHooked then
             state.p1SkinBackHooked = true
             onWorldChange(function()

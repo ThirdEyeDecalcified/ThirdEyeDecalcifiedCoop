@@ -3662,6 +3662,8 @@ state.overloadOn = function(i, pawn, n, gen)
         overloaded[key] = nil
     end)
     wlog("P%d Overload Mutation on %s (glowing; blows up when they die)%s", i, OK.nameOf(n), (gen or 0) > 0 and (" [caught, link " .. gen .. "]") or "")
+    -- (its picture marker replaces the word mark, so the mind-link look is asked for here)
+    if (gen or 0) == 0 and state.mindLinkFor then pcall(state.mindLinkFor, n, "Overload Mutation") end
 end
 CAST.overload = function(i, p, pc, pawn, pressed)
     if not pressed then return end
@@ -7666,7 +7668,8 @@ end)()
         end
         -- (the first person gets the game's own chain, from the real press below: the beam only
         -- for the others)
-        local realFirst = CFG.MIND_POSE_REAL ~= false and CFG.MIND_POSE_ABILITY == true and (ctx.links or 1) <= 1
+        -- (the power's own colour drawn over the borrowed chain too: it was always the game's green)
+        local realFirst = CFG.MIND_POSE_REAL ~= false and CFG.MIND_POSE_ABILITY == true and (ctx.links or 1) <= 1 and CFG.MIND_POSE_OWN_COLOUR == false
         if CFG.MIND_LINK_MESH ~= false and not realFirst then pcall(linkMesh, pawn, n, col, CFG.MIND_LINK_SECONDS or 1.5) end
         -- (the borrowed ability carried over to a new cast, so it's always let go after)
         local oldPose = poses[OK.keyOf(pawn)]
@@ -7755,10 +7758,24 @@ end)()
                             pcall(function() e.ab.m_pUserComponent = e.mental end)
                             pcall(function() e.mental:Input_InteractState(true, e.ab:GetClass(), false) end)
                         else
-                            pcall(function() e.ab.m_pActiveTarget = e.target; e.ab:SetState(1, true); e.ab:StartedMentalLink() end)
+                            -- (Brain Extract aims at a hidden stand-in at the person's head: aimed at
+                            -- the person, their head went odd and they complained about it)
+                            local aimAt = e.target
+                            if isExtract and CFG.MIND_POSE_DUMMY ~= false then
+                                local d = poseDummy(e)
+                                if d then
+                                    e.dummyFollow = true
+                                    pcall(function() d:K2_SetActorLocation(e.target.Mesh:GetSocketLocation(FName("head")), false, {}, true) end)
+                                    aimAt = d
+                                end
+                            end
+                            pcall(function() e.ab.m_pActiveTarget = aimAt; e.ab:SetState(1, true); e.ab:StartedMentalLink() end)
                         end
                     end
                     pcall(function() e.ab.m_fMentalLinkTimer = 0 end)
+                    if e.dummyFollow and e.dummy and valid(e.dummy) and valid(e.target) then
+                        pcall(function() e.dummy:K2_SetActorLocation(e.target.Mesh:GetSocketLocation(FName("head")), false, {}, true) end)
+                    end
                     if e.linked and not e.logged and now - (e.linkAt or now) > 0.25 then
                         e.logged = true
                         if not state.poseLinkLogged or (state.poseLinkLogged < 3) then
@@ -7774,6 +7791,13 @@ end)()
             if over then poses[k] = nil end
         end
     end)
+    state.mindLinkFor = function(n, power)
+        local ctx = state.castCtx
+        if ctx and os.clock() - ctx.at < 0.5 and ctx.links < (CFG.MIND_LINK_MAX or 3) then
+            ctx.links = ctx.links + 1
+            pcall(linkLook, ctx, n, ctx.power or power)
+        end
+    end
     local plainMark = mark
     mark = function(n, power, seconds)
         local r = plainMark(n, power, seconds)

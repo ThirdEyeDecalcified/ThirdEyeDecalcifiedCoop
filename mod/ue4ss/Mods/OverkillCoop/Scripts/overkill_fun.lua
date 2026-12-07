@@ -155,6 +155,24 @@ add({ key = "c_poselook", page = P_COMBAT, label = "Mind powers borrow the game'
         CFG.MIND_POSE_FROM = ({ ["Brain Extract"] = "ExtractBrain", ["Transmogrify"] = "Transmogrify", ["Forget"] = "Forget" })[v] or "Forget"
         flog("Mind powers borrow %s", v)
     end })
+-- Psychic Tether's pull toward buildings (a test slider: how hard the rope pulls, how fast it
+-- reels in and how fast the swing may go)
+;(function()
+    local T = { ["Light (x0.7)"] = 0.7, ["Normal (x1)"] = 1.0, ["Strong (x1.4)"] = 1.4, ["Stronger (x1.8)"] = 1.8, ["Spider (x2.5)"] = 2.5 }
+    local base = nil
+    local pick = CFG.TETHER_PULL_DEFAULT or "Strong (x1.4)"
+    local function apply()
+        base = base or { pull = CFG.TETHER_PULL or 3500, reel = CFG.TETHER_MAX_REEL or 1100, speed = CFG.TETHER_SPEED or 4500, kick = CFG.TETHER_MAX_KICK or 3600 }
+        local k = T[pick] or 1
+        CFG.TETHER_PULL, CFG.TETHER_MAX_REEL = base.pull * k, base.reel * k
+        CFG.TETHER_SPEED, CFG.TETHER_MAX_KICK = base.speed * math.sqrt(k), base.kick * math.sqrt(k)
+    end
+    OK.later(1.0, "tetherPullDefault", apply)
+    add({ key = "c_tetherpull", page = P_COMBAT, label = "Psychic Tether: pull on buildings (test)",
+        options = { "Light (x0.7)", "Normal (x1)", "Strong (x1.4)", "Stronger (x1.8)", "Spider (x2.5)" },
+        get = function() return pick end,
+        set = function(v) pick = v; apply(); flog("Tether pull %s (pull %.0f, reel %.0f, top speed %.0f)", v, CFG.TETHER_PULL, CFG.TETHER_MAX_REEL, CFG.TETHER_SPEED) end })
+end)()
 add({ key = "c_linklook", page = P_COMBAT, label = "Mind-link look and Crypto's hand pose on the mod's powers", options = { "On", "Off" },
     get = function() return CFG.MIND_LINK_LOOK == false and "Off" or "On" end,
     set = function(v) CFG.MIND_LINK_LOOK = (v ~= "Off") end })
@@ -646,6 +664,17 @@ end)()
         -- (the new skin loads for a moment: its colours wait, or the old skin's were put back)
         sk.holdUntil = os.clock() + (CFG.SKIN_STYLE_WAIT or 3.0)
     end
+    -- (a new skin from Select + left / right: the colour style goes back to Normal, as Player
+    -- 2's is, so the new skin shows as it is; Select + up / down recolours it again)
+    state.skinStyleClear = function(slot)
+        local sk = skin[slot]
+        if not sk then return end
+        local had = sigOf(sk) ~= NORMAL_SIG
+        state.skinStyleRestore(slot)
+        for _, part in ipairs(PARTS) do sk.parts[part] = "Normal" end
+        sk.applied = nil
+        if had then flog("Player %d skin colours back to Normal for the new skin", slot) end
+    end
     OK.addTickJob("funSkinStyle", 1.0, function()
         for slot = 1, 4 do
             if sigOf(skin[slot]) ~= NORMAL_SIG or skin[slot].applied ~= NORMAL_SIG then pcall(applySkin, slot) end
@@ -804,7 +833,43 @@ end)()
 --    (the game's own per-agent LOD switch), and not to be cleared away as out of sight, so a
 --    swap doesn't make anyone vanish. Let go again once no player is near.
 ;(function()
-    local rw = { primary = "Game decides (Player 2 once they join)", keep = "On", held = {}, flip = false, swapAt = 0, logAt = 0 }
+    local rw = { primary = "Game decides (Player 2 once they join)", keep = "Off", held = {}, flip = false, swapAt = 0, logAt = 0 }
+    -- The game's own crowd settings (console values found in the game itself): a person or
+    -- car becomes a real actor within DefaultTransitionDistance_ToActor of the main player's
+    -- camera (65 m) and a stand-in past ..._ToLightweight (70 m). With two players that left
+    -- the other player among stand-ins. Raised while two or more play; the game's own back
+    -- with one.
+    local RANGES = { ["Game's own (70 m)"] = 7000, ["150 m"] = 15000, ["250 m"] = 25000, ["400 m"] = 40000, ["Everyone real (no stand-ins)"] = -1 }
+    rw.range = CFG.REAL_RANGE_DEFAULT or "250 m"
+    local function console(cmd)
+        local ok = pcall(function() StaticFindObject("/Script/Engine.Default__KismetSystemLibrary"):ExecuteConsoleCommand(OK.getWorld(), cmd, nil) end)
+        return ok
+    end
+    local function applyRange(many)
+        local want = many and (RANGES[rw.range] or 7000) or 7000
+        if rw.appliedRange == want then return end
+        rw.appliedRange = want
+        if want < 0 then
+            console("bfg.Crowd.LightWeightActors 0")
+        else
+            console("bfg.Crowd.LightWeightActors 1")
+            console("bfg.Crowd.DefaultTransitionDistance_ToActor " .. tostring(want - 500))
+            console("bfg.Crowd.DefaultTransitionDistance_ToLightweight " .. tostring(want))
+        end
+        local back = "?"
+        pcall(function() back = tostring(StaticFindObject("/Script/Engine.Default__KismetSystemLibrary"):GetConsoleVariableFloatValue("bfg.Crowd.DefaultTransitionDistance_ToLightweight")) end)
+        flog("Real people range: %s (%s; the game now reads %s)", want < 0 and "everyone real" or string.format("%.0f m", want / 100), many and "two or more players" or "one player: the game's own", back)
+    end
+    OK.onWorldChange(function() rw.appliedRange = nil end)
+    add({ key = "w_realrange", page = P_WORLD or 4, label = "Real people and cars around both players (how far from the main player)",
+        options = { "Game's own (70 m)", "150 m", "250 m", "400 m", "Everyone real (no stand-ins)" },
+        get = function() return rw.range end,
+        set = function(v) rw.range = v; rw.appliedRange = nil end })
+    OK.addTickJob("realRange", 2.0, function() applyRange(#playerLocs() > 1) end)
+    -- the radars: each one updated with its own player as the main player for that moment
+    add({ key = "w_radartrick", page = P_WORLD or 4, label = "Radars centred on their own player (trick)", options = { "On", "Off" },
+        get = function() return CFG.RADAR_OWN_CENTER == false and "Off" or "On" end,
+        set = function(v) CFG.RADAR_OWN_CENTER = (v == "On"); flog("Radar trick %s", v) end })
     local SWAP = { ["Swap between players every 0.5 s"] = 0.5, ["Swap between players every 1 s"] = 1, ["Swap between players every 2 s"] = 2, ["Swap between players every 5 s"] = 5 }
     local function keyOf(o) local k = nil; pcall(function() k = tostring(o:GetAddress()) end); return k end
     local release   -- (made below, with the distance steps)
