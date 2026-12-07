@@ -3915,10 +3915,13 @@ end
 state.shuffleStyleIdx = 0
 state.shuffleLooksMode = function(mode)
     local list = loadSkinList()
-    local rowsBySlot, opts = {}, nil
+    -- (eyes and suit lights too, always the same colour as each other: blue lights, blue eyes)
+    local rowsBySlot, opts, lightRows, eyeRows, tints = {}, nil, {}, {}, nil
     for slot = 1, 4 do
         for _, e in ipairs(state.trainerExtras or {}) do
             if e.key == "p_skinstyle" .. slot and type(e.options) == "table" and #e.options > 0 then rowsBySlot[slot] = e; opts = opts or e.options end
+            if e.key == "p_lights" .. slot and type(e.options) == "table" and #e.options > 0 then lightRows[slot] = e; tints = tints or e.options end
+            if e.key == "p_eyes" .. slot then eyeRows[slot] = e end
         end
     end
     if not opts then log("Shuffle: no colour styles found") return end
@@ -3928,6 +3931,12 @@ state.shuffleLooksMode = function(mode)
         if opts[state.shuffleStyleIdx] == "Normal" and #opts > 1 then state.shuffleStyleIdx = (state.shuffleStyleIdx % #opts) + 1 end
         shared = opts[state.shuffleStyleIdx]
     end
+    local sharedTint = nil
+    if mode == "same" and tints then
+        state.shuffleTintIdx = ((state.shuffleTintIdx or 0) % #tints) + 1
+        if tints[state.shuffleTintIdx] == "Normal" and #tints > 1 then state.shuffleTintIdx = (state.shuffleTintIdx % #tints) + 1 end
+        sharedTint = tints[state.shuffleTintIdx]
+    end
     local steps = {}
     for slot = 1, 4 do
         local pc = slot == 1 and player1Controller() or slot == 2 and state.p2 or (state.extraPlayers and state.extraPlayers[slot])
@@ -3935,11 +3944,19 @@ state.shuffleLooksMode = function(mode)
             local skin = #list > 0 and list[math.random(#list)] or nil
             local e = rowsBySlot[slot]
             local pick = shared or opts[math.random(#opts)]
-            state.shuffleApply(slot, skin, function() if e then pcall(e.set, pick) end end)
+            local tint = sharedTint or (tints and tints[math.random(#tints)]) or nil
+            local lr, er = lightRows[slot], eyeRows[slot]
+            state.shuffleApply(slot, skin, function()
+                if e then pcall(e.set, pick) end
+                if tint then
+                    if lr then pcall(lr.set, tint) end
+                    if er then pcall(er.set, tint) end
+                end
+            end)
         end
     end
-    if state.toast then pcall(state.toast, mode == "same" and ("Everyone: " .. tostring(shared)) or "Random skins and colour styles", 2) end
-    log("Looks shuffled (%s)%s", mode == "same" and "8, same colours" or "F9 / 7, own colours", shared and (": " .. tostring(shared)) or "")
+    if state.toast then pcall(state.toast, mode == "same" and ("Everyone: " .. tostring(shared) .. (sharedTint and (", " .. tostring(sharedTint) .. " lights") or "")) or "Random skins, colours, lights and eyes", 2) end
+    log("Looks shuffled (%s)%s%s", mode == "same" and "8, same colours" or "F9 / 7, own colours", shared and (": " .. tostring(shared)) or "", sharedTint and (", lights and eyes " .. tostring(sharedTint)) or "")
 end
 if Key.L then pcall(state.realBind or RegisterKeyBind, Key.L, { ModifierKey.CONTROL, ModifierKey.SHIFT }, function() runGame("shuffle", function() pcall(state.shuffleLooks) end) end) end
 local boundNames = {}
