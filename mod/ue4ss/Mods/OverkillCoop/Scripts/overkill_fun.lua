@@ -2334,3 +2334,173 @@ end)()
         end
     end)
 end)()
+
+------------------------------------------------------------------------------------------
+-- Wanted response for the far player. The game sends police / soldiers / Majestic only
+-- around its main player, so a player far from them was left alone while wanted. The mod
+-- sends the same kind of response to them: out of sight (behind their camera, 70-95 m off,
+-- on walkable ground when the game can find it), a few at a time, up to a cap for the level,
+-- told to head toward that player. Ones the mod sent that end up far from everyone are
+-- removed out of view; when the wanted level is gone they're removed once nobody is near.
+------------------------------------------------------------------------------------------
+;(function()
+    local R = { mode = CFG.FAR_RESPONSE == false and "Off" or "On", sent = {}, nextAt = 0, calmSince = nil, logAt = 0 }
+    add({ key = "w_farresponse", page = P_WORLD or 4, label = "Wanted response comes for the far player too (spawns out of sight)", options = { "On", "Off" },
+        get = function() return R.mode end, set = function(v) R.mode = v; flog("Far player wanted response: %s", v) end })
+    local KINDS = {
+        [1] = { "BP_Character_Enemy_Cop_Base" },
+        [2] = { "BP_Character_Enemy_Cop_Base", "BP_Character_Enemy_Cop_Sheriff" },
+        [3] = { "BP_Character_Enemy_Soldier_Base", "BP_Character_Enemy_Soldier_Sergeant", "BP_Character_Enemy_Soldier_Rocket" },
+        [4] = { "BP_Character_Enemy_Majestic_Base", "BP_Character_Enemy_Majestic_Tommy", "BP_Character_Enemy_Majestic_AlienTechRifle" },
+    }
+    local CAP = { 3, 5, 6, 6 }
+    local function isEnemy(n)
+        local nm = OK.nameOf(n) or ""
+        return nm:find("Enemy_Cop", 1, true) or nm:find("Enemy_Soldier", 1, true) or nm:find("Enemy_Majestic", 1, true)
+    end
+    -- walkable ground near a spot (the game's navigation), or nil
+    local function ground(p)
+        local nav = StaticFindObject("/Script/NavigationSystem.Default__NavigationSystemV1")
+        if not valid(nav) then return nil end
+        local out = {}
+        local ok, r = pcall(function() return nav:K2_ProjectPointToNavigation(OK.getWorld(), p, out, nil, nil, { X = 800, Y = 800, Z = 4000 }) end)
+        if ok and r and type(out.X) == "number" then return { X = out.X, Y = out.Y, Z = out.Z + 100 } end
+        out = {}
+        ok = pcall(function() nav:K2_GetRandomReachablePointInRadius(OK.getWorld(), p, out, 1500, nil, nil) end)
+        if ok and type(out.X) == "number" then return { X = out.X, Y = out.Y, Z = out.Z + 100 } end
+        return nil
+    end
+    OK.onWorldChange(function() R.sent, R.calmSince = {}, nil end)
+    OK.addTickJob("farResponse", 2.0, function()
+        if R.mode ~= "On" or not state.inLiveMap or not state.spawnNpcAt then return end
+        local locs = playerLocs()
+        local now = os.clock()
+        local lv = 0
+        pcall(function() lv = FindFirstOf("GameStateBase"):GetAlertSystemManager():GetCurrentResponseLevelIndex() end)
+        lv = math.max(0, math.min(4, lv or 0))
+        -- tidy up the ones the mod sent
+        if lv == 0 then R.calmSince = R.calmSince or now else R.calmSince = nil end
+        local mine = 0
+        for k, e in pairs(R.sent) do
+            local l = valid(e.a) and locOf(e.a)
+            local dead = not valid(e.a) or (state.deadChar and state.deadChar(e.a))
+            local nearest = math.huge
+            if l then for _, pl in ipairs(locs) do nearest = math.min(nearest, dist2(l, pl.l)) end end
+            local calmGone = R.calmSince and now - R.calmSince > 30 and nearest > 6000 ^ 2
+            if dead or not l or nearest > 15000 ^ 2 or calmGone then
+                if valid(e.a) and not dead then pcall(function() e.a:K2_DestroyActor() end) end
+                R.sent[k] = nil
+            else
+                mine = mine + 1
+            end
+        end
+        if #locs < 2 or lv < 1 or now < R.nextAt then return end
+        local mainKey = nil
+        pcall(function() mainKey = OK.keyOf(FindFirstOf("GameStateBase").m_pLastKnownPrimaryPlayerPawn) end)
+        local main = nil
+        for _, pl in ipairs(locs) do if OK.keyOf(pl.pawn) == mainKey then main = pl end end
+        if not main then return end
+        local npcs = wx().npcList and wx().npcList() or {}
+        for slot, pc in ipairs(controllers()) do
+            local pw = getPawn(pc)
+            local l = valid(pw) and OK.keyOf(pw) ~= mainKey and locOf(pw)
+            if l and dist2(l, main.l) > (CFG.FAR_RESPONSE_FROM or 8000) ^ 2 then
+                -- how many enemies already near them
+                local near = 0
+                for _, n in ipairs(npcs) do
+                    if valid(n) and isEnemy(n) and not (state.deadChar and state.deadChar(n)) then
+                        local nl = locOf(n)
+                        if nl and dist2(nl, l) < 9000 ^ 2 then near = near + 1 end
+                    end
+                end
+                local want = (CAP[lv] or 3) - near
+                if want > 0 then
+                    local yaw = 0
+                    pcall(function() yaw = pc.PlayerCameraManager:GetCameraRotation().Yaw end)
+                    local made = 0
+                    for i = 1, math.min(2, want) do
+                        local a = math.rad(yaw + 180 + (math.random() - 0.5) * 120)
+                        local d = 7000 + math.random() * 2500
+                        local spot = { X = l.X + math.cos(a) * d, Y = l.Y + math.sin(a) * d, Z = l.Z + 300 }
+                        local g = ground(spot)
+                        if g or CFG.FAR_RESPONSE_NO_NAV_OK == true then
+                            local kinds = KINDS[lv]
+                            local label = kinds[math.random(#kinds)]
+                            local npc = state.spawnNpcAt(label, g or spot, math.deg(a) + 180)
+                            if valid(npc) then
+                                made = made + 1
+                                R.sent[OK.keyOf(npc)] = { a = npc }
+                                -- told to head for the player (their own senses take it from there)
+                                pcall(function()
+                                    local c = npc:GetController()
+                                    c:MoveToLocation(l, 600, true, true, false, true, nil, true)
+                                end)
+                            end
+                        end
+                    end
+                    if made > 0 and now >= R.logAt then
+                        R.logAt = now + 15
+                        flog("Far player wanted response: %d sent toward player %d (wanted %d, %d already near, %d of the mod's out now)", made, slot, lv, near, mine + made)
+                    elseif made == 0 and now >= R.logAt then
+                        R.logAt = now + 15
+                        flog("Far player wanted response: no walkable spot found out of sight of player %d this time", slot)
+                    end
+                end
+            end
+        end
+        R.nextAt = now + (CFG.FAR_RESPONSE_EVERY or 5)
+    end)
+end)()
+
+------------------------------------------------------------------------------------------
+-- Prompts over things ("X  EXPLODE" on a barrel, and the like) are drawn on one player's
+-- screen only; it showed on Player 1's screen for a barrel hundreds of metres away, near the
+-- other player. Each prompt is handed to the nearest player within reach, so it shows on the
+-- screen of whoever can actually use it.
+------------------------------------------------------------------------------------------
+;(function()
+    local O = { list = {}, at = -10 }
+    OK.onWorldChange(function() O.list, O.at = {}, -10 end)
+    OK.addTickJob("promptOwner", 0.5, function()
+        if CFG.PROMPT_TO_NEAREST == false then return end
+        local pcs = controllers()
+        if #pcs < 2 then return end
+        local now = os.clock()
+        if now - O.at > 3 then
+            O.at = now
+            O.list = FindAllOf("BP_OVerheadOpportunityWidgetComponent_C") or {}
+        end
+        local locs = {}
+        for _, pc in ipairs(pcs) do
+            local pw = getPawn(pc)
+            local l = valid(pw) and locOf(pw)
+            if l then locs[#locs + 1] = { pc = pc, l = l, k = OK.keyOf(pw) } end
+        end
+        for _, c in ipairs(O.list) do
+            if valid(c) then
+                local o = nil
+                pcall(function() o = c:GetOwner() end)
+                local ol = valid(o) and locOf(o)
+                local ok0 = valid(o) and OK.keyOf(o)
+                local isPlayer = false
+                for _, e in ipairs(locs) do if e.k == ok0 then isPlayer = true end end
+                if ol and not isPlayer then
+                    local best, bd = nil, (CFG.PROMPT_REACH or 4000) ^ 2
+                    for _, e in ipairs(locs) do
+                        local d = dist2(ol, e.l)
+                        if d < bd then best, bd = e, d end
+                    end
+                    if best then
+                        local lp, cur = nil, nil
+                        pcall(function() lp = best.pc.Player end)
+                        pcall(function() cur = c:GetOwnerPlayer() end)
+                        if valid(lp) and not (valid(cur) and OK.keyOf(cur) == OK.keyOf(lp)) then
+                            pcall(function() c:SetOwnerPlayer(lp) end)
+                            if not O.logged then O.logged = true; flog("Prompts over things go to the nearest player (%s)", OK.shortName(o) or "?") end
+                        end
+                    end
+                end
+            end
+        end
+    end)
+end)()

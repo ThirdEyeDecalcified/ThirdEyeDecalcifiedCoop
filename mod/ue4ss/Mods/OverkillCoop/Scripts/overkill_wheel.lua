@@ -1475,6 +1475,7 @@ state.playFx, state.playSound = playFx, playSound
         if state.bankAdd then state.bankAdd(string.format(CUE, k, k)) end
     end
     state.gunReloadSound = function(gunName, pawn, reloadTime)
+        if state.humanAnim then pcall(state.humanAnim, "reload", gunName, pawn) end
         if CFG.GUN_RELOAD_SOUND == false or not valid(pawn) then return end
         local n = (gunName or ""):lower()
         if n:find("psi") or n:find("boss") or n:find("atomizer") or n:find("shockomator") or n:find("mutant") then return end
@@ -1493,6 +1494,57 @@ state.playFx, state.playSound = playFx, playSound
         end
         if not state.reloadSoundLogged then state.reloadSoundLogged = true; wlog("Human guns: reload sounds (%s) for %s", kind, gunName or "?") end
     end
+    -- TEST: the soldiers' own reload / shooting animations played on Crypto. They're made for
+    -- the human skeleton, not Crypto's, so the game will most likely refuse them (nothing
+    -- happens) or they come out twisted. The log says which, for each one tried.
+    local H = "/Game/Animation/Characters/_human_animations/male/"
+    local MONT = {
+        reload = { pistol = H .. "pistol_01/M_pistol_aim_reload_AnimMontage.M_pistol_aim_reload_AnimMontage",
+                   shotgun = H .. "shotgun/M_police_shotgun_aim_reload_AnimMontage.M_police_shotgun_aim_reload_AnimMontage",
+                   double = H .. "double_barrel/M_double_barrel_shotgun_aim_reload_AnimMontage.M_double_barrel_shotgun_aim_reload_AnimMontage",
+                   tommy = H .. "thompson/M_thompson_M1A1_aim_reload_AnimMontage.M_thompson_M1A1_aim_reload_AnimMontage",
+                   rocket = H .. "Bazooka/M_bazooka_aim_reload_AnimMontage.M_bazooka_aim_reload_AnimMontage",
+                   rifle = H .. "rifle_01/M_rifle_aim_reload_AnimMontage.M_rifle_aim_reload_AnimMontage" },
+        fire = { pistol = H .. "pistol_01/Additive/M_pistol_aim_shoot_Montage.M_pistol_aim_shoot_Montage",
+                 shotgun = H .. "shotgun/M_police_shotgun_aim_shoot_AnimMontage.M_police_shotgun_aim_shoot_AnimMontage",
+                 double = H .. "double_barrel/M_double_barrel_shotgun_aim_shoot_Montage.M_double_barrel_shotgun_aim_shoot_Montage",
+                 tommy = H .. "thompson/M_thompson_aim_shoot_Montage.M_thompson_aim_shoot_Montage",
+                 rocket = H .. "rifle_01/Additive/M_rifle_aim_shoot_Montage.M_rifle_aim_shoot_Montage",
+                 rifle = H .. "rifle_01/Additive/M_rifle_aim_shoot_Montage.M_rifle_aim_shoot_Montage" },
+    }
+    for _, t in pairs(MONT) do for _, pth in pairs(t) do if state.bankAdd then state.bankAdd(pth) end end end
+    state.humanAnimMode = "Off"
+    local tried, lastFire = {}, {}
+    state.humanAnim = function(what, gunName, pawn)
+        local m = state.humanAnimMode
+        if m == "Off" or not valid(pawn) then return end
+        if (what == "reload" and m == "Fire only") or (what == "fire" and m == "Reload only") then return end
+        local n = (gunName or ""):lower()
+        local kind = (n:find("pistol") or n:find("revolver")) and "pistol" or (n:find("double") and "double")
+            or (n:find("shotgun") and "shotgun") or ((n:find("tommy") or n:find("thompson")) and "tommy")
+            or ((n:find("rocket") or n:find("bazooka")) and "rocket") or "rifle"
+        local k = OK.keyOf(pawn) or "?"
+        if what == "fire" and os.clock() - (lastFire[k] or 0) < 0.25 then return end
+        if what == "fire" then lastFire[k] = os.clock() end
+        local pth = MONT[what][kind]
+        local mont = StaticFindObject(pth)
+        local res = "not loaded (it loads in the main menu next start)"
+        if valid(mont) then
+            local okP, len = pcall(function() return pawn:PlayAnimMontage(mont, 1.0, FName("None")) end)
+            if not okP or not len or len == 0 then
+                okP, len = pcall(function() return pawn.Mesh:GetAnimInstance():Montage_Play(mont, 1.0, 0, 0.0, true) end)
+            end
+            res = (okP and type(len) == "number" and len > 0) and string.format("playing (%.1f s)", len) or ("refused by Crypto's skeleton (" .. tostring(len) .. ")")
+        end
+        local tk = what .. kind
+        if not tried[tk] then tried[tk] = true; wlog("TEST human %s animation (%s) on Crypto: %s", what, kind, res) end
+    end
+    state.trainerExtras = state.trainerExtras or {}
+    state.trainerExtras[#state.trainerExtras + 1] = { key = "c_humananim", page = 10,
+        label = "TEST Human guns: play the soldiers' own animations on Crypto",
+        options = { "Off", "Reload only", "Fire only", "Both" },
+        get = function() return state.humanAnimMode end,
+        set = function(v) state.humanAnimMode = v; tried = {}; wlog("Trainer: human gun animations on Crypto %s", v) end }
 end)()
 
 -- Free Love: the game's own "distract" hypnosis on everyone in front of you; enough
@@ -8387,6 +8439,7 @@ end)()
         local ia = state.trAmmo or "Off"
         local bottomless = not opt and (ia == "On" or ia == "Both players" or (ia == "Player 1 only" and i == 1) or (ia == "Player 2 only" and i == 2))
         if not bottomless then W.shots = W.shots + 1 end
+        if state.humanAnim then pcall(state.humanAnim, "fire", n, pawn) end
         W.burstLeft = W.burstLeft - 1
         -- between bursts a short pause, like the enemy's own rhythm
         W.nextAt = now + ((W.burstLeft > 0) and g.gap or math.max(g.gap * 3, 0.35))
@@ -8841,7 +8894,7 @@ end)()
     ;(function()
         local fixed = {}
         OK.addTickJob("turnGuard", 0.25, function()
-            if CFG.TURN_GUARD == false then return end
+            if CFG.TURN_GUARD == false or state.turnGuardOff then return end
             for i, pc in ipairs(controllers()) do
                 local pawn = getPawn(pc)
                 if valid(pawn) and onFoot(pawn) and not (state.puppetBusy and state.puppetBusy(i))

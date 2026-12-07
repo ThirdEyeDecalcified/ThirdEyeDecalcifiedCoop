@@ -4602,6 +4602,38 @@ state.snapshot = function(why)
             end
         end
     end)
+    -- every crosshair (shown or not) with each of its pictures: which piece is the middle dot
+    -- that went missing on Player 2's screen
+    pcall(function()
+        local imgs = {}
+        for _, im in ipairs(FindAllOf("Image") or {}) do
+            local okF, full = pcall(function() return im:GetFullName() end)
+            if okF and full and full:find("Crosshair", 1, true) and not full:find("Default__", 1, true) then imgs[#imgs + 1] = { im = im, full = tostring(full) } end
+        end
+        for _, w in ipairs(FindAllOf("UserWidget") or {}) do
+            local n = valid(w) and shortName(w) or ""
+            if n:find("Crosshair") and not n:find("^Default__") then
+                local own, vis, op, inV = nil, nil, -1, nil
+                pcall(function() own = w:GetOwningPlayer() end)
+                pcall(function() vis = w:GetVisibility() end)
+                pcall(function() op = w:GetRenderOpacity() end)
+                pcall(function() inV = w:IsInViewport() end)
+                local parts = {}
+                for _, e in ipairs(imgs) do
+                    if e.full:find("." .. n .. ".", 1, true) then
+                        local pv, po, res, tx, ty = -1, -1, "-", 0, 0
+                        pcall(function() pv = e.im:GetVisibility() end)
+                        pcall(function() po = e.im:GetRenderOpacity() end)
+                        pcall(function() res = shortName(e.im.Brush.ResourceObject) or "-" end)
+                        pcall(function() local t = e.im.RenderTransform.Translation; tx, ty = t.X, t.Y end)
+                        parts[#parts + 1] = string.format("%s v%d a%.2f (%.0f,%.0f) %s", shortName(e.im) or "?", pv, po, tx, ty, res)
+                    end
+                end
+                log("  crosshair parts %s: owner %s, visibility %s, opacity %.2f, on screen %s | %s", n, valid(own) and shortName(own) or "-",
+                    tostring(vis), op, tostring(inV), #parts > 0 and table.concat(parts, " ; ") or "(no pictures found)")
+            end
+        end
+    end)
     for _, f in ipairs({ "populationReport", "radarReport" }) do
         local okR, errR = pcall(function() state[f]() end)
         if not okR then log("  (%s failed: %s)", f, tostring(errR)) end
@@ -4611,7 +4643,8 @@ end
 -- things the lock-ons must never pick: the players' saucer (its landing light), any player
 state.notTargetable = function(a)
     local n = nameOf(a) or ""
-    return n:find("PlayerUFO") ~= nil or n:find("BP_CharacterPlayer") ~= nil
+    -- (and shots in flight: Player 2's lock went onto their own Ion Detonator charge)
+    return n:find("PlayerUFO") ~= nil or n:find("BP_CharacterPlayer") ~= nil or n:find("Projectile") ~= nil
 end
 -- The chest bone of a skeleton (found by name once per skeleton; it follows a ragdoll, so
 -- the marks stay on a body lying on the ground)
@@ -6025,7 +6058,7 @@ state.slotBlocks[#state.slotBlocks + 1] = function(addTickJob)
             local gameAim = nil
             if ab then
                 local okG, g = pcall(function() return ab.m_pCurrentAimTarget end)
-                if okG and valid(g) and keyOf(g) ~= keyOf(pawn) then gameAim = g end
+                if okG and valid(g) and keyOf(g) ~= keyOf(pawn) and not state.notTargetable(g) then gameAim = g end
             end
             local gamePK = (okH and valid(hov) and keyOf(hov) ~= keyOf(pawn)) and hov or gameAim
             if gamePK and state.notTargetable(gamePK) then gamePK = nil end
@@ -7610,6 +7643,15 @@ end
 -- Radars: moving the HUDs onto each half disconnects the radar from the game's radar
 -- manager, so it freezes. Feed it the manager's updates ourselves.
 local radarState = {}   -- radar widget address -> "native" (reconnected itself) or "fed"
+-- (test row: each radar drawn around its own player: for each radar's update the game's
+-- "primary player" is that radar's own player for a moment)
+state.radarOwnCenterOn = function() if state.radarOwnCenter == nil then return CFG.RADAR_OWN_CENTER == true end return state.radarOwnCenter end
+state.trainerExtras = state.trainerExtras or {}
+state.trainerExtras[#state.trainerExtras + 1] = { key = "w_radarcentre", page = 4,
+    label = "TEST Radars: each drawn around its own player (game's radar)",
+    options = { "Off", "On" },
+    get = function() return state.radarOwnCenterOn() and "On" or "Off" end,
+    set = function(v) state.radarOwnCenter = (v == "On"); radarState = {}; log("Trainer: radar own centre %s", v) end }
 onWorldChange(function() radarState = {} end); state.onP2Leave(function() radarState = {} end)
 state.resetRadarState = function() radarState = {} end
 addTickJob("radarFeed", CFG.RADAR_FEED_EVERY or 0.05, function()
@@ -7636,12 +7678,17 @@ addTickJob("radarFeed", CFG.RADAR_FEED_EVERY or 0.05, function()
                 local mgr = subObj(radar, "m_pRadarManager")
                 -- with 3-4 players the small screens' radars keep a manager but stop updating: feed them all
                 if party and radarState[key] == nil then radarState[key] = "fed"; log("Radar %s: fed by the mod (3-4 players)", shortName(hud)) end
-                if CFG.RADAR_OWN_CENTER and radarState[key] ~= "fed" then radarState[key] = "fed" end
+                if state.radarOwnCenterOn() and radarState[key] ~= "fed" then radarState[key] = "fed" end
                 if radarState[key] == nil then
                     -- first look after the move: if the radar found its manager again by itself it is
                     -- connected and must not be fed (double updates make the threat card jump)
                     radarState[key] = mgr and "native" or "fed"
-                    log("Radar %s: %s", shortName(hud), radarState[key] == "native" and "reconnected by itself" or "fed by the mod")
+                    state.radarMsgAt = state.radarMsgAt or {}
+                    local mk = key .. radarState[key]
+                    if os.clock() - (state.radarMsgAt[mk] or -100) > 30 then
+                        state.radarMsgAt[mk] = os.clock()
+                        log("Radar %s: %s", shortName(hud), radarState[key] == "native" and "reconnected by itself" or "fed by the mod")
+                    end
                 end
                 if radarState[key] == "fed" then
                     if not mgr then
@@ -7653,7 +7700,7 @@ addTickJob("radarFeed", CFG.RADAR_FEED_EVERY or 0.05, function()
                         -- each radar is worked out around the game's "primary player": make that
                         -- this radar's own player for the moment it is updated (both radars
                         -- followed Player 2 before)
-                        local gs = CFG.RADAR_OWN_CENTER and FindFirstOf("GameStateBase") or nil
+                        local gs = state.radarOwnCenterOn() and FindFirstOf("GameStateBase") or nil
                         local own = getPawn(pc)
                         local was = nil
                         if gs and valid(own) then
@@ -12274,7 +12321,11 @@ state.radarReport = function()
                         end
                     end)
                     local okO, own = pcall(function() return radar:GetOwningPlayer() end)
-                    log("  radar on P%d's HUD (%s): owner %s | %s", i, shortName(hud), (okO and valid(own)) and shortName(own) or "-", table.concat(bits, ", "))
+                    local blips, vis = -1, "?"
+                    pcall(function() blips = #radar.m_apWidgetsInUse end)
+                    pcall(function() vis = tostring(radar:IsVisible()) end)
+                    log("  radar on P%d's HUD (%s): owner %s, blips drawn %d, showing %s, own-centre test %s | %s", i, shortName(hud), (okO and valid(own)) and shortName(own) or "-",
+                        blips, vis, tostring(state.radarOwnCenterOn()), table.concat(bits, ", "))
                 end
             end
         end

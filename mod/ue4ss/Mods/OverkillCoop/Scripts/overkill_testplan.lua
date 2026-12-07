@@ -28,7 +28,11 @@ local PLAN = {
     { "x_look_words", "Shown", "words over heads on (DEAD! shows either way)" },
     { "c_tetherpull", "Spider (x2.5)", "the tether you liked" },
     { "c_linklook", "On", "mind-link chains on the mod's powers" },
+    { "x_freecamcolour", "Full colour", "free camera picture in colour" },
+    { "w_farresponse", "On", "police / soldiers come for the far player too" },
 }
+-- rows copied to the Test tab without a plan value (this round's tests you switch yourself)
+local EXTRA = { "x_party", "w_radarcentre", "x_turnguard", "c_humananim" }
 
 local enabled = CFG.TEST_PLAN ~= false
 local seen = {}      -- key -> last value seen
@@ -105,7 +109,7 @@ local function buildCopies()
     copied = true
     local list = {}
     for _, p in ipairs(PLAN) do list[#list + 1] = { p[1], p[2] } end
-    list[#list + 1] = { "x_party", nil }
+    for _, k in ipairs(EXTRA) do list[#list + 1] = { k, nil } end
     local made, missing = 0, {}
     for _, p in ipairs(list) do
         local e = row(p[1])
@@ -135,6 +139,12 @@ OK.onWorldChange(function()
 end)
 
 state.trainerExtras = state.trainerExtras or {}
+-- (to compare the 360 spin with and without the mod's turning fix)
+state.trainerExtras[#state.trainerExtras + 1] = { key = "x_turnguard", page = 3,
+    label = "TEST Turning fix (puts 'face where you walk' back after aiming)",
+    options = { "On", "Off" },
+    get = function() return state.turnGuardOff and "Off" or "On" end,
+    set = function(v) state.turnGuardOff = (v == "Off"); log("Trainer: turning fix %s", v) end }
 state.trainerExtras[#state.trainerExtras + 1] = { key = "x_testplan", page = 15,
     label = "Test plan settings (set at each map start, changes written down)",
     options = { "On", "Off" },
