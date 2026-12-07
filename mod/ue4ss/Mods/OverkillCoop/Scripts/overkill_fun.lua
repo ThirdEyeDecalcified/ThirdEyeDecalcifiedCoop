@@ -867,6 +867,19 @@ end)()
         end
         local back = "?"
         pcall(function() back = tostring(StaticFindObject("/Script/Engine.Default__KismetSystemLibrary"):GetConsoleVariableFloatValue("bfg.Crowd.DefaultTransitionDistance_ToLightweight")) end)
+        -- (does the game have these settings at all? a plain engine one read the same way to compare:
+        -- the game's own may be test-only and left out of the released game)
+        if not rw.cvarChecked then
+            rw.cvarChecked = true
+            local ks = StaticFindObject("/Script/Engine.Default__KismetSystemLibrary")
+            local parts = {}
+            for _, nm in ipairs({ "r.ParticleLODBias", "r.ViewDistanceScale", "bfg.Crowd.LightWeightActors", "bfg.Crowd.AllowHibernate", "FX.AllowCulling" }) do
+                local v = "?"
+                pcall(function() v = tostring(ks:GetConsoleVariableIntValue(nm)) end)
+                parts[#parts + 1] = nm .. "=" .. v
+            end
+            flog("Console settings as the game reads them: %s", table.concat(parts, ", "))
+        end
         flog("Real people range: %s (%s; the game now reads %s)", want < 0 and "everyone real" or string.format("%.0f m", want / 100), many and "two or more players" or "one player: the game's own", back)
     end
     OK.onWorldChange(function() rw.appliedRange = nil end)
@@ -2102,50 +2115,93 @@ end)()
     local W = { mode = CFG.WAKE_DEFAULT or "On", woke = 0, logAt = 0 }
     add({ key = "w_wake", page = P_WORLD or 4, label = "Wake sleeping people and cars near every player (test)", options = { "On", "Off" },
         get = function() return W.mode end, set = function(v) W.mode = v; flog("Wake near every player: %s", v) end })
+    -- How: a person asleep near a player is given a tiny knock (0.01 damage): the game itself
+    -- wakes a stand-in that is hurt (that's why shooting them made them real). Once awake,
+    -- near any player, their per-person switch between real and stand-in is locked, so they
+    -- stay real (the woken ones vanished again when the game switched them back). Let go once
+    -- no player is near. If the knock doesn't wake one, it's switched on by hand as before.
+    local comps, compsAt, locked, tried = {}, -10, {}, {}
+    OK.onWorldChange(function() comps, compsAt, locked, tried = {}, -10, {}, {} end)
+    local function compOf(n)
+        if os.clock() - compsAt > 2.0 then
+            compsAt = os.clock()
+            comps = {}
+            pcall(function()
+                for _, c in ipairs(FindAllOf("BFGNetworkPathAgentComponent") or {}) do
+                    local okO, o = pcall(function() return c:GetOwner() end)
+                    if okO and valid(o) then comps[OK.keyOf(o)] = c end
+                end
+            end)
+        end
+        return comps[OK.keyOf(n)]
+    end
     OK.addTickJob("wakeNear", 1.0, function()
-        if W.mode ~= "On" then return end
+        if W.mode ~= "On" then
+            for k, c in pairs(locked) do if valid(c) then pcall(function() c:SetLODEnabled(true) end) end; locked[k] = nil end
+            return
+        end
         local locs = playerLocs()
-        if #locs < 2 then return end
+        if #locs < 2 then
+            for k, c in pairs(locked) do if valid(c) then pcall(function() c:SetLODEnabled(true) end) end; locked[k] = nil end
+            return
+        end
         local R2 = (CFG.WAKE_RADIUS or 12000) ^ 2
-        local woke, gave = 0, 0
-        local function near(l)
-            for _, pl in ipairs(locs) do if dist2(l, pl.l) < R2 then return true end end
+        local now = os.clock()
+        local knocked, byHand, newLocks, freed = 0, 0, 0, 0
+        local function nearAny(l, r2)
+            for _, pl in ipairs(locs) do if dist2(l, pl.l) < r2 then return true end end
             return false
         end
+        local dmgType = StaticFindObject("/Script/Engine.DamageType")
+        local seen = {}
         for _, n in ipairs(wx().npcList and wx().npcList() or {}) do
             if valid(n) and not (state.deadChar and state.deadChar(n)) then
-                local okT, t = pcall(function() return n:IsActorTickEnabled() end)
-                if okT and t == false then
-                    local l = locOf(n)
-                    if l and near(l) then
-                        pcall(function() n:SetActorTickEnabled(true) end)
-                        pcall(function() n.Mesh:SetComponentTickEnabled(true) end)
-                        pcall(function() n.CharacterMovement:SetComponentTickEnabled(true) end)
-                        local okC, c = pcall(function() return n:GetController() end)
-                        if not (okC and valid(c)) then
-                            pcall(function() n:SpawnDefaultController() end)
-                            gave = gave + 1
-                        else
-                            pcall(function() c.BrainComponent:RestartLogic() end)
+                local k = OK.keyOf(n)
+                local l = locOf(n)
+                if k and l and nearAny(l, R2) then
+                    seen[k] = true
+                    local okT, ticking = pcall(function() return n:IsActorTickEnabled() end)
+                    if okT and ticking == false then
+                        local t = tried[k]
+                        if not t or (now - t.at > 3 and t.n < 2) then
+                            tried[k] = { at = now, n = (t and t.n or 0) + 1 }
+                            pcall(function() OK.getStatics():ApplyDamage(n, CFG.WAKE_KNOCK or 0.01, nil, nil, dmgType) end)
+                            knocked = knocked + 1
+                        elseif t.n >= 2 and now - t.at > 3 and not t.hand then
+                            -- (the knock didn't wake them: switched on by hand)
+                            t.hand = true
+                            pcall(function() n:SetActorTickEnabled(true) end)
+                            pcall(function() n.Mesh:SetComponentTickEnabled(true) end)
+                            pcall(function() n.CharacterMovement:SetComponentTickEnabled(true) end)
+                            local okC, c = pcall(function() return n:GetController() end)
+                            if not (okC and valid(c)) then pcall(function() n:SpawnDefaultController() end) end
+                            byHand = byHand + 1
                         end
-                        woke = woke + 1
+                    elseif okT and ticking == true and not locked[k] and CFG.WAKE_LOCK ~= false then
+                        local c = compOf(n)
+                        if c then pcall(function() c:SetLODEnabled(false) end); locked[k] = c; newLocks = newLocks + 1 end
                     end
                 end
             end
         end
-        for _, v in ipairs(FindAllOf("BFGBasicVehicle") or {}) do
-            if valid(v) then
-                local okT, t = pcall(function() return v:IsActorTickEnabled() end)
-                if okT and t == false then
-                    local l = locOf(v)
-                    if l and near(l) then pcall(function() v:SetActorTickEnabled(true) end); woke = woke + 1 end
-                end
+        -- let go of the ones no player is near any more
+        local far2 = R2 * 1.7
+        for k, c in pairs(locked) do
+            local o = nil
+            pcall(function() o = c:GetOwner() end)
+            local l = valid(o) and locOf(o)
+            if not (l and nearAny(l, far2)) then
+                if valid(c) then pcall(function() c:SetLODEnabled(true) end) end
+                locked[k] = nil
+                tried[k] = nil
+                freed = freed + 1
             end
         end
-        W.woke = W.woke + woke
-        if woke > 0 and os.clock() >= W.logAt then
-            W.logAt = os.clock() + 30
-            flog("Wake: %d woken just now (%d given their AI), %d so far", woke, gave, W.woke)
+        if (knocked + byHand + newLocks + freed) > 0 and now >= W.logAt then
+            W.logAt = now + 20
+            local nl = 0
+            for _ in pairs(locked) do nl = nl + 1 end
+            flog("Wake: %d knocked awake, %d switched on by hand, %d newly kept real, %d let go (%d kept real now)", knocked, byHand, newLocks, freed, nl)
         end
     end)
 end)()

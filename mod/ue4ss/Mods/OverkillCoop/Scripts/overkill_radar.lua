@@ -126,13 +126,27 @@ local function setupRadar(slot, pc)
     if not radar then return nil end
     if r and valid(r.game) and r.radarKey == keyOf(radar) then return r end
     if r then for _, bb in pairs(r.pool or {}) do pcall(function() if valid(bb.img) then bb.img:RemoveFromParent() end end) end end
-    r = { radarKey = keyOf(radar), radar = radar, pool = {}, mine = {} }
+    r = { radarKey = keyOf(radar), radar = radar, pool = {}, mine = {}, pc = pc }
     local game = nil
     pcall(function() game = radar.m_pCanvasPanel end)
     if not valid(game) then game = subObj(radar, "Canvas_RadarPanel") end
     if not valid(game) then once("noCanvas" .. slot, "Player %d's radar panel wasn't found", slot) return nil end
     r.game, r.canvas = game, game
-    pcall(function() r.canvasR = radar.m_fCanvasRadius end)
+    -- (a turning layer in the middle of the game's panel: the blips sit on it north-up and
+    -- the whole layer turns with the camera, so a camera turn moves one thing, not every blip)
+    if CFG.OWN_RADAR_LAYER ~= false then
+        pcall(function()
+            local tree = subObj(radar, "WidgetTree")
+            local layer = StaticConstructObject(StaticFindObject("/Script/UMG.CanvasPanel"), tree, FName("OK_RadarLayer" .. slot))
+            local sl = game:AddChildToCanvas(layer)
+            sl:SetAnchors({ Minimum = { X = 0.5, Y = 0.5 }, Maximum = { X = 0.5, Y = 0.5 } })
+            sl:SetAlignment({ X = 0.5, Y = 0.5 })
+            sl:SetPosition({ X = 0, Y = 0 })
+            sl:SetSize({ X = 0, Y = 0 })
+            layer:SetVisibility(4)
+            r.layer, r.canvas = layer, layer
+        end)
+    end
     pcall(function() r.worldR = radar.m_fWorldRadius end)
     pcall(function() r.worldRUFO = radar.m_fWorldRadiusUFO end)
     R.radars[slot] = r
@@ -179,8 +193,13 @@ local function blip(r, i)
     pcall(function() sl = r.canvas:AddChildToCanvas(img) end)
     if not sl then return nil end
     r.mine[keyOf(img)] = true
-    pcall(function() sl:SetAnchors(r.anch or { Minimum = { X = 0.5, Y = 0.5 }, Maximum = { X = 0.5, Y = 0.5 } }) end)
-    pcall(function() sl:SetAlignment(r.align or { X = 0.5, Y = 0.5 }) end)
+    if r.layer then
+        pcall(function() sl:SetAnchors({ Minimum = { X = 0, Y = 0 }, Maximum = { X = 0, Y = 0 } }) end)
+        pcall(function() sl:SetAlignment({ X = 0.5, Y = 0.5 }) end)
+    else
+        pcall(function() sl:SetAnchors(r.anch or { Minimum = { X = 0.5, Y = 0.5 }, Maximum = { X = 0.5, Y = 0.5 } }) end)
+        pcall(function() sl:SetAlignment(r.align or { X = 0.5, Y = 0.5 }) end)
+    end
     pcall(function() img:SetVisibility(4) end)
     b = { img = img, slot = sl }
     r.pool[i] = b
@@ -198,6 +217,7 @@ local function restore(slot)
     local r = R.radars[slot]
     if not r then return end
     r.hid = {}; pcall(gameBlips, r, 1.0)
+    if r.layer then pcall(function() r.layer:RemoveFromParent() end) end
     for _, bb in pairs(r.pool or {}) do pcall(function() if valid(bb.img) then bb.img:RemoveFromParent() end end) end
     R.radars[slot] = nil
 end
@@ -214,6 +234,10 @@ local function drawRadar(slot, pc, objs)
     pcall(function() inUFO = OK.nameOf(pawn):find("UFO", 1, true) ~= nil end)
     -- the game's own blips on this radar stay drawn but unseen (it keeps moving them)
     if os.clock() >= (r.hideAt or 0) then r.hideAt = os.clock() + 0.25; gameBlips(r, 0.0) end
+    if r.layer and not (r.layerAng and math.abs(r.layerAng + yaw) < 0.3) then
+        pcall(function() r.layer:SetRenderTransformAngle(-yaw) end)
+        r.layerAng = -yaw
+    end
     local cr = (type(r.canvasR) == "number" and r.canvasR > 1) and r.canvasR or (CFG.OWN_RADAR_CANVAS_R or 110)
     local wr = inUFO and r.worldRUFO or r.worldR
     wr = (type(wr) == "number" and wr > 1) and wr or (CFG.OWN_RADAR_WORLD_R or 10000)
@@ -264,10 +288,15 @@ local function drawRadar(slot, pc, objs)
                 picks = { picks[1] }
             end
             for _, p in ipairs(picks) do
-                -- turned so the camera's forward is up
-                local fwd = p.dx * fx + p.dy * fy
-                local right = -p.dx * fy + p.dy * fx
-                local x, y = right * scale, -fwd * scale
+                -- turned so the camera's forward is up (or north-up on the turning layer)
+                local x, y
+                if r.layer then
+                    x, y = p.dy * scale, -p.dx * scale
+                else
+                    local fwd = p.dx * fx + p.dy * fy
+                    local right = -p.dx * fy + p.dy * fx
+                    x, y = right * scale, -fwd * scale
+                end
                 local dd = math.sqrt(x * x + y * y)
                 local off = dd > cr
                 if not (off and inf.clip) then
@@ -298,11 +327,18 @@ local function drawRadar(slot, pc, objs)
                                     b.img:SetColorAndOpacity(b.whole and { R = 1, G = 1, B = 1, A = 1 } or tint)
                                     b.slot:SetZOrder(inf.order or 0)
                                 end
-                                if not (b.px and math.abs(b.px - x) < 0.3 and math.abs(b.py - y) < 0.3) then
+                                if not (b.px and math.abs(b.px - x) < 0.6 and math.abs(b.py - y) < 0.6) then
                                     b.slot:SetPosition({ X = x, Y = y }); b.px, b.py = x, y
                                 end
                                 local turn = (off and inf.rotOff) or (not off and inf.rot)
-                                local ang = turn and ((p.yaw or 0) - yaw) or (off and math.deg(math.atan(y, x)) + 90 or 0)
+                                local ang
+                                if r.layer then
+                                    -- (on the layer: its own heading; a picture that mustn't turn is
+                                    -- turned back against the layer, the small dots needn't be)
+                                    ang = turn and (p.yaw or 0) or (off and math.deg(math.atan(y, x)) + 90 or ((size.X >= 20) and yaw or 0))
+                                else
+                                    ang = turn and ((p.yaw or 0) - yaw) or (off and math.deg(math.atan(y, x)) + 90 or 0)
+                                end
                                 if not (b.ang and math.abs(b.ang - ang) < 1) then b.img:SetRenderTransformAngle(ang); b.ang = ang end
                                 if b.shown ~= true then b.img:SetVisibility(4); b.shown = true end
                             end)
@@ -318,7 +354,7 @@ end
 
 OK.onWorldChange(function() R.radars = {}; R.objs = {}; R.objsAt = -10 end)
 
-OK.addTickJob("ownRadars", CFG.OWN_RADAR_EVERY or 0.066, function()
+OK.addTickJob("ownRadars", CFG.OWN_RADAR_EVERY or 0.1, function()
     local ps = players()
     local on = R.mode == "On" and #ps > 1
     if not on then
@@ -343,6 +379,20 @@ OK.addTickJob("ownRadars", CFG.OWN_RADAR_EVERY or 0.066, function()
             if not okD then once("err" .. p.slot, "Player %d's own radar: %s", p.slot, tostring(err)) end
         elseif R.radars[p.slot] then
             restore(p.slot)
+        end
+    end
+end)
+
+-- the turning layers follow the cameras every frame (one call per radar)
+OK.addTickJob("ownRadarTurn", 0.0, function()
+    for _, r in pairs(R.radars) do
+        if r.layer and valid(r.pc) then
+            local yaw = nil
+            pcall(function() yaw = r.pc.PlayerCameraManager:GetCameraRotation().Yaw end)
+            if yaw and not (r.layerAng and math.abs(r.layerAng + yaw) < 0.3) then
+                pcall(function() r.layer:SetRenderTransformAngle(-yaw) end)
+                r.layerAng = -yaw
+            end
         end
     end
 end)

@@ -8820,7 +8820,7 @@ end)()
                     local held = kbDown(pc, "Gamepad_LeftTrigger") or kbDown(pc, "RightMouseButton")
                         or kbDown(pc, "Gamepad_RightTrigger") or kbDown(pc, "LeftMouseButton")
                     if held then
-                        fixed[i] = nil
+                        -- (the log line waits its 20 s either way)
                     else
                         local did = {}
                         pcall(function() if pawn.m_bPlayerIsADS then pawn.m_bPlayerIsADS = false; did[#did + 1] = "aim-down-sights" end end)
