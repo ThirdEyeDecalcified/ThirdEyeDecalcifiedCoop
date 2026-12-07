@@ -470,11 +470,15 @@ end)()
         w:write(data); w:close()
         return out
     end
+    -- (the recoloured pictures the mod loaded: never taken for a skin's own picture. The game
+    -- makes its own copies of Crypto's materials on top of ours (the jetpack's glow does), and
+    -- their pictures were read as ours, so after the first recolour nothing matched any more)
+    local styleTex = {}
     local function loadPicture(path)
         if valid(texCache[path]) then return texCache[path] end
         local krl = StaticFindObject("/Script/Engine.Default__KismetRenderingLibrary")
         local ok, t = pcall(function() return krl:ImportFileAsTexture2D(OK.getWorld(), path) end)
-        if ok and valid(t) then texCache[path] = t; return t end
+        if ok and valid(t) then texCache[path] = t; styleTex[OK.keyOf(t)] = true; return t end
         logOnce("skinload" .. path, "skin picture would not load: %s (%s)", path, tostring(t))
         return nil
     end
@@ -488,7 +492,7 @@ end)()
                     local v = e:get()
                     local okN, n = pcall(function() return v.ParameterInfo.Name:ToString() end)
                     local okT, t = pcall(function() return v.ParameterValue end)
-                    if okN and n and okT and valid(t) and out[n] == nil then out[n] = t; order[#order + 1] = n end
+                    if okN and n and okT and valid(t) and out[n] == nil and not styleTex[OK.keyOf(t)] then out[n] = t; order[#order + 1] = n end
                 end)
             end)
             local okP, par = pcall(function() return m.Parent end)
@@ -2241,6 +2245,7 @@ end)()
         -- (which bars are up: looked for 4 times a second)
         if now >= M.scanAt then
             M.scanAt = now + 0.25
+            M.locs = playerLocs()
             local shown = {}
             for _, n in ipairs(wx().npcList and wx().npcList() or {}) do
                 if valid(n) then
@@ -2250,7 +2255,17 @@ end)()
                         if okW and valid(w) then
                             local vis, op = false, 0
                             pcall(function() vis = w:IsVisible(); op = w:GetRenderOpacity() end)
-                            if vis and op > 0.02 then shown[OK.keyOf(n)] = { n = n, comp = comp, w = w } end
+                            if vis and op > 0.02 then shown[OK.keyOf(n)] = { n = n, comp = comp, w = w }
+                            elseif CFG.NPC_BARS_HURT_NEAR ~= false then
+                                -- (the game shows a bar only to its owner player, and only while that
+                                -- player is near: someone hurt near ANY player gets theirs on every
+                                -- screen, the owner's included, even when the game hides its own)
+                                local l = locOf(n)
+                                local near = false
+                                if l then for _, pl in ipairs(M.locs or {}) do if dist2(l, pl.l) < (CFG.NPC_BARS_NEAR or 3000) ^ 2 then near = true end end end
+                                local r = near and OK.healthRatio and OK.healthRatio(n)
+                                if r and r > 0.001 and r < 0.995 then shown[OK.keyOf(n)] = { n = n, comp = comp, w = w, all = true } end
+                            end
                         end
                     end
                 end
@@ -2268,13 +2283,23 @@ end)()
                 local pct, op = nil, 1
                 pcall(function() pct = e.w.Bar_NPCHP.Percent end)
                 pcall(function() op = e.w:GetRenderOpacity() end)
+                -- (the person's real health: the bar's own fill read empty until they were hit)
+                local hr = OK.healthRatio and OK.healthRatio(e.n)
+                if type(hr) == "number" then pct = hr end
+                if e.all then op = 1 end
                 local at = nil
                 pcall(function() at = e.comp:K2_GetComponentLocation() end)
                 M.copies[k] = M.copies[k] or {}
                 for _, pc in ipairs(pcs) do
                     local lpk = nil
                     pcall(function() lpk = OK.keyOf(pc.Player) end)
-                    if lpk and lpk ~= ownerLP and at then
+                    if lpk and lpk == ownerLP and not e.all and M.copies[k][lpk] then
+                        -- (the game's own bar is back for its owner: our copy there goes)
+                        local c0 = M.copies[k][lpk]
+                        if valid(c0.w) then pcall(function() c0.w:RemoveFromParent() end) end
+                        M.copies[k][lpk] = nil
+                    end
+                    if lpk and (lpk ~= ownerLP or e.all) and at then
                         local ck = lpk
                         local c = M.copies[k][ck]
                         if not (c and valid(c.w)) then

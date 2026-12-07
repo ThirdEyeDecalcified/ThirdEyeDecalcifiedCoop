@@ -1466,6 +1466,34 @@ local function playSound(key, at, volume)
     return (ok and valid(c)) and c or nil
 end
 state.playFx, state.playSound = playFx, playSound
+-- Human guns' reload sounds (the game plays them from the soldiers' reload animations, which
+-- Crypto doesn't have): the soldiers' own reload sounds, played at Crypto. A shotgun loads
+-- shell by shell; the rest open, load and close.
+;(function()
+    local CUE = "/Game/Audio/Cues/Character/NPC/s_char_npc_reload_%s_cue.s_char_npc_reload_%s_cue"
+    for _, k in ipairs({ "pistol", "rifle", "singlebullet", "open", "close" }) do
+        if state.bankAdd then state.bankAdd(string.format(CUE, k, k)) end
+    end
+    state.gunReloadSound = function(gunName, pawn, reloadTime)
+        if CFG.GUN_RELOAD_SOUND == false or not valid(pawn) then return end
+        local n = (gunName or ""):lower()
+        if n:find("psi") or n:find("boss") or n:find("atomizer") or n:find("shockomator") or n:find("mutant") then return end
+        local kind = (n:find("pistol") or n:find("revolver")) and "pistol"
+            or ((n:find("shotgun") or n:find("double")) and "singlebullet") or "rifle"
+        local function at() local l = nil; pcall(function() l = pawn:K2_GetActorLocation() end); return l end
+        local function play(k) local l = at(); if l then playSound(string.format(CUE, k, k), l, CFG.GUN_RELOAD_VOLUME or 1) end end
+        local t = math.max(0.4, reloadTime or 1)
+        if kind == "singlebullet" then
+            play("open")
+            for s = 1, 3 do OK.later(t * s / 4, "reloadShell", function() play("singlebullet") end) end
+        else
+            play("open")
+            OK.later(t * 0.4, "reloadMid", function() play(kind) end)
+            OK.later(t * 0.85, "reloadClose", function() play("close") end)
+        end
+        if not state.reloadSoundLogged then state.reloadSoundLogged = true; wlog("Human guns: reload sounds (%s) for %s", kind, gunName or "?") end
+    end
+end)()
 
 -- Free Love: the game's own "distract" hypnosis on everyone in front of you; enough
 -- dancers clear the wanted level (more needed the higher it is)
@@ -8281,6 +8309,7 @@ end)()
             W.nextAt = now + g.reload
             W.reloadUntil = W.nextAt
             p.powerLabel = label .. "  reloading"
+            if state.gunReloadSound then pcall(state.gunReloadSound, n, pawn, g.reload) end
             return
         end
         if W.burstLeft <= 0 then W.burstLeft = math.random(g.salvoMin, g.salvoMax) end
@@ -9348,7 +9377,14 @@ end)()
             local busy = state.puppetBusy and state.puppetBusy(i)
             local want = live and not busy and CFG.HAND_GUNS ~= false and gunName and valid(pawn) and onFoot(pawn) and not (state.wheelInSaucer and state.wheelInSaucer(pc)) and meshPathFor(gunName) or nil
             local h = hand[i]
-            if h and (not want or h.gun ~= gunName or not valid(h.actor)) then dropHandGun(i); h = nil end
+            -- (a new body after a respawn: the gun went with the old one, held by nobody; and
+            -- after being down (ragdoll) the gun is made again in the hand)
+            local downNow = state.dsIsDown and state.dsIsDown(i) or false
+            state.handGunWasDown = state.handGunWasDown or {}
+            local cameUp = state.handGunWasDown[i] and not downNow
+            state.handGunWasDown[i] = downNow
+            if h and cameUp then dropHandGun(i); h = nil end
+            if h and (not want or h.gun ~= gunName or not valid(h.actor) or not valid(h.pawn) or OK.keyOf(h.pawn) ~= OK.keyOf(pawn)) then dropHandGun(i); h = nil end
             if want and not h then
                 local mesh = StaticFindObject(want)
                 if valid(mesh) then

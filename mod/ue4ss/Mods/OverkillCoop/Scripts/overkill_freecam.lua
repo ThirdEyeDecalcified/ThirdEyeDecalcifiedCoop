@@ -100,7 +100,9 @@ local function makeScreen(rt)
     -- with nothing of the game's own view showing through
     local ov = StaticConstructObject(StaticFindObject("/Script/UMG.Overlay"), tree, FName("OK_FreecamSheet"))
     local black = StaticConstructObject(StaticFindObject("/Script/UMG.Image"), tree, FName("OK_FreecamBlack"))
-    local mid = (CFG.FREECAM_UI_MATERIAL ~= false and state.gunUiBrush) and state.gunUiBrush(rt) or nil
+    -- (the UI material showed the picture in black and white: the picture goes in plain now,
+    -- in full colour; the trainer row "Free camera picture" switches back to the material)
+    local mid = ((fc.colourWay == "UI material (black and white)" or CFG.FREECAM_UI_MATERIAL == true) and state.gunUiBrush) and state.gunUiBrush(rt) or nil
     if mid then pcall(function() img:SetBrushFromMaterial(mid) end) else pcall(function() img:SetBrushResourceObject(rt) end) end
     if valid(ov) and valid(black) then
         pcall(function() black:SetColorAndOpacity({ R = 0, G = 0, B = 0, A = 1 }) end)
@@ -198,6 +200,15 @@ local function startPicture(pc, loc, rot)
     pcall(function() cc.CaptureSource = CFG.FREECAM_SOURCE or 2 end)   -- the finished picture (lighting, effects, colour grading)
     pcall(function() cc.FOVAngle = fc.fov end)
     pcall(function() cc.bCaptureOnMovement = true end)
+    -- no motion blur in the picture (it smeared everything while the camera turned)
+    pcall(function()
+        local pp = cc.PostProcessSettings
+        pp.bOverride_MotionBlurAmount = true
+        pp.MotionBlurAmount = 0
+        cc.PostProcessSettings = pp
+    end)
+    pcall(function() cc.PostProcessSettings.bOverride_MotionBlurAmount = true; cc.PostProcessSettings.MotionBlurAmount = 0 end)
+    pcall(function() cc.ShowFlagSettings = { { ShowFlagName = "MotionBlur", Enabled = false } } end)
     pcall(function() cc.bCaptureEveryFrame = true end)
     cam, fc.isCapture, fc.rt = a, true, rt
     -- the world's health bars / tags are left out of the picture only
@@ -308,6 +319,12 @@ state.trainerExtras[#state.trainerExtras + 1] = { key = "x_hudoffall", page = 3,
     get = function() return fc.hudOff and "On" or "Off" end,
     set = function(v) setHudOff(v == "On") end,
     reset = function() setHudOff(false) end }
+fc.colourWay = "Full colour"
+state.trainerExtras[#state.trainerExtras + 1] = { key = "x_freecamcolour", page = 3,
+    label = "Free camera picture (if it shows black, try the other)",
+    options = { "Full colour", "UI material (black and white)" },
+    get = function() return fc.colourWay end,
+    set = function(v) fc.colourWay = v; log("Trainer: free camera picture %s (next time it's turned on)", v) end }
 state.trainerExtras[#state.trainerExtras + 1] = { key = "x_freecammode", page = 3,
     label = "Free camera (NumPad . / Ctrl+Shift+F12) works as",
     options = { "Picture (Crypto aims as normal)", "Hands Player 1's view over (old)" },

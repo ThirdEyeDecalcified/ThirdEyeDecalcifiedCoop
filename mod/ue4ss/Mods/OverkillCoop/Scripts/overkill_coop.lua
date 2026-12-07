@@ -456,6 +456,12 @@ local function runTickJobs(now)
             end
             j.last = now
             state.curJob = j.name
+            if state.crumbAllUntil and now < state.crumbAllUntil then
+                pcall(function()
+                    local cf = io.open("ue4ss/Mods/OverkillCoop/last_job.txt", "w")
+                    if cf then cf:write(string.format("%.2f %s (game over reload)\n", now, j.name)); cf:close() end
+                end)
+            end
             local t0 = os.clock()
             local ok, err = pcall(j.fn)
             state.curJob = nil
@@ -516,6 +522,12 @@ addTickJob("later", 0, function()
     laterQueue = keep
     for _, e in ipairs(due) do
         state.curJob = "later: " .. tostring(e.label)
+        if state.crumbAllUntil and now < state.crumbAllUntil then
+            pcall(function()
+                local cf = io.open("ue4ss/Mods/OverkillCoop/last_job.txt", "w")
+                if cf then cf:write(string.format("%.2f later: %s (game over reload)\n", now, tostring(e.label))); cf:close() end
+            end)
+        end
         local ok, err = pcall(e.fn)
         state.curJob = "later"
         if not ok then log("%s: LUA ERROR: %s", e.label, tostring(err)) end
@@ -3514,7 +3526,7 @@ local function cycleSkin(pc, dir, label)
                         if okP and valid(par) and (shortName(mt) or ""):find("MaterialInstanceDynamic", 1, true) then mt = par end
                         list[i] = valid(mt) and mt or nil
                         -- (never while hurt: the game swaps in its damaged look then)
-                        if valid(mt) and (shortName(mt) or ""):find("_Hurt", 1, true) then n = -1000 end
+                        if valid(mt) and (shortName(mt) or ""):find("_Hurt", 1, true) and not skinName:find("Damaged", 1, true) then n = -1000 end
                         n = n + 1
                     end
                 end)
@@ -5113,6 +5125,10 @@ end
 
 local function gameOver()
     log("Downed system: everyone is down -> normal game over")
+    -- (the game went down during the reload after a two-player game over: for the next 25 s
+    -- every job and delayed task is written to last_job.txt before it runs, so the next time
+    -- it happens the file names what was running)
+    state.crumbAllUntil = os.clock() + (CFG.GAMEOVER_CRUMBS or 25)
     state.gameOverUntil = os.clock() + 15   -- let the game's own death / reload happen
     for _, slot in ipairs(state.dsSlots()) do
         removeWidget(down[slot]); removeWidget(hints[slot]); hints[slot] = nil
@@ -5497,7 +5513,48 @@ addTickJob("playerBars", 0.1, barsTick)
 -- filled every copy from the main player's). Players 3 and 4 too.
 ;(function()
     local prev, logged = {}, false
-    onWorldChange(function() prev = {} end)
+    -- Each HUD's shield picture gets a material of its own, that only the mod writes to: the
+    -- game kept filling the bar it knows (from the main player) after the mod did, so a hit on
+    -- one player showed on both. The game's own copy still gets its values, it's just not shown.
+    local own = {}
+    onWorldChange(function() prev = {}; own = {} end)
+    local function ownMid(st, live)
+        local k = keyOf(st)
+        local e = own[k]
+        if e and valid(e.img) and valid(e.mid) then
+            local cur = nil
+            pcall(function() cur = e.img.Brush.ResourceObject end)
+            if valid(cur) and keyOf(cur) == keyOf(e.mid) then return e.mid end
+            pcall(function() e.img:SetBrushFromMaterial(e.mid) end)
+            return e.mid
+        end
+        if e and e.failedAt and os.clock() - e.failedAt < 5 then return nil end
+        local img = nil
+        for _, im in ipairs(FindAllOf("Image") or {}) do
+            local res = nil
+            pcall(function() res = im.Brush.ResourceObject end)
+            if valid(res) and keyOf(res) == keyOf(live) then img = im break end
+        end
+        local mid = nil
+        if img then
+            local par = nil
+            pcall(function() par = live.Parent end)
+            pcall(function() mid = StaticFindObject("/Script/Engine.Default__KismetMaterialLibrary"):CreateDynamicMaterialInstance(getWorld(), par) end)
+            if valid(mid) then
+                if state.keepObj then pcall(state.keepObj, mid) end
+                pcall(function() mid:CopyParameterOverrides(live) end)
+                pcall(function() img:SetBrushFromMaterial(mid) end)
+            end
+        end
+        if not (img and valid(mid)) then
+            own[k] = { failedAt = os.clock() }
+            log("Player bars (game look): no own copy of the shield picture yet (%s)", img and "material" or "picture not found")
+            return nil
+        end
+        own[k] = { img = img, mid = mid }
+        log("Player bars (game look): %s has its own shield picture now", shortName(st) or "?")
+        return mid
+    end
     addTickJob("gameLookBars", 0.0, function()
         if not (CFG.PLAYER_BARS and valid(state.p2)) or not (state.barPlace or ""):find("game look", 1, true) then return end
         local pcs = { player1Controller(), state.p2, state.extraPlayers and state.extraPlayers[3], state.extraPlayers and state.extraPlayers[4] }
@@ -5510,6 +5567,7 @@ addTickJob("playerBars", 0.1, barsTick)
                         local st = subObj(hud, "BPW_UI_HUDPlayerStats")
                         local live = st and subObj(st, "MatInstance_Shield")
                         if live then
+                            live = ownMid(st, live) or live
                             pcall(function() if not st:IsVisible() then st:SetVisibility(4) end end)
                             local p0 = prev[slot] or sh
                             if sh >= p0 then p0 = sh else p0 = math.max(sh, p0 - (CFG.BAR_DRAIN_PER_TICK or 0.01) / 3) end
@@ -7619,6 +7677,35 @@ end)
 -- Pickups for Player 2. The game only lets Player 1 collect brains and ammo, so anything
 -- collectable that reaches Player 2 is moved onto Player 1 (shared inventory). Player 2's
 -- own probes that come back and stick to Player 2 are cleared so the probe gun frees up.
+-- Ammo is kept on each player's state (m_aAmmo: ammo kind -> count). A pickup only ever fills
+-- the game's player's, so: remember it now, and once the pickup has been taken, whatever it
+-- went up by is taken off the game's player and given to the player who walked over it.
+state.ammoRead = function(ps)
+    local t = {}
+    pcall(function() ps.m_aAmmo:ForEach(function(k, v) t[k:get()] = v:get() end) end)
+    return t
+end
+state.ammoAdd = function(ps, kind, d)
+    local done = false
+    pcall(function() ps.m_aAmmo:ForEach(function(k, v) if k:get() == kind then v:set(math.max(0, v:get() + d)); done = true end end) end)
+    return done
+end
+state.ammoHandOver = function(picker)
+    local ps1 = subObj(player1Controller(), "PlayerState")
+    local ps2 = subObj(picker, "PlayerState")
+    if not (ps1 and ps2) or keyOf(ps1) == keyOf(ps2) then return end
+    local before = state.ammoRead(ps1)
+    later(0.8, "ammoHandOver", function()
+        local after = state.ammoRead(ps1)
+        for kind, v in pairs(after) do
+            local d = v - (before[kind] or v)
+            if d > 0 and state.ammoAdd(ps2, kind, d) then
+                state.ammoAdd(ps1, kind, -d)
+                log("Pickups: %d ammo (kind %s) moved to the player who picked it up", d, tostring(kind))
+            end
+        end
+    end)
+end
 ------------------------------------------------------------------------------------------
 do
     local pickupClasses = {}     -- class short name -> true
@@ -7706,6 +7793,14 @@ do
             elseif valid(e) and dist2(e, p2pawn) < r2 and dist2(e, p1pawn) > r2 then
                 local okL, loc = pcall(function() return p1pawn:K2_GetActorLocation() end)
                 if okL and loc then
+                    -- (the ammo it gives lands in the game's player's ammo; a moment later the
+                    -- difference is moved over to the player who really picked it up)
+                    if CFG.PICKUP_AMMO_TO_PICKER ~= false and state.ammoHandOver then
+                        local whoPc = ({ state.p2, state.extraPlayers and state.extraPlayers[3], state.extraPlayers and state.extraPlayers[4] })
+                        local picker = nil
+                        for _, c in ipairs(whoPc) do if valid(c) and keyOf(getPawn(c)) == keyOf(p2pawn) then picker = c end end
+                        if picker then pcall(state.ammoHandOver, picker) end
+                    end
                     pcall(function() e:K2_SetActorLocation({ X = loc.X, Y = loc.Y, Z = loc.Z }, false, {}, true) end)
                     if oi > 1 and not state.pickupP34Logged then state.pickupP34Logged = true; log("Pickups: Player %d's pickup passed to the game's player", oi + 1) end
                 end
@@ -8626,7 +8721,8 @@ end)()
         load()
         if known[name] then return false end
         local got, sig = wearing(mesh)
-        if sig == "" or sig:find("_Hurt", 1, true) then return false end
+        -- (the hurt look is never kept for a skin, except the Damaged skin: that IS its look)
+        if sig == "" or (sig:find("_Hurt", 1, true) and not name:find("Damaged", 1, true)) then return false end
         local list, n = {}, 0
         for k, o in pairs(got) do
             local pth = pathOf0(o)
