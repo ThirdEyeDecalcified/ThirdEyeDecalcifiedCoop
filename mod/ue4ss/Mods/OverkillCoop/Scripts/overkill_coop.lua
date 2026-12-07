@@ -413,7 +413,9 @@ end
 state.SKIP_JOBS = {}
 state.HUD_JOBS = { playerBars = true, hudShield = true, p2Marker = true, p2TargetMarker = true, p2MarkerFollow = true,
     p2ZapBracket = true, partnerMarkers = true, weaponIcons = true, hudRowShift = true, ownVignette = true,
-    p2Pickups = false }
+    p2Pickups = false, npcBarsMirror = true, gameLookBars = true, ownRadarTurn = true, partyTags = true,
+    partyLockMarker = true, gunSlotReticle = true, gunSlotHud = true,
+    downedLogo = true, p2TargetHealth = true }
 ;(function()
     local here = (debug.getinfo(1, "S").source or ""):gsub("^@", ""):match("^(.*[/\\])") or ""
     local f = io.open(here .. "skip_jobs.txt", "r")
@@ -2508,20 +2510,27 @@ end
 -- in co-op it was thrown off when the higher cards came. Its lit look is taken while the
 -- level is 1, and held (its animations stopped) while the level is 2 or more.
 ;(function()
-    local snaps, level, levelAt, readAt = {}, 0, 0, 0
+    -- (any player's lit look stands in for a card that hasn't had its own taken yet, and it's
+    -- kept across maps: the card is the same widget everywhere. With none seen at all, the
+    -- card's plain resting look is used: in place, full strength, showing)
+    local snaps, level, levelAt, readAt, anySnap = {}, 0, 0, 0, nil
+    local PLAIN = { rt = { Translation = { X = 0, Y = 0 }, Scale = { X = 1, Y = 1 }, Shear = { X = 0, Y = 0 }, Angle = 0 }, op = 1, vis = 3, col = { R = 1, G = 1, B = 1, A = 1 }, plain = true }
     onWorldChange(function() snaps = {} end)
     addTickJob("alertCard1Hold", 0.0, function()
         if CFG.ALERT_CARD1_HOLD == false or not valid(state.p2) then return end
         local now = os.clock()
         if now >= readAt then
-            readAt = now + 0.25
+            -- read often: the throw starts the moment the level goes up
+            readAt = now + 0.03
             local lv = 0
             pcall(function() lv = FindFirstOf("GameStateBase"):GetAlertSystemManager():GetCurrentResponseLevelIndex() end)
             if lv ~= level then level, levelAt = lv or 0, now end
         end
         if level < 1 then return end
         local w_, st_ = getWorld(), getStatics()
-        for _, pc in ipairs({ (w_ and st_) and getP1(w_, st_) or nil, state.p2 }) do
+        local pcs = { (w_ and st_) and getP1(w_, st_) or nil, state.p2 }
+        for slot = 3, 4 do local x = state.extraPlayers and state.extraPlayers[slot]; if valid(x) then pcs[#pcs + 1] = x end end
+        for _, pc in ipairs(pcs) do
             for _, hud in ipairs(valid(pc) and hudWidgetsOf(pc) or {}) do
                 local aw = subObj(hud, "BPW_UI_HUD_AlertLevel")
                 local card = aw and subObj(aw, "BP_UI_AlertLevel_1")
@@ -2536,15 +2545,22 @@ end
                         pcall(function() sn.op = card:GetRenderOpacity() end)
                         pcall(function() sn.vis = card:GetVisibility() end)
                         pcall(function() local c = card.ColorAndOpacity; sn.col = { R = c.R, G = c.G, B = c.B, A = c.A } end)
+                        if sn.vis == 1 or sn.vis == 2 or (sn.op or 1) < 0.5 then sn = nil end   -- (not lit after all)
                         snaps[k] = sn
-                    elseif level >= 2 and snaps[k] then
-                        -- (only once its lit look at level 1 has been seen: held without one, it
-                        -- sat at its unlit spot off to the left, and looked gone)
-                        local sn = snaps[k]
+                        if sn then anySnap = sn end
+                    elseif level >= 2 then
+                        -- wanted 2, 3 or 4: card 1 is held lit, always (as the game does with
+                        -- one player), from its own lit look, another player's, or its resting look
+                        local sn = snaps[k] or anySnap or PLAIN
+                        if not state.alertHoldLogged then
+                            state.alertHoldLogged = true
+                            log("Alert card 1 held at wanted %d (%s look)", level, snaps[k] and "its own lit" or (anySnap and "another player's lit" or "plain resting"))
+                        end
                         pcall(function() card:StopAllAnimations() end)
                         if sn.rt then pcall(function() card:SetRenderTransform(sn.rt) end) end
                         if sn.op then pcall(function() if card:GetRenderOpacity() ~= sn.op then card:SetRenderOpacity(sn.op) end end) end
-                        if sn.vis then pcall(function() if card:GetVisibility() ~= sn.vis then card:SetVisibility(sn.vis) end end) end
+                        -- (while every HUD is off for filming, it's held but left hidden)
+                        if sn.vis and not state.hudAllHidden then pcall(function() if card:GetVisibility() ~= sn.vis then card:SetVisibility(sn.vis) end end) end
                         if sn.col then pcall(function() card:SetColorAndOpacity(sn.col) end) end
                     end
                 end
@@ -3400,6 +3416,45 @@ local function cycleSkin(pc, dir, label)
             local before = matNames(pawn)
             state.p1SkinGen = (state.p1SkinGen or 0) + 1
             local myGen = state.p1SkinGen
+            -- What sets Player 1 apart, logged once next to Player 2's: the body's dressing
+            -- component (its table, its pool, what it thinks it wears) and the body's model
+            if not state.p1VarLogged then
+                state.p1VarLogged = true
+                local function vinfo(pw0)
+                    local vc0 = subObj(pw0, "m_pVariationComponent")
+                    if not vc0 then return "no dressing component" end
+                    local t, act, st0, pool, mesh = "?", "?", "?", 0, "?"
+                    pcall(function() t = shortName(vc0.m_pDataTable) or "none" end)
+                    pcall(function() act = vc0.m_ActiveVariation:ToString() end)
+                    pcall(function() st0 = vc0.m_VariationForStartup:ToString() end)
+                    pcall(function() pool = #vc0.m_aVariationPool end)
+                    pcall(function() mesh = shortName(pw0.Mesh.SkeletalMesh) or "?" end)
+                    return string.format("table %s, pool %d, wears %s, startup %s, model %s", tostring(t), pool, tostring(act), tostring(st0), tostring(mesh))
+                end
+                log("  P1 dressing: %s", vinfo(pawn))
+                if valid(state.p2) and valid(getPawn(state.p2)) then log("  P2 dressing: %s", vinfo(getPawn(state.p2))) end
+            end
+            -- the dressing component skips a skin it believes it already wears: it's told it
+            -- wears nothing first, then given the skin (the same call that dresses Players 2-4)
+            if CFG.P1_SKIN_DIRECT ~= false then
+                later(0.2, "p1SkinDirect", function()
+                    if state.p1SkinGen ~= myGen or not valid(pawn) then return end
+                    local vc1 = subObj(pawn, "m_pVariationComponent")
+                    if not vc1 then return end
+                    pcall(function() vc1.m_ActiveVariation = FName("None") end)
+                    pcall(function() vc1.m_VariationForStartup = FName(name) end)
+                    local okA = pcall(function() vc1:AssignVariation(FName(name)) end)
+                    later(1.2, "p1SkinDirectCheck", function()
+                        if state.p1SkinGen ~= myGen or not valid(pawn) then return end
+                        local now0 = matNames(pawn)
+                        log("  P1 body, game's dressing call (cleared first) %s: [%s] -> [%s]%s", okA and "made" or "failed", before, now0, now0 == before and "  (unchanged)" or "  (took)")
+                        if now0 ~= before then
+                            state.p1DirectWorks = true
+                            later(1.5, "p1SkinLearn", function() if state.p1SkinGen == myGen and valid(pawn) and state.skinMatsTake then state.skinMatsTake(pawn, name) end end)
+                        end
+                    end)
+                end)
+            end
             later(4.0, "p1SkinCheck", function()
                 if state.p1SkinGen ~= myGen or not valid(pawn) then return end
                 local after = matNames(pawn)
@@ -3434,21 +3489,78 @@ local function cycleSkin(pc, dir, label)
                         n = n + 1
                     end
                 end)
-                if n > 0 then state.skinMats[skinName] = list end
+                if n > 0 then
+                    pcall(function() list.model = pw0.Mesh.SkeletalMesh end)
+                    state.skinMats[skinName] = list
+                    if state.skinMatsSave then pcall(state.skinMatsSave, skinName, list) end
+                end
                 return n
+            end
+            -- the learned skins on disk (skin_mats.txt: skin, slot or "model", asset path)
+            local FILE = "ue4ss/Mods/OverkillCoop/skin_mats.txt"
+            local known = {}
+            pcall(function()
+                local f = io.open(FILE, "r")
+                if not f then return end
+                for line in f:lines() do
+                    local sk, sl, pth = line:match("^(%S+)%s+(%S+)%s+(%S+)")
+                    if sk then known[sk] = known[sk] or {}; known[sk][sl] = pth end
+                end
+                f:close()
+            end)
+            local function pathOf0(o)
+                local okF, full = pcall(function() return o:GetFullName() end)
+                return okF and full and tostring(full):match("^%S+%s+(/%S+)$") or nil
+            end
+            state.skinMatsSave = function(skinName, list)
+                local row, changed = known[skinName] or {}, false
+                for i, mt in pairs(list) do
+                    local key = (i == "model") and "model" or tostring(i)
+                    local pth = valid(mt) and pathOf0(mt)
+                    if pth and row[key] ~= pth then row[key] = pth; changed = true end
+                end
+                known[skinName] = row
+                if not changed then return end
+                local f = io.open(FILE, "w")
+                if not f then return end
+                f:write("# skin, material slot (or model), asset: learned by the mod, loaded in the main menu\n")
+                for sk, r in pairs(known) do for k, v in pairs(r) do f:write(sk .. " " .. k .. " " .. v .. "\n") end end
+                f:close()
+                log("  Skins: %s learned for good (Player 1 can wear it in later sessions straight away)", skinName)
             end
             state.skinMatsPut = function(pw0, skinName)
                 local list = state.skinMats[skinName]
+                if not list and known[skinName] then
+                    -- (learned in an earlier session: the assets were loaded in the main menu)
+                    local l2, n2 = {}, 0
+                    for k, pth in pairs(known[skinName]) do
+                        local o = StaticFindObject(pth)
+                        if valid(o) then
+                            if k == "model" then l2.model = o else l2[tonumber(k)] = o; n2 = n2 + 1 end
+                        end
+                    end
+                    if n2 > 0 then list = l2; state.skinMats[skinName] = l2 end
+                    log("  Skins: %s from what was learned before: %d material(s)%s", skinName, n2, n2 == 0 and " (not in memory: restart the game once so the menu loads them)" or "")
+                end
                 if not list then return false end
                 local done = 0
                 pcall(function()
                     local m = pw0.Mesh
-                    for i, mt in pairs(list) do if valid(mt) then m:SetMaterial(i, mt); done = done + 1 end end
+                    -- (the skin's own model first, if it has one of its own)
+                    if valid(list.model) then
+                        local cur0 = nil
+                        pcall(function() cur0 = m.SkeletalMesh end)
+                        if not (valid(cur0) and tostring(cur0:GetAddress()) == tostring(list.model:GetAddress())) then
+                            pcall(function() m:SetSkeletalMesh(list.model, false) end)
+                            log("  P1 body: model changed to %s for this skin", shortName(list.model) or "?")
+                        end
+                    end
+                    for i, mt in pairs(list) do if type(i) == "number" and valid(mt) then m:SetMaterial(i, mt); done = done + 1 end end
                 end)
                 return done > 0
             end
         end
-        if label == "P1V" and cur ~= "" and not state.skinMats[cur] then
+        if label == "P1V" and cur ~= "" and cur == state.p1SavedSkin and not state.skinMats[cur] then
             -- (Player 1's own mothership skin, to go back to)
             state.skinMatsTake(pawn, cur)
         end
@@ -3471,7 +3583,7 @@ local function cycleSkin(pc, dir, label)
                     if n > 0 then log("  %s's materials for %s kept for Player 1 (%d)", label, nm1, n) end
                 end
             end)
-        elseif p1LikeP2 and state.skinMats[name] then
+        elseif p1LikeP2 then
             -- (already known: put on straight away, after the game's own try)
             local pw1, nm1 = pawn, name
             later(0.5, "p1SkinPut", function() if valid(pw1) and state.skinMatsPut(pw1, nm1) then log("  P1 body: dressed in %s by hand", nm1) end end)
@@ -7424,11 +7536,18 @@ do
     onWorldChange(function() probeSince = {}; probeLogged = {} end); state.onP2Leave(function() probeSince = {}; probeLogged = {} end)
     addTickJob("p2Pickups", 0.3, function()
         if not (CFG.P2_PICKUPS and valid(state.p2)) then return end
-        local p2pawn, p1pawn = getPawn(state.p2), getPawn(player1Controller())
-        if not (valid(p2pawn) and valid(p1pawn)) then return end
+        local p1pawn = getPawn(player1Controller())
+        -- (Players 2, 3 and 4 alike: whoever touches a pickup, it goes to the game's player)
+        local others = {}
+        for _, c in ipairs({ state.p2, state.extraPlayers and state.extraPlayers[3], state.extraPlayers and state.extraPlayers[4] }) do
+            local pw = valid(c) and getPawn(c)
+            if valid(pw) then others[#others + 1] = pw end
+        end
+        if not (#others > 0 and valid(p1pawn)) then return end
         local now = os.clock()
         if now - lastRefresh > 1.0 then lastRefresh = now; pcall(refresh, now) end
         local r2 = CFG.P2_PICKUP_RADIUS * CFG.P2_PICKUP_RADIUS
+        for oi, p2pawn in ipairs(others) do
         for _, e in ipairs(cached) do
             if type(e) == "table" and e.probe then
                 local pr = e.probe
@@ -7456,8 +7575,10 @@ do
                 local okL, loc = pcall(function() return p1pawn:K2_GetActorLocation() end)
                 if okL and loc then
                     pcall(function() e:K2_SetActorLocation({ X = loc.X, Y = loc.Y, Z = loc.Z }, false, {}, true) end)
+                    if oi > 1 and not state.pickupP34Logged then state.pickupP34Logged = true; log("Pickups: Player %d's pickup passed to the game's player", oi + 1) end
                 end
             end
+        end
         end
     end)
 end
@@ -7984,6 +8105,9 @@ end)
     local function refill()
         fromFile("ue4ss/Mods/OverkillCoop/projectiles.txt", 2)
         fromFile("ue4ss/Mods/OverkillCoop/npcs.txt", 2)
+        -- (each skin's body materials / model, learned once: Player 1 can wear any skin
+        -- learned in an earlier session straight away)
+        fromFile("ue4ss/Mods/OverkillCoop/skin_mats.txt", 3)
         fromFile("ue4ss/Mods/OverkillCoop/npc_guns.txt", 2)
         for pth in pairs(state.bankWant or {}) do state.bankAdd(pth) end
     end

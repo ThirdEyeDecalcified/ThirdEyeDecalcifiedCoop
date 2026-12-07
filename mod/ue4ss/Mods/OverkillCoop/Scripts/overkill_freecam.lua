@@ -95,7 +95,23 @@ local function makeScreen(rt)
     local tree = OK.subObj(w, "WidgetTree")
     local img = tree and StaticConstructObject(StaticFindObject("/Script/UMG.Image"), tree, FName("OK_FreecamImage"))
     if not valid(img) then return nil end
-    pcall(function() img:SetBrushResourceObject(rt) end)
+    -- a black sheet under the picture: the picture goes through the game's additive UI
+    -- material (the way the gun pictures show), and over black that's exactly the picture,
+    -- with nothing of the game's own view showing through
+    local ov = StaticConstructObject(StaticFindObject("/Script/UMG.Overlay"), tree, FName("OK_FreecamSheet"))
+    local black = StaticConstructObject(StaticFindObject("/Script/UMG.Image"), tree, FName("OK_FreecamBlack"))
+    local mid = (CFG.FREECAM_UI_MATERIAL ~= false and state.gunUiBrush) and state.gunUiBrush(rt) or nil
+    if mid then pcall(function() img:SetBrushFromMaterial(mid) end) else pcall(function() img:SetBrushResourceObject(rt) end) end
+    if valid(ov) and valid(black) then
+        pcall(function() black:SetColorAndOpacity({ R = 0, G = 0, B = 0, A = 1 }) end)
+        for _, c in ipairs({ black, img }) do
+            pcall(function()
+                local sl = ov:AddChildToOverlay(c)
+                sl:SetHorizontalAlignment(0); sl:SetVerticalAlignment(0)
+            end)
+        end
+    end
+    log("Free camera picture: through the %s", mid and "UI material, black sheet under it" or "plain picture")
     -- (if that didn't take, the picture showed as a plain white screen: put it in the brush
     -- directly, then have the image pick the change up)
     local how = "brush call"
@@ -110,9 +126,10 @@ local function makeScreen(rt)
     pcall(function() img:SetBrushSize({ X = rt.SizeX or 1920, Y = rt.SizeY or 1080 }) end)
     pcall(function() img:SetColorAndOpacity({ R = 1, G = 1, B = 1, A = 1 }) end)
     log("Free camera picture: camera image %s (%s)", (okR and valid(res)) and "attached" or "NOT attached", how)
-    pcall(function() tree.RootWidget = img end)
-    -- on the viewport itself (not a player's part of it): the whole screen, above everything
-    pcall(function() w:AddToViewport(10000) end)
+    pcall(function() tree.RootWidget = (valid(ov) and valid(black)) and ov or img end)
+    -- on the viewport itself (not a player's part of it): the whole screen, above every HUD
+    -- but under the trainer menu (200), so the menu can still switch it off
+    pcall(function() w:AddToViewport(150) end)
     return w
 end
 
@@ -151,6 +168,58 @@ local function blockP1(on)
     if not on then fc.blockPc = nil end
     if not fc.blockLogged then fc.blockLogged = true; log("Free camera: Player 1's own movement held while the keyboard / mouse flies the camera") end
 end
+-- Picture mode (the default): the free camera is a scene capture filming into a picture that
+-- covers the screen, and Player 1's real view never moves off Crypto. The game aims every
+-- shot from the player's own camera, so handing the view to a flying camera made Crypto
+-- fire wherever the free camera looked; now he fires where his body / crosshair points.
+fc.picture = CFG.FREECAM_PICTURE ~= false
+local function setFov(v)
+    if not valid(cam) then return end
+    if fc.isCapture then pcall(function() cam.CaptureComponent2D.FOVAngle = v end)
+    else pcall(function() cam.CameraComponent:SetFieldOfView(v) end) end
+end
+local function startPicture(pc, loc, rot)
+    local world = OK.getWorld()
+    local ok, a = pcall(function() return world:SpawnActor(StaticFindObject("/Script/Engine.SceneCapture2D"), loc, rot) end)
+    if not (ok and valid(a)) then log("Free camera (picture): the camera couldn't be made") return false end
+    local cc = a.CaptureComponent2D
+    local w, h = 1920, 1080
+    pcall(function()
+        local vs = StaticFindObject("/Script/UMG.Default__WidgetLayoutLibrary"):GetViewportSize(world)
+        if vs and vs.X and vs.X > 100 then w, h = vs.X, vs.Y end
+    end)
+    local sc = CFG.FREECAM_RES or 1.0
+    w, h = math.floor(w * sc), math.floor(h * sc)
+    local rt = nil
+    pcall(function() rt = StaticFindObject("/Script/Engine.Default__KismetRenderingLibrary"):CreateRenderTarget2D(world, w, h, 2, { R = 0, G = 0, B = 0, A = 1 }) end)
+    if not valid(rt) then log("Free camera (picture): no picture %dx%d could be made", w, h); pcall(function() a:K2_DestroyActor() end) return false end
+    if state.keepObj then pcall(state.keepObj, rt) end
+    pcall(function() cc.TextureTarget = rt end)
+    pcall(function() cc.CaptureSource = CFG.FREECAM_SOURCE or 2 end)   -- the finished picture (lighting, effects, colour grading)
+    pcall(function() cc.FOVAngle = fc.fov end)
+    pcall(function() cc.bCaptureOnMovement = true end)
+    pcall(function() cc.bCaptureEveryFrame = true end)
+    cam, fc.isCapture, fc.rt = a, true, rt
+    -- the world's health bars / tags are left out of the picture only
+    for _, wc in ipairs(FindAllOf("WidgetComponent") or {}) do
+        if valid(wc) then pcall(function() cc:HideComponent(wc) end) end
+    end
+    screen = makeScreen(rt)
+    if not valid(screen) then
+        log("Free camera (picture): no screen widget; falling back to handing the view over")
+        pcall(function() a:K2_DestroyActor() end)
+        cam, fc.isCapture, fc.rt = nil, false, nil
+        return false
+    end
+    -- split screen goes off underneath (one player's view drawn instead of two: cheaper, and
+    -- nothing of it shows); each player's camera and aim stay exactly as they were
+    local gms = splitSettings()
+    fc.splitWas = nil
+    pcall(function() fc.splitWas = gms.bUseSplitscreen end)
+    if fc.splitWas and CFG.FREECAM_PICTURE_SPLIT_OFF ~= false then pcall(function() gms.bUseSplitscreen = false end) else fc.splitWas = nil end
+    log("Free camera on (picture %dx%d; Player 1's view and aim stay on Crypto)", w, h)
+    return true
+end
 local function start()
     local pc = OK.player1Controller()
     if not valid(pc) then return end
@@ -160,6 +229,15 @@ local function start()
         loc, rot = cm:GetCameraLocation(), cm:GetCameraRotation()
     end)
     if not loc then return end
+    fc.isCapture = false
+    if fc.picture and startPicture(pc, loc, rot) then
+        fc.on, fc.yaw, fc.pitch = true, rot.Yaw, rot.Pitch
+        state.hudAllHidden = true
+        hideAll()
+        hideWorldBars(true)
+        state.freecamOn = true
+        return
+    end
     local ok, a = pcall(function() return OK.getWorld():SpawnActor(StaticFindObject("/Script/Engine.CameraActor"), loc, rot) end)
     if not (ok and valid(a)) then log("Free camera: couldn't be made") return end
     cam = a
@@ -188,21 +266,53 @@ local function stop()
     local pc = OK.player1Controller()
     if fc.splitWas then pcall(function() splitSettings().bUseSplitscreen = true end) end
     fc.splitWas = nil
-    if valid(pc) then pcall(function() pc:SetViewTargetWithBlend(OK.getPawn(pc), 0, 0, 0, false) end) end
+    if valid(pc) and not fc.isCapture then pcall(function() pc:SetViewTargetWithBlend(OK.getPawn(pc), 0, 0, 0, false) end) end
+    if valid(cam) and fc.isCapture then pcall(function() cam.CaptureComponent2D.bCaptureEveryFrame = false end) end
+    fc.isCapture, fc.rt = false, nil
     if valid(screen) then pcall(function() screen:RemoveFromParent() end) end
     screen = nil
     if valid(cam) then pcall(function() cam:K2_DestroyActor() end) end
     cam = nil
-    hideWorldBars(false)
-    if not fc.hudOff then showAll() end
+    if not fc.hudOff then hideWorldBars(false); showAll() end
     log("Free camera off")
 end
 
 -- Trainer: every HUD off (the game's and the mod's), without the free camera
 fc.hudOff = false
 state.trainerExtras = state.trainerExtras or {}
--- (the "hide every HUD for filming" row is gone: the free camera does that, and Trainer >
--- Hide the HUD now takes the mod's bars too)
+-- The second camera mode: no free camera, every player keeps their own view, and every HUD
+-- goes (the game's widgets, the mod's bars / markers / words / radar / meters, the world's
+-- health bars and tags). Things are only made invisible (hidden, still there and still
+-- running underneath), and everything comes back as it was. Ctrl+Shift+F11 or the trainer.
+local function setHudOff(on)
+    on = on == true
+    if fc.hudOff == on then return end
+    fc.hudOff = on
+    if on then
+        state.hudAllHidden = true
+        hideAll()
+        hideWorldBars(true)
+    elseif not fc.on then
+        state.hudAllHidden = false
+        hideWorldBars(false)
+        showAll()
+    end
+    state.hudOffAll = on
+    log("HUD off for every player: %s", on and "on (filming)" or "off")
+end
+state.hudOffToggle = function() OK.runGame("hudOff", function() setHudOff(not fc.hudOff) end) end
+RegisterKeyBind(Key.F11, { ModifierKey.CONTROL, ModifierKey.SHIFT }, function() state.hudOffToggle() end)
+state.trainerExtras[#state.trainerExtras + 1] = { key = "x_hudoffall", page = 3,
+    label = "Filming: every HUD off for every player (game's and mod's) - Ctrl+Shift+F11",
+    options = { "Off", "On" },
+    get = function() return fc.hudOff and "On" or "Off" end,
+    set = function(v) setHudOff(v == "On") end,
+    reset = function() setHudOff(false) end }
+state.trainerExtras[#state.trainerExtras + 1] = { key = "x_freecammode", page = 3,
+    label = "Free camera (NumPad . / Ctrl+Shift+F12) works as",
+    options = { "Picture (Crypto aims as normal)", "Hands Player 1's view over (old)" },
+    get = function() return fc.picture and "Picture (Crypto aims as normal)" or "Hands Player 1's view over (old)" end,
+    set = function(v) fc.picture = v:find("Picture", 1, true) ~= nil; log("Trainer: free camera mode %s", v) end }
 
 -- Reticle viewer: NumPad - steps through the game's unused placeholder crosshairs, shown in
 -- the middle of Player 1's screen with their name (to pick ones for powers and auras)
@@ -377,7 +487,9 @@ OK.addTickJob("freecam", 0.0, function()
             end)
         end
     end
-    if fc.hudOff and not fc.on and now >= rehideAt then rehideAt = now + 1.5; hideAll() end
+    -- (the borrowed widget class can hide itself: the camera's picture stays up)
+    if fc.on and valid(screen) then pcall(function() if not screen:IsVisible() then screen:SetVisibility(4) end end) end
+    if fc.hudOff and not fc.on and now >= rehideAt then rehideAt = now + 0.5; hideAll(); hideWorldBars(true) end
     if not fc.on then return end
     local pc = OK.player1Controller()
     if not (valid(pc) and valid(cam)) then stop() return end
@@ -388,7 +500,7 @@ OK.addTickJob("freecam", 0.0, function()
         hideAll()
         hideWorldBars(true)
         local okT, vt = pcall(function() return pc:GetViewTarget() end)
-        if okT and valid(vt) and OK.keyOf(vt) ~= OK.keyOf(cam) then pcall(function() pc:SetViewTargetWithBlend(cam, 0, 0, 0, false) end) end
+        if not fc.isCapture and okT and valid(vt) and OK.keyOf(vt) ~= OK.keyOf(cam) then pcall(function() pc:SetViewTargetWithBlend(cam, 0, 0, 0, false) end) end
     end
     -- look
     local mx, my = axis(pc, "MouseX"), axis(pc, "MouseY")
@@ -399,8 +511,8 @@ OK.addTickJob("freecam", 0.0, function()
     -- speed and zoom
     if key(pc, "Add") then fc.speed = math.min(8000, fc.speed * (1 + dt)) end
     if key(pc, "Subtract") then fc.speed = math.max(50, fc.speed / (1 + dt)) end
-    if key(pc, "Multiply") then fc.fov = math.max(10, fc.fov - 30 * dt); pcall(function() cam.CameraComponent:SetFieldOfView(fc.fov) end) end
-    if key(pc, "Divide") then fc.fov = math.min(140, fc.fov + 30 * dt); pcall(function() cam.CameraComponent:SetFieldOfView(fc.fov) end) end
+    if key(pc, "Multiply") then fc.fov = math.max(10, fc.fov - 30 * dt); setFov(fc.fov) end
+    if key(pc, "Divide") then fc.fov = math.min(140, fc.fov + 30 * dt); setFov(fc.fov) end
     -- move (through anything)
     -- (arrow keys or NumPad 8/5/4/6)
     local f = ((key(pc, "NumPadEight") or key(pc, "Up")) and 1 or 0) - ((key(pc, "NumPadFive") or key(pc, "Down")) and 1 or 0)
@@ -428,6 +540,7 @@ OK.onWorldChange(function()
     state.hudAllHidden = false
     state.freecamOn = false
     cam, screen, reticle = nil, nil, nil
+    fc.isCapture, fc.rt = false, nil
     fc.hidden, fc.texts = {}, {}
 end)
 
