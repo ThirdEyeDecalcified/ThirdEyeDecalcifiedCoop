@@ -3786,23 +3786,27 @@ state.shuffleLooks = function()
     local SHUF = { "p_skinbody", "p_skinhead", "p_skinjetpack", "p_eyes", "p_lights" }
     -- the skins first; the colours after, one at a time a frame or so apart (all at once was a
     -- lag spike, and colours set before the new skin landed were redone a second later)
+    -- (each player's colours go on together, once their new skin has landed: one by one,
+    -- 0.15 s apart, four players' worth looked like several shuffles in a row)
     local steps = {}
     for slot = 1, 4 do
         local pc = slot == 1 and player1Controller() or slot == 2 and state.p2 or (state.extraPlayers and state.extraPlayers[slot])
         if valid(pc) then
             if #list > 0 then pcall(state.setSkinFor, slot, list[math.random(#list)]) end
+            local mine = {}
             for _, e in ipairs(state.trainerExtras or {}) do
                 for _, pre in ipairs(SHUF) do
                     if e.key == pre .. slot and type(e.options) == "table" and #e.options > 0 then
                         local pick = e.options[math.random(#e.options)]
-                        steps[#steps + 1] = function() pcall(e.set, pick) end
+                        mine[#mine + 1] = function() pcall(e.set, pick) end
                     end
                 end
             end
+            if #mine > 0 then steps[#steps + 1] = function() for _, fn in ipairs(mine) do fn() end end end
         end
     end
     for n, fn in ipairs(steps) do
-        later((CFG.SHUFFLE_COLOUR_DELAY or 0.5) + (n - 1) * (CFG.SHUFFLE_COLOUR_GAP or 0.15), "shuffleColour" .. n, fn)
+        later((CFG.SHUFFLE_COLOUR_DELAY or 1.2) + (n - 1) * (CFG.SHUFFLE_COLOUR_GAP or 0.1), "shuffleColour" .. n, fn)
     end
     log("Looks shuffled (F6)")
 end
