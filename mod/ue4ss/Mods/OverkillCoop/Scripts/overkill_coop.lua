@@ -7161,6 +7161,36 @@ end
                 end
             end
         end
+        -- (the cards themselves never move: what lights, dims and throws a card happens to the
+        -- pictures inside it, so card 1's and card 2's pictures on Player 1's HUD are written too)
+        pcall(function()
+            local inner = {}
+            -- (the pictures are looked up every 5 s; their values read every time)
+            if not state.alertImgs or os.clock() - (state.alertImgsAt or -10) > 5 then
+                state.alertImgsAt = os.clock()
+                state.alertImgs = {}
+                for _, im in ipairs(FindAllOf("Image") or {}) do
+                    local okF, full = pcall(function() return im:GetFullName() end)
+                    full = okF and full and tostring(full) or ""
+                    local c0 = full:match("%.BP_UI_AlertLevel_([12])%.")
+                    if c0 and full:find("BPW_HUD_Base_C_0", 1, true) then state.alertImgs[#state.alertImgs + 1] = { im = im, c = c0 } end
+                end
+            end
+            for _, e in ipairs(state.alertImgs) do
+                local im, c = e.im, e.c
+                if valid(im) then
+                    local tx, ty, sc, op, vis = 0, 0, 1, 1, -1
+                    pcall(function() local t = im.RenderTransform; tx, ty, sc = t.Translation.X, t.Translation.Y, t.Scale.X end)
+                    pcall(function() op = im:GetRenderOpacity() end)
+                    pcall(function() vis = im:GetVisibility() end)
+                    local col = ""
+                    pcall(function() local k = im.ColorAndOpacity; col = string.format(" c%.1f/%.1f/%.1f/%.1f", k.R, k.G, k.B, k.A) end)
+                    inner[#inner + 1] = string.format("%s.%s (%.0f,%.0f) x%.2f a%.2f v%d%s", c, shortName(im) or "?", tx, ty, sc, op, vis, col)
+                end
+            end
+            table.sort(inner)
+            if #inner > 0 then parts[#parts + 1] = "inside P1 cards 1-2 [" .. table.concat(inner, " | ") .. "]" end
+        end)
         local line = table.concat(parts, "  ")
         if line ~= last then last = line; n = n + 1; log("Alert cards: %s", line) end
     end)
