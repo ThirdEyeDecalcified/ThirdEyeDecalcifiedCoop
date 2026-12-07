@@ -32,7 +32,7 @@ local PLAN = {
     { "w_farresponse", "On", "police / soldiers come for the far player too" },
 }
 -- rows copied to the Test tab without a plan value (this round's tests you switch yourself)
-local EXTRA = { "x_party", "w_radarcentre", "x_p34jobs", "x_wipe", "x_freecamev" }
+local EXTRA = { "x_party", "w_radarcentre", "x_p34jobs", "x_wipe", "x_freecamev", "x_freecamlook", "x_freecammode" }
 
 local enabled = CFG.TEST_PLAN ~= false
 local seen = {}      -- key -> last value seen

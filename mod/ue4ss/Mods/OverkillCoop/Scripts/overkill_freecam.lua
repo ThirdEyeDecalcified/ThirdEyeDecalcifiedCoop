@@ -212,11 +212,16 @@ local function startPicture(pc, loc, rot)
     -- the same look as the game's own camera: its eye adaptation (brightness) carries over
     -- frame to frame like the real view's, and Crypto's camera's own picture settings are used
     pcall(function() cc.bAlwaysPersistRenderingState = true end)
-    pcall(function()
-        local fcam = OK.getPawn(pc).m_pFollowCamera
-        cc.PostProcessSettings = fcam.PostProcessSettings
-        cc.PostProcessBlendWeight = fcam.PostProcessBlendWeight
-    end)
+    -- (Crypto's camera's own picture settings came out too saturated: only used when picked)
+    if fc.lookWay == "Crypto's camera settings" then
+        pcall(function()
+            local fcam = OK.getPawn(pc).m_pFollowCamera
+            cc.PostProcessSettings = fcam.PostProcessSettings
+            cc.PostProcessBlendWeight = fcam.PostProcessBlendWeight
+        end)
+    end
+    -- smoothing over frames (the game's anti-aliasing): without it the picture looked grainy
+    pcall(function() cc.ShowFlagSettings = { { ShowFlagName = "MotionBlur", Enabled = false }, { ShowFlagName = "TemporalAA", Enabled = true }, { ShowFlagName = "AntiAliasing", Enabled = true }, { ShowFlagName = "Grain", Enabled = false } } end)
     pcall(function() cc.PostProcessSettings.bOverride_MotionBlurAmount = true; cc.PostProcessSettings.MotionBlurAmount = 0 end)
     pcall(function() cc.bCaptureEveryFrame = true end)
     -- (a filmed picture came out about a third of a stop darker than the game's own view, with
@@ -350,6 +355,12 @@ state.trainerExtras[#state.trainerExtras + 1] = { key = "x_hudoffall", page = 3,
     reset = function() setHudOff(false) end }
 fc.colourWay = "Full colour"
 fc.ev = CFG.FREECAM_EV or 0.35
+fc.lookWay = "Plain"
+state.trainerExtras[#state.trainerExtras + 1] = { key = "x_freecamlook", page = 3,
+    label = "Free camera picture settings",
+    options = { "Plain", "Crypto's camera settings" },
+    get = function() return fc.lookWay end,
+    set = function(v) fc.lookWay = v; log("Trainer: free camera picture settings %s (next time it's turned on)", v) end }
 local EVS = { "-0.5", "-0.25", "0", "+0.2", "+0.35", "+0.5", "+0.75", "+1" }
 state.trainerExtras[#state.trainerExtras + 1] = { key = "x_freecamev", page = 3,
     label = "Free camera picture brightness (to match the normal view)",

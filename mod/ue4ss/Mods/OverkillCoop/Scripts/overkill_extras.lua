@@ -1070,6 +1070,7 @@ end)()
 
 -- bodyguards: their routine loaded in the main menu; kept on the player's side
 if state.bankAdd and state.guardRoutine then state.bankAdd(state.guardRoutine) end
+if state.bankAdd then state.bankAdd("/Game/Blueprints/MentalAbilities/BP_MentalAbility_Hypnotize_Follow.BP_MentalAbility_Hypnotize_Follow_C") end
 -- (on the player's side by default: kept on their own side they still turned on the players)
 state.trGuardSide = state.trGuardSide or "Player's side (can't be hurt)"
 add({ key = "x_guardside", page = 11, label = "Bodyguards are on (TEST)", options = { "Player's side (can't be hurt)", "Their own side (can be hurt)" },

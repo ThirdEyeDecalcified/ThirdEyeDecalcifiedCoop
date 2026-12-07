@@ -3730,6 +3730,27 @@ state.makeGuard = function(a, owner)
     -- (on the player's own side they couldn't be hurt by anyone; kept on their own side they
     -- can be, and the mod stops them going after the players instead: Trainer > Fun)
     if state.trGuardSide == "Player's side (can't be hurt)" then pcall(function() a.m_faction = owner.m_faction end) end
+    -- The game's own hypnosis first ("follow me", the one Crypto's Hypnotize uses), cast by the
+    -- owner on the new person, made to last and not broken by damage. Setting the "follow"
+    -- state and routine by hand alone left them hostile.
+    local FOLLOW = "/Game/Blueprints/MentalAbilities/BP_MentalAbility_Hypnotize_Follow.BP_MentalAbility_Hypnotize_Follow_C"
+    local hyp = false
+    pcall(function()
+        local cls = StaticFindObject(FOLLOW)
+        local mental = subObj(owner, "m_pMentalAbilityComponent")
+        if valid(cls) and mental then mental:ActivateAbilityEffectOnTarget(cls, a); hyp = true end
+    end)
+    if hyp then
+        later(0.3, "guardHypLong", function()
+            for _, ab in ipairs(FindAllOf("BP_MentalAbility_Hypnotize_Follow_C") or {}) do
+                pcall(function() ab.m_fHypnotizeDuration = 1000000.0 end)
+                pcall(function() ab.m_bDeactivateOnDamage = false end)
+                pcall(function() if (ab.m_iMaxTargetCount or 0) < 12 then ab.m_iMaxTargetCount = 12 end end)
+            end
+        end)
+        log("Bodyguard: %s hypnotized by %s (the game's own follow)", shortName(a), shortName(owner))
+        if not hyp then return end
+    end
     -- (the game's own "hypnotized: following" state: its AI then treats them as Crypto's
     -- followers; the routine alone was overruled and they stayed hostile)
     pcall(function() a.m_eHypnotizeState = 4 end)
@@ -3781,14 +3802,56 @@ state.skinOf = function(slot)
 end
 -- Ctrl+Shift+L: shuffle everyone's look (F10 is the console, F1-F9 are Player 2's mind powers) - a random skin for each player (Player 1's look only), and
 -- random colours for their skin parts, eyes and suit lights (the trainer's rows for them)
--- (shuffles: each body is hidden while its new skin goes on, and shown again together with
--- its colours, so the skin and its colours appear at the same moment)
-state.shuffleHide = function(slot, hide)
+-- Shuffles: the new skin and its colours appear in the same frame. The skin is put on at once
+-- from what the mod has learned of each skin (skin_mats.txt), the colours straight after, and
+-- the game's own skin change (which lands a moment later and would wipe the colours) is
+-- watched for: the frame it lands, the colours go straight back on.
+state.shuffleWatch = {}
+state.shufflePawn = function(slot)
     local pc = slot == 1 and player1Controller() or slot == 2 and state.p2 or (state.extraPlayers and state.extraPlayers[slot])
-    local pawn = valid(pc) and getPawn(pc)
-    if not valid(pawn) then return end
-    pcall(function() pawn.Mesh:SetVisibility(not hide, true) end)
+    return valid(pc) and getPawn(pc) or nil
 end
+state.shuffleSig = function(pawn)
+    local out = {}
+    pcall(function()
+        local m = pawn.Mesh
+        for i = 0, math.min(5, m:GetNumMaterials() - 1) do out[#out + 1] = shortName(m:GetMaterial(i)) or "-" end
+    end)
+    return table.concat(out, ",")
+end
+state.shuffleApply = function(slot, skin, colourFn)
+    if skin then pcall(state.setSkinFor, slot, skin) end
+    local pawn = state.shufflePawn(slot)
+    if not valid(pawn) then return end
+    local list = skin and state.skinMats and state.skinMats[skin]
+    if list then
+        pcall(function()
+            local m = pawn.Mesh
+            if valid(list.model) then
+                local cur = m.SkeletalMesh
+                if not (valid(cur) and cur:GetAddress() == list.model:GetAddress()) then m:SetSkeletalMesh(list.model, false) end
+            end
+            for i, mt in pairs(list) do if type(i) == "number" and valid(mt) then m:SetMaterial(i, mt) end end
+        end)
+    end
+    if colourFn then pcall(colourFn) end
+    state.shuffleWatch[slot] = { pawn = pawn, fn = colourFn, sig = state.shuffleSig(pawn), till = os.clock() + (CFG.SHUFFLE_WATCH or 3.0) }
+end
+addTickJob("shuffleWatch", 0.0, function()
+    if not next(state.shuffleWatch) then return end
+    local now = os.clock()
+    for slot, w in pairs(state.shuffleWatch) do
+        if now > w.till or not valid(w.pawn) then
+            state.shuffleWatch[slot] = nil
+        else
+            local sg = state.shuffleSig(w.pawn)
+            if sg ~= w.sig then
+                if w.fn then pcall(w.fn) end
+                w.sig = state.shuffleSig(w.pawn)
+            end
+        end
+    end
+end)
 state.shuffleLooks = function()
     local list = loadSkinList()
     local SHUF = { "p_skinbody", "p_skinhead", "p_skinjetpack", "p_eyes", "p_lights" }
@@ -3800,8 +3863,7 @@ state.shuffleLooks = function()
     for slot = 1, 4 do
         local pc = slot == 1 and player1Controller() or slot == 2 and state.p2 or (state.extraPlayers and state.extraPlayers[slot])
         if valid(pc) then
-            pcall(state.shuffleHide, slot, true)
-            if #list > 0 then pcall(state.setSkinFor, slot, list[math.random(#list)]) end
+            local skin = #list > 0 and list[math.random(#list)] or nil
             local mine = {}
             for _, e in ipairs(state.trainerExtras or {}) do
                 for _, pre in ipairs(SHUF) do
@@ -3811,17 +3873,9 @@ state.shuffleLooks = function()
                     end
                 end
             end
-            local sl = slot
-            steps[#steps + 1] = function()
-                for _, fn in ipairs(mine) do fn() end
-                later(0.05, "shuffleShow" .. sl, function() pcall(state.shuffleHide, sl, false) end)
-            end
+            state.shuffleApply(slot, skin, function() for _, fn in ipairs(mine) do fn() end end)
         end
     end
-    for n, fn in ipairs(steps) do
-        later((CFG.SHUFFLE_COLOUR_DELAY or 1.0) + (n - 1) * (CFG.SHUFFLE_COLOUR_GAP or 0.0), "shuffleColour" .. n, fn)
-    end
-    later(2.5, "shuffleShowAll", function() for sl = 1, 4 do pcall(state.shuffleHide, sl, false) end end)
     log("Looks shuffled (F6)")
 end
 -- Two more shuffles, a new random skin for every player each time, then:
@@ -3848,21 +3902,12 @@ state.shuffleLooksMode = function(mode)
     for slot = 1, 4 do
         local pc = slot == 1 and player1Controller() or slot == 2 and state.p2 or (state.extraPlayers and state.extraPlayers[slot])
         if valid(pc) then
-            pcall(state.shuffleHide, slot, true)
-            if #list > 0 then pcall(state.setSkinFor, slot, list[math.random(#list)]) end
+            local skin = #list > 0 and list[math.random(#list)] or nil
             local e = rowsBySlot[slot]
             local pick = shared or opts[math.random(#opts)]
-            local sl = slot
-            steps[#steps + 1] = function()
-                if e then pcall(e.set, pick) end
-                later(0.05, "shuffleShow" .. sl, function() pcall(state.shuffleHide, sl, false) end)
-            end
+            state.shuffleApply(slot, skin, function() if e then pcall(e.set, pick) end end)
         end
     end
-    for n, fn in ipairs(steps) do
-        later((CFG.SHUFFLE_COLOUR_DELAY or 1.0) + (n - 1) * (CFG.SHUFFLE_COLOUR_GAP or 0.0), "shuffleStyle" .. n, fn)
-    end
-    later(2.5, "shuffleShowAll", function() for sl = 1, 4 do pcall(state.shuffleHide, sl, false) end end)
     if state.toast then pcall(state.toast, mode == "same" and ("Everyone: " .. tostring(shared)) or "Random skins and colour styles", 2) end
     log("Looks shuffled (%s)%s", mode == "same" and "8, same colours" or "F9 / 7, own colours", shared and (": " .. tostring(shared)) or "")
 end

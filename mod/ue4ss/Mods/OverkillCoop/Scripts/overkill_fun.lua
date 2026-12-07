@@ -1804,9 +1804,8 @@ end)()
     end
     -- (human guns: the mod fires them, so it scales their shots itself; the game's table
     -- above files them under "Everything else", which also moves the enemies' guns)
-    add({ key = "x_gunreal", page = P_COMBAT, label = "Human guns vs people", options = { "Game's own damage", "Realistic (deadly, head hits 4x)" },
-        get = function() return state.humanGunReal == true and "Realistic (deadly, head hits 4x)" or "Game's own damage" end,
-        set = function(v) state.humanGunReal = v:find("Realistic", 1, true) ~= nil; flog("Human guns vs people: %s", v) end })
+    -- (the "Human guns vs people" row was taken out: human guns use the game's own damage)
+    state.humanGunReal = false
     add({ key = "x_dmgcrypto", page = P_COMBAT, label = "Damage to Crypto (on foot and in the saucer)", options = OPTS,
         get = function() return dm.toCryptoLabel or "1x" end,
         set = function(v)

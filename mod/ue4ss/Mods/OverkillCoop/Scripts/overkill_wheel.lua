@@ -7053,7 +7053,7 @@ end)()
     -- what rides the drone (trainer > Combat: Drone hologram): Pox, or one of the game's own
     -- models in hologram, the way the Rockwell minigame puts a cow on it
     local HOLO_MODELS = {
-        ["Cow"] = { "/Game/Meshes/Characters/Animals/cow.cow", 0.35 },
+        ["Cow"] = { "/Game/Meshes/Characters/Animals/cow.cow", 0.175 },   -- (half size)
         ["Chicken"] = { "/Game/Meshes/Characters/Animals/chicken_skeletal_mesh.chicken_skeletal_mesh", 0.9 },
         ["Crypto"] = { "/Game/Meshes/Characters/crypto.Crypto", 0.45 },
         ["Psi mutant"] = { "/Game/Meshes/Characters/Psi_Mutant_skeletal_mesh.Psi_Mutant_skeletal_mesh", 0.3 },
@@ -7079,7 +7079,7 @@ end)()
         elseif pick == "Cow" and holoCow and valid(StaticFindObject(holoCow.mesh)) then
             -- (the minigame's own dancing hologram cow, its own materials and size)
             mesh = StaticFindObject(holoCow.mesh)
-            scaleFor = (tonumber(holoCow.scale) or 1) * (CFG.HOLO_COW_SCALE or 1)
+            scaleFor = (tonumber(holoCow.scale) or 1) * (CFG.HOLO_COW_SCALE or 0.5)   -- (half size)
             ownLook = #holoCow.mats > 0
         elseif HOLO_MODELS[pick] then
             mesh = StaticFindObject(HOLO_MODELS[pick][1])
@@ -8312,6 +8312,7 @@ end)()
             W.reloadUntil = W.nextAt
             p.powerLabel = label .. "  reloading"
             if state.gunReloadSound then pcall(state.gunReloadSound, n, pawn, g.reload) end
+            if state.handGunAnim then pcall(state.handGunAnim, i, "reload") end
             return
         end
         if W.burstLeft <= 0 then W.burstLeft = math.random(g.salvoMin, g.salvoMax) end
@@ -8389,6 +8390,7 @@ end)()
         local ia = state.trAmmo or "Off"
         local bottomless = not opt and (ia == "On" or ia == "Both players" or (ia == "Player 1 only" and i == 1) or (ia == "Player 2 only" and i == 2))
         if not bottomless then W.shots = W.shots + 1 end
+        if state.handGunAnim then pcall(state.handGunAnim, i, "shoot") end
         W.burstLeft = W.burstLeft - 1
         -- between bursts a short pause, like the enemy's own rhythm
         W.nextAt = now + ((W.burstLeft > 0) and g.gap or math.max(g.gap * 3, 0.35))
@@ -8503,6 +8505,87 @@ end)()
         return nil, names
     end
     local hand = {}   -- [slot] = { actor, sk, gun, muzzle, hidden = { weapon actors } }
+    -- The guns' own animations (the Majestic rifle opening up and spinning as it fires, the
+    -- shotgun's pump, a reload): the soldiers' guns play them on the gun model when they shoot.
+    -- Each gun's animations are found once, the first time the gun's in Crypto's hand and they
+    -- are loaded (by its skeleton, among every animation the game has loaded), written to
+    -- gun_anims.txt and loaded in the main menu from then on. Played on the gun in his hand.
+    local GA_FILE = "ue4ss/Mods/OverkillCoop/gun_anims.txt"
+    local gunAnims = {}
+    pcall(function()
+        local f = io.open(GA_FILE, "r")
+        if not f then return end
+        for line in f:lines() do
+            local g, k, pth = line:match("^(%S+)%s+(%S+)%s+(/%S+)")
+            if g then gunAnims[g] = gunAnims[g] or {}; gunAnims[g][k] = pth; if state.bankAdd then state.bankAdd(pth) end end
+        end
+        f:close()
+    end)
+    local function saveGunAnims()
+        local f = io.open(GA_FILE, "w")
+        if not f then return end
+        for g, t in pairs(gunAnims) do for k, pth in pairs(t) do f:write(g .. " " .. k .. " " .. pth .. "\n") end end
+        f:close()
+    end
+    local searched = {}
+    local function findGunAnims(gunName, sk)
+        if gunAnims[gunName] and gunAnims[gunName].shoot then return end
+        if searched[gunName] and os.clock() - searched[gunName] < 300 then return end
+        searched[gunName] = os.clock()
+        local skel = nil
+        pcall(function() skel = sk.SkeletalMesh.Skeleton end)
+        if not valid(skel) then return end
+        local sk0 = OK.keyOf(skel)
+        local found = gunAnims[gunName] or {}
+        for _, an in ipairs(FindAllOf("AnimSequence") or {}) do
+            local okS, s2 = pcall(function() return an.Skeleton end)
+            if okS and valid(s2) and OK.keyOf(s2) == sk0 then
+                local nm = (OK.shortName(an) or ""):lower()
+                local full = nil
+                pcall(function() full = tostring(an:GetFullName()):match("^%S+%s+(/%S+)$") end)
+                if full then
+                    local kind = (nm:find("reload") and "reload") or ((nm:find("shoot") or nm:find("fire") or nm:find("open")) and "shoot") or (nm:find("spin") and "spin") or nil
+                    if kind and not found[kind] then found[kind] = full end
+                end
+            end
+        end
+        if next(found) then
+            gunAnims[gunName] = found
+            saveGunAnims()
+            local l = {}
+            for k, v in pairs(found) do l[#l + 1] = k .. " " .. (v:match("[^/]+$") or v) end
+            wlog("Hand guns: %s's own animations: %s", gunName, table.concat(l, ", "))
+        elseif not state.gunAnimNone then
+            state.gunAnimNone = {}
+        end
+        if not next(found) and not (state.gunAnimNone or {})[gunName] then
+            state.gunAnimNone = state.gunAnimNone or {}
+            state.gunAnimNone[gunName] = true
+            wlog("Hand guns: %s has no animations loaded yet (they load with the soldiers who carry it)", gunName)
+        end
+    end
+    -- what = "shoot" or "reload": played on the gun in that player's hand
+    state.handGunAnim = function(i, what)
+        if CFG.HAND_GUN_ANIMS == false then return end
+        local h = hand[i]
+        if not (h and valid(h.sk)) then return end
+        findGunAnims(h.gun, h.sk)
+        local t = gunAnims[h.gun]
+        local pth = t and (t[what] or (what == "shoot" and t.spin))
+        if not pth then return end
+        local an = StaticFindObject(pth)
+        if not valid(an) then return end
+        local now = os.clock()
+        -- (a shot while the last shot's animation still runs: it's let run, not restarted)
+        if what == "shoot" and h.animUntil and now < h.animUntil and h.animWhat == "shoot" then return end
+        local okP = pcall(function() h.sk:PlayAnimation(an, false) end)
+        if okP then
+            local len = 0.4
+            pcall(function() len = an.SequenceLength or len end)
+            h.animUntil, h.animWhat = now + math.max(0.1, len * 0.8), what
+            if valid(h.sk2) then pcall(function() h.sk2:PlayAnimation(an, false) end) end
+        end
+    end
     local function dropHandGun(i)
         local h = hand[i]
         hand[i] = nil
