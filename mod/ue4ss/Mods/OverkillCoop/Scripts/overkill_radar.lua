@@ -17,7 +17,7 @@ local subObj, getPawn = OK.subObj, OK.getPawn
 local function rlog(fmt, ...) log("Radar: " .. fmt, ...) end
 local function keyOf(o) local k = nil; pcall(function() k = tostring(o:GetAddress()) end); return k end
 
-local R = { mode = CFG.OWN_RADARS_DEFAULT or "On", radars = {}, objs = {}, objsAt = -10, logged = {} }
+local R = { mode = CFG.OWN_RADARS_DEFAULT or "Off", radars = {}, objs = {}, objsAt = -10, logged = {} }
 
 local function players()
     local out = { { slot = 1, pc = OK.player1Controller() } }
@@ -397,9 +397,47 @@ OK.addTickJob("ownRadarTurn", 0.0, function()
     end
 end)
 
+-- The game's own radars (the default now): they worked for both players until someone
+-- boosted, used the jetpack, got in or out of the saucer, or the game handed the "main
+-- player" to the other one. Each time one of those happens, every radar is looked at again and
+-- hooked back up (the radar feed decides afresh whether it is connected or needs feeding).
+local watch = { last = {} }
+OK.onWorldChange(function() watch.last = {} end)
+OK.addTickJob("radarRehook", 0.1, function()
+    if R.mode == "On" then return end
+    local ps = players()
+    if #ps < 2 then return end
+    local why = nil
+    local gs = FindFirstOf("GameStateBase")
+    local mk = nil
+    pcall(function() mk = keyOf(gs.m_pLastKnownPrimaryPlayerPawn) end)
+    if mk ~= watch.last.main then if watch.last.main ~= nil then why = "the main player changed" end; watch.last.main = mk end
+    for _, p in ipairs(ps) do
+        local pawn = getPawn(p.pc)
+        local pk = valid(pawn) and keyOf(pawn) or "-"
+        local ufo = false
+        pcall(function() ufo = OK.nameOf(pawn):find("UFO", 1, true) ~= nil end)
+        local jet, dash = false, false
+        pcall(function() local v = pawn.Mesh:GetAnimInstance().m_pVariables; jet = v.m_bJetpackDeployed == true; dash = v.m_bDashing == true end)
+        local sig = pk .. (ufo and "U" or "") .. (jet and "J" or "") .. (dash and "D" or "")
+        local was = watch.last[p.slot]
+        if was and was ~= sig then
+            why = why or string.format("Player %d %s", p.slot, (ufo and "is in the saucer") or (jet and "used the jetpack") or (dash and "boosted") or "changed body or landed")
+        end
+        watch.last[p.slot] = sig
+    end
+    if why then
+        -- (once now and once just after, when the game has finished its own switch)
+        if state.resetRadarState then pcall(state.resetRadarState) end
+        OK.later(0.6, "radarRehookAgain", function() if state.resetRadarState then pcall(state.resetRadarState) end end)
+        watch.n = (watch.n or 0) + 1
+        if watch.n <= 10 or watch.n % 50 == 0 then rlog("radars hooked up again (%s)", why) end
+    end
+end)
+
 state.trainerExtras = state.trainerExtras or {}
 state.trainerExtras[#state.trainerExtras + 1] = {
-    key = "w_ownradar", page = 4, label = "Radars: each player's own (blips around that player)", options = { "On", "Off" },
+    key = "w_ownradar", page = 4, label = "Radars: the mod's own drawing for each player (instead of the game's, re-hooked)", options = { "Off", "On" },
     get = function() return R.mode end,
     set = function(v) R.mode = v; rlog("each player's own: %s", v) end }
 

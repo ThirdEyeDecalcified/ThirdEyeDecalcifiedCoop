@@ -5265,7 +5265,8 @@ end
 local barsLogged = false
 local function barsTick()
     local p1 = player1Controller()
-    if not (CFG.PLAYER_BARS and valid(state.p2) and valid(p1)) or state.barPlace == "Game's own only" then
+    if not (CFG.PLAYER_BARS and valid(state.p2) and valid(p1)) or state.barPlace == "Game's own only"
+       or (state.barPlace or ""):find("game look", 1, true) then
         if next(bars) then removeBars(); setSharedHealthVisible(true) end
         return
     end
@@ -5344,6 +5345,39 @@ local function barsTick()
     if CFG.HIDE_SHARED_HEALTH then setSharedHealthVisible(false) end
 end
 addTickJob("playerBars", 0.1, barsTick)
+-- "Game's spot, each player's own (game look)": every player's own HUD keeps the game's shield
+-- bar where it always is, and the mod fills each one with that player's own shield (the game
+-- filled every copy from the main player's). Players 3 and 4 too.
+;(function()
+    local prev, logged = {}, false
+    onWorldChange(function() prev = {} end)
+    addTickJob("gameLookBars", 0.0, function()
+        if not (CFG.PLAYER_BARS and valid(state.p2)) or not (state.barPlace or ""):find("game look", 1, true) then return end
+        local pcs = { player1Controller(), state.p2, state.extraPlayers and state.extraPlayers[3], state.extraPlayers and state.extraPlayers[4] }
+        for slot, pc in ipairs(pcs) do
+            if valid(pc) then
+                local sh = shieldRatio(getPawn(pc))
+                local hex = findHexMaterial(pc)
+                if sh and hex then
+                    for _, hud in ipairs(hudWidgetsOf(pc)) do
+                        local st = subObj(hud, "BPW_UI_HUDPlayerStats")
+                        local live = st and subObj(st, "MatInstance_Shield")
+                        if live then
+                            pcall(function() if not st:IsVisible() then st:SetVisibility(4) end end)
+                            local p0 = prev[slot] or sh
+                            if sh >= p0 then p0 = sh else p0 = math.max(sh, p0 - (CFG.BAR_DRAIN_PER_TICK or 0.01) / 3) end
+                            prev[slot] = p0
+                            pcall(function() live:SetScalarParameterValue(FName(hex.param), sh) end)
+                            pcall(function() live:SetScalarParameterValue(FName("PercentPrevious"), p0) end)
+                            pcall(function() live:SetScalarParameterValue(FName("PercentPreviousGlow"), p0) end)
+                            if not logged then logged = true; log("Player bars: game look, each player's own shield in the game's own bar (%s)", hex.param) end
+                        end
+                    end
+                end
+            end
+        end
+    end)
+end)()
 
 -- Each HUD's own shield bar (the game's hexagons, in their usual spot) shows ITS player's
 -- shield: the game feeds both from Player 1, so we set it ourselves every frame.
@@ -5680,7 +5714,7 @@ do
         if copy and valid(copy) then pcall(function() copy:SetVisibility(1) end) end
         copyTarget = nil
     end
-    addTickJob("p2MarkerFollow", 0.0, function()
+    addTickJob("p2MarkerFollow", CFG.P2_MARKER_EVERY or 0.033, function()
         if not (CFG.P2_MARKER_FOLLOW and valid(state.p2)) then
             if copy and valid(copy) then pcall(function() copy:RemoveFromParent() end) end
             copy = nil
@@ -6246,7 +6280,7 @@ do
     local function hide()
         if copy and valid(copy) then pcall(function() copy:SetVisibility(1) end) end
     end
-    addTickJob("p2ZapBracket", 0.0, function()
+    addTickJob("p2ZapBracket", 0.05, function()
         if not (CFG.P2_ZAP_BRACKET and valid(state.p2)) then
             if copy and valid(copy) then pcall(function() copy:RemoveFromParent() end) end
             copy = nil
@@ -7119,7 +7153,7 @@ do
         end
         return nil
     end
-    addTickJob("partnerMarkers", 0, function()
+    addTickJob("partnerMarkers", CFG.PARTNER_MARKER_EVERY or 0.033, function()
         local players = { player1Controller(), state.p2 }
         if not (CFG.PARTNER_MARKERS and valid(players[1]) and valid(players[2])) then
             for k, t in pairs(tags) do if valid(t.widget) then pcall(function() t.widget:RemoveFromParent() end) end tags[k] = nil end
@@ -7242,7 +7276,7 @@ do
     local lastHit = {}     -- slot -> time of last loss
     local lastVal = {}     -- slot -> shield + health last tick
     local touched = false
-    addTickJob("ownVignette", 0, function()
+    addTickJob("ownVignette", 0.05, function()
         if not (CFG.OWN_DAMAGE_VIGNETTE and valid(state.p2)) then
             if touched then   -- back to one player: give Player 1 the normal red screen again
                 touched = false
@@ -7276,7 +7310,7 @@ end
 local radarState = {}   -- radar widget address -> "native" (reconnected itself) or "fed"
 onWorldChange(function() radarState = {} end); state.onP2Leave(function() radarState = {} end)
 state.resetRadarState = function() radarState = {} end
-addTickJob("radarFeed", 0, function()
+addTickJob("radarFeed", CFG.RADAR_FEED_EVERY or 0.05, function()
     -- keeps running after Player 2 leaves: the moved HUD stays disconnected until the level reloads
     if valid(state.p2) then state.hudMoved = true end
     if not (CFG.RADAR_FEED and state.hudMoved) then return end
@@ -7388,7 +7422,7 @@ do
     local probeSince = {}   -- probe address -> when it was first seen sitting on Player 2
     local probeLogged = {}
     onWorldChange(function() probeSince = {}; probeLogged = {} end); state.onP2Leave(function() probeSince = {}; probeLogged = {} end)
-    addTickJob("p2Pickups", 0.2, function()
+    addTickJob("p2Pickups", 0.3, function()
         if not (CFG.P2_PICKUPS and valid(state.p2)) then return end
         local p2pawn, p1pawn = getPawn(state.p2), getPawn(player1Controller())
         if not (valid(p2pawn) and valid(p1pawn)) then return end
@@ -11540,7 +11574,7 @@ end)()
     -- Player 2's gun and mind powers share one aim target; when that is a prop (what PK is
     -- aimed at), the Zap-O-Matic went for it. Clear it for the zap while it's not a person.
     local charCls = nil
-    addTickJob("p2ZapNoProps", 0.0, function()
+    addTickJob("p2ZapNoProps", 0.05, function()
         if not (CFG.P2_ZAP_NO_PROPS and valid(state.p2)) then return end
         local pawn = getPawn(state.p2)
         local eq = subObj(pawn, "m_pEquipmentManagerComponent")

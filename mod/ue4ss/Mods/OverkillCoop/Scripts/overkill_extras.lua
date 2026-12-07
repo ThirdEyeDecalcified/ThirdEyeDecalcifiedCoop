@@ -445,7 +445,7 @@ add({ key = "x_p2skin", page = 3, p2only = true, show = function() return false 
 ------------------------------------------------------------------------------------------
 -- two players: each player's own bar by the split line (the default), unless picked otherwise
 state.barPlace = state.barPlace or "By the split line"
-add({ key = "x_bars", page = 3, label = "Split-screen shield bars", options = { "By the split line", "Outer edges", "Game's own only" },
+add({ key = "x_bars", page = 3, label = "Split-screen shield bars", options = { "By the split line", "Outer edges", "Game's spot, each player's own (game look)", "Game's own only" },
     get = function() return state.barPlace or "By the split line" end,
     set = function(v) state.barPlace = v end })
 add({ key = "x_meter", page = 3, label = "Concentration meter colours", options = { "Cyan & white", "Classic yellow" },

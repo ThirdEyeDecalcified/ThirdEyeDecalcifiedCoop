@@ -9052,7 +9052,7 @@ end)()
         return CFG.GUN_RETICLE or RET.default
     end
     local retShown, xhHidden = {}, {}
-    OK.addTickJob("gunSlotReticle", 0.0, function()
+    OK.addTickJob("gunSlotReticle", CFG.GUN_RETICLE_EVERY or 0.033, function()
         for i, pc in ipairs(controllers()) do
             local p = P[i]
             local pawn = getPawn(pc)

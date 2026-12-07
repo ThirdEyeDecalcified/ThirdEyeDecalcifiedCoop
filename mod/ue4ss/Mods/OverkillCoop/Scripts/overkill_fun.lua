@@ -41,6 +41,11 @@ local function wx() return state.wx or {} end
 local function controllers()
     local list = { OK.player1Controller() }
     if valid(state.p2) then list[#list + 1] = state.p2 end
+    -- (Players 3 and 4 too: waking, the real-scan and the rest of this file cover them)
+    for s = 3, 4 do
+        local xp = state.extraPlayers and state.extraPlayers[s]
+        if valid(xp) then list[#list + 1] = xp end
+    end
     return list
 end
 local function locOf(a)
@@ -2135,7 +2140,7 @@ end)()
         end
         return comps[OK.keyOf(n)]
     end
-    OK.addTickJob("wakeNear", 1.0, function()
+    OK.addTickJob("wakeNear", 1.5, function()
         if W.mode ~= "On" then
             for k, c in pairs(locked) do if valid(c) then pcall(function() c:SetLODEnabled(true) end) end; locked[k] = nil end
             return
@@ -2202,6 +2207,105 @@ end)()
             local nl = 0
             for _ in pairs(locked) do nl = nl + 1 end
             flog("Wake: %d knocked awake, %d switched on by hand, %d newly kept real, %d let go (%d kept real now)", knocked, byHand, newLocks, freed, nl)
+        end
+    end)
+end)()
+
+------------------------------------------------------------------------------------------
+-- People's health bars on every player's screen. Each person's bar is the game's own little
+-- widget, drawn on one player's screen only (its "owner player"); the other players never
+-- saw it. A copy of the same widget (the game's own look) is put on each other player's
+-- screen over that person, with the same fill and fade, while the original shows.
+------------------------------------------------------------------------------------------
+;(function()
+    local M = { mode = CFG.NPC_BARS_ALL ~= false and "On" or "Off", copies = {}, scanAt = 0, shown = {} }
+    add({ key = "w_npcbars", page = P_WORLD or 4, label = "People's health bars on every player's screen", options = { "On", "Off" },
+        get = function() return M.mode end, set = function(v) M.mode = v end })
+    local function allPcs()
+        local out = {}
+        for s = 1, 4 do local pc = slotPc(s); if valid(pc) then out[#out + 1] = pc end end
+        return out
+    end
+    local function drop(key)
+        for _, c in pairs(M.copies[key] or {}) do if valid(c.w) then pcall(function() c.w:RemoveFromParent() end) end end
+        M.copies[key] = nil
+    end
+    OK.onWorldChange(function() M.copies, M.shown = {}, {} end)
+    OK.addTickJob("npcBarsMirror", 0.033, function()
+        local pcs = allPcs()
+        if M.mode ~= "On" or #pcs < 2 then
+            for k in pairs(M.copies) do drop(k) end
+            return
+        end
+        local now = os.clock()
+        -- (which bars are up: looked for 4 times a second)
+        if now >= M.scanAt then
+            M.scanAt = now + 0.25
+            local shown = {}
+            for _, n in ipairs(wx().npcList and wx().npcList() or {}) do
+                if valid(n) then
+                    local comp = subObj(n, "m_pHealthBarComponent")
+                    if comp then
+                        local okW, w = pcall(function() return comp:GetUserWidgetObject() end)
+                        if okW and valid(w) then
+                            local vis, op = false, 0
+                            pcall(function() vis = w:IsVisible(); op = w:GetRenderOpacity() end)
+                            if vis and op > 0.02 then shown[OK.keyOf(n)] = { n = n, comp = comp, w = w } end
+                        end
+                    end
+                end
+            end
+            M.shown = shown
+            for k in pairs(M.copies) do if not shown[k] then drop(k) end end
+        end
+        local wbl = StaticFindObject("/Script/UMG.Default__WidgetBlueprintLibrary")
+        for k, e in pairs(M.shown) do
+            if not (valid(e.n) and valid(e.w) and valid(e.comp)) or (state.deadChar and state.deadChar(e.n)) then
+                drop(k); M.shown[k] = nil
+            else
+                local ownerLP = nil
+                pcall(function() ownerLP = OK.keyOf(e.comp:GetOwnerPlayer()) end)
+                local pct, op = nil, 1
+                pcall(function() pct = e.w.Bar_NPCHP.Percent end)
+                pcall(function() op = e.w:GetRenderOpacity() end)
+                local at = nil
+                pcall(function() at = e.comp:K2_GetComponentLocation() end)
+                M.copies[k] = M.copies[k] or {}
+                for _, pc in ipairs(pcs) do
+                    local lpk = nil
+                    pcall(function() lpk = OK.keyOf(pc.Player) end)
+                    if lpk and lpk ~= ownerLP and at then
+                        local ck = lpk
+                        local c = M.copies[k][ck]
+                        if not (c and valid(c.w)) then
+                            local okC, w2 = pcall(function() return wbl:Create(OK.getWorld(), e.w:GetClass(), pc) end)
+                            if okC and valid(w2) then
+                                pcall(function() w2:AddToPlayerScreen(5) end)
+                                pcall(function() w2:SetAlignmentInViewport({ X = 0.5, Y = 0.5 }) end)
+                                pcall(function() w2:SetVisibility(4) end)
+                                -- (told whose bar it is: its fill is bound to that person's health)
+                                pcall(function() w2:SetWidgetComponent(e.comp) end)
+                                pcall(function() w2:ShowWidget() end)
+                                c = { w = w2 }
+                                M.copies[k][ck] = c
+                                if not M.logged then M.logged = true; flog("People's health bars: copies on the other players' screens (%s)", OK.shortName(e.w:GetClass()) or "?") end
+                            end
+                        end
+                        if c and valid(c.w) then
+                            local out = {}
+                            local okP, on = pcall(function() return pc:ProjectWorldLocationToScreen(at, out, true) end)
+                            if okP and on and type(out.X) == "number" then
+                                pcall(function() c.w:SetPositionInViewport({ X = out.X, Y = out.Y }, true) end)
+                                if c.pct ~= pct and pct then pcall(function() c.w.Bar_NPCHP:SetPercent(pct) end); c.pct = pct end
+                                if c.op ~= op then pcall(function() c.w:SetRenderOpacity(op) end); c.op = op end
+                                if c.hidden then pcall(function() c.w:SetVisibility(4) end); c.hidden = false end
+                            elseif not c.hidden then
+                                pcall(function() c.w:SetVisibility(1) end); c.hidden = true
+                            end
+                        end
+                    end
+                end
+            end
         end
     end)
 end)()
