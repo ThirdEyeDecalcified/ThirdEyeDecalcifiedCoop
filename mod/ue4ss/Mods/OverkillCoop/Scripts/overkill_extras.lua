@@ -980,7 +980,7 @@ feature("f_coop", "Co-op extras (revive, shared pickups, tags, own shield bars, 
 ------------------------------------------------------------------------------------------
 ;(function()
     local NOW = "(as now)"
-    add({ key = "x_skinshuffle", page = 13, label = "Shuffle everyone's look (also Ctrl+Shift+L)", options = { "-", "Shuffle now", "Skins + own colour style (F9)", "Skins + everyone's colours the same (Shift+F9)" },
+    add({ key = "x_skinshuffle", page = 13, label = "Shuffle everyone's look (also Ctrl+Shift+L)", options = { "-", "Shuffle now", "Skins + own colour style (7 / F9)", "Skins + everyone's colours the same (8)" },
         get = function() return "-" end,
         set = function(v)
             if v == "Shuffle now" and state.shuffleLooks then state.shuffleLooks()

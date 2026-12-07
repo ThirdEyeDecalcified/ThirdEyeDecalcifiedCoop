@@ -3811,9 +3811,9 @@ state.shuffleLooks = function()
     log("Looks shuffled (F6)")
 end
 -- Two more shuffles, a new random skin for every player each time, then:
---   "full": each player one random colour style over their whole skin (F9)
+--   "full": each player one random colour style over their whole skin (F9 or 7)
 --   "same": every player the SAME colour style, and the next press moves to the next style
---           in the list, so the look shifts each time (Shift+F9)
+--           in the list, so the look shifts each time (8)
 state.shuffleStyleIdx = 0
 state.shuffleLooksMode = function(mode)
     local list = loadSkinList()
@@ -3846,7 +3846,7 @@ state.shuffleLooksMode = function(mode)
         later((CFG.SHUFFLE_COLOUR_DELAY or 1.2) + (n - 1) * (CFG.SHUFFLE_COLOUR_GAP or 0.1), "shuffleStyle" .. n, fn)
     end
     if state.toast then pcall(state.toast, mode == "same" and ("Everyone: " .. tostring(shared)) or "Random skins and colour styles", 2) end
-    log("Looks shuffled (%s)%s", mode == "same" and "Shift+F9, same colours" or "F9, own colours", shared and (": " .. tostring(shared)) or "")
+    log("Looks shuffled (%s)%s", mode == "same" and "8, same colours" or "F9 / 7, own colours", shared and (": " .. tostring(shared)) or "")
 end
 if Key.L then pcall(state.realBind or RegisterKeyBind, Key.L, { ModifierKey.CONTROL, ModifierKey.SHIFT }, function() runGame("shuffle", function() pcall(state.shuffleLooks) end) end) end
 local boundNames = {}
@@ -13365,10 +13365,22 @@ end)()
             if ok then names[#names + 1] = e[1] .. " " .. e[2] end
         end
     end
-    -- Shift+F9: everyone the same colour style, a new one each press
-    pcall(bind, Key.F9, { ModifierKey.SHIFT }, function()
-        runGame("shuffleSame", function() if state.shuffleLooksMode then pcall(state.shuffleLooksMode, "same") end end)
-    end)
-    names[#names + 1] = "Shift+F9 shuffle skins, everyone's colours the same (next style each press)"
+    -- 7 / 8 on the keyboard's top row (not the number pad): 7 = random skins + each player's
+    -- own colour style (same as F9), 8 = random skins + everyone the same colour style, the
+    -- next style each press. (Not with Ctrl / Shift / Alt held.)
+    for _, e in ipairs({ { "SEVEN", "7", "full", "own colour styles" }, { "EIGHT", "8", "same", "everyone's colours the same (next style each press)" } }) do
+        if Key[e[1]] ~= nil then
+            local ok = pcall(bind, Key[e[1]], function()
+                runGame("shuffleKey" .. e[2], function()
+                    local pc = player1Controller()
+                    for _, m in ipairs({ "LeftControl", "RightControl", "LeftShift", "RightShift", "LeftAlt", "RightAlt" }) do
+                        if valid(pc) and kbDown(pc, m) then return end
+                    end
+                    if state.shuffleLooksMode then pcall(state.shuffleLooksMode, e[3]) end
+                end)
+            end)
+            if ok then names[#names + 1] = e[2] .. " shuffle skins, " .. e[4] end
+        end
+    end
     log("F keys: %s", table.concat(names, " | "))
 end)()
