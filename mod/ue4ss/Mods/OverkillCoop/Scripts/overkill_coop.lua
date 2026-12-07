@@ -11673,6 +11673,7 @@ state.radarReport = function()
         end)
         log("  game's primary player: %s (%s)", shortName(pp), who)
     end)
+    if state.realScan then pcall(state.realScan) end
     -- what Crypto's animation is told (P1's left arm stayed raised: which of these is stuck)
     for i, pc in ipairs({ player1Controller(), state.p2 }) do
         pcall(function()

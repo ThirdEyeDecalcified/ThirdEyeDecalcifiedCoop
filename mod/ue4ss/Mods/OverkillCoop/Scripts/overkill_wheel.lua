@@ -8669,12 +8669,14 @@ end)()
             -- (from a little above, looking down: below the horizon nothing is drawn (black, which
             -- is see-through on the HUD); above it the sky is blue, which was the light half.
             -- Looking up filled the whole picture with sky)
-            local pit = math.rad(CFG.GUN_PREVIEW_PITCH or -30)
+            local pit = math.rad(CFG.GUN_PREVIEW_PITCH or 0)
             local ca = world:SpawnActor(StaticFindObject("/Script/Engine.SceneCapture2D"),
                 { X = at.X, Y = at.Y - dist * math.cos(pit), Z = at.Z - dist * math.sin(pit) }, { Pitch = math.deg(pit), Yaw = 90, Roll = 0 })
             local cc = ca.CaptureComponent2D
             cc.TextureTarget = rt
-            cc.CaptureSource = CFG.GUN_PREVIEW_SOURCE or 2   -- the final picture's colours (tone-mapped)
+            -- (the gun's own surface colours, no lighting and no sky: nothing is drawn behind it,
+            -- so the background is black, which is see-through on the HUD)
+            cc.CaptureSource = CFG.GUN_PREVIEW_SOURCE or 7
             -- (a fixed brightness: left to adapt, the picture went solid white)
             pcall(function()
                 local pp = cc.PostProcessSettings

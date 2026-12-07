@@ -855,6 +855,9 @@ end)()
         console("bfg.Crowd.AllowHibernate " .. (all and "0" or "1"))
         console("bfg.Crowd.DisableCameraChecks " .. (all and "1" or "0"))
         console("bfg.ActorActivation.ForceAllActiveState " .. (all and "1" or "0"))
+        -- (and effects: none culled, full detail, whichever player is near)
+        console("FX.AllowCulling " .. (all and "0" or "1"))
+        console("r.ParticleLODBias " .. (all and "-1" or "0"))
         if want < 0 then
             console("bfg.Crowd.LightWeightActors 0")
         else
@@ -1980,4 +1983,110 @@ end)()
             end
         end
     end)
+end)()
+
+------------------------------------------------------------------------------------------
+-- Real-scan (in every snapshot, two or more players): what differs between the people, cars
+-- and effects near the game's main player and those near the other player. Several of each
+-- near each player are read the same way, and every reading whose usual value differs
+-- between the two sides is written down: that's what the game does only around the main
+-- player, and what the mod can then switch on for everyone.
+------------------------------------------------------------------------------------------
+;(function()
+    local function majority(vals)
+        local c, best, bn = {}, nil, 0
+        for _, v in ipairs(vals) do c[v] = (c[v] or 0) + 1; if c[v] > bn then best, bn = v, c[v] end end
+        return best, bn, #vals
+    end
+    local function b(fn) local ok, v = pcall(fn); if not ok then return "?" end; return tostring(v) end
+    local READ = {
+        people = {
+            hidden = function(a) return b(function() return a:IsHidden() end) end,
+            tick = function(a) return b(function() return a:IsActorTickEnabled() end) end,
+            meshVisible = function(a) return b(function() return a.Mesh:IsVisible() end) end,
+            meshTick = function(a) return b(function() return a.Mesh:IsComponentTickEnabled() end) end,
+            collision = function(a) return b(function() return a:GetActorEnableCollision() end) end,
+            moveMode = function(a) return b(function() return a.CharacterMovement.MovementMode end) end,
+            moveTick = function(a) return b(function() return a.CharacterMovement:IsComponentTickEnabled() end) end,
+            controller = function(a) return b(function() return valid(a:GetController()) end) end,
+            brainRunning = function(a) return b(function() return a:GetController().BrainComponent:IsRunning() end) end,
+            timeDilation = function(a) return b(function() return math.floor((a.CustomTimeDilation or 1) * 100) / 100 end) end,
+            animUpdate = function(a) return b(function() return a.Mesh.VisibilityBasedAnimTickOption end) end,
+            lod = function(a) return b(function() return a.Mesh:GetPredictedLODLevel() end) end,
+        },
+        cars = {
+            hidden = function(a) return b(function() return a:IsHidden() end) end,
+            tick = function(a) return b(function() return a:IsActorTickEnabled() end) end,
+            riders = function(a) return b(function() local out = {}; a:GetAttachedActors(out); local n = 0; for _ in pairs(out) do n = n + 1 end; return math.min(n, 3) end) end,
+            physics = function(a) return b(function() return a:K2_GetRootComponent():IsSimulatingPhysics(FName("None")) end) end,
+            collision = function(a) return b(function() return a:GetActorEnableCollision() end) end,
+            timeDilation = function(a) return b(function() return math.floor((a.CustomTimeDilation or 1) * 100) / 100 end) end,
+        },
+        effects = {
+            active = function(c) return b(function() return c:IsActive() end) end,
+            visible = function(c) return b(function() return c:IsVisible() end) end,
+            tick = function(c) return b(function() return c:IsComponentTickEnabled() end) end,
+            hiddenInGame = function(c) return b(function() return c.bHiddenInGame end) end,
+            lodLevel = function(c) return b(function() return c.LODLevel end) end,
+            significant = function(c) return b(function() return c:GetCurrentSignificance() end) end,
+        },
+    }
+    local function nearest(list, at, n, maxD)
+        local picks = {}
+        for _, a in ipairs(list) do
+            local l = nil
+            pcall(function() l = a:K2_GetActorLocation() end)
+            if not l then pcall(function() l = a:K2_GetComponentLocation() end) end
+            if l then
+                local d = (l.X - at.X) ^ 2 + (l.Y - at.Y) ^ 2 + (l.Z - at.Z) ^ 2
+                if d < maxD * maxD then picks[#picks + 1] = { a = a, d = d } end
+            end
+        end
+        table.sort(picks, function(x, y) return x.d < y.d end)
+        local out = {}
+        for k = 1, math.min(n, #picks) do out[k] = picks[k].a end
+        return out
+    end
+    state.realScan = function()
+        local locs = playerLocs()
+        if #locs < 2 then return end
+        local gs = FindFirstOf("GameStateBase")
+        local mainK = nil
+        pcall(function() mainK = OK.keyOf(gs.m_pLastKnownPrimaryPlayerPawn) end)
+        local mainAt, otherAt = nil, nil
+        for _, pl in ipairs(locs) do
+            if OK.keyOf(pl.pawn) == mainK then mainAt = pl.l elseif not otherAt then otherAt = pl.l end
+        end
+        if not (mainAt and otherAt) then log("  real-scan: main player not among the players"); return end
+        local pools = {}
+        pcall(function()
+            local mine = {}
+            for _, pl in ipairs(locs) do mine[OK.keyOf(pl.pawn)] = true end
+            local ppl = {}
+            for _, n in ipairs(wx().npcList and wx().npcList() or {}) do if valid(n) and not mine[OK.keyOf(n)] then ppl[#ppl + 1] = n end end
+            pools.people = ppl
+        end)
+        pools.cars = (FindAllOf("BFGBasicVehicle") or {})
+        pcall(function()
+            local fx = {}
+            for _, c in ipairs(FindAllOf("ParticleSystemComponent") or {}) do if valid(c) then fx[#fx + 1] = c end end
+            pools.effects = fx
+        end)
+        for _, kind in ipairs({ "people", "cars", "effects" }) do
+            local list = pools[kind] or {}
+            local A = nearest(list, mainAt, 8, 4000)
+            local B = nearest(list, otherAt, 8, 4000)
+            local diffs = {}
+            for field, fn in pairs(READ[kind]) do
+                local va, vb = {}, {}
+                for _, x in ipairs(A) do va[#va + 1] = fn(x) end
+                for _, x in ipairs(B) do vb[#vb + 1] = fn(x) end
+                local ma, na, ta = majority(va)
+                local mb, nb, tb = majority(vb)
+                if ma ~= mb then diffs[#diffs + 1] = string.format("%s %s(%d/%d) vs %s(%d/%d)", field, tostring(ma), na, ta, tostring(mb), nb, tb) end
+            end
+            table.sort(diffs)
+            log("  real-scan %s (%d near main player / %d near the other): %s", kind, #A, #B, #diffs > 0 and table.concat(diffs, " | ") or "no difference found")
+        end
+    end
 end)()
