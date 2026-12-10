@@ -3355,6 +3355,12 @@ if state.bankAdd then
     -- (the women's skeleton can't play the men's swing: their closest move, a shove forward)
     state.bankAdd(CFG.HYSTERIA_SWING_F or "/Game/Animation/Characters/_human_animations/female/generic_actions/F_bump_F_01.F_bump_F_01")
     state.bankAdd("/Game/Blueprints/Behaviour/BehaviorTrees/Civilian/BT_Civilian_SimpleAttack.BT_Civilian_SimpleAttack")
+    for _, k in ipairs({ "cop", "farmer", "farmerswife", "majestic", "psimutant", "ruralfemale", "scientist", "soldier" }) do
+        state.bankAdd("/Game/Audio/Cues/VO/v_behav_zapped_" .. k .. "_cue.v_behav_zapped_" .. k .. "_cue")
+    end
+    for _, k in ipairs({ "cop", "farmer", "female", "majestic", "psimutant", "scientist", "soldier" }) do
+        state.bankAdd("/Game/Audio/Cues/VO/v_behav_zappedend_" .. k .. "_cue.v_behav_zappedend_" .. k .. "_cue")
+    end
 end
 local function goBerserk(n, by, depth)
     local key = OK.keyOf(n)
@@ -7146,6 +7152,22 @@ end)()
                                 after(1.5, function() if valid(t) then pcall(function() local c = t:GetController(); c.BrainComponent:RestartLogic() end) end end)
                             end)
                             if not state.ballFloatLogged then state.ballFloatLogged = true; wlog("Ball Lightning: %s floats away (limp when hit: %s)", OK.shortName(t:GetClass()) or "?", tostring(isLimp(t))) end
+                            -- (their zapped cry, as the Zap-O-Matic gets out of them, while they float;
+                            -- its end cry when they drop)
+                            local cn = OK.nameOf(t:GetClass())
+                            local kind = (cn:find("Cop", 1, true) and "cop") or (cn:find("Soldier", 1, true) and "soldier") or (cn:find("Majestic", 1, true) and "majestic")
+                                or (cn:find("Scientist", 1, true) and "scientist") or (cn:find("Mutant", 1, true) and "psimutant")
+                                or (cn:find("Female", 1, true) and (cn:find("Rural", 1, true) and "farmerswife" or "ruralfemale")) or "farmer"
+                            local VO = "/Game/Audio/Cues/VO/v_behav_zapped_" .. kind .. "_cue.v_behav_zapped_" .. kind .. "_cue"
+                            local endKind = (kind == "ruralfemale" or kind == "farmerswife") and "female" or kind
+                            local VOEND = "/Game/Audio/Cues/VO/v_behav_zappedend_" .. endKind .. "_cue.v_behav_zappedend_" .. endKind .. "_cue"
+                            pcall(playSound, VO, locOf(t), 1.0)
+                            local cryAt = os.clock() + 1.4
+                            addJob("ballCry", function()
+                                if not valid(t) then return false end
+                                if os.clock() >= cryAt then cryAt = os.clock() + 1.4; pcall(playSound, VO, locOf(t), 1.0) end
+                                return os.clock() - f0 < fsecs - 0.3
+                            end, function() if valid(t) then pcall(playSound, VOEND, locOf(t), 1.0) end end)
                         end
                     else
                         hurt(t, CFG.BALL_LIGHTNING_CAR_DAMAGE or 120, pawn)
@@ -7452,10 +7474,14 @@ end)()
         -- animation, and a dance)
         local parts = { sk }
         if pick == "Woman (random)" and valid(state.holoWoman) then
+            wlog("Drone hologram woman: body made")
             local src = state.holoWoman
             local sk0 = src.Mesh
             local own = {}
-            pcall(function() own = OK.arrayToList(src:K2_GetComponentsByClass(StaticFindObject("/Script/Engine.SkeletalMeshComponent"))) or {} end)
+            -- (cut down after crashes: her body alone unless CFG.HOLO_WOMAN_PARTS)
+            if CFG.HOLO_WOMAN_PARTS == true then
+                pcall(function() own = OK.arrayToList(src:K2_GetComponentsByClass(StaticFindObject("/Script/Engine.SkeletalMeshComponent"))) or {} end)
+            end
             for _, c in ipairs(own) do
                 if valid(c) and OK.keyOf(c) ~= OK.keyOf(sk0) then
                     local m2 = nil
@@ -7474,7 +7500,11 @@ end)()
                     end
                 end
             end
-            local okC = pcall(function() sk:SetAnimationMode(1); sk:K2_SetAnimInstanceClass(sk0:GetAnimInstance():GetClass()) end)
+            -- (her animation class isn't copied any more: a person's animation on a plain model
+            -- may be what crashed)
+            local okC = false
+            if CFG.HOLO_WOMAN_ANIMCLASS == true then okC = pcall(function() sk:SetAnimationMode(1); sk:K2_SetAnimInstanceClass(sk0:GetAnimInstance():GetClass()) end) end
+            wlog("Drone hologram woman: %d piece(s), dance next", #parts)
             local dance = state.holoDance
             if not valid(dance) then
                 pcall(function()
@@ -7486,7 +7516,7 @@ end)()
             -- (only a dance made for her body: one from another body crashed the game)
             if valid(dance) and not animFits(state.holoWoman, dance) then dance = nil; danced = "the learned dance doesn't fit her body" end
             if valid(dance) then
-                local okM = pcall(function() sk:GetAnimInstance():Montage_Play(dance, 1, 0, 0, true) end)
+                local okM = pcall(function() sk:PlayAnimation(dance, true) end)
                 danced = okM and ("dancing " .. (OK.shortName(dance) or "")) or "the dance wouldn't play"
             end
             wlog("Drone hologram: %s, %d piece(s), animation %s, %s", OK.shortName(state.holoWoman:GetClass()) or "?", #parts, okC and "on" or "not set", danced)
@@ -8333,6 +8363,42 @@ end)()
             local h = headPoint(n)
             if h then pcall(function() a:HandleVectorChanged(FName("PSY TARGET LOCATION"), h) end) end
             if h then pcall(function() local bb = a.m_pBlackboard; bb:SetVector(FName("PSY TARGET LOCATION"), h, -1) end) end
+            if h then
+                local hv = { R = h.X, G = h.Y, B = h.Z, A = 1 }
+                local mats = {}
+                pcall(function() if valid(a.dyn_beam_material) then mats[#mats + 1] = a.dyn_beam_material end end)
+                pcall(function() local m = a.Lightning_Beam; for k2 = 0, m:GetNumMaterials() - 1 do local mi = m:GetMaterial(k2); if valid(mi) then mats[#mats + 1] = mi end end end)
+                for _, mi in ipairs(mats) do
+                    for _, pn in ipairs({ "Target_Position", "TargetPosition", "Target_Location", "TargetLocation", "End_Position", "EndPosition", "Target" }) do
+                        pcall(function() mi:SetVectorParameterValue(FName(pn), hv) end)
+                    end
+                end
+                pcall(function() a.local_offset_target = { X = 0, Y = 0, Z = 0 } end)
+                -- (the beam model itself laid from his hand to their head, if the game doesn't)
+                if CFG.MIND_CHAIN_STRETCH ~= false then pcall(function()
+                    local p0 = handPoint(pawn)
+                    local beam = a.Lightning_Beam
+                    local dx, dy, dz = h.X - p0.X, h.Y - p0.Y, h.Z - p0.Z
+                    local d = math.sqrt(dx * dx + dy * dy + dz * dz)
+                    local at0 = state.chainBeamCentred and { X = (p0.X + h.X) / 2, Y = (p0.Y + h.Y) / 2, Z = (p0.Z + h.Z) / 2 } or p0
+                    beam:K2_SetWorldLocationAndRotation(at0, { Pitch = math.deg(math.atan(dz, math.sqrt(dx * dx + dy * dy))), Yaw = math.deg(math.atan(dy, dx)), Roll = 0 }, false, {}, true)
+                    state.chainBeamLen = state.chainBeamLen or nil
+                    if not state.chainBeamLen then
+                        local len = 100
+                        pcall(function()
+                            local b = beam.StaticMesh:GetBounds()
+                            if b and b.BoxExtent and type(b.BoxExtent.X) == "number" and b.BoxExtent.X > 1 then
+                                len = b.BoxExtent.X * 2
+                                state.chainBeamCentred = math.abs(b.Origin and b.Origin.X or 0) < len * 0.25
+                            end
+                        end)
+                        state.chainBeamLen = len
+                        wlog("Mind chain: its beam model is %.0f long (%s)", len, OK.shortName(beam.StaticMesh) or "?")
+                    end
+                    local s3 = beam:K2_GetComponentScale()
+                    beam:SetWorldScale3D({ X = d / state.chainBeamLen, Y = s3.Y, Z = s3.Z })
+                end) end
+            end
             pcall(function() if not a.m_bIsBeamActive then a.m_bIsBeamActive = true end end)
             return os.clock() - t0 < secs
         end, function()
@@ -8917,8 +8983,19 @@ end)()
         pcall(hurt, target, dmg, pawn)
         if head and not flightLogged[label .. "head"] then flightLogged[label .. "head"] = true; wlog("%s: head hit (%.0f damage)", label, dmg) end
     end
-    local function flyShot(pr, start, to, spd, pawn, n, pellets, onLand, lethal)
-        local target, tHit, u = firstOnLine(start, to, pawn)
+    local function flyShot(pr, start, to, spd, pawn, n, pellets, onLand, lethal, known)
+        local target, tHit, u
+        if known ~= nil then
+            -- (a shot at someone known: no search along its line through everyone - armed
+            -- people firing several shots a second each made that the mod's heaviest job)
+            local dx, dy, dz = to.X - start.X, to.Y - start.Y, to.Z - start.Z
+            local len = math.max(1, math.sqrt(dx * dx + dy * dy + dz * dz))
+            u = { X = dx / len, Y = dy / len, Z = dz / len }
+            local kl = known and valid(known) and locOf(known)
+            if kl then target, tHit = known, math.max(1, math.sqrt((kl.X - start.X) ^ 2 + (kl.Y - start.Y) ^ 2 + (kl.Z - start.Z) ^ 2)) else tHit = len end
+        else
+            target, tHit, u = firstOnLine(start, to, pawn)
+        end
         -- (a lethal human-gun shot: the person on the line takes it when the shot gets there)
         local onBody = false
         if lethal and target and tHit then pcall(function()
@@ -9125,14 +9202,14 @@ end)()
     end
     -- a person the mod armed fires their gun: its own projectile from their barrel at a point
     -- (Guns for people); false if that gun's shot isn't known
-    state.shootAt = function(gunName, from, to, owner, weaponActor)
+    state.shootAt = function(gunName, from, to, owner, weaponActor, target)
         local g = guns[gunName]
         if not g then return false end
         local cls = StaticFindObject(g.proj)
         if not valid(cls) and state.loadClass then cls = state.loadClass(g.proj) end
         if not valid(cls) then return false end
         local spd, lob = projSpeed(cls, g.proj), lobFor(gunName)
-        local pellets = (g.pellets and g.pellets > 1 and g.pellets) or (isShotgun(gunName) and (CFG.NPC_SHOTGUN_PELLETS or 3)) or 1
+        local pellets = (g.pellets and g.pellets > 1 and g.pellets) or (isShotgun(gunName) and (CFG.NPC_SHOTGUN_PELLETS or 2)) or 1
         local spread = math.max(g.spread or 0, pellets > 1 and (CFG.SHOTGUN_SPREAD or 5) or (CFG.NPC_GUN_SPREAD or 2))
         state.gunSkipKey = OK.keyOf(owner)
         local fired = 0
@@ -9145,7 +9222,7 @@ end)()
                     local root = pr:K2_GetRootComponent()
                     for _, a in pairs(state.gunSkipSet) do if valid(a) then root:IgnoreActorWhenMoving(a, true) end end
                 end) end
-                flyShot(pr, from, aimAt, spd, owner, gunName, pellets, nil, realDamage(gunName))
+                flyShot(pr, from, aimAt, spd, owner, gunName, pellets, nil, realDamage(gunName), target or false)
             end
         end
         state.gunSkipKey = nil

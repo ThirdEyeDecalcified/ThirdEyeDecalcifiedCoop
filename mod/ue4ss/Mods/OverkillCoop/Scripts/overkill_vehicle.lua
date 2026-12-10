@@ -676,7 +676,7 @@ OK.addTickJob("vehiclePilot", 0.0, function()
                         local camL = { X = c.X - math.cos(ry) * math.cos(rp) * back, Y = c.Y - math.sin(ry) * math.cos(rp) * back, Z = c.Z + 280 - math.sin(rp) * back }
                         if d.fp then
                             local cy = math.rad(d.car.yaw)
-                            local fwd, side, up = CFG.FP_FORWARD or (d.car.tank and 60 or 10), CFG.FP_SIDE or (d.car.tank and 0 or -40), CFG.FP_UP or (d.car.tank and 260 or 120)
+                            local fwd, side, up = CFG.FP_FORWARD or (d.car.tank and 60 or -10), CFG.FP_SIDE or (d.car.tank and 0 or -40), CFG.FP_UP or (d.car.tank and 300 or 175)
                             camL = { X = c.X + math.cos(cy) * fwd - math.sin(cy) * side, Y = c.Y + math.sin(cy) * fwd + math.cos(cy) * side, Z = c.Z + up }
                         end
                         pcall(function() d.cam:K2_SetActorLocation(camL, false, {}, true) end)

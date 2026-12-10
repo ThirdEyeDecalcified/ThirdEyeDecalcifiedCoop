@@ -3110,7 +3110,7 @@ end)()
                 local guard = state.guards and state.guards[k] ~= nil
                 -- (a new target every couple of seconds)
                 if me and (now >= (e.pickAt or 0) or not valid(e.target) or (state.deadChar and state.deadChar(e.target))) then
-                    e.pickAt = now + 2
+                    e.pickAt = now + 2 + math.random()
                     local target, best = nil, (CFG.ARMED_REACH or 3000) ^ 2
                     if e.why == "spawned" and not guard then
                         for _, pw in pairs(players) do
@@ -3122,9 +3122,9 @@ end)()
                         for _, m in ipairs(people) do
                             local mk = valid(m) and OK.keyOf(m)
                             local l = mk and mk ~= k and not players[mk] and locOf(m)
-                            if l and not (state.deadChar and state.deadChar(m)) and not (state.isPuppet and state.isPuppet(m))
-                                and not (guard and state.guards[mk]) and not (state.isBossActor and state.isBossActor(m) and guard and CFG.GUARDS_SHOOT_BOSSES ~= true)
-                                and dist2(l, me) < best then
+                            if l and dist2(l, me) < best and not (guard and state.guards[mk]) and not (state.deadChar and state.deadChar(m))
+                                and not (state.isPuppet and state.isPuppet(m))
+                                and not (state.isBossActor and state.isBossActor(m) and guard and CFG.GUARDS_SHOOT_BOSSES ~= true) then
                                 target, best = m, dist2(l, me)
                             end
                         end
@@ -3212,13 +3212,13 @@ end)()
                             for pk, pw in pairs(players) do skip[pk] = pw end
                             state.gunSkipSet = skip
                         end
-                        local ok, fired = pcall(state.shootAt, e.gun, from, aim, n, e.w)
+                        local ok, fired = pcall(state.shootAt, e.gun, from, aim, n, e.w, t)
                         state.gunSkipSet = nil
                         if ok and fired then pcall(function() e.w:OnWeaponFire(FName("Muzzle")) end) end
                         -- (gun up, aimed: the soldiers' own move, at the start of each burst)
                         -- (women: their borrowed aim looked off: their own body, the gun aimed alone)
                         local woman = OK.nameOf(n:GetClass()):find("Female", 1, true) ~= nil
-                        if (e.burst or 0) == 0 and CFG.ARMED_AIM_POSE ~= false and state.borrowAnim and (not woman or CFG.ARMED_AIM_WOMEN == true) then
+                        if (e.burst or 0) == 0 and CFG.ARMED_AIM_POSE == true and state.borrowAnim and (not woman or CFG.ARMED_AIM_WOMEN == true) then
                             local an = aimAnimFor(e.gun)
                             if valid(an) then
                                 local okA, how = pcall(state.borrowAnim, n, an, CFG.ARMED_AIM_SECONDS or 0.9, false)
