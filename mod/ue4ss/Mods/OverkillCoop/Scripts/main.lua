@@ -15,6 +15,7 @@
       overkill_jukebox.lua   the radio stations in the trainer (game music or the mod's songs)
       overkill_party.lua     Players 3 and 4 (groundwork)
       overkill_freecam.lua   free camera for filming (Ctrl+Shift+F12)
+      overkill_vehicle.lua   vehicle pilot and traffic off the rules (Trainer > Fun, tests)
 ]]
 
 local failed = {}
@@ -43,6 +44,7 @@ load("overkill_jukebox")
 load("overkill_party")
 load("overkill_freecam")
 load("overkill_puppet")
+load("overkill_vehicle")
 load("overkill_testplan")
 
 -- A part that didn't load is said on screen (red, 12 s) once the game is up, so it can't go unseen

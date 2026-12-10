@@ -1,0 +1,337 @@
+--[[
+    Third Eye Decalcified Co-op: vehicles (TEST, Trainer > Fun)
+
+    Vehicle pilot: Select + A (keyboard Ctrl+Shift+V) next to a car, truck or tank takes it
+    over; the same again lets go. The game's own driver (its road-following) is switched off
+    while you drive, and the vehicle is driven by the mod: it follows the ground, bumps off
+    walls, and can go anywhere.
+        Left stick: steer      RT: gas      LT: brake / reverse      RB (tank): fire the cannon
+        Right stick: look around (the camera follows behind)
+
+    Traffic off the rules: the traffic near the players stops following its lanes and
+    wanders, chases the nearest player, or rams them.
+]]
+
+local OK = OverkillCoop
+if not OK then return end
+local state, log, valid = OK.state, OK.log, OK.valid
+local CFG = OK.CFG or {}
+local function vlog(fmt, ...) log("Vehicles: " .. fmt, ...) end
+
+local function locOf(a)
+    local ok, l = pcall(function() return a:K2_GetActorLocation() end)
+    return (ok and l and type(l.X) == "number") and { X = l.X, Y = l.Y, Z = l.Z } or nil
+end
+local function axis(pc, name)
+    local ok, v = pcall(function() return pc:GetInputAnalogKeyState({ KeyName = FName(name) }) end)
+    return (ok and type(v) == "number") and v or 0
+end
+local function down(pc, name) return OK.kbDown(pc, name) end
+local function short(o) return ((OK.shortName(o) or ""):gsub("_C$", "")) end
+local function d2(a, b) return (a.X - b.X) ^ 2 + (a.Y - b.Y) ^ 2 + (a.Z - b.Z) ^ 2 end
+local KSL = nil
+local function ground(x, y, z, skip)
+    KSL = KSL or StaticFindObject("/Script/Engine.Default__KismetSystemLibrary")
+    local g, nrm = nil, nil
+    pcall(function()
+        local hit = {}
+        local ign = {}
+        if skip then ign = { skip } end
+        local okT = KSL:LineTraceSingle(OK.getWorld(), { X = x, Y = y, Z = z + 400 }, { X = x, Y = y, Z = z - 3000 }, 0, false, ign, 0, hit, true,
+            { R = 0, G = 0, B = 0, A = 0 }, { R = 0, G = 0, B = 0, A = 0 }, 0)
+        local hp = hit.ImpactPoint or hit.Location
+        if okT and hp and type(hp.Z) == "number" then g = hp.Z; nrm = hit.ImpactNormal end
+    end)
+    return g, nrm
+end
+
+local function isVehicle(a)
+    if not valid(a) then return false end
+    local cn = ""
+    pcall(function() cn = OK.nameOf(a:GetClass()) end)
+    return cn:find("Vehicle", 1, true) ~= nil and not cn:find("UFO", 1, true) and not cn:find("Saucer", 1, true)
+end
+local function isDead(v) local ok, d = pcall(function() return v.m_bIsDead end); return ok and d == true end
+local function isTank(a) return OK.nameOf(a):find("Tank", 1, true) ~= nil end
+local function vehiclesNear(at, r)
+    local out = {}
+    for _, cn in ipairs({ "BFGBasicVehicle", "BFGWheeledVehicle" }) do
+        for _, v in ipairs(FindAllOf(cn) or {}) do
+            local l = valid(v) and locOf(v)
+            if l and d2(l, at) < r * r then out[#out + 1] = { v = v, d = d2(l, at) } end
+        end
+    end
+    table.sort(out, function(a, b) return a.d < b.d end)
+    return out
+end
+
+-- the game's own driver off (its road-following, crowd agent and physics swap), and back on
+local function driverOff(v, off)
+    for _, f in ipairs({ "m_pNetworkPathAgentComponent", "m_pCrowdAgentInterfaceComponent" }) do
+        pcall(function()
+            local c = v[f]
+            if valid(c) then
+                if off then c:Deactivate(); c:SetComponentTickEnabled(false) else c:Activate(true); c:SetComponentTickEnabled(true) end
+            end
+        end)
+    end
+    pcall(function() v.m_bUseVirtualVehicleAllowed = not off end)
+    pcall(function() v:SetPhysicsEnabled(false) end)
+end
+
+-- one step of the mod's own driving: speed and heading from the inputs, onto the ground
+local function drive(car, dt, steer, gas, brake)
+    local v = car.v
+    local l = locOf(v)
+    if not l then return end
+    local top = car.tank and (CFG.TANK_TOP_SPEED or 900) or (CFG.CAR_TOP_SPEED or 2400)
+    local accel = car.tank and 500 or 1200
+    if gas > 0.05 then car.speed = car.speed + gas * accel * dt end
+    if brake > 0.05 then
+        if car.speed > 50 then car.speed = car.speed - brake * accel * 2 * dt
+        else car.speed = car.speed - brake * accel * 0.6 * dt end
+    end
+    if gas <= 0.05 and brake <= 0.05 then car.speed = car.speed * (1 - math.min(1, 0.8 * dt)) end
+    car.speed = math.max(-top * 0.35, math.min(top, car.speed))
+    -- turning: with the speed (a tank turns on the spot)
+    local turn = (CFG.CAR_TURN or 85) * steer * dt
+    if car.tank then car.yaw = car.yaw + turn * 1.2
+    else car.yaw = car.yaw + turn * math.min(1, math.abs(car.speed) / 400) * (car.speed >= 0 and 1 or -1) end
+    local ry = math.rad(car.yaw)
+    local nx, ny = l.X + math.cos(ry) * car.speed * dt, l.Y + math.sin(ry) * car.speed * dt
+    local gz, nrm = ground(nx, ny, l.Z, v)
+    local nz = gz and (gz + car.lift) or l.Z
+    local okM, moved = pcall(function() return v:K2_SetActorLocation({ X = nx, Y = ny, Z = nz }, true, {}, true) end)
+    if okM and moved == false then
+        -- (a wall: a bump back, the speed mostly gone)
+        car.speed = -car.speed * 0.25
+        pcall(function() v:K2_SetActorLocation({ X = l.X, Y = l.Y, Z = nz }, false, {}, true) end)
+    end
+    -- tilted with the ground under it
+    local pitch, roll = 0, 0
+    if nrm and type(nrm.X) == "number" then
+        local fx, fy = math.cos(ry), math.sin(ry)
+        pitch = math.deg(math.atan(nrm.X * fx + nrm.Y * fy, nrm.Z)) * -1
+        roll = math.deg(math.atan(-nrm.X * fy + nrm.Y * fx, nrm.Z))
+    end
+    pcall(function() v:K2_SetActorRotation({ Pitch = pitch, Yaw = car.yaw, Roll = roll }, false) end)
+end
+
+local function newCar(v)
+    local l = locOf(v) or { X = 0, Y = 0, Z = 0 }
+    local gz = ground(l.X, l.Y, l.Z, v)
+    local yaw = 0
+    pcall(function() yaw = v:K2_GetActorRotation().Yaw end)
+    return { v = v, speed = 0, yaw = yaw, lift = gz and math.max(0, l.Z - gz) or 0, tank = isTank(v) }
+end
+
+------------------------------------------------------------------------------------------
+-- Vehicle pilot
+------------------------------------------------------------------------------------------
+local pilot = { mode = "Off" }
+local driving = {}   -- [slot] = { car, cam, pc, pawn, yaw, pitch, fireAt }
+local function controllers()
+    return state.wx and state.wx.controllers and state.wx.controllers() or { OK.player1Controller() }
+end
+local function leave(i)
+    local d = driving[i]
+    if not d then return end
+    driving[i] = nil
+    if valid(d.car.v) then driverOff(d.car.v, false) end
+    if valid(d.pawn) then
+        pcall(function() d.pawn:K2_DetachFromActor(1, 1, 1) end)
+        local l = valid(d.car.v) and locOf(d.car.v)
+        if l then pcall(function() d.pawn:K2_SetActorLocation({ X = l.X + 300, Y = l.Y, Z = l.Z + 150 }, false, {}, true) end) end
+        pcall(function() d.pawn:SetActorHiddenInGame(false) end)
+        pcall(function() d.pawn:SetActorEnableCollision(true) end)
+        pcall(function() d.pawn.CharacterMovement:SetMovementMode(1, 0) end)
+        pcall(function() d.pawn:EnableInput(d.pc) end)
+        if valid(d.pc) then pcall(function() d.pc:SetViewTargetWithBlend(d.pawn, 0.3, 0, 0, false) end) end
+    end
+    if valid(d.cam) then pcall(function() d.cam:K2_DestroyActor() end) end
+    if state.setHudHidden then pcall(state.setHudHidden, i, false) end
+    vlog("P%d got out of %s", i, valid(d.car.v) and short(d.car.v:GetClass()) or "the vehicle")
+end
+local function enter(i, pc, pawn)
+    local me = locOf(pawn)
+    if not me then return end
+    local near = vehiclesNear(me, CFG.PILOT_REACH or 900)
+    if #near == 0 then
+        if state.toast then pcall(state.toast, "Vehicle pilot: no car or tank close by", 2) end
+        return
+    end
+    local v = near[1].v
+    for _, d in pairs(driving) do if OK.keyOf(d.car.v) == OK.keyOf(v) then return end end
+    driverOff(v, true)
+    -- (the driver out: a person left at the wheel steered against us)
+    local okC, cam = pcall(function() return OK.getWorld():SpawnActor(StaticFindObject("/Script/Engine.CameraActor"), locOf(v), { Pitch = 0, Yaw = 0, Roll = 0 }) end)
+    pcall(function() pawn:DisableInput(pc) end)
+    pcall(function() pawn:SetActorHiddenInGame(true) end)
+    pcall(function() pawn:SetActorEnableCollision(false) end)
+    pcall(function() pawn.CharacterMovement:DisableMovement() end)
+    pcall(function() pawn:K2_AttachToActor(v, FName("None"), 2, 2, 1, false) end)
+    if okC and valid(cam) then pcall(function() pc:SetViewTargetWithBlend(cam, 0.4, 0, 0, false) end) end
+    if state.setHudHidden then pcall(state.setHudHidden, i, true) end
+    local car = newCar(v)
+    driving[i] = { car = car, cam = valid(cam) and cam or nil, pc = pc, pawn = pawn, yaw = car.yaw, pitch = -12, fireAt = 0 }
+    vlog("P%d took over %s (%s)", i, short(v:GetClass()), car.tank and "tank: RB fires" or "car")
+    if state.toast then pcall(state.toast, "Driving " .. short(v:GetClass()) .. ": RT gas, LT brake" .. (car.tank and ", RB fire" or "") .. ", Select + A to get out", 4) end
+end
+state.vehiclePilotAt = function(i) return driving[i] ~= nil end
+OK.onWorldChange(function() for i in pairs(driving) do driving[i] = nil end end)
+
+local pressed = {}
+local function toggle(i, pc, pawn)
+    if driving[i] then leave(i) else enter(i, pc, pawn) end
+end
+if Key and Key.V then
+    pcall(state.realBind or RegisterKeyBind, Key.V, { ModifierKey.CONTROL, ModifierKey.SHIFT }, function()
+        ExecuteInGameThread(function()
+            if pilot.mode == "Off" then return end
+            local pc = OK.player1Controller()
+            local pawn = valid(pc) and OK.getPawn(pc)
+            if valid(pawn) then pcall(toggle, 1, pc, pawn) end
+        end)
+    end)
+end
+local lastT = os.clock()
+OK.addTickJob("vehiclePilot", 0.0, function()
+    local now = os.clock()
+    local dt = math.min(0.1, now - lastT)
+    lastT = now
+    if pilot.mode == "Off" then
+        for i in pairs(driving) do leave(i) end
+        return
+    end
+    for i, pc in ipairs(controllers()) do
+        if valid(pc) then
+            local combo = down(pc, "Gamepad_Special_Left") and down(pc, "Gamepad_FaceButton_Bottom")
+            if combo and not pressed[i] and not state.trainerOpen then
+                local pawn = driving[i] and driving[i].pawn or OK.getPawn(pc)
+                if valid(pawn) then pcall(toggle, i, pc, pawn) end
+            end
+            pressed[i] = combo
+            local d = driving[i]
+            if d then
+                if not valid(d.car.v) or isDead(d.car.v) then leave(i)
+                else
+                    local steer = axis(pc, "Gamepad_LeftX")
+                    local gas = axis(pc, "Gamepad_RightTriggerAxis")
+                    local brake = axis(pc, "Gamepad_LeftTriggerAxis")
+                    if gas == 0 and down(pc, "W") then gas = 1 end
+                    if brake == 0 and down(pc, "S") then brake = 1 end
+                    if steer == 0 then steer = (down(pc, "D") and 1 or 0) - (down(pc, "A") and 1 or 0) end
+                    pcall(drive, d.car, dt, steer, gas, brake)
+                    -- camera behind, the right stick looks around
+                    local lx, ly = axis(pc, "Gamepad_RightX"), axis(pc, "Gamepad_RightY")
+                    d.look = (d.look or 0) + lx * 120 * dt
+                    if math.abs(lx) < 0.1 then d.look = d.look * (1 - math.min(1, 2 * dt)) end
+                    d.pitch = math.max(-45, math.min(10, d.pitch + ly * 60 * dt))
+                    local c = locOf(d.car.v)
+                    if c and d.cam then
+                        local yaw = d.car.yaw + d.look
+                        local back = d.car.tank and 1100 or 850
+                        local ry, rp = math.rad(yaw), math.rad(d.pitch)
+                        local camL = { X = c.X - math.cos(ry) * math.cos(rp) * back, Y = c.Y - math.sin(ry) * math.cos(rp) * back, Z = c.Z + 280 - math.sin(rp) * back }
+                        pcall(function() d.cam:K2_SetActorLocation(camL, false, {}, true) end)
+                        pcall(function() d.cam:K2_SetActorRotation({ Pitch = d.pitch, Yaw = yaw, Roll = 0 }, false) end)
+                    end
+                    -- a tank's cannon: its own shell, where the camera looks
+                    if d.car.tank and (down(pc, "Gamepad_RightShoulder") or down(pc, "LeftMouseButton")) and now >= d.fireAt and state.fireProjectile then
+                        d.fireAt = now + (CFG.TANK_FIRE_EVERY or 1.2)
+                        local cls = StaticFindObject("/Game/Blueprints/Projectiles/BP_ProjectileBullet_Tank.BP_ProjectileBullet_Tank_C")
+                        local from = nil
+                        pcall(function() from = d.car.v.m_pMesh:GetSocketLocation(d.car.v.m_strWeaponSocketName) end)
+                        if not (from and type(from.X) == "number" and (from.X ~= 0 or from.Y ~= 0)) then from = { X = c.X, Y = c.Y, Z = c.Z + 250 } end
+                        local yaw = math.rad(d.car.yaw + d.look)
+                        local to = { X = from.X + math.cos(yaw) * 8000, Y = from.Y + math.sin(yaw) * 8000, Z = from.Z + math.sin(math.rad(d.pitch + 12)) * 8000 }
+                        if valid(cls) then pcall(state.fireProjectile, cls, from, to, d.pawn, CFG.TANK_SHELL_SPEED or 6000, 0)
+                        elseif not d.noShell then d.noShell = true; vlog("the tank's shell isn't loaded") end
+                    end
+                end
+            end
+        end
+    end
+end)
+
+------------------------------------------------------------------------------------------
+-- Traffic off the rules
+------------------------------------------------------------------------------------------
+local traffic = { mode = "Normal" }
+local wild = {}   -- [key] = car
+OK.onWorldChange(function() wild = {} end)
+local function releaseTraffic()
+    for k, car in pairs(wild) do if valid(car.v) then driverOff(car.v, false) end wild[k] = nil end
+end
+OK.addTickJob("trafficWild", 0.0, function()
+    if traffic.mode == "Normal" then if next(wild) then releaseTraffic() end return end
+    local now = os.clock()
+    local pcs = controllers()
+    local players = {}
+    for _, pc in ipairs(pcs) do local pw = OK.getPawn(pc); local l = valid(pw) and locOf(pw); if l then players[#players + 1] = { pw = pw, l = l } end end
+    if #players == 0 then return end
+    -- the cars near the players join in (a few at a time), and leave when far
+    if now >= (traffic.scanAt or 0) then
+        traffic.scanAt = now + 2
+        local mine = {}
+        for _, d in pairs(driving) do mine[OK.keyOf(d.car.v)] = true end
+        local count = 0
+        for _ in pairs(wild) do count = count + 1 end
+        for _, p in ipairs(players) do
+            for _, e in ipairs(vehiclesNear(p.l, CFG.WILD_RANGE or 6000)) do
+                local k = OK.keyOf(e.v)
+                if not wild[k] and not mine[k] and count < (CFG.WILD_MAX or 8) and not isDead(e.v) then
+                    driverOff(e.v, true)
+                    local car = newCar(e.v)
+                    car.speed = 800
+                    car.turnAt = 0
+                    wild[k] = car
+                    count = count + 1
+                end
+            end
+        end
+        for k, car in pairs(wild) do
+            local l = valid(car.v) and locOf(car.v)
+            local near = false
+            if l then for _, p in ipairs(players) do if d2(l, p.l) < (CFG.WILD_KEEP or 9000) ^ 2 then near = true end end end
+            if not near then if valid(car.v) then driverOff(car.v, false) end wild[k] = nil end
+        end
+        if not traffic.logged then traffic.logged = true; vlog("traffic off the rules (%s): %d vehicles", traffic.mode, count) end
+    end
+    local dt = math.min(0.1, now - (traffic.lastT or now))
+    traffic.lastT = now
+    for k, car in pairs(wild) do
+        if valid(car.v) and not isDead(car.v) then
+            local l = locOf(car.v)
+            local steer, gas = 0, 0.6
+            if traffic.mode == "Drive anywhere (wander)" then
+                if now >= car.turnAt then car.turnAt = now + math.random(2, 5); car.wantSteer = (math.random() - 0.5) * 1.6 end
+                steer = car.wantSteer or 0
+            else
+                -- toward the nearest player (ram: flat out)
+                local best, bd = nil, nil
+                for _, p in ipairs(players) do local dd = d2(l, p.l); if not bd or dd < bd then best, bd = p, dd end end
+                if best then
+                    local want = math.deg(math.atan(best.l.Y - l.Y, best.l.X - l.X))
+                    local diff = (want - car.yaw + 540) % 360 - 180
+                    steer = math.max(-1, math.min(1, diff / 45))
+                    gas = traffic.mode == "Ram the players" and 1 or ((bd > 1500 ^ 2) and 0.7 or 0)
+                end
+            end
+            pcall(drive, car, dt, steer, gas, 0)
+        else wild[k] = nil end
+    end
+end)
+
+------------------------------------------------------------------------------------------
+-- Trainer rows (Fun)
+------------------------------------------------------------------------------------------
+state.trainerExtras = state.trainerExtras or {}
+local function add(e) state.trainerExtras[#state.trainerExtras + 1] = e end
+add({ key = "v_pilot", page = 11, label = "TEST Vehicle pilot (Select + A or Ctrl+Shift+V by a car or tank)", options = { "Off", "On" },
+    get = function() return pilot.mode end,
+    set = function(v) pilot.mode = v; vlog("pilot %s", v) end })
+add({ key = "v_traffic", page = 11, label = "TEST Traffic off the rules (near the players)", options = { "Normal", "Drive anywhere (wander)", "Chase the players", "Ram the players" },
+    get = function() return traffic.mode end,
+    set = function(v) traffic.mode = v; traffic.logged = nil; vlog("traffic: %s", v) end })
+vlog("loaded (Trainer > Fun)")
