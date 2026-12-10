@@ -1940,6 +1940,73 @@ local function animFits(n, anim)
     return ok and same or false
 end
 state.wAnimFits = animFits
+-- A MAN'S MOVE ON A WOMAN: her body can't play a man's animation (played straight on her, it
+-- crashed the game), so a hidden man's body stands inside her and plays it, and her body
+-- copies his pose bone by bone (by bone names, the way the game's own extra body parts follow
+-- the main body). Let go after. CFG.BORROW_MOVES = false: women keep their own moves only.
+do
+local maleBody = nil
+local function findMaleBody(anim)
+    if valid(maleBody) then return maleBody end
+    local okL, list = pcall(function() return npcList() end)
+    for _, m in ipairs(okL and list or {}) do
+        if valid(m) and OK.nameOf(m:GetClass()):find("Male", 1, true) and not OK.nameOf(m:GetClass()):find("Female", 1, true) and animFits(m, anim) then
+            pcall(function() maleBody = m.Mesh.SkeletalMesh end)
+            if valid(maleBody) then return maleBody end
+        end
+    end
+    return nil
+end
+local borrowing = {}
+local function borrowAnim(n, anim, secs, loop)
+    if not (valid(n) and valid(anim)) then return false end
+    if animFits(n, anim) then
+        pcall(function() n.Mesh:PlayAnimation(anim, loop == true) end)
+        after(secs, function() if valid(n) and not isLimp(n) and not (state.deadChar and state.deadChar(n)) then pcall(function() n.Mesh:SetAnimationMode(0) end) end end)
+        return true
+    end
+    if CFG.BORROW_MOVES == false then return false end
+    local key = OK.keyOf(n)
+    local b = borrowing[key]
+    local body = findMaleBody(anim)
+    if not valid(body) then
+        if not state.borrowMissLogged then state.borrowMissLogged = true; wlog("Borrowed moves: no man's body nearby to borrow from") end
+        return false
+    end
+    if not (b and valid(b.a)) then
+        local at = locOf(n)
+        local okS, a = pcall(function() return OK.getWorld():SpawnActor(StaticFindObject("/Script/Engine.SkeletalMeshActor"), at, { Pitch = 0, Yaw = 0, Roll = 0 }) end)
+        if not (okS and valid(a)) then return false end
+        local sk = a.SkeletalMeshComponent
+        pcall(function() sk:SetMobility(2) end)
+        pcall(function() sk:SetSkeletalMesh(body, true) end)
+        pcall(function() sk:SetCollisionEnabled(0) end)
+        pcall(function() sk.VisibilityBasedAnimTickOption = 0 end)   -- (posed even unseen)
+        pcall(function() sk:SetRenderInMainPass(false) end)
+        pcall(function() sk:SetCastShadow(false) end)
+        pcall(function() a:K2_AttachToComponent(n.Mesh, FName("None"), 2, 2, 2, false) end)
+        b = { a = a, sk = sk }
+        borrowing[key] = b
+    end
+    b.untilT = os.clock() + secs
+    pcall(function() b.sk:PlayAnimation(anim, loop == true) end)
+    local okM = pcall(function() n.Mesh:SetMasterPoseComponent(b.sk, true) end)
+    if not okM then okM = pcall(function() n.Mesh:SetLeaderPoseComponent(b.sk, true) end) end
+    if not state.borrowLogged then state.borrowLogged = true; wlog("Borrowed moves: %s plays %s from a man's body (%s)", OK.shortName(n:GetClass()) or "?", OK.shortName(anim) or "?", okM and "her body follows" or "couldn't follow") end
+    after(secs + 0.05, function()
+        local e = borrowing[key]
+        if not e or os.clock() < (e.untilT or 0) - 0.02 then return end
+        borrowing[key] = nil
+        if valid(n) then
+            if not pcall(function() n.Mesh:SetMasterPoseComponent(nil, true) end) then pcall(function() n.Mesh:SetLeaderPoseComponent(nil, true) end) end
+        end
+        after(0.1, function() if valid(e.a) then pcall(function() e.a:K2_DestroyActor() end) end end)
+    end)
+    return okM
+end
+state.borrowAnim = borrowAnim
+OK.onWorldChange(function() borrowing = {}; maleBody = nil end)
+end
 local function runAway(n, from, seconds)
     local t0 = os.clock()
     addJob("runAway", function()
@@ -3359,9 +3426,11 @@ local function goBerserk(n, by, depth)
                 local alive = function(a) return valid(a) and not (state.deadChar and state.deadChar(a)) and not isLimp(a) end
                 state.swinging = state.swinging or {}
                 local inReach = gap <= reach
-                if brawl and inReach and valid(swing) and alive(n) and not state.swinging[key] and animFits(n, swing) then
+                local male = StaticFindObject(mp)
+                if brawl and CFG.BORROW_MOVES ~= false and valid(male) then swing = male end
+                if brawl and inReach and valid(swing) and alive(n) and not state.swinging[key] and (animFits(n, swing) or CFG.BORROW_MOVES ~= false) then
                     state.swinging[key] = true
-                    pcall(function() n.Mesh:PlayAnimation(swing, false) end)
+                    pcall(state.borrowAnim, n, swing, 0.6, false)
                     after(0.6, function()
                         state.swinging[key] = nil
                         if valid(n) then

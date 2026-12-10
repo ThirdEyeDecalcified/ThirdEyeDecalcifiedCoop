@@ -3047,6 +3047,26 @@ end)()
     -- the soldiers' routine); spawned ones shoot at the nearest player.
     local ATTACK_BT = "/Game/Blueprints/Behaviour/BehaviorTrees/Enemy/BT_Enemy_Combat_Attack.BT_Enemy_Combat_Attack"
     if state.bankAdd then pcall(state.bankAdd, ATTACK_BT) end
+    -- the soldiers' own aim-and-shoot moves, by gun (a woman borrows a man's, see borrowAnim)
+    local AH = "/Game/Animation/Characters/_human_animations/male/"
+    local AIM = {
+        { "Shotgun_Cop", AH .. "shotgun/M_police_shotgun_aim_shoot.M_police_shotgun_aim_shoot" },
+        { "DoubleBarrel", AH .. "double_barrel/M_double_barrel_shotgun_aim_shoot.M_double_barrel_shotgun_aim_shoot" },
+        { "Shotgun", AH .. "shotgun/M_police_shotgun_aim_shoot.M_police_shotgun_aim_shoot" },
+        { "Rifle", AH .. "rifle_01/M_rifle_aim_shoot.M_rifle_aim_shoot" },
+        { "Tommy", AH .. "rifle_01/M_rifle_aim_shoot.M_rifle_aim_shoot" },
+        { "", AH .. "pistol_01/M_pistol_aim_shoot.M_pistol_aim_shoot" },
+    }
+    if state.bankAdd then for _, a in ipairs(AIM) do pcall(state.bankAdd, a[2]) end end
+    local function aimAnimFor(gun)
+        for _, a in ipairs(AIM) do
+            if gun:find(a[1], 1, true) then
+                local an = StaticFindObject(a[2])
+                if valid(an) then return an end
+            end
+        end
+        return StaticFindObject(AIM[#AIM][2])
+    end
     local function muzzleOf(w, n, e)
         -- (where the barrel is: found once per gun, then read straight off)
         if e and e.mz and valid(e.mz.m) then
@@ -3174,6 +3194,14 @@ end)()
                         local ok, fired = pcall(state.shootAt, e.gun, from, aim, n, e.w)
                         state.gunSkipSet = nil
                         if ok and fired then pcall(function() e.w:OnWeaponFire(FName("Muzzle")) end) end
+                        -- (gun up, aimed: the soldiers' own move, at the start of each burst)
+                        if (e.burst or 0) == 0 and CFG.ARMED_AIM_POSE ~= false and state.borrowAnim then
+                            local an = aimAnimFor(e.gun)
+                            if valid(an) then
+                                local okA, how = pcall(state.borrowAnim, n, an, CFG.ARMED_AIM_SECONDS or 0.9, false)
+                                if not state.aimPoseLogged then state.aimPoseLogged = true; flog("Guns for people: aim move %s (%s)", OK.shortName(an) or "?", (okA and how) and "playing" or "wouldn't play") end
+                            end
+                        end
                         e.burst = (e.burst or 0) + 1
                         local sg = e.gun:lower():find("shotgun") ~= nil
                         if e.burst >= (sg and 1 or (CFG.ARMED_BURST or 3)) then
