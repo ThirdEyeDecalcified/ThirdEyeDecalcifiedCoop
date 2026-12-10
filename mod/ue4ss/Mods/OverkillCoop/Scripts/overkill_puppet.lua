@@ -285,6 +285,8 @@ function HUD.build(i, pp)
         if isBoss(pp.n) then
             local phases = 0
             pcall(function() phases = pp.n.m_pBossDataAsset.m_aPhases:GetArrayNum() end)
+            -- (the game's own bar shows one fewer: Robo-Prez's list holds 4, his bar has 3)
+            if type(phases) == "number" and phases > 1 then phases = phases - (CFG.BOSS_PHASES_LESS or 1) end
             if type(phases) == "number" and phases > 1 then
                 local brow = U("HorizontalBox", tree, nm("PupBolts"))
                 for k = 1, math.min(6, phases) do

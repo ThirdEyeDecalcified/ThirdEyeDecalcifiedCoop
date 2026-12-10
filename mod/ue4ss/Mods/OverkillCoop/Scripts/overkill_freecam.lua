@@ -978,6 +978,24 @@ end
 -- (runs every frame, and also in the few seconds after a map appears, when the mod's other
 -- jobs wait: the lock was 3 s late, the time it took to press a key and pick Continue)
 if state.QUIET_OK then state.QUIET_OK.loadScreen = true end
+OK.addTickJob("loadSongLinger", 0.05, function()
+    if not state.loadSongLinger then return end
+    local pressed = state.inLiveMap or os.clock() - state.loadSongLinger > (CFG.LOAD_SONG_LINGER_MAX or 900)
+    if not pressed then
+        local pc = OK.player1Controller()
+        if valid(pc) then
+            for _, k in ipairs({ "AnyKey", "Gamepad_FaceButton_Bottom", "Gamepad_FaceButton_Right", "Gamepad_Special_Right", "Enter", "SpaceBar", "LeftMouseButton", "Escape" }) do
+                local okK, dn = pcall(function() return pc:IsInputKeyDown({ KeyName = FName(k) }) end)
+                if okK and dn then pressed = true break end
+            end
+        end
+    end
+    if pressed then
+        state.loadSongLinger = nil
+        if state.loadingSong then pcall(state.loadingSong, false) end
+        log("Loading screen song: stopped (%s)", state.inLiveMap and "a map started" or "a button was pressed")
+    end
+end)
 OK.addTickJob("loadScreen", 0.0, function()
     if loadGone or CFG.LOAD_SCREEN == false then return end
     local pr0 = state.bankProgress
@@ -989,7 +1007,11 @@ OK.addTickJob("loadScreen", 0.0, function()
         if valid(loadW) then pcall(function() loadW:RemoveFromParent() end) end
         loadW, loadText, state.loadScreenUp = nil, nil, false
         unlockMenu()
-        if state.loadingSong then pcall(state.loadingSong, false) end
+        -- (the loading screen's song plays on until a button is pressed at the start screen -
+        -- that's when the game's own menu music would start - or a map starts)
+        if state.loadingSong then
+            if CFG.LOAD_SONG_LINGER ~= false then state.loadSongLinger = os.clock() else pcall(state.loadingSong, false) end
+        end
         pcall(function()
             local now = os.clock()
             local bank = (state.loadWarmAt or now) - (state.loadBankAt or state.loadScreenAt or now)

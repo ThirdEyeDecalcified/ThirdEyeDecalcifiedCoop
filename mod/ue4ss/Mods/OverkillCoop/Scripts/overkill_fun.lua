@@ -3299,11 +3299,14 @@ end)()
                     if l and bl then local d = dist2(l, bl); if not best or d < best then target, best = pw, d end end
                 end
                 local robo = OK.shortName(b:GetClass()):find("Roboprez", 1, true) ~= nil
+                -- (against a saucer: his own fight, untouched - walked and kept weak he shook)
+                local saucer = target and OK.nameOf(target:GetClass()):find("Saucer", 1, true) ~= nil
+                if saucer then goto nextBoss end
                 local keep = robo and (CFG.BOSS_ROAM_STOP_ROBOPREZ or 4000) or (CFG.BOSS_ROAM_STOP or 1500)
                 -- (Robo-Prez on foot: open to damage, as in his weak moments of the fight; a
                 -- spawned one never got there and only the saucer could hurt him)
                 if robo and CFG.ROBOPREZ_ON_FOOT_DAMAGE ~= false and now >= (t.weakAt or 0) then
-                    t.weakAt = now + 8
+                    t.weakAt = now + (CFG.ROBOPREZ_WEAK_EVERY or 30)
                     local okW = pcall(function() b:OnEnterWeakState() end)
                     pcall(function() b.bCanBeDamaged = true end)
                     if not t.weakLogged then t.weakLogged = true; flog("Spawned Robo-Prez: open to damage on foot (%s)", okW and "his weak state" or "not available") end
@@ -3344,6 +3347,7 @@ end)()
                     t.push = false
                 end
             end
+            ::nextBoss::
         end
     end)
 end)()

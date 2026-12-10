@@ -7206,7 +7206,7 @@ end)()
     -- tap L3 + R3: call the saucer (or back on foot); hold them 2 s: unstuck
     local callHeld, callDone = {}, {}
     OK.addTickJob("callSaucerPad", 0.05, function()
-        if CFG.CALL_SAUCER_PAD == false then return end
+        if CFG.CALL_SAUCER_PAD ~= true then return end   -- (off: its unstuck got you stuck underground)
         for i, pc in ipairs(controllers()) do
             local both = kbDown(pc, "Gamepad_LeftThumbstick") and kbDown(pc, "Gamepad_RightThumbstick") and not kbDown(pc, "Gamepad_Special_Left")
             local pawn = getPawn(pc)
@@ -7676,6 +7676,7 @@ end)()
     end
     numRow("t_chainthin", "TEST Mind chain: thickness", "MIND_CHAIN_THIN", { "0.1", "0.2", "0.3", "0.4", "0.6", "0.8", "1.0 (game's own)" }, 0.4)
     numRow("t_chainbend", "TEST Mind chain: bend", "MIND_CHAIN_BEND", { "0 (straight)", "0.05", "0.15", "0.3", "0.5", "1.0 (game's own)" }, 0.15)
+    numRow("t_chainspeed", "TEST Mind chain: wave speed", "MIND_CHAIN_SPEED", { "0.1", "0.2", "0.35", "0.5", "0.75", "1.0 (game's own)" }, 0.35)
     numRow("t_chainsecs", "TEST Mind chain: how long it stays", "MIND_LINK_SECONDS", { "1.5 s", "3 s", "5 s", "10 s" }, 1.5)
     testRow("t_chainend", "TEST Mind chain: lands on their", { "Head", "Neck", "Chest", "Pelvis" },
         function() return ({ head = "Head", neck_01 = "Neck", spine_03 = "Chest", pelvis = "Pelvis" })[CFG.MIND_CHAIN_END or "head"] or "Head" end,
@@ -8413,7 +8414,9 @@ end)()
                     end
                 end
                 pcall(function() a.local_offset_target = { X = 0, Y = 0, Z = 0 } end)
-                -- (the beam model itself laid from his hand to their head, if the game doesn't)
+                -- (the beam model itself laid from his hand to their head, if the game doesn't; the
+                -- game's own updates off, or it puts the chain back between his feet and theirs)
+                if CFG.MIND_CHAIN_STRETCH ~= false and not cst.tickOff then cst.tickOff = true; pcall(function() a:SetActorTickEnabled(false) end) end
                 if CFG.MIND_CHAIN_STRETCH ~= false then pcall(function()
                     local p0 = handPoint(pawn)
                     local beam = a.Lightning_Beam
@@ -8460,8 +8463,10 @@ end)()
                     for _, pn in ipairs(cst.params or {}) do
                         local l2 = pn:lower()
                         local k4 = nil
-                        if l2:find("bend") or l2:find("curv") or l2:find("arc") or l2:find("sag") or l2:find("amplitude") or l2:find("wave") or l2:find("offset") or l2:find("noise") then k4 = CFG.MIND_CHAIN_BEND or 0.15
-                        elseif l2:find("width") or l2:find("thick") or l2:find("radius") or l2:find("size") then k4 = CFG.MIND_CHAIN_THIN or 0.4 end
+                        -- (the bend is its world-space offset and turbulence; the waves' speed its
+                        -- oscillation and wave speed - their speed made it look wild)
+                        if l2:find("ws_offset_m") or l2:find("turbulence") then k4 = CFG.MIND_CHAIN_BEND or 0.15
+                        elseif l2:find("speed") then k4 = CFG.MIND_CHAIN_SPEED or 0.35 end
                         if k4 then
                             for _, mi2 in ipairs({ beam:GetMaterial(0), a.dyn_beam_material }) do
                                 if valid(mi2) then pcall(function()
@@ -10864,6 +10869,7 @@ end)()
     state.wheelFling = function(a, v, car) return fling(a, v, car) end
     state.wheelBoom = function(at, by) return gameExplosion(at, by) end
     state.wheelBlast = function(at, by, radius, skipKey) return blast(at, by, radius, skipKey) end
+    state.wheelWreck = function(v, by) return hurt(v, 100000, by) end
     state.wheelCars = function() return carList() end
 
     -- Trainer > Combat & Powers: which gun powers are on the wheel

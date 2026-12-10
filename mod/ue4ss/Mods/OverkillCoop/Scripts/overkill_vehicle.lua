@@ -169,11 +169,12 @@ local function drive(car, dt, steer, gas, brake)
     -- the move: swept a kerb's height up (so kerbs and small steps don't stop it, walls do),
     -- then down to its height; not a teleport (a teleport each frame left a ghost trail)
     local step = CFG.CAR_STEP or 45
-    local okM, moved = pcall(function() return v:K2_SetActorLocation({ X = nx, Y = ny, Z = nz + 2 }, true, {}, false) end)
+    local tp = car.tank == true   -- (a tank's tracks hang on physics: moved without teleporting they fell off)
+    local okM, moved = pcall(function() return v:K2_SetActorLocation({ X = nx, Y = ny, Z = nz + 2 }, true, {}, tp) end)
     if okM and moved == false then
         -- (a kerb or a small step: up over it, then down)
-        okM, moved = pcall(function() return v:K2_SetActorLocation({ X = nx, Y = ny, Z = math.max(l.Z, nz) + step }, true, {}, false) end)
-        if okM and moved ~= false then pcall(function() v:K2_SetActorLocation({ X = nx, Y = ny, Z = nz }, false, {}, false) end) end
+        okM, moved = pcall(function() return v:K2_SetActorLocation({ X = nx, Y = ny, Z = math.max(l.Z, nz) + step }, true, {}, tp) end)
+        if okM and moved ~= false then pcall(function() v:K2_SetActorLocation({ X = nx, Y = ny, Z = nz }, false, {}, tp) end) end
     end
     car.blocked = (okM and moved == false) and (car.blocked or 0) + 1 or 0
     if car.blocked > 0 and car.blocked < (CFG.CAR_STUCK_FRAMES or 4) then
@@ -183,7 +184,7 @@ local function drive(car, dt, steer, gas, brake)
     elseif car.blocked > 0 then
         -- (blocked frame after frame: the car is caught on something it sits in; it moves
         -- on without the check rather than staying stuck)
-        pcall(function() v:K2_SetActorLocation({ X = nx, Y = ny, Z = nz }, false, {}, false) end)
+        pcall(function() v:K2_SetActorLocation({ X = nx, Y = ny, Z = nz }, false, {}, tp) end)
     end
     -- tilted with the ground under it
     local pitch, roll = car.pitch or 0, car.roll or 0
@@ -195,7 +196,7 @@ local function drive(car, dt, steer, gas, brake)
         roll = math.deg(math.atan(-nrm.X * fy + nrm.Y * fx, nrm.Z))
     end
     car.pitch, car.roll = pitch, roll
-    pcall(function() v:K2_SetActorRotation({ Pitch = pitch, Yaw = car.yaw, Roll = roll }, false) end)
+    pcall(function() v:K2_SetActorRotation({ Pitch = pitch, Yaw = car.yaw, Roll = roll }, car.tank == true) end)
     if not car.tank or CFG.TANK_WHEELS == true then pcall(spinWheels, car, dt) end
     -- people in the way are run over: knocked flying and hurt with the speed
     if car.runOver and math.abs(car.speed) > (CFG.RUNOVER_SPEED or 300) and state.wx and state.wx.npcList then
@@ -293,6 +294,7 @@ local function leave(i)
     driving[i] = nil
     if valid(d.car.v) then driverOff(d.car.v, false) end
     for _, x in ipairs(d.quiet or {}) do if valid(x) then pcall(function() x:SetActorTickEnabled(true) end) end end
+    for _, c in ipairs(d.bodies or {}) do if valid(c) then pcall(function() c:SetVisibility(true, true) end) end end
     if state.texMarkerHide then pcall(state.texMarkerHide, "tankAim" .. i) end
     if valid(d.car.v) and CFG.VEHICLE_TICK_OFF ~= false then
         pcall(function() d.car.v:SetActorTickEnabled(true) end)
@@ -645,8 +647,7 @@ OK.addTickJob("vehiclePilot", 0.0, function()
                         -- (every sound of his: his own, and those of what he carries - guns, jetpack;
                         -- an on-foot sound kept looping. Read from him, not from every sound in the
                         -- world: walking all of those can crash UE4SS)
-                        pcall(function()
-                            local AC = StaticFindObject("/Script/Engine.AudioComponent")
+                        if not d.mySounds then pcall(function()
                             local owners = { d.pawn }
                             pcall(function()
                                 local out = {}
@@ -654,9 +655,20 @@ OK.addTickJob("vehiclePilot", 0.0, function()
                                 for _, a in ipairs(out) do local x = a; if type(a) == "userdata" and not valid(a) then pcall(function() x = a:get() end) end; if valid(x) then owners[#owners + 1] = x end end
                             end)
                             pcall(function() for _, w in ipairs(OK.arrayToList(d.pawn.m_pEquipmentManagerComponent.m_aWeaponList) or {}) do if valid(w) then owners[#owners + 1] = w end end end)
+                            d.mySounds = {}
+                            local keys = {}
+                            for _, o in ipairs(owners) do keys[OK.keyOf(o)] = true end
+                            for _, c in ipairs(FindAllOf("AudioComponent") or {}) do
+                                local o = nil
+                                pcall(function() o = c:GetOwner() end)
+                                if valid(o) and keys[OK.keyOf(o)] then d.mySounds[#d.mySounds + 1] = c end
+                            end
+                            vlog("P%d Crypto's sound parts: %d", i, #d.mySounds)
+                        end) end
+                        pcall(function()
                             local stopped = {}
-                            for _, o in ipairs(owners) do
-                                for _, c in ipairs(compsOf(o, "/Script/Engine.AudioComponent", "AudioComponent")) do
+                            for _, c in ipairs(d.mySounds or {}) do
+                                if valid(c) then
                                     local playing = false
                                     pcall(function() playing = c:IsPlaying() end)
                                     if playing then
@@ -733,7 +745,35 @@ OK.addTickJob("vehiclePilot", 0.0, function()
                         elseif not d.hornMiss then d.hornMiss = true; vlog("no horn sound loaded yet") end
                     end
                     -- X: the driver's own view, from behind the wheel
-                    if tap("Gamepad_FaceButton_Left") then d.fp = not d.fp end
+                    if tap("Gamepad_FaceButton_Left") then
+                        d.fp = not d.fp
+                        -- (in the driver's view, any body baked into the car is hidden: the view was
+                        -- inside a driver's head)
+                        if d.bodies == nil then
+                            d.bodies = {}
+                            for _, c in ipairs(compsOf(d.car.v, "/Script/Engine.SkeletalMeshComponent", "SkeletalMeshComponent")) do
+                                local main = false
+                                pcall(function() main = OK.keyOf(c) == OK.keyOf(d.car.v.m_pMesh) end)
+                                if not main then d.bodies[#d.bodies + 1] = c end
+                            end
+                            vlog("P%d driver's view: %d other body part(s) in the car", i, #d.bodies)
+                        end
+                        for _, c in ipairs(d.bodies) do if valid(c) then pcall(function() c:SetVisibility(not d.fp, true) end) end end
+                    end
+                    -- a tank wrecks what it drives into (other tanks aside), and isn't hurt by it
+                    if d.car.tank and now >= (d.ramAt or 0) and math.abs(d.car.speed) > (CFG.TANK_RAM_SPEED or 150) and state.wheelCars and state.wheelWreck then
+                        d.ramAt = now + 0.2
+                        local tl = locOf(d.car.v)
+                        for _, v2 in ipairs(state.wheelCars() or {}) do
+                            if valid(v2) and OK.keyOf(v2) ~= OK.keyOf(d.car.v) and not OK.nameOf(v2:GetClass()):find("Tank", 1, true) then
+                                local l2 = locOf(v2)
+                                if tl and l2 and d2(l2, tl) < (CFG.TANK_RAM_REACH or 480) ^ 2 and not isDead(v2) then
+                                    pcall(state.wheelWreck, v2, d.pawn)
+                                    if not d.ramLogged then d.ramLogged = true; vlog("P%d tank rammed %s", i, short(v2:GetClass())) end
+                                end
+                            end
+                        end
+                    end
                     local c = locOf(d.car.v)
                     if c and d.cam then
                         local yaw = d.car.yaw + d.look
@@ -747,7 +787,8 @@ OK.addTickJob("vehiclePilot", 0.0, function()
                             camL = { X = c.X + math.cos(cy) * fwd - math.sin(cy) * side, Y = c.Y + math.sin(cy) * fwd + math.cos(cy) * side, Z = c.Z + up }
                         end
                         pcall(function() d.cam:K2_SetActorLocation(camL, false, {}, true) end)
-                        pcall(function() d.cam:K2_SetActorRotation({ Pitch = d.pitch, Yaw = yaw, Roll = 0 }, false) end)
+                        -- (the driver's view looks out level through the windscreen)
+                        pcall(function() d.cam:K2_SetActorRotation({ Pitch = d.pitch + (d.fp and (CFG.FP_PITCH or 12) or 0), Yaw = yaw, Roll = 0 }, false) end)
                     end
                     -- a tank: the turret turns with the view, the cannon fires its own shell where
                     -- the camera looks (from well out past the barrel: fired behind, it hit the tank)
@@ -784,6 +825,7 @@ OK.addTickJob("vehiclePilot", 0.0, function()
                                 local hp = h.ImpactPoint or h.Location
                                 if okT and hp and type(hp.X) == "number" and (hp.X ~= 0 or hp.Y ~= 0) then hit = { X = hp.X, Y = hp.Y, Z = hp.Z } end
                             end)
+                            if hit then hit.Z = hit.Z - (CFG.TANK_RETICLE_DROP or 120) end
                             local cut = state.inCutscene and state.inCutscene(pc)
                             if cut then pcall(state.texMarkerHide, "tankAim" .. i)
                             else pcall(state.texMarkerAt, "tankAim" .. i, pc, CFG.TANK_RETICLE or "Crosshair_GRD_Ion_Detonator", hit or { X = from.X + dir.X * 6000, Y = from.Y + dir.Y * 6000, Z = from.Z + dir.Z * 6000 }, CFG.TANK_RETICLE_SIZE or 64, nil) end
@@ -798,7 +840,7 @@ OK.addTickJob("vehiclePilot", 0.0, function()
                                     local last, t0s, tank, by = from, now, d.car.v, d.pawn
                                     local function boom(at)
                                         if state.wheelBlast then pcall(state.wheelBlast, at, by, CFG.TANK_BLAST_RADIUS or 750, OK.keyOf(tank)) end
-                                        if state.wheelBoom then pcall(state.wheelBoom, at, by) end
+                                        if CFG.TANK_SHELL_BOOM == true and state.wheelBoom then pcall(state.wheelBoom, at, by) end
                                     end
                                     state.tankShells = state.tankShells or {}
                                     state.tankShells[#state.tankShells + 1] = { pr = pr, last = last, t0 = t0s, boom = boom }
