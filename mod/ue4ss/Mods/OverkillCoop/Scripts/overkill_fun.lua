@@ -3367,11 +3367,19 @@ end)()
                 local keep = robo and (CFG.BOSS_ROAM_STOP_ROBOPREZ or 4000) or (CFG.BOSS_ROAM_STOP or 1500)
                 -- (Robo-Prez on foot: open to damage, as in his weak moments of the fight; a
                 -- spawned one never got there and only the saucer could hurt him)
-                if robo and CFG.ROBOPREZ_ON_FOOT_DAMAGE ~= false and now >= (t.weakAt or 0) then
-                    t.weakAt = now + (CFG.ROBOPREZ_WEAK_EVERY or 30)
-                    local okW = pcall(function() b:OnEnterWeakState() end)
-                    pcall(function() b.bCanBeDamaged = true end)
-                    if not t.weakLogged then t.weakLogged = true; flog("Spawned Robo-Prez: open to damage on foot (%s)", okW and "his weak state" or "not available") end
+                -- (hurtable all the time: his weak state once, and the game's "can be damaged"
+                -- switch held on - the fight turns it off between his weak moments; his health
+                -- is logged when it first drops, to show it works)
+                if robo and CFG.ROBOPREZ_ON_FOOT_DAMAGE ~= false then
+                    if not t.weakDone then
+                        t.weakDone = true
+                        local okW = pcall(function() b:OnEnterWeakState() end)
+                        flog("Spawned Robo-Prez: hurtable all the time (%s)", okW and "his weak state on, damage switch held on" or "damage switch held on")
+                    end
+                    pcall(function() if not b.bCanBeDamaged then b.bCanBeDamaged = true end end)
+                    local hr = OK.healthRatio and OK.healthRatio(b)
+                    if hr and t.hr0 and hr < t.hr0 - 0.001 and not t.hurtLogged then t.hurtLogged = true; flog("Spawned Robo-Prez: took damage (%.0f%% left)", hr * 100) end
+                    t.hr0 = t.hr0 or hr
                 end
                 if noWalk then goto nextBoss end
                 if target and best and best > keep ^ 2 then
