@@ -2888,6 +2888,20 @@ end)()
         ["Alien-tech rifle"] = "BP_Weapon_EnemyMajesticAlienTechRifle", ["Alien-tech pistol"] = "BP_Weapon_EnemyMajesticAlienTechPistol",
     }
     local NAMES = { "Shotgun (farmer)", "Cop shotgun", "Pistol", "Rifle", "Tommy gun", "Revolver", "Alien-tech rifle", "Alien-tech pistol" }
+    -- (loaded in the main menu with the rest: nothing is loaded from disk inside a map)
+    if state.bankAdd then
+        for _, nm in pairs(GUNS) do pcall(state.bankAdd, "/Game/Blueprints/Weapon/Enemies/" .. nm .. "." .. nm .. "_C") end
+    end
+    -- people only: not animals, robots, mutants, power suits or bosses
+    local NOT_PEOPLE = { "Animal", "Cow", "PowerSuit", "Powersuit", "Robot", "Sentry", "Mutant", "Drone", "Turret", "Tank", "Psi" }
+    state.isGunPerson = function(a)
+        if not valid(a) or (state.isBossActor and state.isBossActor(a)) then return false end
+        local cn = ""
+        pcall(function() cn = OK.nameOf(a:GetClass()) end)
+        if not cn:find("/Humanoids/", 1, true) then return false end
+        for _, w in ipairs(NOT_PEOPLE) do if cn:find(w, 1, true) then return false end end
+        return true
+    end
     local function gunClass(name)
         local path = "/Game/Blueprints/Weapon/Enemies/" .. name .. "." .. name .. "_C"
         local c = StaticFindObject(path)
@@ -2964,16 +2978,13 @@ end)()
     state.trainerExtras[#state.trainerExtras + 1] = { key = "x_hystgun", page = 15, label = "TEST Riot Hysteria hands out a real gun",
         options = { "Off", "Their own (if they have a slot)", table.unpack(NAMES) },
         get = function() return hyst end, set = function(v) hyst = v; flog("TEST Riot Hysteria hands out: %s", v) end }
-    state.hystGunHook = function(n) if hyst ~= "Off" then pcall(state.giveNpcGun, n, hyst) end end
+    state.hystGunHook = function(n) if hyst ~= "Off" and state.isGunPerson(n) then pcall(state.giveNpcGun, n, hyst) end end
     -- spawner: people made by the trainer carry a gun (bosses never)
     local spawnGun = "None (as made)"
-    add({ key = "s_spawngun", page = P_SPAWN, label = "Spawned people carry (not bosses)", options = { "None (as made)", table.unpack(NAMES) },
+    add({ key = "s_spawngun", page = P_FUN, label = "Spawned people carry (not bosses)", options = { "None (as made)", table.unpack(NAMES) },
         get = function() return spawnGun end, set = function(v) spawnGun = v; flog("Spawned people carry: %s", v) end })
     state.spawnGunHook = function(a)
-        if spawnGun == "None (as made)" or (state.isBossActor and state.isBossActor(a)) then return end
-        local cn = ""
-        pcall(function() cn = OK.nameOf(a:GetClass()) end)
-        if not cn:find("/Humanoids/", 1, true) then return end
+        if spawnGun == "None (as made)" or not state.isGunPerson(a) then return end
         -- (a moment after it's made, once its equipment has set itself up)
         OK.later(1.0, "spawnGun", function() if valid(a) then pcall(state.giveNpcGun, a, spawnGun) end end)
     end
@@ -2986,7 +2997,7 @@ end)()
 ------------------------------------------------------------------------------------------
 ;(function()
     local mode = "On (chase the nearest player)"
-    add({ key = "s_bossroam", page = P_SPAWN, label = "Spawned bosses walk after players", options = { "On (chase the nearest player)", "Off" },
+    add({ key = "s_bossroam", page = P_FUN, label = "Spawned bosses walk after players", options = { "On (chase the nearest player)", "Off" },
         get = function() return mode end, set = function(v) mode = v; flog("Spawned bosses walk after players: %s", v) end })
     local track = {}
     OK.onWorldChange(function() track = {} end)

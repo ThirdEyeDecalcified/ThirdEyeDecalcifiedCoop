@@ -459,7 +459,8 @@ local MOVES = {
         { "Burst fire", bt("Enemy/Boss/Armquist/", "BT_Boss_Armquist_Fire_3") },
         { "Air support", bt("Enemy/Boss/Armquist/", "BT_Boss_Armquist_CallSupport_Fire") } } },
     { match = "Silhouette", moves = {
-        { "Beam", bt("Enemy/Boss/Silhouette/", "BT_Boss_Silhouette_FireBeam"), "Shockomator" },
+        -- (her beam routine crashed the game when run at a person: it's tied to her fight's
+        -- setup. Her beam gun stays on RT)
         { "Nasal probe", bt("Enemy/Boss/Silhouette/", "BT_Boss_Silhouette_NasalProbe"), "NasalProbe" },
         { "Strafe and fire", bt("Enemy/Boss/Silhouette/", "BT_Boss_Silhouette_Strafe_Fire_Run") },
         { "Stand and fire", bt("Enemy/Boss/Silhouette/", "BT_Boss_Silhouette_Stand_Fire") } } },
@@ -904,7 +905,21 @@ OK.addTickJob("puppet", 0.0, function()
                 if edge("Gamepad_DPad_Right") then standUp(n, pp) end
                 -- (a boss's jump is its own leap; launching one knocked it over)
                 local leaper = isBoss(n) and OK.nameOf(n):find("Armquist", 1, true) ~= nil
-                if leaper and edge("Gamepad_FaceButton_Bottom") then
+                local dodger = isBoss(n) and OK.nameOf(n):find("Silhouette", 1, true) ~= nil and CFG.PUPPET_SILHOUETTE_EVADE ~= false
+                if dodger and edge("Gamepad_FaceButton_Bottom") then
+                    -- Silhouette: her own leap (the evade she does in her fight), toward where
+                    -- the stick points, or ahead of her
+                    local at = locOf(n)
+                    local fx, fy = 0, 0
+                    pcall(function() local v = n.CharacterMovement.Velocity; fx, fy = v.X or 0, v.Y or 0 end)
+                    local len = math.sqrt(fx * fx + fy * fy)
+                    if len < 50 then pcall(function() local f = n:GetActorForwardVector(); fx, fy, len = f.X, f.Y, 1 end) end
+                    local far = CFG.PUPPET_EVADE_DIST or 900
+                    local okE = at and pcall(function() n:BeginBossAction_Evasion({ X = at.X + fx / len * far, Y = at.Y + fy / len * far, Z = at.Z }) end)
+                    plog("Silhouette leap %s", okE and "asked for" or "not available")
+                    if not okE then pcall(function() n:LaunchCharacter({ X = fx / math.max(len, 1) * 600, Y = fy / math.max(len, 1) * 600, Z = 700 }, false, true) end) end
+                    pp.jumpAt = now
+                elseif leaper and edge("Gamepad_FaceButton_Bottom") then
                     local okL = pcall(function() n.Mesh:GetAnimInstance():G2ABossLeapAction() end)
                     plog("boss leap %s", okL and "asked for" or "not available")
                 elseif edge("Gamepad_FaceButton_Bottom") then
