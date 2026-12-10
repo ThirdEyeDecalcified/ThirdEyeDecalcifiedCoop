@@ -5335,13 +5335,58 @@ local function getUp(slot, revived)
     log("Downed system: Player %d is back (%s)", slot, revived and "revived" or "timer")
 end
 
+-- After a game over that sent the others away first: they come back in after the reload,
+-- one at a time (the next one ~8 s after the last, as joins need)
+state.wipeRejoinGo = function()
+    local n = state.wipeRejoin or 0
+    state.wipeRejoin = nil
+    if n <= 0 or CFG.WIPE_REJOIN == false then return end
+    log("After the game over: bringing %d player(s) back in", n)
+    for k = 1, n do
+        later((k - 1) * (CFG.WIPE_REJOIN_GAP or 8), "wipeRejoin" .. k, function() pcall(state.addNextPlayer) end)
+    end
+end
+onWorldChange(function()
+    if state.wipeRejoin then later(CFG.WIPE_REJOIN_DELAY or 10, "wipeRejoinAfterMap", function() if state.wipeRejoin and state.wipeRejoinGo then pcall(state.wipeRejoinGo) end end) end
+end)
 local function gameOver()
     -- Co-op wipe without the game's reload: the reload after everyone went down crashed the
     -- game (2 and 4 players; the last mod job written down was after every job had run, so it
     -- went down inside the game's own reload). By default everyone now gets back up together
     -- after a few seconds, unseen by enemies for a moment, and nothing reloads. The trainer row
     -- "When everyone is down" brings back the game's checkpoint reload.
-    if (state.wipeMode or "Everyone gets back up (no reload)") ~= "Reload the checkpoint (game)" then
+    -- The way that keeps the game's own game over: Players 4, 3 and 2 leave first (a second
+    -- apart), so the game reloads with only Player 1 in, as it does alone; after the reload
+    -- they're brought back in, one at a time. (The crash was in the game's reload with the
+    -- extra players still in it.)
+    local wm = state.wipeMode or "Only Player 1 stays: the others leave, the game's game over"
+    if wm:find("Only Player 1", 1, true) and not state.wipeLeaving then
+        local gone = {}
+        local ex = state.extraPlayers or {}
+        if valid(ex[4]) then gone[#gone + 1] = 4 end
+        if valid(ex[3]) then gone[#gone + 1] = 3 end
+        if valid(state.p2) then gone[#gone + 1] = 2 end
+        if #gone > 0 then
+            state.wipeLeaving = true
+            state.gameOverUntil = os.clock() + #gone * 1.2 + 20
+            log("Downed system: everyone is down -> %d player(s) leave first, then Player 1's game over (they come back after the reload)", #gone)
+            for k, slot in ipairs(gone) do
+                later((k - 1) * 1.2, "wipeLeave" .. slot, function()
+                    if slot == 2 then pcall(removePlayer2) elseif state.partyRemove then pcall(state.partyRemove, slot) end
+                end)
+            end
+            state.wipeRejoin = #gone
+            -- (if the game's reload doesn't count as a new map, they come back after 25 s anyway)
+            later(#gone * 1.2 + 25, "wipeRejoinLate", function() if state.wipeRejoinGo then pcall(state.wipeRejoinGo) end end)
+            later(#gone * 1.2 + 0.5, "wipeGameOver", function()
+                down, armed = {}, {}
+                gameOver()
+                state.wipeLeaving = nil
+            end)
+            return
+        end
+    end
+    if wm:find("back up", 1, true) then
         log("Downed system: everyone is down -> everyone gets back up together in %.0f s (no reload)", CFG.WIPE_UP_SECONDS or 5)
         state.gameOverUntil = os.clock() + (CFG.WIPE_UP_SECONDS or 5) + 1
         if state.toast then pcall(state.toast, "Everyone is down! Back up in a moment...", 4) end

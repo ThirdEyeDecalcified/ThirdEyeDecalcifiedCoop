@@ -157,10 +157,12 @@ state.trainerExtras[#state.trainerExtras + 1] = { key = "x_testplan", page = 15,
 
 -- When everyone is down (co-op): the game's checkpoint reload crashed the game with 2 and 4
 -- players, so by default everyone gets back up together instead (no reload)
-state.wipeMode = state.wipeMode or "Everyone gets back up (no reload)"
+-- (default now: the others leave first, so the game's own game over and reload run with
+-- Player 1 alone, as in a solo game; then they're brought back in)
+state.wipeMode = state.wipeMode or "Only Player 1 stays: the others leave, the game's game over"
 state.trainerExtras[#state.trainerExtras + 1] = { key = "x_wipe", page = 12,
     label = "When everyone is down (co-op)",
-    options = { "Everyone gets back up (no reload)", "Reload the checkpoint (game)" },
+    options = { "Only Player 1 stays: the others leave, the game's game over", "Everyone gets back up (no reload)", "Reload the checkpoint (game)" },
     get = function() return state.wipeMode end,
     set = function(v) state.wipeMode = v; log("Trainer: when everyone is down: %s", v) end }
 

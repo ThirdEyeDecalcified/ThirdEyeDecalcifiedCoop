@@ -2557,3 +2557,80 @@ end)()
         end
     end)
 end)()
+
+------------------------------------------------------------------------------------------
+-- Boss recorder (for the vanilla boss fights): while a boss is about, once a second every
+-- effect (particles, beams), sound and shot coming from it is written to the log the first
+-- time it's seen, with what the boss was doing (its animation) at that moment. Beams aren't
+-- ordinary shots: they're effects on the boss's gun or body, so this is where they show up.
+-- Written to boss_moves.txt too (Mods\OverkillCoop), one line per new thing.
+------------------------------------------------------------------------------------------
+;(function()
+    local seen = {}
+    local function bossList()
+        local out = {}
+        for _, n in ipairs(wx().npcList and wx().npcList() or {}) do
+            local nm = valid(n) and (OK.nameOf(n) or "") or ""
+            if nm:find("Boss", 1, true) or nm:find("Roboprez", 1, true) or nm:find("Silhouette", 1, true) or nm:find("Armquist", 1, true) or nm:find("PowerSuit", 1, true) then out[#out + 1] = n end
+        end
+        return out
+    end
+    local function note(line)
+        if seen[line] then return end
+        seen[line] = true
+        flog("Boss recorder: %s", line)
+        pcall(function()
+            local f = io.open("ue4ss/Mods/OverkillCoop/boss_moves.txt", "a")
+            if f then f:write(os.date("%H:%M:%S") .. "  " .. line .. "\n"); f:close() end
+        end)
+    end
+    OK.addTickJob("bossRecorder", 1.0, function()
+        if CFG.BOSS_RECORDER == false or not state.inLiveMap then return end
+        local bosses = bossList()
+        if #bosses == 0 then return end
+        local keys = {}
+        for _, b in ipairs(bosses) do keys[OK.keyOf(b)] = b end
+        local function ownerBoss(c)
+            local o = nil
+            pcall(function() o = c:GetOwner() end)
+            for _ = 1, 3 do
+                if not valid(o) then return nil end
+                if keys[OK.keyOf(o)] then return o end
+                local o2 = nil
+                pcall(function() o2 = o:GetOwner() end)
+                o = o2
+            end
+            return nil
+        end
+        local function doing(b)
+            local m = "-"
+            pcall(function() m = OK.shortName(b.Mesh:GetAnimInstance():GetCurrentActiveMontage()) or "-" end)
+            return m
+        end
+        for _, cn in ipairs({ "ParticleSystemComponent", "NiagaraComponent", "AudioComponent" }) do
+            for _, c in ipairs(FindAllOf(cn) or {}) do
+                local act = false
+                pcall(function() act = c:IsActive() end)
+                if act then
+                    local b = ownerBoss(c)
+                    if b then
+                        local tpl = nil
+                        pcall(function() tpl = c.Template end)
+                        if not valid(tpl) then pcall(function() tpl = c.Asset end) end
+                        if not valid(tpl) then pcall(function() tpl = c.Sound end) end
+                        local path = "?"
+                        pcall(function() path = tostring(tpl:GetFullName()):match("^%S+%s+(/%S+)$") or path end)
+                        local sock = "-"
+                        pcall(function() sock = c:GetAttachSocketName():ToString() end)
+                        note(string.format("%s %s: %s (on %s, while %s)", OK.shortName(b:GetClass()) or "?", cn:gsub("Component", ""), path, sock, doing(b)))
+                    end
+                end
+            end
+        end
+        -- shots in flight from a boss
+        for _, pr in ipairs(FindAllOf("BFGProjectile") or {}) do
+            local b = ownerBoss(pr)
+            if b then note(string.format("%s shot: %s (while %s)", OK.shortName(b:GetClass()) or "?", OK.shortName(pr:GetClass()) or "?", doing(b))) end
+        end
+    end)
+end)()
