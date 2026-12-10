@@ -2513,46 +2513,101 @@ end)()
 -- marked as probed after a few seconds, the mark is cleared and the effect on his head put out.
 ------------------------------------------------------------------------------------------
 ;(function()
-    local since = {}
-    OK.onWorldChange(function() since = {} end)
+    local since, lockSince, lastProbed = {}, {}, {}
+    OK.onWorldChange(function() since = {}; lockSince = {}; lastProbed = {} end)
+    local function silhouettes()
+        local out = {}
+        for _, b in ipairs(FindAllOf("BP_Character_Enemy_BossSilhouette_C") or {}) do if valid(b) then out[#out + 1] = b end end
+        return out
+    end
+    local function lockList(ia)
+        local l = {}
+        pcall(function() ia.m_aLockedGroups:ForEach(function(_, e) l[#l + 1] = tostring(e:get()) end) end)
+        return l
+    end
+    -- everything that keeps him walking with no weapons, let go: the flag, the effect on his
+    -- head, the input locks (walk only, no weapons, no dash), a swapped-in control scheme, and
+    -- Silhouette's own end of the probe (the game's release, forced)
+    local function release(slot, pw, why)
+        pcall(function() pw.m_bIsNasalProbed = false end)
+        local sock, put = nil, 0
+        pcall(function() sock = pw.m_sNasalEffectSocket:ToString() end)
+        local mesh = valid(pw) and pw.Mesh
+        for _, cn in ipairs({ "ParticleSystemComponent", "NiagaraComponent" }) do
+            for _, c in ipairs(FindAllOf(cn) or {}) do
+                local par, sn = nil, nil
+                pcall(function() par = c:GetAttachParent() end)
+                pcall(function() sn = c:GetAttachSocketName():ToString() end)
+                if valid(par) and valid(mesh) and OK.keyOf(par) == OK.keyOf(mesh) then
+                    local tn = ""
+                    pcall(function() tn = (OK.shortName(c.Template) or OK.shortName(c.Asset) or ""):lower() end)
+                    if tn:find("nasal") or tn:find("probe") or tn:find("shockomator") or (sock and sn == sock) then
+                        pcall(function() c:DeactivateSystem() end)
+                        pcall(function() c:Deactivate() end)
+                        pcall(function() c:K2_DestroyComponent(c) end)
+                        put = put + 1
+                    end
+                end
+            end
+        end
+        local ia = subObj(pw, "m_pInputActionsComponent")
+        local locks = ia and lockList(ia) or {}
+        local scheme = "none"
+        if ia then
+            pcall(function() ia.m_aLockedGroups:Empty() end)
+            pcall(function()
+                local o = ia.m_pInputSchemeOverride
+                if valid(o) then scheme = OK.shortName(o) or "?"; ia.m_pInputSchemeOverride = nil end
+            end)
+            pcall(function() ia.m_pNextInputSchemeOverride = nil end)
+            pcall(function() ia:EnableInput(true) end)
+            pcall(function() ia:RefreshCache() end)
+        end
+        local ended = 0
+        for _, b in ipairs(silhouettes()) do
+            if pcall(function() b:BeginBossAction_NasalProbe_EndSequence(true) end) then ended = ended + 1 end
+        end
+        pcall(function() pw:ShowWeapons() end)
+        flog("Player %d was stuck (%s): let go (%d effect(s) put out, locks [%s] cleared, control override %s, Silhouette's probe ended %d)",
+            slot, why, put, table.concat(locks, ","), scheme, ended)
+    end
     OK.addTickJob("nasalUnstick", 0.5, function()
         if CFG.NASAL_UNSTICK == false then return end
         local now = os.clock()
+        local boss = #silhouettes() > 0
         for slot, pc in ipairs(controllers()) do
             local pw = getPawn(pc)
             local probed = false
             if valid(pw) then pcall(function() probed = pw.m_bIsNasalProbed == true end) end
+            if probed then lastProbed[slot] = now end
             if not probed then
                 since[slot] = nil
             else
                 since[slot] = since[slot] or now
                 if now - since[slot] > (CFG.NASAL_MAX_SECONDS or 6) then
                     since[slot] = nil
-                    pcall(function() pw.m_bIsNasalProbed = false end)
-                    local sock, put = nil, 0
-                    pcall(function() sock = pw.m_sNasalEffectSocket:ToString() end)
-                    local mesh = valid(pw) and pw.Mesh
-                    for _, cn in ipairs({ "ParticleSystemComponent", "NiagaraComponent" }) do
-                        for _, c in ipairs(FindAllOf(cn) or {}) do
-                            local par, sn = nil, nil
-                            pcall(function() par = c:GetAttachParent() end)
-                            pcall(function() sn = c:GetAttachSocketName():ToString() end)
-                            if valid(par) and valid(mesh) and OK.keyOf(par) == OK.keyOf(mesh) and (sock == nil or sn == sock or (sn or ""):lower():find("nose") or (sn or ""):lower():find("head")) then
-                                local tn = ""
-                                pcall(function() tn = (OK.shortName(c.Template) or OK.shortName(c.Asset) or ""):lower() end)
-                                if tn:find("nasal") or tn:find("probe") or sn == sock then
-                                    pcall(function() c:DeactivateSystem() end)
-                                    pcall(function() c:Deactivate() end)
-                                    pcall(function() c:K2_DestroyComponent(c) end)
-                                    put = put + 1
-                                end
-                            end
-                        end
-                    end
-                    -- his weapons back in his hands
-                    pcall(function() pw:ShowWeapons() end)
-                    flog("Player %d was left nasal probed: let go (%d effect(s) put out)", slot, put)
+                    lockSince[slot] = nil
+                    release(slot, pw, "nasal probe")
                 end
+            end
+            -- her purple beam and a probe that already let go of the flag: locked controls that
+            -- last while Silhouette is about (or soon after a probe), outside cutscenes
+            if valid(pw) and not probed and (boss or (lastProbed[slot] and now - lastProbed[slot] < 30)) then
+                local ia = subObj(pw, "m_pInputActionsComponent")
+                local n = 0
+                pcall(function() n = ia.m_aLockedGroups:GetArrayNum() end)
+                local cut = state.inCutscene and state.inCutscene(pc)
+                if n > 0 and not cut then
+                    lockSince[slot] = lockSince[slot] or now
+                    if now - lockSince[slot] > (CFG.LOCK_MAX_SECONDS or 8) then
+                        lockSince[slot] = nil
+                        release(slot, pw, "controls locked")
+                    end
+                else
+                    lockSince[slot] = nil
+                end
+            else
+                lockSince[slot] = nil
             end
         end
     end)

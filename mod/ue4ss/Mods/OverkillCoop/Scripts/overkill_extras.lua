@@ -965,7 +965,8 @@ featureRow({ key = "f_pk", page = 1, label = "PK overhaul (hold / push / pull, s
     set = function(v) if state.pkSetEnabled then state.pkSetEnabled(v ~= "Off") end; log("Mod features: PK overhaul %s", v) end })
 feature("f_map", "Map on a held Select / Back button", { "MAP_ON_SELECT" })
 feature("f_bosswarm", "Boss warm-up in the main menu (lets the trainer spawn bosses)", { "WARM_SPAWN" })
-feature("f_recorder", "Test recorder (Guide button writes the last 12 s to the log)", { "TEST_RECORDER" })
+-- (left out of near-vanilla: bug marks and snapshots are how a vanilla run is reported)
+realFeature("f_recorder", "Test recorder (Guide button writes the last 12 s to the log)", { "TEST_RECORDER" }, false, "stays on in near-vanilla")
 -- co-op: everything that only runs while Player 2 is in. The fixes split screen can't work
 -- without (each player's HUD, radar, aim and markers) only ever run in split screen, so a
 -- one-player game is untouched by them; these are the extras on top.

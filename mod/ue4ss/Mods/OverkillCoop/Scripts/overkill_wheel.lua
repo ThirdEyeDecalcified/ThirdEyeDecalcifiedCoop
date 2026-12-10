@@ -5951,12 +5951,13 @@ OK.addTickJob("mindWheel", 0.0, function()
                 -- the game's own HUD hidden (a cutscene, a menu): the meter goes too
                 if nowP >= (p.gameHudAt or 0) then
                     p.gameHudAt = nowP + (CFG.GAME_HUD_CHECK_EVERY or 0.5)
-                    local shown = true
+                    local shown, found = true, false
                     pcall(function() local hud = pc.MyHUD; if hud and valid(hud) and hud.bShowHUD == false then shown = false end end)
                     if shown then
                         pcall(function()
                             for _, hw in ipairs(OK.hudWidgetsOf(pc)) do
                                 if valid(hw) and OK.nameOf(hw):find("BPW_HUD_Base", 1, true) then
+                                    found = true
                                     if not hw:IsVisible() then shown = false end
                                     local okO, op = pcall(function() return hw:GetRenderOpacity() end)
                                     if okO and type(op) == "number" and op < 0.05 then shown = false end
@@ -5967,6 +5968,7 @@ OK.addTickJob("mindWheel", 0.0, function()
                     end
                     if shown and state.inCutscene and state.inCutscene(pc) then shown = false end
                     p.gameHudShown = shown
+                    p.gameHudReady = shown and found   -- (the game's HUD really there and showing)
                 end
                 -- (shown or hidden only when that changes, and checked again once a second: the
                 -- borrowed widget hides itself now and then; every frame was wasted work)
@@ -6696,6 +6698,30 @@ end)()
         pcall(function() yaw0 = pawn:K2_GetActorRotation().Yaw end)
         local nextShot, ringN = 0, 0
         wlog("P%d Silhouette Spin (%s)", i, cls and OK.shortName(cls) or "no shot known: swirl only")
+        -- her own tornado look (seen in her fight): the ground swirl and the outward spin, on
+        -- him for the whole spin, with her tornado sound
+        local looks = {}
+        local root = nil
+        pcall(function() root = pawn.RootComponent end)
+        for _, fx in ipairs(CFG.TORNADO_FX or {
+            "/Game/VFX/PFX/Gameplay/Silhouette/PFX_Silhouette_Spin_Ground.PFX_Silhouette_Spin_Ground",
+            "/Game/VFX/PFX/Gameplay/Silhouette/PFX_Silhouette_Spin_Outwards.PFX_Silhouette_Spin_Outwards" }) do
+            local c = valid(root) and playFx(fx, nil, CFG.TORNADO_FX_SCALE or 1.0, root) or nil
+            if c then looks[#looks + 1] = c end
+        end
+        local me0 = locOf(pawn)
+        local loop = me0 and playSound(CFG.TORNADO_SOUND or "/Game/Audio/Cues/Character/NPC/Silhouette/Tornado/s_silhouette_Tornado_Loop_cue.s_silhouette_Tornado_Loop_cue", me0, 1) or nil
+        if not state.tornadoLookLogged then state.tornadoLookLogged = true; wlog("Silhouette Spin look: %d of her tornado effects on, her sound %s", #looks, loop and "on" or "not found") end
+        local function lookOff()
+            for _, c in ipairs(looks) do
+                pcall(function() c:DeactivateSystem() end)
+                pcall(function() c:K2_DestroyComponent(c) end)
+            end
+            looks = {}
+            if loop then pcall(function() loop:Stop() end); loop = nil end
+            local me1 = valid(pawn) and locOf(pawn)
+            if me1 then pcall(playSound, CFG.TORNADO_END_SOUND or "/Game/Audio/Cues/Character/NPC/Silhouette/Tornado/s_silhouette_Tornado_End_cue.s_silhouette_Tornado_End_cue", me1, 1) end
+        end
         addJob("tornado" .. i, function()
             local now = os.clock()
             if now > p.tornadoUntil or not valid(pawn) then return false end
@@ -6718,7 +6744,19 @@ end)()
                 pcall(lightningRing, function() local l = locOf(pawn); return l and { X = l.X, Y = l.Y, Z = l.Z - 80 + (ringN % 6) * 40 } end, 1, function(g) return 90 + 40 * g end, 0.15, 0)
             end
             return true
-        end, function() if valid(pawn) then pcall(function() pawn:K2_SetActorRotation({ Pitch = 0, Yaw = yaw0, Roll = 0 }, false) end) end end)
+        end, function()
+            pcall(lookOff)
+            if valid(pawn) then pcall(function() pawn:K2_SetActorRotation({ Pitch = 0, Yaw = yaw0, Roll = 0 }, false) end) end
+        end)
+    end
+    -- (her tornado look loaded in the main menu: nothing is loaded from disk inside a map)
+    if state.bankAdd then
+        for _, pth in ipairs({ "/Game/VFX/PFX/Gameplay/Silhouette/PFX_Silhouette_Spin_Ground.PFX_Silhouette_Spin_Ground",
+            "/Game/VFX/PFX/Gameplay/Silhouette/PFX_Silhouette_Spin_Outwards.PFX_Silhouette_Spin_Outwards",
+            "/Game/Audio/Cues/Character/NPC/Silhouette/Tornado/s_silhouette_Tornado_Loop_cue.s_silhouette_Tornado_Loop_cue",
+            "/Game/Audio/Cues/Character/NPC/Silhouette/Tornado/s_silhouette_Tornado_End_cue.s_silhouette_Tornado_End_cue" }) do
+            pcall(state.bankAdd, pth)
+        end
     end
     POWER_COLOR["Silhouette Spin"] = { R = 0.7, G = 0.3, B = 1.0, A = 1 }
 
@@ -8642,14 +8680,44 @@ end)()
         gunLooked[gunName] = true
         local lines = {}
         -- (the game hands the list back as its own array: read item by item)
+        -- (every component of that kind in the world whose owner is this gun: the game's own
+        -- component list came back empty twice)
+        local wk = OK.keyOf(w)
         local function compsOf(cls)
             local out = {}
-            local arr = nil
-            pcall(function() arr = w:K2_GetComponentsByClass(StaticFindObject(cls)) end)
-            if type(arr) == "table" then return arr end
-            pcall(function() arr:ForEach(function(_, e) local c = e:get(); if valid(c) then out[#out + 1] = c end end) end)
+            for _, c in ipairs(FindAllOf(cls:match("[^.]+$")) or {}) do
+                local o = nil
+                pcall(function() o = c:GetOwner() end)
+                if valid(c) and valid(o) and OK.keyOf(o) == wk then out[#out + 1] = c end
+            end
             return out
         end
+        -- the gun's own settings (on / off, numbers, and what it links to: its effects, sounds
+        -- and animations for the charge-up live here)
+        pcall(function()
+            local props = {}
+            local cls = w:GetClass()
+            local guard = 0
+            while cls and valid(cls) and guard < 6 do
+                guard = guard + 1
+                cls:ForEachProperty(function(prop)
+                    local okF, full = pcall(function() return tostring(prop:GetFullName()) end)
+                    local kind = okF and full:match("^(%S+)") or ""
+                    local nm = prop:GetFName():ToString()
+                    if kind == "BoolProperty" or kind == "FloatProperty" or kind == "IntProperty" or kind == "ByteProperty" or kind == "EnumProperty" then
+                        local okV, v = pcall(function() return w[nm] end)
+                        props[#props + 1] = nm .. "=" .. tostring(okV and v or "?")
+                    elseif kind == "ObjectProperty" or kind == "ClassProperty" then
+                        local okV, v = pcall(function() return w[nm] end)
+                        if okV and valid(v) then props[#props + 1] = nm .. "=" .. (OK.shortName(v) or "?") end
+                    end
+                end)
+                local okS, sup = pcall(function() return cls:GetSuperStruct() end)
+                cls = okS and valid(sup) and sup or nil
+                if cls and OK.nameOf(cls):find("/Script/Engine.", 1, true) then cls = nil end
+            end
+            lines[#lines + 1] = "the gun's settings: " .. table.concat(props, ", ")
+        end)
         pcall(function()
             for _, c in ipairs(compsOf("/Script/Engine.SkeletalMeshComponent")) do
                 local ac, ai = "-", nil
@@ -9310,6 +9378,8 @@ end)()
             local on = CFG.GUN_RETICLES ~= false and p and p.gunPick and valid(pawn) and onFoot(pawn) and not p.overlay
                 and not state.freecamOn   -- (none in the free camera)
                 and not (state.puppetBusy and state.puppetBusy(i)) and state.texMarkerAt and state.aimHit
+                -- (only with the game's HUD: none in cutscenes, or before the HUD has come up)
+                and (CFG.GUN_RETICLE_WITH_HUD == false or ((p.gameHudAt == nil or p.gameHudReady == true) and not (state.inCutscene and state.inCutscene(pc))))
             local want = on and reticleFor(p.gunPick) or nil
             if retShown[i] and retShown[i] ~= want then
                 if state.texMarkerHide then pcall(state.texMarkerHide, "gunRet" .. i) end
