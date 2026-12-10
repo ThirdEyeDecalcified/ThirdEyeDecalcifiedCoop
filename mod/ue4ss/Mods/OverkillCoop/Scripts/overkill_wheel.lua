@@ -8148,6 +8148,25 @@ end)()
         if not state.handAnimLogged then state.handAnimLogged = true; wlog("Mind hand: %s on slot %s: %s", OK.shortName(anim) or "?", handSlot, ok and "playing" or "wouldn't play") end
         return ok
     end
+    OK.addTickJob("psiLinkRecorder", 0.5, function()
+        if state.psiLinkRecDone then return end
+        for _, cn in ipairs({ "BP_PSI_Link_C", "BP_PSI_Link_Base2_In_and_Out_C", "BP_PSI_Link_Base_C" }) do
+            for _, a in ipairs(FindAllOf(cn) or {}) do
+                if valid(a) and not (state.ourChains and state.ourChains[OK.keyOf(a)]) then
+                    state.psiLinkRecDone = true
+                    local mats = {}
+                    pcall(function()
+                        local m = a.Lightning_Beam
+                        for k = 0, m:GetNumMaterials() - 1 do mats[#mats + 1] = OK.shortName(m:GetMaterial(k)) or "?" end
+                    end)
+                    local own = nil
+                    pcall(function() own = a:GetAttachParentActor() end)
+                    wlog("Mind chain recorder: the game's own power made %s (on %s), its materials: %s", OK.nameOf(a:GetClass()), valid(own) and OK.shortName(own:GetClass()) or "?", table.concat(mats, ", "))
+                    return
+                end
+            end
+        end
+    end)
     state.mindHandOn = function(pawn) return handAnim(pawn, 600) end
     state.mindHandOff = function(pawn)
         local key = OK.keyOf(pawn)
@@ -8190,7 +8209,7 @@ end)()
     end) end)
     -- THE GAME'S OWN CHAIN: its mind-link actor (BP_PSI_Link, the lightning rope the real
     -- powers draw) made at his left hand and told its target, held for the link's length
-    local function realChain(pawn, n, secs)
+    local function realChain(pawn, n, secs, col)
         if CFG.MIND_REAL_CHAIN == false then return false end
         local cls = StaticFindObject("/Game/Blueprints/Weapon/PSI/BP_PSI_Link.BP_PSI_Link_C")
         local at = handPoint(pawn)
@@ -8200,6 +8219,8 @@ end)()
         end
         local okS, a = pcall(function() return OK.getWorld():SpawnActor(cls, at, { Pitch = 0, Yaw = 0, Roll = 0 }) end)
         if not (okS and valid(a)) then return false end
+        state.ourChains = state.ourChains or {}
+        state.ourChains[OK.keyOf(a)] = true
         local sock = CFG.MIND_CHAIN_HAND or "l_hand_item_01_01SHJntSocket"
         pcall(function() a:K2_AttachToComponent(pawn.Mesh, FName(sock), 2, 2, 2, false) end)
         pcall(function() a.m_pTargetActor = n end)
@@ -8208,6 +8229,36 @@ end)()
         pcall(function() a:HandleObjectChanged(FName("BEAM_TARGET_ACTOR"), n) end)
         if head then pcall(function() a:HandleVectorChanged(FName("PSY TARGET LOCATION"), head) end) end
         local okT = pcall(function() a:TriggerEffect() end)
+        -- (in the power's own colour: the chain's material and its two lights; the game's is green)
+        local function tint()
+            if not col or CFG.MIND_REAL_CHAIN_TINT == false then return end
+            local c4 = { R = col.R, G = col.G, B = col.B, A = 1 }
+            local mats = {}
+            pcall(function() if valid(a.dyn_beam_material) then mats[#mats + 1] = a.dyn_beam_material end end)
+            pcall(function() if valid(a.Beam_soureMaterial) then mats[#mats + 1] = a.Beam_soureMaterial end end)
+            pcall(function()
+                local m = a.Lightning_Beam
+                local nm = m:GetNumMaterials()
+                for k = 0, nm - 1 do
+                    local mi = m:GetMaterial(k)
+                    if valid(mi) and not OK.nameOf(mi:GetClass()):find("Dynamic", 1, true) then mi = m:CreateDynamicMaterialInstance(k, mi, FName("None")) end
+                    if valid(mi) then mats[#mats + 1] = mi end
+                end
+            end)
+            for _, mi in ipairs(mats) do
+                for _, pn in ipairs({ "PSI_Link_color_ends", "PSI_Link_color_middle", "Color", "Colour", "Tint", "BaseColor", "Emissive_Color", "EmissiveColor" }) do
+                    pcall(function() mi:SetVectorParameterValue(FName(pn), c4) end)
+                end
+            end
+            pcall(function() a.sourceLight_color = c4 end)
+            pcall(function() a.targetLight_color = c4 end)
+            pcall(function() a.PointLight_source:SetLightColor(c4, true) end)
+            pcall(function() a.PointLight_target:SetLightColor(c4, true) end)
+            pcall(function() a.PFX_PSI_Link_source:SetColorParameter(FName("Color"), c4) end)
+            return #mats
+        end
+        local okTn, nTint = pcall(tint)
+        OK.later(0.1, "chainTint" .. tostring(OK.keyOf(a)), function() if valid(a) then pcall(tint) end end)
         local t0 = os.clock()
         addJob("realChain", function()
             if not (valid(a) and valid(n) and valid(pawn)) then return false end
@@ -8223,7 +8274,7 @@ end)()
             state.realChainLogged = true
             local vis = nil
             pcall(function() vis = a.Lightning_Beam:IsVisible() end)
-            wlog("Mind chain: the game's link made (started %s, its beam part visible %s)", tostring(okT), tostring(vis))
+            wlog("Mind chain: the game's link made (started %s, its beam part visible %s, %s material(s) tinted)", tostring(okT), tostring(vis), tostring(okTn and nTint or 0))
         end
         return true
     end
@@ -8303,7 +8354,7 @@ end)()
         -- (his hand up, and the game's own chain from it; the plain line only if that can't be made)
         local lsecs = CFG.MIND_LINK_SECONDS or 1.5
         if (ctx.links or 1) <= 1 then pcall(handAnim, pawn, lsecs) end
-        local okReal, madeReal = pcall(realChain, pawn, n, lsecs)
+        local okReal, madeReal = pcall(realChain, pawn, n, lsecs, col)
         if okReal and madeReal then realFirst = true end
         if CFG.MIND_LINK_MESH ~= false and not realFirst then pcall(linkMesh, pawn, n, col, CFG.MIND_LINK_SECONDS or 1.5) end
         -- (the borrowed ability carried over to a new cast, so it's always let go after)
