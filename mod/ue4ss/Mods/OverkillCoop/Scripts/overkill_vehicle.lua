@@ -119,11 +119,14 @@ local function drive(car, dt, steer, gas, brake)
     -- then down to its height; not a teleport (a teleport each frame left a ghost trail)
     local step = CFG.CAR_STEP or 45
     local okM, moved = pcall(function() return v:K2_SetActorLocation({ X = nx, Y = ny, Z = math.max(l.Z, nz) + step }, true, {}, false) end)
-    if okM and moved == false then
+    car.blocked = (okM and moved == false) and (car.blocked or 0) + 1 or 0
+    if car.blocked > 0 and car.blocked < (CFG.CAR_STUCK_FRAMES or 4) then
         -- (a wall: a bump back, some speed lost)
         car.speed = -car.speed * 0.3
         pcall(function() v:K2_SetActorLocation({ X = l.X, Y = l.Y, Z = l.Z }, false, {}, false) end)
     else
+        -- (blocked frame after frame: the car is caught on something it sits in; it moves
+        -- on without the check rather than staying stuck)
         pcall(function() v:K2_SetActorLocation({ X = nx, Y = ny, Z = nz }, false, {}, false) end)
     end
     -- tilted with the ground under it
@@ -496,7 +499,17 @@ OK.addTickJob("vehiclePilot", 0.0, function()
                         d.hudAt = now + 0.5
                         pcall(state.toast, hudLine(d), 0.8)
                     end
-                    pcall(drive, d.car, dt, steer, gas, brake)
+                    local okD, errD = pcall(drive, d.car, dt, steer, gas, brake)
+                    if not okD and not d.errLogged then d.errLogged = true; vlog("P%d driving failed: %s", i, tostring(errD)) end
+                    d.reportN = d.reportN or 0
+                    if d.reportN < 6 and now >= (d.reportAt or 0) then
+                        d.reportAt = now + 2
+                        d.reportN = d.reportN + 1
+                        local cl = locOf(d.car.v)
+                        vlog("P%d drive: gas %.2f brake %.2f steer %.2f | speed %.0f | blocked %d | air %s | at %s",
+                            i, gas, brake, steer, d.car.speed, d.car.blocked or 0, tostring(d.car.air),
+                            cl and string.format("%.0f %.0f %.0f", cl.X, cl.Y, cl.Z) or "?")
+                    end
                     -- camera behind, the right stick looks around
                     local lx, ly = axis(pc, "Gamepad_RightX"), axis(pc, "Gamepad_RightY")
                     d.look = (d.look or 0) + lx * 120 * dt

@@ -3079,7 +3079,16 @@ end)()
                     local l = valid(pw) and locOf(pw)
                     if l and bl then local d = dist2(l, bl); if not best or d < best then target, best = pw, d end end
                 end
-                local keep = (CFG.BOSS_ROAM_STOP or 1500)
+                local robo = OK.shortName(b:GetClass()):find("Roboprez", 1, true) ~= nil
+                local keep = robo and (CFG.BOSS_ROAM_STOP_ROBOPREZ or 4000) or (CFG.BOSS_ROAM_STOP or 1500)
+                -- (Robo-Prez on foot: open to damage, as in his weak moments of the fight; a
+                -- spawned one never got there and only the saucer could hurt him)
+                if robo and CFG.ROBOPREZ_ON_FOOT_DAMAGE ~= false and now >= (t.weakAt or 0) then
+                    t.weakAt = now + 8
+                    local okW = pcall(function() b:OnEnterWeakState() end)
+                    pcall(function() b.bCanBeDamaged = true end)
+                    if not t.weakLogged then t.weakLogged = true; flog("Spawned Robo-Prez: open to damage on foot (%s)", okW and "his weak state" or "not available") end
+                end
                 if target and best and best > keep ^ 2 then
                     -- the AI's own walk, asked again every 2 s
                     if now >= (t.at or 0) then
@@ -3100,7 +3109,15 @@ end)()
                             local len = math.sqrt(dx * dx + dy * dy)
                             if len > 1 then
                                 pcall(function() b:AddMovementInput({ X = dx / len, Y = dy / len, Z = 0 }, 1.0, true) end)
-                                pcall(function() b:K2_SetActorRotation({ Pitch = 0, Yaw = math.deg(math.atan(dy, dx)), Roll = 0 }, false) end)
+                                -- (turned smoothly toward them: snapping each step made his feet jitter)
+                                local want = math.deg(math.atan(dy, dx))
+                                local cur = want
+                                pcall(function() cur = b:K2_GetActorRotation().Yaw end)
+                                local diff = (want - cur + 540) % 360 - 180
+                                local step = (CFG.BOSS_TURN_RATE or 90) * 0.1
+                                if math.abs(diff) > 2 then
+                                    pcall(function() b:K2_SetActorRotation({ Pitch = 0, Yaw = cur + math.max(-step, math.min(step, diff)), Roll = 0 }, false) end)
+                                end
                             end
                         end
                     end
@@ -3235,3 +3252,21 @@ end)()
         end
     end)
 end)()
+
+------------------------------------------------------------------------------------------
+-- A boss removed by the trainer left its health bar on the HUD: with no boss alive, the
+-- game's boss bar is put away (the game shows it again when a boss fight starts).
+------------------------------------------------------------------------------------------
+state.hideBossBarIfNone = function()
+    for _, n in ipairs(wx().npcList and wx().npcList() or {}) do
+        if valid(n) and state.isBossActor and state.isBossActor(n) and not (state.deadChar and state.deadChar(n)) then return end
+    end
+    local hidden = 0
+    for _, pc in ipairs(controllers()) do
+        for _, hud in ipairs(OK.hudWidgetsOf(pc)) do
+            local bar = subObj(hud, "BPW_UI_HUD_BossHealthBar")
+            if bar then pcall(function() bar:SetVisibility(1) end); hidden = hidden + 1 end
+        end
+    end
+    if hidden > 0 then flog("No boss left: the boss health bar put away (%d)", hidden) end
+end

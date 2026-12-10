@@ -9752,6 +9752,7 @@ log("Keys: Ctrl+Y add Player 2 | Ctrl+I remove Player 2 | Ctrl+T bring P2 to P1 
         end
         spawned = {}
         log("Trainer: removed %d spawned NPC(s)", n)
+        later(0.5, "bossBarAway", function() if state.hideBossBarIfNone then pcall(state.hideBossBarIfNone) end end)
     end
 
     -- NPCs ignore both players: the game's own "invisible" state on each player, kept on.

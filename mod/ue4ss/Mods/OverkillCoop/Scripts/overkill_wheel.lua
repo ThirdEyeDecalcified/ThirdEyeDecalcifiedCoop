@@ -1514,6 +1514,22 @@ local function loveBurst(i, p, pc, pawn, hit)
             if hearts then after(10, function() if valid(hearts) then pcall(function() hearts:DeactivateSystem() end); pcall(function() hearts:K2_DestroyComponent(hearts) end) end end) end
             state.dancers = state.dancers or {}
             state.dancers[OK.keyOf(e.n)] = os.clock()
+            -- (their dance, learned once for the drone's dancing woman)
+            if not state.holoDance then
+                local dn = e.n
+                after(2.0, function()
+                    if state.holoDance or not valid(dn) then return end
+                    pcall(function()
+                        local m = dn.Mesh:GetAnimInstance():GetCurrentActiveMontage()
+                        if valid(m) then
+                            state.holoDance = m
+                            local f = io.open("ue4ss/Mods/OverkillCoop/holo_dance.txt", "w")
+                            if f then f:write(OK.nameOf(m):match("%S+$") or "", "\n"); f:close() end
+                            wlog("Drone hologram: a dance learned from Free Love (%s)", OK.shortName(m) or "?")
+                        end
+                    end)
+                end)
+            end
         end
     end
     -- the pool party song while people dance (starts once, stops 12 s after the last Free Love)
@@ -5365,6 +5381,8 @@ local function powersTick(i, p, pc, pawn)
     pcall(readMinds, i, p, pc, pawn, dt)
     local pw = POWERS[p.power or 1]
     local lt = kbDown(pc, "Gamepad_LeftTrigger")
+    -- (driving a vehicle: LT is its brake, no powers)
+    if state.vehiclePilotAt and state.vehiclePilotAt(i) then p.ltWas = lt; return end
     local pressed = lt and not p.ltWas
     p.ltWas = lt
     if not (pw and pw.cast and CAST[pw.cast]) or CFG.MIND_POWERS == false then return end
@@ -6767,6 +6785,7 @@ end)()
                             and math.random() < 0.5 and not (state.deadChar and state.deadChar(t)) then
                             hitN = hitN + 1
                             pcall(arcTo, pawn, t, 0.3, { force = true })
+                            pcall(playFx, CFG.TORNADO_SPARK or "/Game/VFX/PFX/Gameplay/Weapons/PFX_Zap-o-Matic_hit_impact_01.PFX_Zap-o-Matic_hit_impact_01", { X = tl.X, Y = tl.Y, Z = tl.Z + 60 }, 1.0)
                             pcall(hurt, t, CFG.TORNADO_ZAP_DAMAGE or 25, pawn)
                         end
                     end
@@ -6775,6 +6794,8 @@ end)()
                         local far = math.random(600, 1600)
                         local pt = { X = me.X + math.cos(a) * far, Y = me.Y + math.sin(a) * far, Z = me.Z + math.random(-40, 160) }
                         pcall(arcTo, pawn, nil, 0.25, { force = true, toFn = function() return pt end })
+                        -- (sparks where each bolt ends: the lightning alone didn't show)
+                        pcall(playFx, CFG.TORNADO_SPARK or "/Game/VFX/PFX/Gameplay/Weapons/PFX_Zap-o-Matic_hit_impact_01.PFX_Zap-o-Matic_hit_impact_01", pt, 0.8)
                     end
                 else
                 for k = 0, n - 1 do
@@ -6798,7 +6819,8 @@ end)()
         for _, pth in ipairs({ "/Game/VFX/PFX/Gameplay/Silhouette/PFX_Silhouette_Spin_Ground.PFX_Silhouette_Spin_Ground",
             "/Game/VFX/PFX/Gameplay/Silhouette/PFX_Silhouette_Spin_Outwards.PFX_Silhouette_Spin_Outwards",
             "/Game/Audio/Cues/Character/NPC/Silhouette/Tornado/s_silhouette_Tornado_Loop_cue.s_silhouette_Tornado_Loop_cue",
-            "/Game/Audio/Cues/Character/NPC/Silhouette/Tornado/s_silhouette_Tornado_End_cue.s_silhouette_Tornado_End_cue" }) do
+            "/Game/Audio/Cues/Character/NPC/Silhouette/Tornado/s_silhouette_Tornado_End_cue.s_silhouette_Tornado_End_cue",
+            "/Game/VFX/PFX/Gameplay/Weapons/PFX_Zap-o-Matic_hit_impact_01.PFX_Zap-o-Matic_hit_impact_01" }) do
             pcall(state.bankAdd, pth)
         end
     end
@@ -7207,7 +7229,19 @@ end)()
             mesh = StaticFindObject(holoCow.mesh)
             scaleFor = (tonumber(holoCow.scale) or 1) * (CFG.HOLO_COW_SCALE or 0.5)   -- (half size)
             ownLook = #holoCow.mats > 0
-        elseif HOLO_MODELS[pick] then
+        elseif pick == "Woman (random)" then
+            -- a woman from the people around: her body, her animation (and her hair / head parts
+            -- as extra pieces), all in the hologram look, dancing
+            local women = {}
+            for _, n in ipairs(npcList()) do
+                local cn = valid(n) and OK.shortName(n:GetClass()) or ""
+                if cn:find("Female", 1, true) and not (state.deadChar and state.deadChar(n)) then women[#women + 1] = n end
+            end
+            if #women == 0 then wlog("Drone hologram: no women around to copy") return nil end
+            state.holoWoman = women[math.random(#women)]
+            pcall(function() mesh = state.holoWoman.Mesh.SkeletalMesh end)
+            scaleFor = CFG.HOLO_WOMAN_SCALE or 0.35
+            if not valid(mesh) then return nil end
             mesh = StaticFindObject(HOLO_MODELS[pick][1])
             scaleFor = HOLO_MODELS[pick][2]
             if HOLO_MODELS[pick].own then ownLook = true end
@@ -7225,11 +7259,58 @@ end)()
         -- (the cutscenes' look: Pox's bust floating above the drone, a little smaller than Crypto)
         local sc = scaleFor or CFG.DRONE_HOLO_SCALE or 0.6
         pcall(function() a:SetActorScale3D({ X = sc, Y = sc, Z = sc }) end)
+        -- (the woman: her other body parts as pieces that follow the main body's pose, her
+        -- animation, and a dance)
+        local parts = { sk }
+        if pick == "Woman (random)" and valid(state.holoWoman) then
+            local src = state.holoWoman
+            local sk0 = src.Mesh
+            for _, c in ipairs(FindAllOf("SkeletalMeshComponent") or {}) do
+                local o = nil
+                pcall(function() o = c:GetOwner() end)
+                if valid(o) and OK.keyOf(o) == OK.keyOf(src) and OK.keyOf(c) ~= OK.keyOf(sk0) then
+                    local m2 = nil
+                    pcall(function() m2 = c.SkeletalMesh end)
+                    if valid(m2) then
+                        local ok2, a2 = pcall(function() return OK.getWorld():SpawnActor(StaticFindObject("/Script/Engine.SkeletalMeshActor"), at, { Pitch = 0, Yaw = 0, Roll = 0 }) end)
+                        if ok2 and valid(a2) then
+                            local sk2 = a2.SkeletalMeshComponent
+                            pcall(function() sk2:SetMobility(2) end)
+                            pcall(function() sk2:SetSkeletalMesh(m2, true) end)
+                            pcall(function() sk2:SetCollisionEnabled(0) end)
+                            pcall(function() a2:K2_AttachToActor(a, FName("None"), 2, 2, 2, false) end)
+                            if not pcall(function() sk2:SetMasterPoseComponent(sk, false) end) then pcall(function() sk2:SetLeaderPoseComponent(sk, false) end) end
+                            parts[#parts + 1] = sk2
+                        end
+                    end
+                end
+            end
+            local okC = pcall(function() sk:SetAnimationMode(1); sk:K2_SetAnimInstanceClass(sk0:GetAnimInstance():GetClass()) end)
+            local dance = state.holoDance
+            if not valid(dance) then
+                pcall(function()
+                    local f = io.open("ue4ss/Mods/OverkillCoop/holo_dance.txt", "r")
+                    if f then local pth = (f:read("*l") or ""); f:close(); if pth ~= "" then dance = StaticFindObject(pth) end end
+                end)
+            end
+            local danced = "no dance known yet (use Free Love on someone once)"
+            if valid(dance) then
+                local okM = pcall(function() sk:GetAnimInstance():Montage_Play(dance, 1, 0, 0, true) end)
+                danced = okM and ("dancing " .. (OK.shortName(dance) or "")) or "the dance wouldn't play"
+            end
+            wlog("Drone hologram: %s, %d piece(s), animation %s, %s", OK.shortName(state.holoWoman:GetClass()) or "?", #parts, okC and "on" or "not set", danced)
+        end
         local holo = StaticFindObject(HOLO_MAT)
         if not valid(holo) then pcall(function() holo = LoadAsset(HOLO_MAT) end) end
         -- (Pox's hologram model already wears its own hologram look)
         if ownLook then holo = nil end
+        -- (the woman wears the dancing cow's own hologram look, when it's been seen)
+        if pick == "Woman (random)" and holoCow and holoCow.mats and holoCow.mats[1] and CFG.HOLO_WOMAN_COW_LOOK ~= false then
+            local cm = StaticFindObject(holoCow.mats[1])
+            if valid(cm) then holo = cm end
+        end
         if valid(holo) then
+          for _, sk in ipairs(parts) do
             local nmat = 1
             pcall(function() nmat = sk:GetNumMaterials() end)
             for k = 0, math.max(0, (nmat or 1) - 1) do
@@ -7244,6 +7325,7 @@ end)()
                     pcall(function() mid:SetScalarParameterValue(FName("Hologram_Emissive"), CFG.DRONE_HOLO_GLOW or 22) end)
                 end)
             end
+          end
         end
         -- the dancing cow: its materials and its dance
         if pick == "Cow" and holoCow and ownLook then
@@ -7311,7 +7393,7 @@ end)()
             wlog("Trainer: drone shoots %s", state.droneGunPick or "blue zap bolts")
         end }
     state.trainerExtras[#state.trainerExtras + 1] = { key = "x_droneholo", page = 10,
-        label = "Sentry drone hologram", options = { "Off", "Pox hologram", "Pox", "Cow", "Chicken", "Crypto", "Psi mutant" },
+        label = "Sentry drone hologram", options = { "Off", "Pox hologram", "Pox", "Cow", "Woman (random)", "Chicken", "Crypto", "Psi mutant" },
         get = function() return state.droneHoloPick or "Off" end,
         set = function(v) state.droneHoloPick = v; wlog("Trainer: drone hologram %s", v) end }
     OK.addTickJob("droneHolo", 0.25, function()
@@ -7320,6 +7402,12 @@ end)()
             local s = p.sentry
             -- (a new pick on the trainer: the old one goes and the new one is made)
             if s and s.holoPick ~= state.droneHoloPick then
+                -- (its extra pieces too: the woman's hair and head ride along as their own actors)
+                if s.holo and valid(s.holo) then pcall(function()
+                    local arr = {}
+                    s.holo:GetAttachedActors(arr)
+                    for _, x in ipairs(arr) do local xa = (type(x) == "userdata" and x.get) and x:get() or x; if valid(xa) then destroy(xa) end end
+                end) end
                 if s.holo and valid(s.holo) then destroy(s.holo) end
                 s.holo, s.holoTried, s.holoPick = nil, false, state.droneHoloPick
             end
@@ -8122,6 +8210,12 @@ end)()
         local amg = guns["BP_Weapon_BossProjectile"]
         if amg and (amg.proj or ""):find("Armquist", 1, true) then
             amg.salvoMin, amg.salvoMax, amg.gap, amg.clip, amg.reload, amg.spread = 40, 40, CFG.ARMQUIST_GUN_GAP or 0.06, 120, 1.5, 2.5
+        end
+        -- (Robo-Prez's beam, seen in his fight: a gun to try)
+        if not guns["BP_Weapon_BossBeam_Roboprez"] and CFG.ROBOPREZ_BEAM_GUN ~= false then
+            guns["BP_Weapon_BossBeam_Roboprez"] = { proj = "/Game/Blueprints/Projectiles/BP_Projectile_Beam_Roboprez.BP_Projectile_Beam_Roboprez_C",
+                salvoMin = 1, salvoMax = 1, gap = 0.5, reload = 2.0, clip = 1, spread = 0, pellets = 1 }
+            if state.bankAdd then pcall(state.bankAdd, "/Game/Blueprints/Projectiles/BP_Projectile_Beam_Roboprez.BP_Projectile_Beam_Roboprez_C") end
         end
         -- (her Shockomator beam wouldn't fire by itself: a stream of her atomizer shots stands in)
         if at and not guns["BP_Weapon_BossBeam_Shockomator"] and CFG.SHOCKOMATOR_STANDIN ~= false then
