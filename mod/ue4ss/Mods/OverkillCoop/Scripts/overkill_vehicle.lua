@@ -119,14 +119,14 @@ local function drive(car, dt, steer, gas, brake)
     local gv = dt > 0 and (floor - l.Z) / dt or 0
     -- over a crest or off a ramp: when the ground drops away faster than gravity could pull the
     -- car down after it, the car keeps its climb and leaves the ground
-    if not car.air and car.vz > (CFG.CAR_LAUNCH_MIN or 90) and gv < car.vz - G * dt * 1.5 and math.abs(car.speed) > (CFG.CAR_LAUNCH_SPEED or 700) then
+    if not car.air and car.vz > (CFG.CAR_LAUNCH_MIN or 260) and gv < car.vz - G * dt * 2.5 and math.abs(car.speed) > (CFG.CAR_LAUNCH_SPEED or 1100) then
         car.air = true
         car.airLogged = car.airLogged or false
         if not car.airLogged then car.airLogged = true; vlog("airborne off a crest (climbing %.0f, ground %.0f)", car.vz, gv) end
     end
     if not car.air and floor >= l.Z - 8 then
         nz = floor
-        car.vz = math.max(-400, math.min(CFG.CAR_CLIMB_FLY or 900, gv))
+        car.vz = math.max(-400, math.min(CFG.CAR_CLIMB_FLY or 650, gv))
     else
         car.vz = car.vz - G * dt
         nz = l.Z + car.vz * dt
@@ -260,6 +260,8 @@ local function leave(i)
     if not d then return end
     driving[i] = nil
     if valid(d.car.v) then driverOff(d.car.v, false) end
+    for _, x in ipairs(d.quiet or {}) do if valid(x) then pcall(function() x:SetActorTickEnabled(true) end) end end
+    if state.texMarkerHide then pcall(state.texMarkerHide, "tankAim" .. i) end
     if valid(d.car.v) and CFG.VEHICLE_TICK_OFF ~= false then
         pcall(function() d.car.v:SetActorTickEnabled(true) end)
         for _, c in ipairs(d.ticks or {}) do if valid(c) then pcall(function() c:SetComponentTickEnabled(true) end) end end
@@ -312,6 +314,31 @@ local function enter(i, pc, pawn)
             end
         end)
     end
+    local quiet = {}
+    pcall(function() local c = v:GetController(); if valid(c) then c.BrainComponent:StopLogic("Pilot") end end)
+    pcall(function()
+        local out = {}
+        v:GetAttachedActors(out)
+        for _, a in ipairs(out) do
+            local x = a
+            if type(a) == "userdata" and not valid(a) then pcall(function() x = a:get() end) end
+            if valid(x) then
+                pcall(function() x:SetRequestWeaponFire(false) end)
+                pcall(function() x:SetActorTickEnabled(false) end)
+                quiet[#quiet + 1] = x
+            end
+        end
+    end)
+    -- a tank's turret: the bone that turns it, found by name
+    local turret = nil
+    pcall(function()
+        local m = v.m_pMesh
+        for b = 0, m:GetNumBones() - 1 do
+            local nm = m:GetBoneName(b):ToString()
+            local l = nm:lower()
+            if not turret and (l:find("turret") or l:find("tower") or l:find("head")) then turret = nm end
+        end
+    end)
     -- (the driver out: a person left at the wheel steered against us)
     local okC, cam = pcall(function() return OK.getWorld():SpawnActor(StaticFindObject("/Script/Engine.CameraActor"), locOf(v), { Pitch = 0, Yaw = 0, Roll = 0 }) end)
     pcall(function() pawn:DisableInput(pc) end)
@@ -325,7 +352,19 @@ local function enter(i, pc, pawn)
     car.runOver = CFG.RUNOVER ~= false
     car.driver = pawn
     vlog("P%d %s: %d wheel(s) to turn%s", i, short(v:GetClass()), #car.wheels, #car.wheels > 0 and (" (" .. car.wheels[1].name .. "...)") or "")
-    driving[i] = { car = car, cam = valid(cam) and cam or nil, pc = pc, pawn = pawn, yaw = car.yaw, pitch = -12, fireAt = 0, ticks = ticks }
+    driving[i] = { car = car, cam = valid(cam) and cam or nil, pc = pc, pawn = pawn, yaw = car.yaw, pitch = -12, fireAt = 0, ticks = ticks, quiet = quiet, turret = turret }
+    if car.tank then vlog("P%d tank: %d of its parts quietened, turret bone %s", i, #quiet, tostring(turret)) end
+    -- (what it sounds like: its sound parts, once - something kept looping while driving)
+    pcall(function()
+        local names = {}
+        for _, c in ipairs(OK.arrayToList(v:K2_GetComponentsByClass(StaticFindObject("/Script/Engine.AudioComponent"))) or {}) do
+            local snd, playing = nil, false
+            pcall(function() snd = c.Sound end)
+            pcall(function() playing = c:IsPlaying() end)
+            names[#names + 1] = (valid(snd) and OK.shortName(snd) or "-") .. (playing and " (playing)" or "")
+        end
+        vlog("P%d %s's sounds: %s", i, short(v:GetClass()), #names > 0 and table.concat(names, ", ") or "none")
+    end)
     vlog("P%d took over %s (%s)", i, short(v:GetClass()), car.tank and "tank: RB fires" or "car")
 end
 -- THE DRIVING HUD: a card like the puppet's (bottom middle of your part of the screen):
@@ -466,6 +505,7 @@ function VHUD.update(i, d, now)
     end
     local lines = { "RT  Gas          LT  Brake / reverse", "Left stick  Steer     Right stick  Look" }
     if d.car.tank then lines[#lines + 1] = "RB  Cannon" end
+    lines[#lines + 1] = "A  Hop     B  Horn     X  " .. (d.fp and "Outside view" or "Driver's view")
     lines[#lines + 1] = "Select + A  Get out"
     local txt = table.concat(lines, "\n")
     if h.shown.ctl ~= txt then h.shown.ctl = txt; ui.setText(h.ctl, txt) end
@@ -582,26 +622,79 @@ OK.addTickJob("vehiclePilot", 0.0, function()
                     d.look = (d.look or 0) + lx * 120 * dt
                     if math.abs(lx) < 0.1 then d.look = d.look * (1 - math.min(1, 2 * dt)) end
                     d.pitch = math.max(-45, math.min(10, d.pitch - ly * 60 * dt * (CFG.VEHICLE_LOOK_INVERT and -1 or 1)))
+                    d.btn = d.btn or {}
+                    local function tap(k) local on = down(pc, k); local e2 = on and not d.btn[k]; d.btn[k] = on; return e2 end
+                    local sel = down(pc, "Gamepad_Special_Left")
+                    -- A: a hop (over what's in the way)
+                    if tap("Gamepad_FaceButton_Bottom") and not sel and not d.car.air and now >= (d.hopAt or 0) then
+                        d.hopAt = now + 0.8
+                        d.car.air = true
+                        d.car.vz = CFG.CAR_HOP or 750
+                    end
+                    -- B: the horn
+                    if tap("Gamepad_FaceButton_Right") then
+                        if not d.hornCue then pcall(function()
+                            for _, cue in ipairs(FindAllOf("SoundCue") or {}) do
+                                if valid(cue) and OK.nameOf(cue):lower():find("vehicle_horn", 1, true) then d.hornCue = cue break end
+                            end
+                        end) end
+                        local hl = locOf(d.car.v)
+                        if d.hornCue and hl then pcall(function() OK.getStatics():PlaySoundAtLocation(OK.getWorld(), d.hornCue, hl, { Pitch = 0, Yaw = 0, Roll = 0 }, 1.0, 1.0, 0, nil, nil, nil) end)
+                        elseif not d.hornMiss then d.hornMiss = true; vlog("no horn sound loaded yet") end
+                    end
+                    -- X: the driver's own view, from behind the wheel
+                    if tap("Gamepad_FaceButton_Left") then d.fp = not d.fp end
                     local c = locOf(d.car.v)
                     if c and d.cam then
                         local yaw = d.car.yaw + d.look
                         local back = d.car.tank and 1100 or 850
                         local ry, rp = math.rad(yaw), math.rad(d.pitch)
                         local camL = { X = c.X - math.cos(ry) * math.cos(rp) * back, Y = c.Y - math.sin(ry) * math.cos(rp) * back, Z = c.Z + 280 - math.sin(rp) * back }
+                        if d.fp then
+                            local cy = math.rad(d.car.yaw)
+                            local fwd, side, up = CFG.FP_FORWARD or (d.car.tank and 60 or 10), CFG.FP_SIDE or (d.car.tank and 0 or -40), CFG.FP_UP or (d.car.tank and 260 or 120)
+                            camL = { X = c.X + math.cos(cy) * fwd - math.sin(cy) * side, Y = c.Y + math.sin(cy) * fwd + math.cos(cy) * side, Z = c.Z + up }
+                        end
                         pcall(function() d.cam:K2_SetActorLocation(camL, false, {}, true) end)
                         pcall(function() d.cam:K2_SetActorRotation({ Pitch = d.pitch, Yaw = yaw, Roll = 0 }, false) end)
                     end
-                    -- a tank's cannon: its own shell, where the camera looks
-                    if d.car.tank and (down(pc, "Gamepad_RightShoulder") or down(pc, "LeftMouseButton")) and now >= d.fireAt and state.fireProjectile then
-                        d.fireAt = now + (CFG.TANK_FIRE_EVERY or 1.2)
-                        local cls = StaticFindObject("/Game/Blueprints/Projectiles/BP_ProjectileBullet_Tank.BP_ProjectileBullet_Tank_C")
-                        local from = nil
-                        pcall(function() from = d.car.v.m_pMesh:GetSocketLocation(d.car.v.m_strWeaponSocketName) end)
-                        if not (from and type(from.X) == "number" and (from.X ~= 0 or from.Y ~= 0)) then from = { X = c.X, Y = c.Y, Z = c.Z + 250 } end
-                        local yaw = math.rad(d.car.yaw + d.look)
-                        local to = { X = from.X + math.cos(yaw) * 8000, Y = from.Y + math.sin(yaw) * 8000, Z = from.Z + math.sin(math.rad(d.pitch + 12)) * 8000 }
-                        if valid(cls) then pcall(state.fireProjectile, cls, from, to, d.pawn, CFG.TANK_SHELL_SPEED or 6000, 0)
-                        elseif not d.noShell then d.noShell = true; vlog("the tank's shell isn't loaded") end
+                    -- a tank: the turret turns with the view, the cannon fires its own shell where
+                    -- the camera looks (from well out past the barrel: fired behind, it hit the tank)
+                    if d.car.tank and c then
+                        local aimYaw = d.car.yaw + d.look
+                        if d.turret then pcall(function()
+                            d.turretBase = d.turretBase or d.car.v.m_pMesh:GetBoneRotationByName(FName(d.turret), 0)
+                            local b0 = d.turretBase
+                            d.car.v.m_pMesh:SetBoneRotationByName(FName(d.turret), { Pitch = b0.Pitch, Yaw = b0.Yaw + d.look, Roll = b0.Roll }, 0)
+                        end) end
+                        local ay, ap = math.rad(aimYaw), math.rad(d.pitch + (CFG.TANK_AIM_UP or 12))
+                        local dir = { X = math.cos(ay) * math.cos(ap), Y = math.sin(ay) * math.cos(ap), Z = math.sin(ap) }
+                        local base = { X = c.X, Y = c.Y, Z = c.Z + (CFG.TANK_GUN_UP or 230) }
+                        local from = { X = base.X + dir.X * (CFG.TANK_GUN_OUT or 650), Y = base.Y + dir.Y * (CFG.TANK_GUN_OUT or 650), Z = base.Z + dir.Z * (CFG.TANK_GUN_OUT or 650) }
+                        local to = { X = from.X + dir.X * 12000, Y = from.Y + dir.Y * 12000, Z = from.Z + dir.Z * 12000 }
+                        -- (prototype crosshair 4 where the shell lands, only while you drive it
+                        -- and outside cutscenes, like the mod's other reticles)
+                        if state.texMarkerAt then
+                            local hit = nil
+                            pcall(function()
+                                local h = {}
+                                local okT = StaticFindObject("/Script/Engine.Default__KismetSystemLibrary"):LineTraceSingle(OK.getWorld(), from, to, 0, false, { d.car.v, d.pawn }, 0, h, true,
+                                    { R = 0, G = 0, B = 0, A = 0 }, { R = 0, G = 0, B = 0, A = 0 }, 0)
+                                local hp = h.ImpactPoint or h.Location
+                                if okT and hp and type(hp.X) == "number" and (hp.X ~= 0 or hp.Y ~= 0) then hit = { X = hp.X, Y = hp.Y, Z = hp.Z } end
+                            end)
+                            local cut = state.inCutscene and state.inCutscene(pc)
+                            if cut then pcall(state.texMarkerHide, "tankAim" .. i)
+                            else pcall(state.texMarkerAt, "tankAim" .. i, pc, CFG.TANK_RETICLE or "Crosshair_GRD_Ion_Detonator", hit or { X = from.X + dir.X * 6000, Y = from.Y + dir.Y * 6000, Z = from.Z + dir.Z * 6000 }, CFG.TANK_RETICLE_SIZE or 64, nil) end
+                        end
+                        if (down(pc, "Gamepad_RightShoulder") or down(pc, "LeftMouseButton")) and now >= d.fireAt and state.fireProjectile then
+                            d.fireAt = now + (CFG.TANK_FIRE_EVERY or 1.2)
+                            local cls = StaticFindObject("/Game/Blueprints/Projectiles/BP_ProjectileBullet_Tank.BP_ProjectileBullet_Tank_C")
+                            if valid(cls) then
+                                local okF, pr = pcall(state.fireProjectile, cls, from, to, d.pawn, CFG.TANK_SHELL_SPEED or 6000, 0)
+                                if okF and pr then pcall(function() pr:K2_GetRootComponent():IgnoreActorWhenMoving(d.car.v, true) end) end
+                            elseif not d.noShell then d.noShell = true; vlog("the tank's shell isn't loaded") end
+                        end
                     end
                 end
             end

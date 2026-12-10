@@ -2659,11 +2659,20 @@ CAST.kinetic = function(i, p, pc, pawn, pressed, held, dt)
     if held then
         k.t = k.t + dt
         if k.t > 0.3 then
-            local size = math.min(CFG.BALL_SIZE * (CFG.KINETIC_BIG or 1.6), 0.8 + (k.t - 0.3) * 2.4)
+            local size = math.min(CFG.BALL_SIZE * (CFG.KINETIC_BIG or 1.6), 0.8 + (k.t - 0.3) * (CFG.KINETIC_GROW or 3.4))
             k.size = size
             local at = { X = me.X + fx0 * (120 + 50 * size), Y = me.Y + fy0 * (120 + 50 * size), Z = me.Z - 40 + 50 * size }
             if not valid(k.ball) then
+                if not k.paid then
+                    if not spend(p, 3) then
+                        p.powerLabel = "Kinetic Overload  not enough concentration"
+                        if not k.poorLogged then k.poorLogged = true; wlog("P%d: not enough concentration", i) end
+                        return
+                    end
+                    k.paid = true
+                end
                 k.ball = spawnSphere(at, size, CFG.KINETIC_COLOR or PURPLE, true)
+                if valid(k.ball) then pcall(function() local c = k.ball.StaticMeshComponent; c:SetCullDistance(0); c.bNeverDistanceCull = true end) end
                 -- charging: the brain-extract charge-up ripple around the ball
                 if valid(k.ball) then k.ballFx = playFx(CFG.KINETIC_CHARGE_FX or "/Game/VFX/PFX/Gameplay/MentalAbilities/BrainExtract/PFX_BrainExtract_ripple_chargeUp.PFX_BrainExtract_ripple_chargeUp", nil, 1, k.ball:K2_GetRootComponent()) end
             end
@@ -2710,7 +2719,8 @@ CAST.kinetic = function(i, p, pc, pawn, pressed, held, dt)
         wlog("P%d bouncy curse on %s", i, OK.nameOf(n))
         return
     end
-    if not spend(p, 3) then destroy(k.ball); wlog("P%d: not enough concentration", i) return end
+    if not k.paid and not spend(p, 3) then destroy(k.ball); wlog("P%d: not enough concentration", i) return end
+    if not valid(k.ball) and not k.size then return end
     local size = k.size or 1
     local pos = { X = me.X + fx0 * (120 + 50 * size), Y = me.Y + fy0 * (120 + 50 * size), Z = me.Z - 40 + 50 * size }
     local ball = valid(k.ball) and k.ball or spawnSphere(pos, size, CFG.KINETIC_COLOR or PURPLE, true)
@@ -7114,8 +7124,10 @@ end)()
                                 last = nowF
                                 local up = tt < 1.4 and (CFG.BALL_FLOAT_UP or 170) or 20
                                 local drift = CFG.BALL_FLOAT_DRIFT or 160
-                                pcall(function() cm.Velocity = { X = ax * drift, Y = ay * drift, Z = up } end)
-                                pcall(function() t:LaunchCharacter({ X = ax * drift, Y = ay * drift, Z = up }, true, true) end)
+                                -- (moved up and away directly: their own movement never lifted them)
+                                local tl2 = locOf(t)
+                                if tl2 then pcall(function() t:K2_SetActorLocation({ X = tl2.X + ax * drift * dtF, Y = tl2.Y + ay * drift * dtF, Z = tl2.Z + up * dtF }, true, {}, true) end) end
+                                pcall(function() cm.Velocity = { X = 0, Y = 0, Z = 0 } end)
                                 ang.P, ang.Y, ang.R = ang.P + spin.P * dtF, ang.Y + spin.Y * dtF, ang.R + spin.R * dtF
                                 pcall(function() t.Mesh:K2_SetRelativeRotation({ Pitch = ang.P, Yaw = (rel0 and rel0.Yaw or -90) + ang.Y, Roll = ang.R }, false, {}, true) end)
                                 if nowF >= sparkAt2 then
@@ -7127,12 +7139,13 @@ end)()
                             end, function()
                                 if not valid(t) then return end
                                 pcall(function() cm.GravityScale = (type(g0) == "number" and g0 > 0) and g0 or 1 end)
+                                -- (dropped, landing on their feet, and back to themselves: left limp they
+                                -- never got up)
                                 pcall(function() cm:SetMovementMode(3, 0) end)
                                 if rel0 then pcall(function() t.Mesh:K2_SetRelativeRotation(rel0, false, {}, true) end) end
-                                goLimp(t)
-                                after(3.5, function() if valid(t) then pcall(function() local c = t:GetController(); c.BrainComponent:RestartLogic() end) end end)
+                                after(1.5, function() if valid(t) then pcall(function() local c = t:GetController(); c.BrainComponent:RestartLogic() end) end end)
                             end)
-                            if not state.ballFloatLogged then state.ballFloatLogged = true; wlog("Ball Lightning: %s floats away", OK.shortName(t:GetClass()) or "?") end
+                            if not state.ballFloatLogged then state.ballFloatLogged = true; wlog("Ball Lightning: %s floats away (limp when hit: %s)", OK.shortName(t:GetClass()) or "?", tostring(isLimp(t))) end
                         end
                     else
                         hurt(t, CFG.BALL_LIGHTNING_CAR_DAMAGE or 120, pawn)
@@ -7557,7 +7570,7 @@ end)()
         end
         -- everyone on the drone dances when their body has a dance: the dance learned from Free
         -- Love if it fits their skeleton, else any dance animation loaded for that skeleton
-        if pick ~= "Cow" and CFG.DRONE_HOLO_DANCE ~= false then pcall(function()
+        if pick ~= "Cow" and pick ~= "Woman (random)" and CFG.DRONE_HOLO_DANCE ~= false then pcall(function()
             local skel = nil
             pcall(function() skel = mesh.Skeleton end)
             if not valid(skel) then return end
@@ -8142,6 +8155,7 @@ end)()
         for _, a in ipairs(HAND_ANIMS) do state.bankAdd(a) end
         state.bankAdd("/Game/Animation/Characters/Crypto/Locomotion_gun/c_gun_zap_shoot_start_Montage.c_gun_zap_shoot_start_Montage")
         state.bankAdd("/Game/Blueprints/Weapon/PSI/BP_PSI_Link.BP_PSI_Link_C")
+        state.bankAdd("/Game/Blueprints/Weapon/PSI/BP_BrainExtract_Link.BP_BrainExtract_Link_C")
     end
     local handSlot = nil
     local function handAnim(pawn, secs)
@@ -8250,7 +8264,8 @@ end)()
     -- powers draw) made at his left hand and told its target, held for the link's length
     local function realChain(pawn, n, secs, col)
         if CFG.MIND_REAL_CHAIN == false then return false end
-        local cls = StaticFindObject("/Game/Blueprints/Weapon/PSI/BP_PSI_Link.BP_PSI_Link_C")
+        local cls = StaticFindObject(CFG.MIND_CHAIN_CLASS or "/Game/Blueprints/Weapon/PSI/BP_BrainExtract_Link.BP_BrainExtract_Link_C")
+        if not valid(cls) then cls = StaticFindObject("/Game/Blueprints/Weapon/PSI/BP_PSI_Link.BP_PSI_Link_C") end
         local at = handPoint(pawn)
         if not (valid(cls) and at) then
             if not state.realChainMiss then state.realChainMiss = true; wlog("Mind chain: the game's link isn't loaded yet") end
@@ -8330,7 +8345,7 @@ end)()
             pcall(function() vis = a.Lightning_Beam:IsVisible() end)
             local bl = nil
             pcall(function() bl = a.BaseLocation end)
-            wlog("Mind chain: the game's link made (started %s, its beam part visible %s, %s material(s) tinted, blackboard %s, its target %s)", tostring(okT), tostring(vis),
+            wlog("Mind chain: " .. (OK.shortName(cls) or "?") .. ": the game's link made (started %s, its beam part visible %s, %s material(s) tinted, blackboard %s, its target %s)", tostring(okT), tostring(vis),
                 tostring(okTn and nTint or 0), bbOk and "handed over" or "not found", (function() local t = nil; pcall(function() t = a.m_pTargetActor end); return valid(t) and "set" or "not set" end)())
         end
         return true

@@ -3216,7 +3216,9 @@ end)()
                         state.gunSkipSet = nil
                         if ok and fired then pcall(function() e.w:OnWeaponFire(FName("Muzzle")) end) end
                         -- (gun up, aimed: the soldiers' own move, at the start of each burst)
-                        if (e.burst or 0) == 0 and CFG.ARMED_AIM_POSE ~= false and state.borrowAnim then
+                        -- (women: their borrowed aim looked off: their own body, the gun aimed alone)
+                        local woman = OK.nameOf(n:GetClass()):find("Female", 1, true) ~= nil
+                        if (e.burst or 0) == 0 and CFG.ARMED_AIM_POSE ~= false and state.borrowAnim and (not woman or CFG.ARMED_AIM_WOMEN == true) then
                             local an = aimAnimFor(e.gun)
                             if valid(an) then
                                 local okA, how = pcall(state.borrowAnim, n, an, CFG.ARMED_AIM_SECONDS or 0.9, false)
