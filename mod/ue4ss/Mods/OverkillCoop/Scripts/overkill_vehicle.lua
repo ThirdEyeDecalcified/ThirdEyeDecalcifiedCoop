@@ -100,20 +100,42 @@ local function drive(car, dt, steer, gas, brake)
     local ry = math.rad(car.yaw)
     local nx, ny = l.X + math.cos(ry) * car.speed * dt, l.Y + math.sin(ry) * car.speed * dt
     local gz, nrm = ground(nx, ny, l.Z, v)
-    local nz = gz and (gz + car.lift) or l.Z
-    local okM, moved = pcall(function() return v:K2_SetActorLocation({ X = nx, Y = ny, Z = nz }, true, {}, true) end)
+    local floor = gz and (gz + car.lift) or l.Z
+    -- height: up a slope or kerb at once; when the ground falls away faster than gravity he
+    -- flies (keeping the climb he had going off the top of a hill), then lands
+    car.vz = car.vz or 0
+    local nz
+    if not car.air and floor >= l.Z - 8 then
+        nz = floor
+        car.vz = dt > 0 and math.max(-400, math.min(CFG.CAR_CLIMB_FLY or 600, (floor - l.Z) / dt)) or 0
+    else
+        car.vz = car.vz - (CFG.CAR_GRAVITY or 1600) * dt
+        nz = l.Z + car.vz * dt
+        if not car.air and floor < l.Z - 8 and car.vz <= 0 and l.Z - floor < 40 then nz = floor end   -- (small dips: stays on the road)
+        car.air = nz > floor + 2
+        if not car.air then nz = floor; car.vz = 0 end
+    end
+    -- the move: swept a kerb's height up (so kerbs and small steps don't stop it, walls do),
+    -- then down to its height; not a teleport (a teleport each frame left a ghost trail)
+    local step = CFG.CAR_STEP or 45
+    local okM, moved = pcall(function() return v:K2_SetActorLocation({ X = nx, Y = ny, Z = math.max(l.Z, nz) + step }, true, {}, false) end)
     if okM and moved == false then
-        -- (a wall: a bump back, the speed mostly gone)
-        car.speed = -car.speed * 0.25
-        pcall(function() v:K2_SetActorLocation({ X = l.X, Y = l.Y, Z = nz }, false, {}, true) end)
+        -- (a wall: a bump back, some speed lost)
+        car.speed = -car.speed * 0.3
+        pcall(function() v:K2_SetActorLocation({ X = l.X, Y = l.Y, Z = l.Z }, false, {}, false) end)
+    else
+        pcall(function() v:K2_SetActorLocation({ X = nx, Y = ny, Z = nz }, false, {}, false) end)
     end
     -- tilted with the ground under it
-    local pitch, roll = 0, 0
-    if nrm and type(nrm.X) == "number" then
+    local pitch, roll = car.pitch or 0, car.roll or 0
+    if car.air then
+        pitch = math.max(-25, math.min(25, math.deg(math.atan(car.vz, math.max(200, math.abs(car.speed))))))
+    elseif nrm and type(nrm.X) == "number" then
         local fx, fy = math.cos(ry), math.sin(ry)
         pitch = math.deg(math.atan(nrm.X * fx + nrm.Y * fy, nrm.Z)) * -1
         roll = math.deg(math.atan(-nrm.X * fy + nrm.Y * fx, nrm.Z))
     end
+    car.pitch, car.roll = pitch, roll
     pcall(function() v:K2_SetActorRotation({ Pitch = pitch, Yaw = car.yaw, Roll = roll }, false) end)
     pcall(spinWheels, car, dt)
     -- people in the way are run over: knocked flying and hurt with the speed
@@ -144,7 +166,7 @@ local function drive(car, dt, steer, gas, brake)
                     -- (ragdolled bodies take a push on their physics too)
                     pcall(function() n.Mesh:AddImpulse({ X = vx * 60, Y = vy * 60, Z = (400 + sp * 0.45) * 60 }, FName("None"), false) end)
                     if state.gameDamage then pcall(state.gameDamage, n, sp * (CFG.RUNOVER_DAMAGE or 0.08), car.driver) end
-                    car.speed = car.speed * (car.tank and 0.995 or (CFG.RUNOVER_SLOW or 0.97))
+                    car.speed = car.speed * (car.tank and 0.998 or (CFG.RUNOVER_SLOW or 0.99))
                     car.ranOver = os.clock()
                 end
             end
@@ -161,7 +183,7 @@ local function findWheels(v)
         for b = 0, n - 1 do
             local nm = m:GetBoneName(b):ToString()
             local l = nm:lower()
-            if l:find("wheel") or l:find("tire") or l:find("tyre") then
+            if (l:find("wheel") or l:find("tire") or l:find("tyre")) and not l:find("steer") then
                 local okR, rot = pcall(function() return m:GetBoneRotationByName(FName(nm), 1) end)
                 if okR and rot then out[#out + 1] = { name = nm, base = { Pitch = rot.Pitch, Yaw = rot.Yaw, Roll = rot.Roll } } end
             end
@@ -223,7 +245,12 @@ local function enter(i, pc, pawn)
         return
     end
     local v = near[1].v
-    for _, d in pairs(driving) do if OK.keyOf(d.car.v) == OK.keyOf(v) then return end end
+    for j, d in pairs(driving) do
+        if OK.keyOf(d.car.v) == OK.keyOf(v) then
+            if state.toast then pcall(state.toast, "Player " .. j .. " is already driving that one", 2) end
+            return
+        end
+    end
     driverOff(v, true)
     -- (the driver out: a person left at the wheel steered against us)
     local okC, cam = pcall(function() return OK.getWorld():SpawnActor(StaticFindObject("/Script/Engine.CameraActor"), locOf(v), { Pitch = 0, Yaw = 0, Roll = 0 }) end)
@@ -248,6 +275,10 @@ local function hudLine(d)
         nm, math.floor(math.abs(d.car.speed) * 0.036 + 0.5), d.car.tank and "   RB cannon" or "")
 end
 state.vehiclePilotAt = function(i) return driving[i] ~= nil end
+do
+    local orig = state.puppetBusy
+    state.puppetBusy = function(i) return (orig and orig(i)) or driving[i] ~= nil end
+end
 OK.onWorldChange(function() for i in pairs(driving) do driving[i] = nil end end)
 
 local pressed = {}
@@ -293,6 +324,11 @@ OK.addTickJob("vehiclePilot", 0.0, function()
                     if steer == 0 then steer = (down(pc, "D") and 1 or 0) - (down(pc, "A") and 1 or 0) end
                     if now >= (d.peopleAt or 0) then
                         d.peopleAt = now + 0.5
+                        -- (Crypto's own buttons stay off: boost, jetpack, guns; the game's own
+                        -- driver stays off too: a fleeing driver turned it back on and the
+                        -- wheels stopped)
+                        pcall(function() d.pawn:DisableInput(pc) end)
+                        pcall(driverOff, d.car.v, true)
                         local cl = locOf(d.car.v)
                         local list = {}
                         for _, n in ipairs(state.wx and state.wx.npcList and state.wx.npcList() or {}) do
