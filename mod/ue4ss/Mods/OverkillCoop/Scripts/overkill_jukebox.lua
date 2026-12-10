@@ -182,13 +182,17 @@ local function writeCommand(want)
     f:write(text)
     f:close()
     juke.written = text
+    juke.writtenAt = os.clock()
     if t then jlog("%s: %s (volume %d%%)", want, t.name, juke.volume) end
 end
 local function bump() juke.gen = juke.gen + 1 end
 -- the DLL moves on to the next song by itself and says which one it's on
 local function readStatus()
     -- just after a pick, the player's report still names the old song: don't take it back
-    if juke.pickAt and os.clock() - juke.pickAt < 3 then return end
+    -- (counted from when the pick was really sent: the loading screen picks its song before
+    -- the jukebox job starts, and the old song's report took the pick back, so the screen
+    -- named one song while another played)
+    if juke.pickAt and (not juke.writtenAt or juke.writtenAt < juke.pickAt or os.clock() - juke.writtenAt < 3) then return end
     local f = io.open(STATUS_FILE, "r")
     if not f then return end
     local text = f:read("*a") or ""
@@ -200,6 +204,7 @@ local lastWhy = nil
 -- the loading screen's song: a random mod song from the moment the mod starts loading in
 -- the menu until it's done (the game's menu music muted meanwhile)
 state.loadingSong = function(on)
+    if on == "name" then return tracks[juke.track] and tracks[juke.track].name or nil end
     if on then
         if #tracks == 0 then return false end
         juke.track = math.random(#tracks)
@@ -211,6 +216,7 @@ state.loadingSong = function(on)
         bump()
         jlog("loading song: %s", tracks[juke.track].name)
         return tracks[juke.track].name
+
     elseif juke.loadingPlay then
         juke.loadingPlay = false
         if juke.volumeWas then juke.volume = juke.volumeWas; juke.volumeWas = nil end

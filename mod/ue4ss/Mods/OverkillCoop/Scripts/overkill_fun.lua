@@ -2650,10 +2650,26 @@ end)()
         flog("Player %d was stuck (%s): let go (%d effect(s) put out, %d probe(s) taken off, locks [%s] cleared, control override %s, Silhouette's probe ended %d)",
             slot, why, put, probes, table.concat(locks, ","), scheme, ended)
     end
+    local fightLogged = false
     OK.addTickJob("nasalUnstick", 0.5, function()
         if CFG.NASAL_UNSTICK == false then return end
         local now = os.clock()
-        local boss = #silhouettes() > 0
+        local sils = silhouettes()
+        local boss = #sils > 0
+        -- her own story fight is left exactly as the game made it: the probe reverses Crypto's
+        -- controls and ends when her shield is broken and she's hit. Only a Silhouette the mod
+        -- made (trainer, puppet), or a probe left over after she's gone, is let go.
+        if CFG.NASAL_UNSTICK_IN_FIGHT ~= true then
+            for _, b in ipairs(sils) do
+                local mine = state.modSpawned and state.modSpawned[OK.keyOf(b)]
+                local dead = state.deadChar and state.deadChar(b)
+                if not mine and not dead then
+                    if not fightLogged then fightLogged = true; flog("Silhouette's own fight: her probe is left to the game (it ends when her shield is broken and she's hit)") end
+                    since = {}; lockSince = {}; probeSince = {}
+                    return
+                end
+            end
+        end
         for slot, pc in ipairs(controllers()) do
             local pw = getPawn(pc)
             local probed = false
