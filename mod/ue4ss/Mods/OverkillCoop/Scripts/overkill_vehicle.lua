@@ -271,8 +271,9 @@ end
 -- the vehicle's own HUD: what it is and its buttons, kept on screen while driving
 local function hudLine(d)
     local nm = short(d.car.v:GetClass()):gsub("^BP_", ""):gsub("_", " ")
-    return string.format("DRIVING  %s   %d km/h\nRT gas   LT brake / reverse   Left stick steer   Right stick look%s\nSelect + A  get out",
-        nm, math.floor(math.abs(d.car.speed) * 0.036 + 0.5), d.car.tank and "   RB cannon" or "")
+    local mph = CFG.SPEED_UNITS ~= "km/h"
+    return string.format("DRIVING  %s   %d " .. (mph and "mph" or "km/h") .. "\nRT gas   LT brake / reverse   Left stick steer   Right stick look%s\nSelect + A  get out",
+        nm, math.floor(math.abs(d.car.speed) * (mph and 0.0223694 or 0.036) + 0.5), d.car.tank and "   RB cannon" or "")
 end
 state.vehiclePilotAt = function(i) return driving[i] ~= nil end
 do
