@@ -1054,7 +1054,22 @@ OK.addTickJob("loadScreen", 0.0, function()
     local hearts = love and string.rep("<3 ", (math.floor(os.clock() * 3) % 4) + 1) or ""
     state.loadShownAt = state.loadShownAt or os.clock()
     local waited = os.clock() - state.loadShownAt
-    local estTotal = CFG.LOAD_SCREEN_EST or 40
+    -- (the estimate from how long it really took last time: load_times.txt; the warm-up's
+    -- share only while it's on)
+    if not state.loadEst then
+        state.loadEst = CFG.LOAD_SCREEN_EST or 40
+        pcall(function()
+            local f = io.open("ue4ss/Mods/OverkillCoop/load_times.txt", "r")
+            if not f then return end
+            local t = f:read("*a") or ""
+            f:close()
+            local bank = tonumber(t:match("bank=([%d%.]+)")) or 0
+            local warm = tonumber(t:match("warm=([%d%.]+)")) or 0
+            if CFG.WARM_SPAWN == false or state.warmDone then warm = 0 end
+            if bank + warm > 0 then state.loadEst = math.max(3, math.floor(bank + warm + 2 + 0.5)) end
+        end)
+    end
+    local estTotal = state.loadEst
     local left = math.max(0, math.floor(estTotal - waited + 0.5))
     local txt = "Third Eye Decalcified Co-op  build " .. tostring(state.build or "?") .. "\n"
         .. (left > 0 and string.format("about %d seconds to go (it usually takes about %d)\n", left, estTotal) or "almost there...\n") .. (love and (hearts .. "you've been hit with FREE LOVE " .. hearts .. "\n") or "")

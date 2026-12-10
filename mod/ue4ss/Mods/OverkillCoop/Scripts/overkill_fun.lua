@@ -2946,13 +2946,30 @@ end)()
         local skel = "?"
         pcall(function() skel = OK.keyOf(n.Mesh.SkeletalMesh.Skeleton) end)
         if handSock[skel] then return handSock[skel] end
+        -- the right hand's item point from the body's own list (a soldier's gun at rest sits on
+        -- the auxiliary point at the hip: the gun ended up held there sideways)
+        local names = {}
+        pcall(function()
+            local arr = n.Mesh:GetAllSocketNames()
+            arr:ForEach(function(_, e) names[#names + 1] = e:get():ToString() end)
+        end)
+        if #names > 0 then
+            local items = {}
+            for _, nm in ipairs(names) do if nm:lower():find("item") or nm:lower():find("hand") or nm:lower():find("weapon") then items[#items + 1] = nm end end
+            flog("Guns for people: %s's hand / item points: %s", OK.shortName(n:GetClass()) or "?", table.concat(items, ", "))
+            for _, pat in ipairs(CFG.NPC_HAND_PATTERNS or { "^r_item_main", "^r_item", "r_hand_item", "^r_.*item", "weapon_r", "hand_r", "^r_hand" }) do
+                for _, nm in ipairs(names) do
+                    if nm:lower():find(pat) and not nm:lower():find("aux") then handSock[skel] = nm; return nm end
+                end
+            end
+        end
         -- someone of the same build already holding a gun: where it sits
         for _, w in ipairs(FindAllOf("BFGWeapon") or {}) do
             local par, sk2, sn = nil, nil, nil
             pcall(function() par = w:GetAttachParentActor() end)
             pcall(function() sk2 = OK.keyOf(par.Mesh.SkeletalMesh.Skeleton) end)
             pcall(function() sn = w:GetAttachParentSocketName():ToString() end)
-            if valid(par) and sk2 == skel and sn and sn ~= "None" and not OK.nameOf(par):find("Player", 1, true) then
+            if valid(par) and sk2 == skel and sn and sn ~= "None" and not sn:lower():find("aux") and not OK.nameOf(par):find("Player", 1, true) then
                 handSock[skel] = sn
                 flog("Guns for people: hand point learned from %s: %s", OK.shortName(par:GetClass()) or "?", sn)
                 return sn
@@ -3113,7 +3130,8 @@ end)()
         return (state.isPuppet and state.isPuppet(b)) or (state.guards and state.guards[k] ~= nil)
     end
     local SHOTS = { "BP_Projectile_NasalProbe_C", "BP_ProjectileBullet_AtomizerBeam_C", "BP_Projectile_Beam_Shockomator_C", "BP_Projectile_BossAOE_ParticleExploder_C" }
-    OK.addTickJob("silhouetteHurtsPeople", 0.2, function()
+    local born = {}   -- [shot key] = first seen
+    OK.addTickJob("silhouetteHurtsPeople", 0.3, function()
         if CFG.SILHOUETTE_HURTS_PEOPLE == false or not state.gameDamage then return end
         local sils = {}
         for _, b in ipairs(FindAllOf("BP_Character_Enemy_BossSilhouette_C") or {}) do
@@ -3125,6 +3143,7 @@ end)()
         if now >= (state.silHitTrimAt or 0) then
             state.silHitTrimAt = now + 20
             for k, t in pairs(hit) do if now - t > 10 then hit[k] = nil end end
+            for k, t in pairs(born) do if now - t > 60 then born[k] = nil end end
         end
         local players = {}
         for _, pc in ipairs(controllers()) do local pw = getPawn(pc); if valid(pw) then players[OK.keyOf(pw)] = true end end
@@ -3148,6 +3167,8 @@ end)()
                 if nl and bl0 and dist2(nl, bl0) < (CFG.SIL_PEOPLE_RANGE or 6000) ^ 2 then state.silPeople[#state.silPeople + 1] = n end
             end
         end
+        local playerLocs = {}
+        for _, pc in ipairs(controllers()) do local pw = getPawn(pc); local l = valid(pw) and locOf(pw); if l then playerLocs[#playerLocs + 1] = l end end
         for _, pr in ipairs(shots) do
             if valid(pr) then
                 local o = nil
@@ -3155,6 +3176,30 @@ end)()
                 if valid(o) and not sils[OK.keyOf(o)] then pcall(function() o = o:GetOwner() end) end
                 local b = valid(o) and sils[OK.keyOf(o)] or nil
                 local kind = b and kindOf(OK.shortName(pr:GetClass()) or "") or nil
+                local pk0 = OK.keyOf(pr)
+                born[pk0] = born[pk0] or now
+                -- (her probe shots never go away by themselves: hers on our side are cleared after a while)
+                if kind == "NasalProbe" and now - born[pk0] > (CFG.SIL_PROBE_LIFE or 8) then
+                    pcall(function() pr:K2_DestroyActor() end); born[pk0] = nil; kind = nil
+                end
+                -- (on our side her charged purple beam still locked onto Crypto: a beam of hers
+                -- that reaches a player is put out)
+                if kind == "Shockomator" and state.guards and state.guards[OK.keyOf(b)] then
+                    local pl0, bl0 = locOf(pr), locOf(b)
+                    for _, l in ipairs(playerLocs) do
+                        if pl0 and bl0 then
+                            local dx, dy, dz = pl0.X - bl0.X, pl0.Y - bl0.Y, pl0.Z - bl0.Z
+                            local len2 = dx * dx + dy * dy + dz * dz
+                            local t = len2 > 0 and math.max(0, math.min(1, ((l.X - bl0.X) * dx + (l.Y - bl0.Y) * dy + (l.Z - bl0.Z) * dz) / len2)) or 0
+                            if dist2(l, { X = bl0.X + dx * t, Y = bl0.Y + dy * t, Z = bl0.Z + dz * t }) < 300 ^ 2 then
+                                pcall(function() pr:K2_DestroyActor() end)
+                                if not state.silBeamOffLogged then state.silBeamOffLogged = true; flog("Silhouette bodyguard: her purple beam at a player put out") end
+                                kind = nil
+                                break
+                            end
+                        end
+                    end
+                end
                 if kind then
                     people = state.silPeople or {}
                     local pl = locOf(pr)

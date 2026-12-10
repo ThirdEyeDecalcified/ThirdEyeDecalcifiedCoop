@@ -115,14 +115,66 @@ local function drive(car, dt, steer, gas, brake)
         roll = math.deg(math.atan(-nrm.X * fy + nrm.Y * fx, nrm.Z))
     end
     pcall(function() v:K2_SetActorRotation({ Pitch = pitch, Yaw = car.yaw, Roll = roll }, false) end)
+    pcall(spinWheels, car, dt)
+    -- people in the way are run over: knocked flying and hurt with the speed
+    if car.runOver and math.abs(car.speed) > (CFG.RUNOVER_SPEED or 300) and state.wx and state.wx.npcList then
+        car.hitAt = car.hitAt or {}
+        local fx, fy = math.cos(ry), math.sin(ry)
+        local dir = car.speed >= 0 and 1 or -1
+        for _, n in ipairs(car.people or {}) do
+            local nl = valid(n) and locOf(n)
+            if nl then
+                local dx, dy = nl.X - nx, nl.Y - ny
+                local along = (dx * fx + dy * fy) * dir
+                local side = math.abs(-dx * fy + dy * fx)
+                local k = OK.keyOf(n)
+                if along > -150 and along < (car.tank and 420 or 330) and side < (car.tank and 230 or 170) and math.abs(nl.Z - nz) < 250
+                    and (not car.hitAt[k] or os.clock() - car.hitAt[k] > 1.5) then
+                    car.hitAt[k] = os.clock()
+                    local sp = math.abs(car.speed)
+                    pcall(function() n:OnPKPickUp() end)
+                    pcall(function() n:OnPKDrop() end)
+                    pcall(function() n:LaunchCharacter({ X = fx * dir * sp * 0.9, Y = fy * dir * sp * 0.9, Z = 250 + sp * 0.25 }, true, true) end)
+                    if state.gameDamage then pcall(state.gameDamage, n, sp * (CFG.RUNOVER_DAMAGE or 0.08), car.driver) end
+                    car.speed = car.speed * (car.tank and 0.97 or 0.85)
+                end
+            end
+        end
+    end
 end
 
+-- the wheels: bones named like wheels on the car's own posable model, turned with the speed
+local function findWheels(v)
+    local out = {}
+    pcall(function()
+        local m = v.m_pMesh
+        local n = m:GetNumBones()
+        for b = 0, n - 1 do
+            local nm = m:GetBoneName(b):ToString()
+            local l = nm:lower()
+            if l:find("wheel") or l:find("tire") or l:find("tyre") then
+                local okR, rot = pcall(function() return m:GetBoneRotationByName(FName(nm), 1) end)
+                if okR and rot then out[#out + 1] = { name = nm, base = { Pitch = rot.Pitch, Yaw = rot.Yaw, Roll = rot.Roll } } end
+            end
+        end
+    end)
+    return out
+end
+local function spinWheels(car, dt)
+    if not car.wheels or #car.wheels == 0 then return end
+    car.spin = ((car.spin or 0) + car.speed * dt * (CFG.WHEEL_SPIN or 0.9)) % 360
+    for _, w in ipairs(car.wheels) do
+        pcall(function() car.v.m_pMesh:SetBoneRotationByName(FName(w.name), { Pitch = w.base.Pitch - car.spin, Yaw = w.base.Yaw, Roll = w.base.Roll }, 1) end)
+    end
+end
 local function newCar(v)
     local l = locOf(v) or { X = 0, Y = 0, Z = 0 }
     local gz = ground(l.X, l.Y, l.Z, v)
     local yaw = 0
     pcall(function() yaw = v:K2_GetActorRotation().Yaw end)
-    return { v = v, speed = 0, yaw = yaw, lift = gz and math.max(0, l.Z - gz) or 0, tank = isTank(v) }
+    local car = { v = v, speed = 0, yaw = yaw, lift = gz and math.max(0, l.Z - gz) or 0, tank = isTank(v) }
+    car.wheels = findWheels(v)
+    return car
 end
 
 ------------------------------------------------------------------------------------------
@@ -173,9 +225,17 @@ local function enter(i, pc, pawn)
     if okC and valid(cam) then pcall(function() pc:SetViewTargetWithBlend(cam, 0.4, 0, 0, false) end) end
     if state.setHudHidden then pcall(state.setHudHidden, i, true) end
     local car = newCar(v)
+    car.runOver = CFG.RUNOVER ~= false
+    car.driver = pawn
+    vlog("P%d %s: %d wheel(s) to turn%s", i, short(v:GetClass()), #car.wheels, #car.wheels > 0 and (" (" .. car.wheels[1].name .. "...)") or "")
     driving[i] = { car = car, cam = valid(cam) and cam or nil, pc = pc, pawn = pawn, yaw = car.yaw, pitch = -12, fireAt = 0 }
     vlog("P%d took over %s (%s)", i, short(v:GetClass()), car.tank and "tank: RB fires" or "car")
-    if state.toast then pcall(state.toast, "Driving " .. short(v:GetClass()) .. ": RT gas, LT brake" .. (car.tank and ", RB fire" or "") .. ", Select + A to get out", 4) end
+end
+-- the vehicle's own HUD: what it is and its buttons, kept on screen while driving
+local function hudLine(d)
+    local nm = short(d.car.v:GetClass()):gsub("^BP_", ""):gsub("_", " ")
+    return string.format("DRIVING  %s   %d km/h\nRT gas   LT brake / reverse   Left stick steer   Right stick look%s\nSelect + A  get out",
+        nm, math.floor(math.abs(d.car.speed) * 0.036 + 0.5), d.car.tank and "   RB cannon" or "")
 end
 state.vehiclePilotAt = function(i) return driving[i] ~= nil end
 OK.onWorldChange(function() for i in pairs(driving) do driving[i] = nil end end)
@@ -221,6 +281,28 @@ OK.addTickJob("vehiclePilot", 0.0, function()
                     if gas == 0 and down(pc, "W") then gas = 1 end
                     if brake == 0 and down(pc, "S") then brake = 1 end
                     if steer == 0 then steer = (down(pc, "D") and 1 or 0) - (down(pc, "A") and 1 or 0) end
+                    if now >= (d.peopleAt or 0) then
+                        d.peopleAt = now + 0.5
+                        local cl = locOf(d.car.v)
+                        local list = {}
+                        for _, n in ipairs(state.wx and state.wx.npcList and state.wx.npcList() or {}) do
+                            local nl = valid(n) and locOf(n)
+                            if nl and cl and d2(nl, cl) < 2500 ^ 2 then list[#list + 1] = n end
+                        end
+                        d.car.people = list
+                        -- (his jetpack's boost sound kept looping in the car: his own sounds off)
+                        pcall(function()
+                            for _, c in ipairs(FindAllOf("AudioComponent") or {}) do
+                                local o = nil
+                                pcall(function() o = c:GetOwner() end)
+                                if valid(o) and OK.keyOf(o) == OK.keyOf(d.pawn) then pcall(function() if c:IsPlaying() then c:Stop() end end) end
+                            end
+                        end)
+                    end
+                    if now >= (d.hudAt or 0) and state.toast then
+                        d.hudAt = now + 0.5
+                        pcall(state.toast, hudLine(d), 0.8)
+                    end
                     pcall(drive, d.car, dt, steer, gas, brake)
                     -- camera behind, the right stick looks around
                     local lx, ly = axis(pc, "Gamepad_RightX"), axis(pc, "Gamepad_RightY")
@@ -266,13 +348,16 @@ end
 OK.addTickJob("trafficWild", 0.0, function()
     if traffic.mode == "Normal" then if next(wild) then releaseTraffic() end return end
     local now = os.clock()
+    -- (20 times a second is plenty for them: every frame cost up to 170 ms a second)
+    if now < (traffic.stepAt or 0) then return end
+    traffic.stepAt = now + 0.05
     local pcs = controllers()
     local players = {}
     for _, pc in ipairs(pcs) do local pw = OK.getPawn(pc); local l = valid(pw) and locOf(pw); if l then players[#players + 1] = { pw = pw, l = l } end end
     if #players == 0 then return end
     -- the cars near the players join in (a few at a time), and leave when far
     if now >= (traffic.scanAt or 0) then
-        traffic.scanAt = now + 2
+        traffic.scanAt = now + 3
         local mine = {}
         for _, d in pairs(driving) do mine[OK.keyOf(d.car.v)] = true end
         local count = 0

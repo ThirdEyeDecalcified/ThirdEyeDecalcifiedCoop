@@ -6545,7 +6545,7 @@ end)()
     NEW[#NEW + 1] = { name = "Psychic Tether", cost = "1", ready = true, beta = true, cast = "tether",
         desc = "LT: a psychic grapple where you look; it pulls you to what it hits. LT again lets go." }
     NEW[#NEW + 1] = { name = "Silhouette Spin", cost = "3", ready = true, beta = true, cast = "tornado",
-        desc = "LT: Silhouette's spin attack. Crypto spins like a tornado for a few seconds, firing her atomizer shots in every direction." }
+        desc = "LT: Silhouette's spin attack. Crypto spins like a tornado for a few seconds, whipping Zap-O-Matic lightning out in every direction." }
     for _, e in ipairs(NEW) do POWERS[#POWERS + 1] = e end
     -- (taken off the wheel: Super Baller Disc, and Call Saucer, which is L3 + R3 now)
     for k = #POWERS, 1, -1 do if POWERS[k].hidden then table.remove(POWERS, k) end end
@@ -6757,11 +6757,32 @@ end)()
                 nextShot = now + (CFG.TORNADO_SHOT_EVERY or 0.12)
                 ringN = ringN + 1
                 local n = CFG.TORNADO_SHOTS_PER_RING or 3
+                if CFG.TORNADO_SHOTS ~= "atomizer" then
+                    -- Zap-O-Matic lightning whipping out all around as he spins: at the people
+                    -- near him (they're hurt), and out into the air between them
+                    local hitN = 0
+                    for _, t in ipairs(npcList()) do
+                        local tl = valid(t) and locOf(t)
+                        if tl and hitN < (CFG.TORNADO_ZAPS or 3) and (tl.X - me.X) ^ 2 + (tl.Y - me.Y) ^ 2 < (CFG.TORNADO_ZAP_REACH or 2200) ^ 2
+                            and math.random() < 0.5 and not (state.deadChar and state.deadChar(t)) then
+                            hitN = hitN + 1
+                            pcall(arcTo, pawn, t, 0.3, { force = true })
+                            pcall(hurt, t, CFG.TORNADO_ZAP_DAMAGE or 25, pawn)
+                        end
+                    end
+                    for k = hitN, n - 1 do
+                        local a = math.rad(yaw + k * 360 / n + ringN * 17)
+                        local far = math.random(600, 1600)
+                        local pt = { X = me.X + math.cos(a) * far, Y = me.Y + math.sin(a) * far, Z = me.Z + math.random(-40, 160) }
+                        pcall(arcTo, pawn, nil, 0.25, { force = true, toFn = function() return pt end })
+                    end
+                else
                 for k = 0, n - 1 do
                     local a = math.rad(yaw + k * 360 / n + ringN * 17)
                     local from = { X = me.X + math.cos(a) * 80, Y = me.Y + math.sin(a) * 80, Z = me.Z + 40 }
                     local to = { X = me.X + math.cos(a) * 3000, Y = me.Y + math.sin(a) * 3000, Z = me.Z + 20 + math.random(-60, 60) }
                     if cls then pcall(fireProjectile, cls, from, to, pawn, CFG.TORNADO_SHOT_SPEED or 4000, 0) end
+                end
                 end
                 -- the tornado: a lightning swirl climbing around him
                 pcall(lightningRing, function() local l = locOf(pawn); return l and { X = l.X, Y = l.Y, Z = l.Z - 80 + (ringN % 6) * 40 } end, 1, function(g) return 90 + 40 * g end, 0.15, 0)
