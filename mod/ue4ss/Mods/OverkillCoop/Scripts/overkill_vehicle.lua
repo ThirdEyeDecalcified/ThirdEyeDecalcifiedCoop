@@ -216,6 +216,7 @@ local driving = {}   -- [slot] = { car, cam, pc, pawn, yaw, pitch, fireAt }
 local function controllers()
     return state.wx and state.wx.controllers and state.wx.controllers() or { OK.player1Controller() }
 end
+local VHUD = {}   -- (the driving HUD, below)
 local function leave(i)
     local d = driving[i]
     if not d then return end
@@ -232,6 +233,7 @@ local function leave(i)
         if valid(d.pc) then pcall(function() d.pc:SetViewTargetWithBlend(d.pawn, 0.3, 0, 0, false) end) end
     end
     if valid(d.cam) then pcall(function() d.cam:K2_DestroyActor() end) end
+    pcall(VHUD.close, i)
     if state.vehicleUnseenOff then pcall(state.vehicleUnseenOff, i, d) end
     if state.setHudHidden then pcall(state.setHudHidden, i, false) end
     vlog("P%d got out of %s", i, valid(d.car.v) and short(d.car.v:GetClass()) or "the vehicle")
@@ -268,7 +270,149 @@ local function enter(i, pc, pawn)
     driving[i] = { car = car, cam = valid(cam) and cam or nil, pc = pc, pawn = pawn, yaw = car.yaw, pitch = -12, fireAt = 0 }
     vlog("P%d took over %s (%s)", i, short(v:GetClass()), car.tank and "tank: RB fires" or "car")
 end
--- the vehicle's own HUD: what it is and its buttons, kept on screen while driving
+-- THE DRIVING HUD: a card like the puppet's (bottom middle of your part of the screen):
+-- the vehicle's name, a speedometer dial, its health and the buttons. CFG.VEHICLE_HUD = false
+-- falls back to a line of text at the top.
+local function niceCar(v)
+    local s = short(v:GetClass()):gsub("^BP_", ""):gsub("_", " "):gsub("(%l)(%u)", "%1 %2")
+    return s
+end
+local function dialMax(car)
+    local top = car.tank and (CFG.TANK_TOP_SPEED or 900) or (CFG.CAR_TOP_SPEED or 2400)
+    local mph = CFG.SPEED_UNITS ~= "km/h"
+    local u = top * (mph and 0.0223694 or 0.036)
+    return math.max(10, math.ceil(u / 10) * 10), mph
+end
+function VHUD.build(i, d)
+    local ui = state.wheelUI
+    if CFG.VEHICLE_HUD == false or not ui then return end
+    local okB, err = pcall(function()
+        local w, tree = ui.newHost(d.pc)
+        if not w then return end
+        local U, nm, COL = ui.U, ui.nm, ui.COL
+        local card = ui.border(tree, { R = 0.0, G = 0.06, B = 0.09, A = 0.72 }, 10)
+        local v = U("VerticalBox", tree, nm("CarV"))
+        -- header: a cyan DRIVING chip and the vehicle's name
+        local top = U("HorizontalBox", tree, nm("CarTop"))
+        local chip = ui.border(tree, COL.cyan, 0)
+        pcall(function() chip:SetPadding({ Left = 6, Top = 0, Right = 6, Bottom = 0 }) end)
+        pcall(function() chip:SetContent(ui.textBlock(tree, d.car.tank and "TANK" or "DRIVING", 12, { R = 0.0, G = 0.1, B = 0.12, A = 1 })) end)
+        local name = ui.textBlock(tree, niceCar(d.car.v), 16, COL.yellow)
+        pcall(function() local sl = top:AddChildToHorizontalBox(chip); sl:SetVerticalAlignment(2); sl:SetPadding({ Left = 0, Top = 0, Right = 8, Bottom = 0 }) end)
+        pcall(function() local sl = top:AddChildToHorizontalBox(name); sl:SetVerticalAlignment(2) end)
+        pcall(function() local sl = v:AddChildToVerticalBox(top); sl:SetHorizontalAlignment(2) end)
+        -- the speedometer: ticks around a 240-degree arc, lit up to the speed (cyan, then
+        -- yellow, then red near the top), the number and its unit in the middle
+        local TICKS = CFG.VEHICLE_DIAL_TICKS or 25
+        local R = CFG.VEHICLE_DIAL_RADIUS or 70
+        local ov = U("Overlay", tree, nm("CarDial"))
+        local ticks = {}
+        for k = 1, TICKS do
+            local a = -120 + (k - 1) * 240 / (TICKS - 1)
+            local tb = ui.border(tree, { R = 0.05, G = 0.18, B = 0.22, A = 0.8 }, 0)
+            local sz = ui.sized(tree, tb, 4, (k - 1) % 4 == 0 and 16 or 10)
+            ticks[k] = tb
+            pcall(function()
+                local sl = ov:AddChildToOverlay(sz)
+                sl:SetHorizontalAlignment(2); sl:SetVerticalAlignment(2)
+            end)
+            pcall(function()
+                sz:SetRenderTransform({ Translation = { X = math.sin(math.rad(a)) * R, Y = -math.cos(math.rad(a)) * R + 18 }, Scale = { X = 1, Y = 1 }, Shear = { X = 0, Y = 0 }, Angle = a })
+            end)
+        end
+        local mid = U("VerticalBox", tree, nm("CarMid"))
+        local num = ui.textBlock(tree, "0", 34, COL.white)
+        local _, mph = dialMax(d.car)
+        local unit = ui.textBlock(tree, mph and "MPH" or "KM/H", 12, COL.cyan)
+        pcall(function() local sl = mid:AddChildToVerticalBox(num); sl:SetHorizontalAlignment(2) end)
+        pcall(function() local sl = mid:AddChildToVerticalBox(unit); sl:SetHorizontalAlignment(2) end)
+        pcall(function() local sl = ov:AddChildToOverlay(mid); sl:SetHorizontalAlignment(2); sl:SetVerticalAlignment(2) end)
+        pcall(function() mid:SetRenderTransform({ Translation = { X = 0, Y = 22 }, Scale = { X = 1, Y = 1 }, Shear = { X = 0, Y = 0 }, Angle = 0 }) end)
+        pcall(function() local sl = v:AddChildToVerticalBox(ui.sized(tree, ov, 2 * R + 40, 2 * R + 10)); sl:SetHorizontalAlignment(2) end)
+        -- its health: the slanted pill row of the game's HUD
+        local PILLS = 16
+        local rim = ui.border(tree, COL.cyan, 1)
+        local glass = ui.border(tree, { R = 0.0, G = 0.05, B = 0.07, A = 0.85 }, 3)
+        local row = U("HorizontalBox", tree, nm("CarHp"))
+        local pills = {}
+        for k = 1, PILLS do
+            local pb = ui.border(tree, COL.cyan, 0)
+            pills[k] = pb
+            pcall(function() local sl = row:AddChildToHorizontalBox(ui.sized(tree, pb, 7, 12)); sl:SetPadding({ Left = 2, Top = 0, Right = 2, Bottom = 0 }) end)
+        end
+        pcall(function() glass:SetContent(row) end)
+        pcall(function() rim:SetContent(glass) end)
+        pcall(function() rim:SetRenderShear({ X = -12, Y = 0 }) end)
+        pcall(function() local sl = v:AddChildToVerticalBox(rim); sl:SetHorizontalAlignment(2); sl:SetPadding({ Left = 0, Top = 2, Right = 0, Bottom = 6 }) end)
+        local ctl = ui.textBlock(tree, "", 13, COL.cyanDim or COL.grey)
+        pcall(function() ctl:SetJustification(0) end)
+        pcall(function() local sl = v:AddChildToVerticalBox(ctl); sl:SetHorizontalAlignment(0) end)
+        pcall(function() card:SetContent(v) end)
+        pcall(function() tree.RootWidget = card end)
+        pcall(function() w:SetVisibility(4) end)
+        if not pcall(function() w:AddToPlayerScreen(6) end) then return end
+        pcall(function() w:SetAlignmentInViewport({ X = 0.5, Y = 1 }) end)
+        VHUD[i] = { w = w, num = num, ticks = ticks, pills = pills, ctl = ctl, shown = {}, nextAt = 0, placeAt = 0 }
+        vlog("P%d driving HUD up", i)
+    end)
+    if not okB then vlog("P%d driving HUD failed: %s", i, tostring(err)) end
+end
+function VHUD.close(i)
+    local h = VHUD[i]
+    VHUD[i] = nil
+    if h and valid(h.w) then pcall(function() h.w:RemoveFromParent() end) end
+end
+function VHUD.update(i, d, now)
+    local h = VHUD[i]
+    if not h then return false end
+    if now < h.nextAt then return true end
+    h.nextAt = now + 0.1
+    if not valid(h.w) then VHUD[i] = nil return false end
+    local ui = state.wheelUI
+    pcall(function() local vv = h.w:GetVisibility(); if vv == 1 or vv == 2 then h.w:SetVisibility(4) end end)
+    if now >= h.placeAt then
+        h.placeAt = now + 2
+        pcall(function()
+            local wbl = StaticFindObject("/Script/UMG.Default__WidgetLayoutLibrary")
+            local size = wbl:GetViewportSize(OK.getWorld())
+            local sc = wbl:GetViewportScale(OK.getWorld())
+            sc = (type(sc) == "number" and sc > 0) and sc or 1
+            local aw, ah = ui.areaOf(i, size)
+            h.w:SetPositionInViewport({ X = aw / 2, Y = ah - (CFG.VEHICLE_HUD_BOTTOM or 30) * sc }, true)
+        end)
+    end
+    local mx, mph = dialMax(d.car)
+    local val = math.abs(d.car.speed) * (mph and 0.0223694 or 0.036)
+    local shownNum = math.floor(val + 0.5)
+    if h.shown.num ~= shownNum then h.shown.num = shownNum; ui.setText(h.num, tostring(shownNum)) end
+    local lit = math.floor(math.min(1, val / mx) * #h.ticks + 0.5)
+    if h.shown.lit ~= lit then
+        h.shown.lit = lit
+        for k, tb in ipairs(h.ticks) do
+            local f = k / #h.ticks
+            local col = { R = 0.05, G = 0.18, B = 0.22, A = 0.8 }
+            if k <= lit then col = f > 0.85 and { R = 1, G = 0.3, B = 0.2, A = 1 } or (f > 0.6 and { R = 1, G = 0.82, B = 0.2, A = 1 } or ui.COL.cyan) end
+            pcall(function() tb:SetBrushColor(col) end)
+        end
+    end
+    local hp = OK.healthRatio and OK.healthRatio(d.car.v)
+    if type(hp) == "number" then
+        local on = math.floor(math.max(0, math.min(1, hp)) * #h.pills + 0.5)
+        if h.shown.hp ~= on then
+            h.shown.hp = on
+            for k, pb in ipairs(h.pills) do
+                local col = k <= on and (hp < 0.3 and { R = 1, G = 0.35, B = 0.25, A = 1 } or ui.COL.cyan) or { R = 0.05, G = 0.18, B = 0.22, A = 0.7 }
+                pcall(function() pb:SetBrushColor(col) end)
+            end
+        end
+    end
+    local lines = { "RT  Gas          LT  Brake / reverse", "Left stick  Steer     Right stick  Look" }
+    if d.car.tank then lines[#lines + 1] = "RB  Cannon" end
+    lines[#lines + 1] = "Select + A  Get out"
+    local txt = table.concat(lines, "\n")
+    if h.shown.ctl ~= txt then h.shown.ctl = txt; ui.setText(h.ctl, txt) end
+    return true
+end
 local function hudLine(d)
     local nm = short(d.car.v:GetClass()):gsub("^BP_", ""):gsub("_", " ")
     local mph = CFG.SPEED_UNITS ~= "km/h"
@@ -346,7 +490,9 @@ OK.addTickJob("vehiclePilot", 0.0, function()
                             end
                         end)
                     end
-                    if now >= (d.hudAt or 0) and state.toast then
+                    if not d.hudTried then d.hudTried = true; pcall(VHUD.build, i, d) end
+                    local okH, up = pcall(VHUD.update, i, d, now)
+                    if not (okH and up) and now >= (d.hudAt or 0) and state.toast then
                         d.hudAt = now + 0.5
                         pcall(state.toast, hudLine(d), 0.8)
                     end
