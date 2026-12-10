@@ -3331,6 +3331,7 @@ if state.bankAdd then
     state.bankAdd(CFG.HYSTERIA_SWING or "/Game/Animation/Characters/_human_animations/male/pistol_01/M_pistol_aim_melee_close.M_pistol_aim_melee_close")
     -- (the women's skeleton can't play the men's swing: their closest move, a shove forward)
     state.bankAdd(CFG.HYSTERIA_SWING_F or "/Game/Animation/Characters/_human_animations/female/generic_actions/F_bump_F_01.F_bump_F_01")
+    state.bankAdd("/Game/Blueprints/Behaviour/BehaviorTrees/Civilian/BT_Civilian_SimpleAttack.BT_Civilian_SimpleAttack")
 end
 local function goBerserk(n, by, depth)
     local key = OK.keyOf(n)
@@ -3383,6 +3384,7 @@ local function goBerserk(n, by, depth)
     if brawl then pcall(function() n:GetController().BrainComponent:StopLogic("Berserk") end) end
     berserk[key] = { n = n, f = okF and f or nil }
     local t0, nextHit = os.clock(), 0.4
+    local lastV = nil
     addJob("berserk", function()
         local now = os.clock() - t0
         if not valid(n) or (state.deadChar and state.deadChar(n)) then return false end
@@ -3428,6 +3430,24 @@ local function goBerserk(n, by, depth)
                 local inReach = gap <= reach
                 local male = StaticFindObject(mp)
                 if brawl and CFG.BORROW_MOVES ~= false and valid(male) then swing = male end
+                -- (the brawl move: the civilians' own attack routine (default), the pistol swing,
+                -- or none; the punch lands either way)
+                local style = CFG.HYSTERIA_STYLE or "own"
+                if style ~= "swing" then swing = nil end
+                if brawl and style == "own" and valid(n) and not isLimp(n) and not (state.deadChar and state.deadChar(n)) and v ~= lastV then
+                    lastV = v
+                    pcall(function()
+                        local tree = StaticFindObject("/Game/Blueprints/Behaviour/BehaviorTrees/Civilian/BT_Civilian_SimpleAttack.BT_Civilian_SimpleAttack")
+                        local c = n:GetController()
+                        if valid(tree) and valid(c) then
+                            c:RunBehaviorTree(tree)
+                            local bb = c:GetBlackboardComponent()
+                            for _, k2 in ipairs({ "AttackTarget", "Target", "TargetActor", "EnemyActor" }) do pcall(function() bb:SetValueAsObject(FName(k2), v) end) end
+                            pcall(function() bb:SetValueAsObject(FName("SelfActor"), n) end)
+                            if not state.hystOwnLogged then state.hystOwnLogged = true; wlog("Riot Hysteria: the civilians' own attack routine on %s", OK.shortName(n:GetClass()) or "?") end
+                        elseif not state.hystOwnMiss then state.hystOwnMiss = true; wlog("Riot Hysteria: the civilians' attack routine isn't loaded") end
+                    end)
+                end
                 if brawl and inReach and valid(swing) and alive(n) and not state.swinging[key] and (animFits(n, swing) or CFG.BORROW_MOVES ~= false) then
                     state.swinging[key] = true
                     pcall(state.borrowAnim, n, swing, 0.6, false)
@@ -7374,9 +7394,12 @@ end)()
             local women = {}
             for _, n in ipairs(npcList()) do
                 local cn = valid(n) and OK.shortName(n:GetClass()) or ""
-                if cn:find("Female", 1, true) and not (state.deadChar and state.deadChar(n)) then women[#women + 1] = n end
+                -- (only the swimsuit and bathrobe women: another one crashed the game as she was made)
+                local okKind = false
+                for _, w in ipairs(CFG.HOLO_WOMAN_KINDS or { "Swimsuit", "Bathrobe" }) do if cn:find(w, 1, true) then okKind = true end end
+                if cn:find("Female", 1, true) and okKind and not (state.deadChar and state.deadChar(n)) and not isLimp(n) then women[#women + 1] = n end
             end
-            if #women == 0 then wlog("Drone hologram: no women around to copy") return nil end
+            if #women == 0 then wlog("Drone hologram: no woman in a swimsuit or bathrobe around to copy") return nil end
             state.holoWoman = women[math.random(#women)]
             pcall(function() mesh = state.holoWoman.Mesh.SkeletalMesh end)
             scaleFor = CFG.HOLO_WOMAN_SCALE or 1.0
@@ -7434,6 +7457,8 @@ end)()
                 end)
             end
             local danced = "no dance known yet (use Free Love on someone once)"
+            -- (only a dance made for her body: one from another body crashed the game)
+            if valid(dance) and not animFits(state.holoWoman, dance) then dance = nil; danced = "the learned dance doesn't fit her body" end
             if valid(dance) then
                 local okM = pcall(function() sk:GetAnimInstance():Montage_Play(dance, 1, 0, 0, true) end)
                 danced = okM and ("dancing " .. (OK.shortName(dance) or "")) or "the dance wouldn't play"
@@ -8152,7 +8177,8 @@ end)()
         if state.psiLinkRecDone then return end
         for _, cn in ipairs({ "BP_PSI_Link_C", "BP_PSI_Link_Base2_In_and_Out_C", "BP_PSI_Link_Base_C" }) do
             for _, a in ipairs(FindAllOf(cn) or {}) do
-                if valid(a) and not (state.ourChains and state.ourChains[OK.keyOf(a)]) then
+                -- (not the anal probe's own link: it's one of these too)
+                if valid(a) and not (state.ourChains and state.ourChains[OK.keyOf(a)]) and not OK.nameOf(a:GetClass()):find("AnalProbe", 1, true) then
                     state.psiLinkRecDone = true
                     local mats = {}
                     pcall(function()
@@ -8226,6 +8252,20 @@ end)()
         pcall(function() a.m_pTargetActor = n end)
         pcall(function() a.m_bIsBeamActive = true end)
         local head = headPoint(n)
+        -- (its far end is read from an effect blackboard, the way the game's powers drive it:
+        -- Crypto's own effect part's blackboard, told the target, handed to the chain)
+        local bbOk = false
+        pcall(function()
+            local comp = effectComp(pawn)
+            local bb = comp and comp:GetBlackboard()
+            if bb then
+                pcall(function() bb:SetActor(FName("BEAM_TARGET_ACTOR"), n, -1) end)
+                if head then pcall(function() bb:SetVector(FName("PSY TARGET LOCATION"), head, -1) end) end
+                pcall(function() bb:SetFloat(FName("MENTAL ABILITY LINK PROGRESS"), 1.0, -1) end)
+                a:SetBlackboard(bb)
+                bbOk = true
+            end
+        end)
         pcall(function() a:HandleObjectChanged(FName("BEAM_TARGET_ACTOR"), n) end)
         if head then pcall(function() a:HandleVectorChanged(FName("PSY TARGET LOCATION"), head) end) end
         local okT = pcall(function() a:TriggerEffect() end)
@@ -8264,6 +8304,7 @@ end)()
             if not (valid(a) and valid(n) and valid(pawn)) then return false end
             local h = headPoint(n)
             if h then pcall(function() a:HandleVectorChanged(FName("PSY TARGET LOCATION"), h) end) end
+            if h then pcall(function() local bb = a.m_pBlackboard; bb:SetVector(FName("PSY TARGET LOCATION"), h, -1) end) end
             pcall(function() if not a.m_bIsBeamActive then a.m_bIsBeamActive = true end end)
             return os.clock() - t0 < secs
         end, function()
@@ -8274,7 +8315,10 @@ end)()
             state.realChainLogged = true
             local vis = nil
             pcall(function() vis = a.Lightning_Beam:IsVisible() end)
-            wlog("Mind chain: the game's link made (started %s, its beam part visible %s, %s material(s) tinted)", tostring(okT), tostring(vis), tostring(okTn and nTint or 0))
+            local bl = nil
+            pcall(function() bl = a.BaseLocation end)
+            wlog("Mind chain: the game's link made (started %s, its beam part visible %s, %s material(s) tinted, blackboard %s, its target %s)", tostring(okT), tostring(vis),
+                tostring(okTn and nTint or 0), bbOk and "handed over" or "not found", (function() local t = nil; pcall(function() t = a.m_pTargetActor end); return valid(t) and "set" or "not set" end)())
         end
         return true
     end

@@ -3222,6 +3222,11 @@ end)()
             end
         end
     end)
+    -- Riot Hysteria's brawl move (the pistol swing looked goofy)
+    local HSTYLE = { ["Their own attack (civilians' routine)"] = "own", ["Pistol swing"] = "swing", ["Punches only (no move)"] = "none" }
+    add({ key = "x_hyststyle", page = P_FUN, label = "Riot Hysteria brawl move", options = { "Their own attack (civilians' routine)", "Pistol swing", "Punches only (no move)" },
+        get = function() for k2, v2 in pairs(HSTYLE) do if v2 == (CFG.HYSTERIA_STYLE or "own") then return k2 end end return "Their own attack (civilians' routine)" end,
+        set = function(v) CFG.HYSTERIA_STYLE = HSTYLE[v] or "own"; flog("Riot Hysteria brawl move: %s", v) end })
     -- spawner: people made by the trainer carry a gun (bosses never)
     local spawnGun = "None (as made)"
     add({ key = "s_spawngun", page = P_SPAWN, label = "Spawned people carry (not bosses)", options = { "None (as made)", table.unpack(NAMES) },

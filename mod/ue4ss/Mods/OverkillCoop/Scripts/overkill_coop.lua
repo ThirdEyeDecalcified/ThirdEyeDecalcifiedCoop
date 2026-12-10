@@ -11368,9 +11368,9 @@ log("Keys: Ctrl+Y add Player 2 | Ctrl+I remove Player 2 | Ctrl+T bring P2 to P1 
     end
 
     local PAGES = { "Welcome", "Controls", "Players", "World", "Spawn", "Active", "Known issues", "Projectiles", "Upgrades",
-        "Combat & Powers", "Fun", "Co-op", "Skins", "Menu look", "Test run" }
+        "Combat & Powers", "Fun", "Co-op", "Skins", "Menu look", "Test run", "Music" }
     -- the order the tabs are shown and stepped through (page numbers stay as they are)
-    local TAB_ORDER = { 1, 15, 6, 3, 13, 10, 4, 11, 5, 12, 8, 9, 2, 7, 14 }   -- (Test run: copies of this round's test rows, second)   -- (Spawn & travel's rows went to World and Fun; Menu look last)
+    local TAB_ORDER = { 1, 15, 6, 3, 13, 10, 4, 11, 5, 16, 12, 8, 9, 2, 7, 14 }   -- (Test run: copies of this round's test rows, second)   -- (Spawn & travel's rows went to World and Fun; Menu look last)
     local function tabStep(page, dir)
         local at = 1
         for k, pg in ipairs(TAB_ORDER) do if pg == page then at = k end end
@@ -11383,7 +11383,7 @@ log("Keys: Ctrl+Y add Player 2 | Ctrl+I remove Player 2 | Ctrl+T bring P2 to P1 
     local PAGE_REMAP = {
         -- the old Spawn & travel page: travel on World, spawning on Fun
         -- (spawning has its own page again: Spawn)
-        tp = 4, start = 4, spawncount = 5, spawnscale = 5, spawn = 5, despawn = 5, guards = 11,
+        tp = 4, start = 4, spawncount = 5, spawnscale = 5, spawn = 5, despawn = 5, guards = 5,
         -- Skins: looks, colours and the skin scan
         p1look = 13, x_aura1 = 13, x_aura2 = 13, x_aura3 = 13, x_aura4 = 13,
         p_skinstyle1 = 13, p_skinstyle2 = 13, p_skinbody1 = 13, p_skinbody2 = 13,
@@ -11615,7 +11615,7 @@ log("Keys: Ctrl+Y add Player 2 | Ctrl+I remove Player 2 | Ctrl+T bring P2 to P1 
             if padMode then pcall(function() local sl = tabs:AddChildToHorizontalBox(chip("OK_TabLB", "LB")); sl:SetVerticalAlignment(2) end) end
             for _, pi in ipairs(TAB_ORDER) do
                 local TAB_SHORT = { ["Spawn & travel"] = "Travel", ["Known issues"] = "Issues", ["Projectiles"] = "Shots", ["Combat & Powers"] = "Combat",
-                    ["Welcome"] = "Home", ["Controls"] = "Keys", ["Upgrades"] = "Upgr", ["Test run"] = "Test" }
+                    ["Welcome"] = "Home", ["Controls"] = "Keys", ["Upgrades"] = "Upgr", ["Test run"] = "Test", ["Menu look"] = "Look", ["Players"] = "Players" }
                 local pn = TAB_SHORT[PAGES[pi]] or PAGES[pi]
                 local t
                 if pi == page then
@@ -11623,9 +11623,9 @@ log("Keys: Ctrl+Y add Player 2 | Ctrl+I remove Player 2 | Ctrl+T bring P2 to P1 
                     t = U("Border", tree, "OK_TabOn" .. pi)
                     pcall(function() t:SetBrushColor(YE) end)
                     pcall(function() t:SetPadding({ Left = 0, Top = 1, Right = 0, Bottom = 1 }) end)
-                    pcall(function() t:SetContent(text("OK_Tab" .. pi, " " .. string.upper(pn) .. " ", 14, { R = 0.05, G = 0.05, B = 0.02, A = 1 })) end)
+                    pcall(function() t:SetContent(text("OK_Tab" .. pi, " " .. string.upper(pn) .. " ", #TAB_ORDER > 15 and 12 or 14, { R = 0.05, G = 0.05, B = 0.02, A = 1 })) end)
                 else
-                    t = text("OK_Tab" .. pi, " " .. string.upper(pn) .. " ", 13, CYD)
+                    t = text("OK_Tab" .. pi, string.upper(pn) .. " ", #TAB_ORDER > 15 and 11 or 13, CYD)
                 end
                 pcall(function() local sl = tabs:AddChildToHorizontalBox(t); sl:SetVerticalAlignment(2) end)
             end

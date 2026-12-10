@@ -249,7 +249,7 @@ local trackNames = {}
 for _, t in ipairs(tracks) do trackNames[#trackNames + 1] = t.name end
 if #trackNames == 0 then trackNames = { "(no songs)" } end
 -- Mod songs: A plays the song shown; A on the song that's playing stops it
-add({ key = "j_track", page = 4, label = "Mod song (A: play / stop)", options = trackNames, nosave = true,
+add({ key = "j_track", page = 16, label = "Mod song (A: play / stop)", options = trackNames, nosave = true,
     get = function() return tracks[juke.track] and tracks[juke.track].name or trackNames[1] end,
     set = function(v)
         -- only a press in the open trainer plays a song (never a remembered setting at start-up)
@@ -271,7 +271,7 @@ add({ key = "j_track", page = 4, label = "Mod song (A: play / stop)", options = 
         bump()
     end,
     reset = function() end })
-add({ key = "j_volume", page = 4, label = "Mod music volume", options = { "25%", "50%", "75%", "100%" },
+add({ key = "j_volume", page = 16, label = "Mod music volume", options = { "25%", "50%", "75%", "100%" },
     get = function() return juke.volume .. "%" end,
     set = function(v) juke.volume = tonumber(v:match("%d+")) or 75; bump() end,
     reset = function() end })
@@ -304,7 +304,7 @@ local function stopGameSong()
 end
 state.stopGameSong = function() stopGameSong(); gameSong.name = "Off" end
 OK.onWorldChange(function() gameSong.comp = nil end)
-add({ key = "j_gamesong", page = 4, label = "Game song (A: play / stop)", options = gameSongNames, nosave = true,
+add({ key = "j_gamesong", page = 16, label = "Game song (A: play / stop)", options = gameSongNames, nosave = true,
     get = function() return gameSong.name end,
     set = function(v)
         if not state.trainerOpen then return end   -- never from a remembered setting
