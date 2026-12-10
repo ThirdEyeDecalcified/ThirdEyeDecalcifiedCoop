@@ -51,7 +51,15 @@ local function isVehicle(a)
     pcall(function() cn = OK.nameOf(a:GetClass()) end)
     return cn:find("Vehicle", 1, true) ~= nil and not cn:find("UFO", 1, true) and not cn:find("Saucer", 1, true)
 end
-local function isDead(v) local ok, d = pcall(function() return v.m_bIsDead end); return ok and d == true end
+local function isDead(v)
+    local ok, d = pcall(function() return v.m_bIsDead end)
+    if ok and d == true then return true end
+    -- (a burnt-out wreck: no health left, or its name says so)
+    local nm = OK.nameOf(v)
+    if nm:find("Destroyed", 1, true) or nm:find("Wreck", 1, true) or nm:find("Burnt", 1, true) then return true end
+    local okH, r2 = pcall(function() return OK.healthRatio(v) end)
+    return okH and type(r2) == "number" and r2 <= 0.001
+end
 local function isTank(a) return OK.nameOf(a):find("Tank", 1, true) ~= nil end
 local function vehiclesNear(at, r)
     local out = {}
@@ -106,11 +114,21 @@ local function drive(car, dt, steer, gas, brake)
     -- flies (keeping the climb he had going off the top of a hill), then lands
     car.vz = car.vz or 0
     local nz
+    local G = CFG.CAR_GRAVITY or 1600
+    -- (the ground's own climb under the wheels this frame)
+    local gv = dt > 0 and (floor - l.Z) / dt or 0
+    -- over a crest or off a ramp: when the ground drops away faster than gravity could pull the
+    -- car down after it, the car keeps its climb and leaves the ground
+    if not car.air and car.vz > (CFG.CAR_LAUNCH_MIN or 90) and gv < car.vz - G * dt * 1.5 and math.abs(car.speed) > (CFG.CAR_LAUNCH_SPEED or 700) then
+        car.air = true
+        car.airLogged = car.airLogged or false
+        if not car.airLogged then car.airLogged = true; vlog("airborne off a crest (climbing %.0f, ground %.0f)", car.vz, gv) end
+    end
     if not car.air and floor >= l.Z - 8 then
         nz = floor
-        car.vz = dt > 0 and math.max(-400, math.min(CFG.CAR_CLIMB_FLY or 600, (floor - l.Z) / dt)) or 0
+        car.vz = math.max(-400, math.min(CFG.CAR_CLIMB_FLY or 900, gv))
     else
-        car.vz = car.vz - (CFG.CAR_GRAVITY or 1600) * dt
+        car.vz = car.vz - G * dt
         nz = l.Z + car.vz * dt
         if not car.air and floor < l.Z - 8 and car.vz <= 0 and l.Z - floor < 40 then nz = floor end   -- (small dips: stays on the road)
         car.air = nz > floor + 2
@@ -119,13 +137,18 @@ local function drive(car, dt, steer, gas, brake)
     -- the move: swept a kerb's height up (so kerbs and small steps don't stop it, walls do),
     -- then down to its height; not a teleport (a teleport each frame left a ghost trail)
     local step = CFG.CAR_STEP or 45
-    local okM, moved = pcall(function() return v:K2_SetActorLocation({ X = nx, Y = ny, Z = math.max(l.Z, nz) + step }, true, {}, false) end)
+    local okM, moved = pcall(function() return v:K2_SetActorLocation({ X = nx, Y = ny, Z = nz + 2 }, true, {}, false) end)
+    if okM and moved == false then
+        -- (a kerb or a small step: up over it, then down)
+        okM, moved = pcall(function() return v:K2_SetActorLocation({ X = nx, Y = ny, Z = math.max(l.Z, nz) + step }, true, {}, false) end)
+        if okM and moved ~= false then pcall(function() v:K2_SetActorLocation({ X = nx, Y = ny, Z = nz }, false, {}, false) end) end
+    end
     car.blocked = (okM and moved == false) and (car.blocked or 0) + 1 or 0
     if car.blocked > 0 and car.blocked < (CFG.CAR_STUCK_FRAMES or 4) then
         -- (a wall: a bump back, some speed lost)
         car.speed = -car.speed * 0.3
         pcall(function() v:K2_SetActorLocation({ X = l.X, Y = l.Y, Z = l.Z }, false, {}, false) end)
-    else
+    elseif car.blocked > 0 then
         -- (blocked frame after frame: the car is caught on something it sits in; it moves
         -- on without the check rather than staying stuck)
         pcall(function() v:K2_SetActorLocation({ X = nx, Y = ny, Z = nz }, false, {}, false) end)
@@ -200,7 +223,7 @@ spinWheels = function(car, dt)
     pcall(function() car.v.m_fLastSpeed = car.speed end)
     if not car.wheels or #car.wheels == 0 then return end
     car.spin = ((car.spin or 0) + car.speed * dt * (CFG.WHEEL_SPIN or 0.9)) % 360
-    local ax = CFG.WHEEL_AXIS or "Roll"
+    local ax = CFG.WHEEL_AXIS or "Pitch"
     for _, w in ipairs(car.wheels) do
         local rot = { Pitch = w.base.Pitch, Yaw = w.base.Yaw, Roll = w.base.Roll }
         rot[ax] = rot[ax] - car.spin

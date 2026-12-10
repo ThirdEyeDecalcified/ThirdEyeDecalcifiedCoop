@@ -1085,7 +1085,15 @@ OK.addTickJob("guardKeep", 0.5, function()
         if valid(pw) then isP[OK.keyOf(pw)] = true end
     end
     for k, g in pairs(state.guards or {}) do
-        if not valid(g.a) or (state.deadChar and state.deadChar(g.a)) then state.guards[k] = nil
+        if not valid(g.a) or (state.deadChar and state.deadChar(g.a)) then
+            -- (their hearts go with them: they stayed over dead bodies)
+            if g.fx and valid(g.fx) then
+                pcall(function() g.fx:DeactivateSystem() end)
+                pcall(function() g.fx:Deactivate() end)
+                pcall(function() g.fx:K2_DestroyComponent(g.fx) end)
+            end
+            if state.armedByMod then state.armedByMod[k] = nil end
+            state.guards[k] = nil
         elseif state.isPuppet and state.isPuppet(g.a) then
             g.treeAt = os.clock() + 2   -- (being driven: their routine waits till they're let go)
         elseif valid(g.owner) then

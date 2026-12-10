@@ -3047,13 +3047,18 @@ end)()
     -- the soldiers' routine); spawned ones shoot at the nearest player.
     local ATTACK_BT = "/Game/Blueprints/Behaviour/BehaviorTrees/Enemy/BT_Enemy_Combat_Attack.BT_Enemy_Combat_Attack"
     if state.bankAdd then pcall(state.bankAdd, ATTACK_BT) end
-    local function muzzleOf(w, n)
+    local function muzzleOf(w, n, e)
+        -- (where the barrel is: found once per gun, then read straight off)
+        if e and e.mz and valid(e.mz.m) then
+            local okM, l = pcall(function() return e.mz.m:GetSocketLocation(FName(e.mz.s)) end)
+            if okM and l and (l.X ~= 0 or l.Y ~= 0) then return l end
+        end
         local at = nil
         for _, cn in ipairs({ "m_pMesh", "Mesh", "WeaponMesh", "SkeletalMeshComponent" }) do
             if not at then pcall(function()
                 local m = w[cn]
                 for _, sn in ipairs({ "Muzzle", "muzzle", "MuzzleFlash", "Barrel", "muzzle_jnt" }) do
-                    if not at and m:DoesSocketExist(FName(sn)) then at = m:GetSocketLocation(FName(sn)) end
+                    if not at and m:DoesSocketExist(FName(sn)) then at = m:GetSocketLocation(FName(sn)); if e then e.mz = { m = m, s = sn } end end
                 end
             end) end
         end
@@ -3071,6 +3076,7 @@ end)()
         local now = os.clock()
         local players = {}
         for _, pc in ipairs(controllers()) do local pw = getPawn(pc); if valid(pw) then players[OK.keyOf(pw)] = pw end end
+        local people = nil   -- (read once a tick, only when someone needs a new target)
         for k, e in pairs(state.armedByMod) do
             local n = e.n
             if not valid(n) or (state.deadChar and state.deadChar(n)) then state.armedByMod[k] = nil
@@ -3087,7 +3093,8 @@ end)()
                             if l and dist2(l, me) < best then target, best = pw, dist2(l, me) end
                         end
                     else
-                        for _, m in ipairs(wx().npcList and wx().npcList() or {}) do
+                        people = people or (wx().npcList and wx().npcList() or {})
+                        for _, m in ipairs(people) do
                             local mk = valid(m) and OK.keyOf(m)
                             local l = mk and mk ~= k and not players[mk] and locOf(m)
                             if l and not (state.deadChar and state.deadChar(m)) and not (state.isPuppet and state.isPuppet(m))
@@ -3115,7 +3122,28 @@ end)()
                         end)
                     end
                 end
+                -- a bodyguard keeps up with whoever they guard (an armed one stopped following):
+                -- walked over when they fall behind
+                if guard and me and now >= (e.followAt or 0) then
+                    e.followAt = now + 1
+                    local g = state.guards[k]
+                    local ol = g and valid(g.owner) and locOf(g.owner)
+                    if ol and dist2(ol, me) > (CFG.GUARD_KEEP_UP or 700) ^ 2 then
+                        pcall(function() n:GetController():MoveToActor(g.owner, CFG.GUARD_KEEP_NEAR or 300, true, true, true, nil, true) end)
+                        e.following = true
+                    end
+                end
                 local t = e.target
+                -- (the gun points at who they shoot: they hold it at the hip otherwise)
+                if valid(t) and valid(e.w) and me then
+                    local tl0 = locOf(t)
+                    local wl = nil
+                    pcall(function() wl = e.w:K2_GetActorLocation() end)
+                    if tl0 and wl then pcall(function()
+                        local dx, dy, dz = tl0.X - wl.X, tl0.Y - wl.Y, tl0.Z + 30 - wl.Z
+                        e.w:K2_SetActorRotation({ Pitch = math.deg(math.atan(dz, math.sqrt(dx * dx + dy * dy))), Yaw = math.deg(math.atan(dy, dx)) + (CFG.NPC_GUN_YAW or 0), Roll = 0 }, false)
+                    end) end
+                end
                 if me and valid(t) and now >= (e.shotAt or 0) then
                     -- the gun in their hands, and its name for its shot
                     if not valid(e.w) then
@@ -3134,10 +3162,17 @@ end)()
                     if tl then pcall(function()
                         n:K2_SetActorRotation({ Pitch = 0, Yaw = math.deg(math.atan(tl.Y - me.Y, tl.X - me.X)), Roll = 0 }, false)
                     end) end
-                    local from = valid(e.w) and muzzleOf(e.w, n) or nil
+                    local from = valid(e.w) and muzzleOf(e.w, n, e) or nil
                     if from and tl and e.gun and state.shootAt then
                         local aim = { X = tl.X, Y = tl.Y, Z = tl.Z + (CFG.ARMED_AIM_Z or 20) }
+                        if guard then
+                            local skip = {}
+                            for gk2, g2 in pairs(state.guards) do skip[gk2] = g2.a end
+                            for pk, pw in pairs(players) do skip[pk] = pw end
+                            state.gunSkipSet = skip
+                        end
                         local ok, fired = pcall(state.shootAt, e.gun, from, aim, n, e.w)
+                        state.gunSkipSet = nil
                         if ok and fired then pcall(function() e.w:OnWeaponFire(FName("Muzzle")) end) end
                         e.burst = (e.burst or 0) + 1
                         local sg = e.gun:lower():find("shotgun") ~= nil
@@ -3161,7 +3196,7 @@ end)()
     end)
     -- spawner: people made by the trainer carry a gun (bosses never)
     local spawnGun = "None (as made)"
-    add({ key = "s_spawngun", page = P_FUN, label = "Spawned people carry (not bosses)", options = { "None (as made)", table.unpack(NAMES) },
+    add({ key = "s_spawngun", page = P_SPAWN, label = "Spawned people carry (not bosses)", options = { "None (as made)", table.unpack(NAMES) },
         get = function() return spawnGun end, set = function(v) spawnGun = v; flog("Spawned people carry: %s", v) end })
     state.spawnGunHook = function(a)
         if spawnGun == "None (as made)" or not state.isGunPerson(a) then return end
@@ -3177,7 +3212,7 @@ end)()
 ------------------------------------------------------------------------------------------
 ;(function()
     local mode = "On (chase the nearest player)"
-    add({ key = "s_bossroam", page = P_FUN, label = "Spawned bosses walk after players", options = { "On (chase the nearest player)", "Off" },
+    add({ key = "s_bossroam", page = P_SPAWN, label = "Spawned bosses walk after players", options = { "On (chase the nearest player)", "Off" },
         get = function() return mode end, set = function(v) mode = v; flog("Spawned bosses walk after players: %s", v) end })
     local track = {}
     OK.onWorldChange(function() track = {} end)

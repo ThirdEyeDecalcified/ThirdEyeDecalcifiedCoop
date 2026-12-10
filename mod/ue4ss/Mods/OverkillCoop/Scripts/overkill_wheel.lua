@@ -2657,6 +2657,7 @@ CAST.kinetic = function(i, p, pc, pawn, pressed, held, dt)
                 vz = 0
                 if not landed then
                     landed = true
+                    t0 = now
                     pcall(playFx, CFG.KINETIC_BOUNCE_FX or "/Game/VFX/PFX/Gameplay/Jetpack/PFX_Dash_ShockWave_LVL1.PFX_Dash_ShockWave_LVL1", { X = pos.X, Y = pos.Y, Z = pos.Z - 50 * size }, 1.0)
                 end
             end
@@ -2718,7 +2719,7 @@ CAST.kinetic = function(i, p, pc, pawn, pressed, held, dt)
             for _, a in ipairs(npcList()) do if valid(a) then strike(a, false) end end
             for _, v in ipairs(carList()) do if valid(v) then strike(v, true) end end
         end
-        if now - t0 < CFG.BALL_SECONDS then return true end
+        if now - t0 < CFG.BALL_SECONDS or (falling and now - t0 < 8) then return true end
         wlog("Kinetic Overload: %d in its path", n)
         return false
     end, function() destroy(ball) end)
@@ -4942,7 +4943,7 @@ end
 default("SENTRY_MARK_SECONDS", 8)      -- Gastro mark: how long the drone goes after who you marked
 default("SENTRY_MARK_RANGE", 4000)
 default("SENTRY_ORBIT", 380)           -- how far round the marked person it circles (cm)
-default("SENTRY_HOVER", 320)           -- ...and how high above them
+default("SENTRY_HOVER", 240)           -- ...and how high above them
 default("SENTRY_CHARGE_SECONDS", 0.9)  -- hold LT this long for rapid fire
 default("SENTRY_RAPID_SECONDS", 3)
 default("SENTRY_RAPID_INTERVAL", 0.12)
@@ -5088,7 +5089,7 @@ CAST.sentry = function(i, p, pc, pawn, pressed, held, dt)
                 if s.onMesh then
                     -- the body mesh is turned a quarter round and sits at the feet: its X is
                     -- Crypto's right, its Y his forward
-                    root:K2_SetRelativeLocation({ X = 70, Y = -40, Z = 200 + bob }, false, {}, true)
+                    root:K2_SetRelativeLocation({ X = 70, Y = -40, Z = (CFG.SENTRY_RIDE_Z or 140) + bob }, false, {}, true)
                     root:K2_SetRelativeRotation({ Pitch = 0, Yaw = 90 + CFG.SENTRY_YAW, Roll = 0 }, false, {}, true)
                 else
                     root:K2_SetRelativeLocation({ X = -40, Y = 70, Z = 110 + bob }, false, {}, true)
@@ -6991,30 +6992,45 @@ end)()
                             local ax, ay = tl.X - from.X, tl.Y - from.Y
                             local al = math.max(1, math.sqrt(ax * ax + ay * ay))
                             ax, ay = ax / al, ay / al
-                            goLimp(t)
-                            local spinV = { X = (math.random() - 0.5) * 360, Y = (math.random() - 0.5) * 360, Z = (math.random() - 0.5) * 240 }
-                            local f0, sparkAt2 = os.clock(), 0
+                            -- (on their own body, not a ragdoll: a ragdoll with the skeleton swapped in
+                            -- never lifted)
+                            local cm = t.CharacterMovement
+                            local g0 = 1
+                            pcall(function() g0 = cm.GravityScale end)
+                            pcall(function() local c = t:GetController(); c.BrainComponent:StopLogic("Ball Lightning") end)
+                            pcall(function() cm.GravityScale = 0 end)
+                            pcall(function() cm:SetMovementMode(5, 0) end)   -- (flying)
+                            local rel0 = nil
+                            pcall(function() rel0 = t.Mesh:GetRelativeRotation() end)
+                            local spin = { P = (math.random() - 0.5) * 260, Y = (math.random() - 0.5) * 220, R = 120 + math.random() * 160 }
+                            local f0, sparkAt2, ang = os.clock(), 0, { P = 0, Y = 0, R = 0 }
+                            local last = os.clock()
                             addJob("ballFloat", function()
                                 if not valid(t) then return false end
-                                local tt = os.clock() - f0
-                                if not isLimp(t) then goLimp(t) end
-                                pcall(function() t.Mesh:SetEnableGravity(false) end)
-                                local up = tt < 1.2 and 160 or 25
-                                local drift = CFG.BALL_FLOAT_DRIFT or 170
-                                pcall(function() t.Mesh:SetAllPhysicsLinearVelocity({ X = ax * drift, Y = ay * drift, Z = up }, false) end)
-                                pcall(function() t.Mesh:SetAllPhysicsAngularVelocityInDegrees(spinV, false) end)
-                                pcall(function() t.Mesh:SetPhysicsAngularVelocityInDegrees(spinV, false, FName("pelvis")) end)
-                                if os.clock() >= sparkAt2 then
-                                    sparkAt2 = os.clock() + 0.35
-                                    local sl = nil
-                                    pcall(function() sl = t.Mesh:GetSocketLocation(FName("spine_02")) end)
-                                    if not (sl and (sl.X ~= 0 or sl.Y ~= 0)) then sl = locOf(t) end
+                                local nowF = os.clock()
+                                local tt, dtF = nowF - f0, math.min(0.1, nowF - last)
+                                last = nowF
+                                local up = tt < 1.4 and (CFG.BALL_FLOAT_UP or 170) or 20
+                                local drift = CFG.BALL_FLOAT_DRIFT or 160
+                                pcall(function() cm.Velocity = { X = ax * drift, Y = ay * drift, Z = up } end)
+                                pcall(function() t:LaunchCharacter({ X = ax * drift, Y = ay * drift, Z = up }, true, true) end)
+                                ang.P, ang.Y, ang.R = ang.P + spin.P * dtF, ang.Y + spin.Y * dtF, ang.R + spin.R * dtF
+                                pcall(function() t.Mesh:K2_SetRelativeRotation({ Pitch = ang.P, Yaw = (rel0 and rel0.Yaw or -90) + ang.Y, Roll = ang.R }, false, {}, true) end)
+                                if nowF >= sparkAt2 then
+                                    sparkAt2 = nowF + 0.35
+                                    local sl = locOf(t)
                                     if sl then pcall(playFx, "/Game/VFX/PFX/Gameplay/Weapons/PFX_Zap-o-Matic_hit_impact_01.PFX_Zap-o-Matic_hit_impact_01", sl, 0.8) end
                                 end
                                 return tt < fsecs
                             end, function()
-                                if valid(t) then pcall(function() t.Mesh:SetEnableGravity(true) end) end
+                                if not valid(t) then return end
+                                pcall(function() cm.GravityScale = (type(g0) == "number" and g0 > 0) and g0 or 1 end)
+                                pcall(function() cm:SetMovementMode(3, 0) end)
+                                if rel0 then pcall(function() t.Mesh:K2_SetRelativeRotation(rel0, false, {}, true) end) end
+                                goLimp(t)
+                                after(3.5, function() if valid(t) then pcall(function() local c = t:GetController(); c.BrainComponent:RestartLogic() end) end end)
                             end)
+                            if not state.ballFloatLogged then state.ballFloatLogged = true; wlog("Ball Lightning: %s floats away", OK.shortName(t:GetClass()) or "?") end
                         end
                     else
                         hurt(t, CFG.BALL_LIGHTNING_CAR_DAMAGE or 120, pawn)
@@ -7294,7 +7310,7 @@ end)()
             if #women == 0 then wlog("Drone hologram: no women around to copy") return nil end
             state.holoWoman = women[math.random(#women)]
             pcall(function() mesh = state.holoWoman.Mesh.SkeletalMesh end)
-            scaleFor = CFG.HOLO_WOMAN_SCALE or 0.35
+            scaleFor = CFG.HOLO_WOMAN_SCALE or 1.0
             if not valid(mesh) then return nil end
         elseif HOLO_MODELS[pick] then
             mesh = StaticFindObject(HOLO_MODELS[pick][1])
@@ -7360,7 +7376,7 @@ end)()
         -- (Pox's hologram model already wears its own hologram look)
         if ownLook then holo = nil end
         -- (the woman wears the dancing cow's own hologram look, when it's been seen)
-        if pick == "Woman (random)" and holoCow and holoCow.mats and holoCow.mats[1] and CFG.HOLO_WOMAN_COW_LOOK ~= false then
+        if pick == "Woman (random)" and holoCow and holoCow.mats and holoCow.mats[1] and CFG.HOLO_WOMAN_COW_LOOK == true then
             local cm = StaticFindObject(holoCow.mats[1])
             if valid(cm) then holo = cm end
         end
@@ -7381,7 +7397,11 @@ end)()
                 if pick == "Woman (random)" then slotsLog[#slotsLog + 1] = mname .. (keepClothes and (skin and "=holo" or "=real") or "") end
                 if not keepClothes or skin then
                 pcall(function()
-                    local mid = sk:CreateDynamicMaterialInstance(k, holo)
+                    pcall(function() sk:SetMaterial(k, holo) end)
+                    local mid = nil
+                    if not pcall(function() mid = sk:CreateDynamicMaterialInstance(k, holo, FName("None")) end) or not valid(mid) then
+                        mid = sk:CreateDynamicMaterialInstance(k, holo)
+                    end
                     -- (brighter and less see-through than before: it was hard to make out)
                     local tintC = CFG.DRONE_HOLO_TINT or { R = 0.35, G = 0.55, B = 1.0, A = 1 }
                     pcall(function() mid:SetVectorParameterValue(FName("Holo_TintColor"), tintC) end)
@@ -7430,7 +7450,7 @@ end)()
         end
         -- everyone on the drone dances when their body has a dance: the dance learned from Free
         -- Love if it fits their skeleton, else any dance animation loaded for that skeleton
-        if pick ~= "Cow" and pick ~= "Woman (random)" and CFG.DRONE_HOLO_DANCE ~= false then pcall(function()
+        if pick ~= "Cow" and CFG.DRONE_HOLO_DANCE ~= false then pcall(function()
             local skel = nil
             pcall(function() skel = mesh.Skeleton end)
             if not valid(skel) then return end
@@ -8423,7 +8443,7 @@ end)()
         -- (Robo-Prez's beam, seen in his fight: a gun to try)
         if not guns["BP_Weapon_BossBeam_Roboprez"] and CFG.ROBOPREZ_BEAM_GUN ~= false then
             guns["BP_Weapon_BossBeam_Roboprez"] = { proj = "/Game/Blueprints/Projectiles/BP_Projectile_Beam_Roboprez.BP_Projectile_Beam_Roboprez_C",
-                salvoMin = 1, salvoMax = 1, gap = 0.5, reload = 2.0, clip = 1, spread = 0, pellets = 1, realBeam = true, beamCol = { R = 1.0, G = 0.25, B = 0.1 } }
+                salvoMin = 1, salvoMax = 1, gap = 0.5, reload = 2.0, clip = 1, spread = 0, pellets = 1, realBeam = true, twin = true, beamCol = { R = 1.0, G = 0.25, B = 0.1 } }
             if state.bankAdd then pcall(state.bankAdd, "/Game/Blueprints/Projectiles/BP_Projectile_Beam_Roboprez.BP_Projectile_Beam_Roboprez_C") end
         end
         -- her real purple beam (its shot recorded in her fight); the atomizer stream only if the
@@ -8610,7 +8630,7 @@ end)()
         local mine = OK.keyOf(pawn)
         local also = state.gunSkipKey
         for _, a in ipairs(npcList()) do
-            if valid(a) and OK.keyOf(a) ~= mine and OK.keyOf(a) ~= also then
+            if valid(a) and OK.keyOf(a) ~= mine and OK.keyOf(a) ~= also and not (state.gunSkipSet and state.gunSkipSet[OK.keyOf(a)]) then
                 local l = locOf(a)
                 if l then
                     local t = (l.X - start.X) * ux + (l.Y - start.Y) * uy + (l.Z - start.Z) * uz
@@ -8748,7 +8768,29 @@ end)()
         end)
         return out
     end
-    local function beamShot(pr, start, to, pawn, n, col, reaim)
+    local CUBE = "/Engine/BasicShapes/Cube.Cube"
+    local function beamPiece(col, mesh, op, glow)
+        local m = StaticFindObject(mesh)
+        if not valid(m) then return nil end
+        local a = spawnSphere({ X = 0, Y = 0, Z = -100000 }, 0.05, { R = col.R, G = col.G, B = col.B, A = 1, op = op or 0.85, glow = glow or CFG.BEAM_GLOW or 40, lines = 0.2 }, true)
+        if valid(a) then
+            pcall(function() a.StaticMeshComponent:SetStaticMesh(m) end)
+            pcall(function() a.StaticMeshComponent:SetCastShadow(false) end)
+        end
+        return a
+    end
+    -- (a piece laid along from a to b: Z along the line, its width across)
+    local function lay(a, p0, p1, wx, wy)
+        if not valid(a) then return end
+        local dx, dy, dz = p1.X - p0.X, p1.Y - p0.Y, p1.Z - p0.Z
+        local d = math.max(1, math.sqrt(dx * dx + dy * dy + dz * dz))
+        pcall(function()
+            a:K2_SetActorLocationAndRotation({ X = (p0.X + p1.X) / 2, Y = (p0.Y + p1.Y) / 2, Z = (p0.Z + p1.Z) / 2 },
+                { Pitch = math.deg(math.atan(dz, math.sqrt(dx * dx + dy * dy))) - 90, Yaw = math.deg(math.atan(dy, dx)), Roll = 0 }, false, {}, true)
+            a:SetActorScale3D({ X = wx, Y = wy, Z = d / 100 })
+        end)
+    end
+    local function beamShot(pr, start, to, pawn, n, col, reaim, twin)
         local label = n and niceName(n) or "beam"
         local secs = CFG.BEAM_SECONDS or 1.6
         local comps = {}
@@ -8770,26 +8812,32 @@ end)()
             wlog("Beam %s: %d effect part(s) on its shot: %s", label, #comps, table.concat(names, ", "))
         end
         for _, c in ipairs(comps) do pcall(function() c:Activate(true) end) end
-        local line = nil
+        local line, line2, wave = nil, nil, nil
+        col = col or { R = 1, G = 0.3, B = 0.1 }
         if CFG.BEAM_OWN_LINE ~= false then
-            local cyl = StaticFindObject(CYLINDER)
-            col = col or { R = 1, G = 0.3, B = 0.1 }
-            line = valid(cyl) and spawnSphere(start, 0.05, { R = col.R, G = col.G, B = col.B, A = 1, op = 0.85, glow = CFG.BEAM_GLOW or 40, lines = 0.2 }, true) or nil
-            if valid(line) then
-                pcall(function() line.StaticMeshComponent:SetStaticMesh(cyl) end)
-                pcall(function() line.StaticMeshComponent:SetCastShadow(false) end)
+            line = beamPiece(col, CYLINDER)
+            -- (Robo-Prez's: two beams side by side, a red wave rippling between them)
+            if twin and CFG.ROBO_TWIN_BEAM ~= false then
+                line2 = beamPiece(col, CYLINDER)
+                wave = beamPiece({ R = 1.0, G = 0.08, B = 0.05 }, CUBE, 0.45, CFG.ROBO_WAVE_GLOW or 25)
             end
         end
-        local t0, hurtAt, sparkAt, last = os.clock(), 0, 0, nil
+        local t0, hurtAt, sparkAt, last, checkAt, who = os.clock(), 0, 0, nil, 0, nil
         local SPARK = CFG.BEAM_SPARK_FX or "/Game/VFX/PFX/Gameplay/Weapons/PFX_Zap-o-Matic_hit_impact_01.PFX_Zap-o-Matic_hit_impact_01"
         addJob("beamShot", function()
             local now = os.clock()
             if reaim then local s2, t2 = reaim(); if s2 and t2 then start, to = s2, t2 end end
-            local ign = { pawn }
-            if valid(pr) then ign[2] = pr end
-            local e = lineHit(start, to, ign) or to
-            local who, tHit, u = firstOnLine(start, e, pawn)
-            if who and tHit then e = { X = start.X + u.X * tHit, Y = start.Y + u.Y * tHit, Z = start.Z + u.Z * tHit } end
+            -- (what it hits, 20 times a second: every frame cost up to 150 ms a second)
+            local e = last
+            if now >= checkAt or not e then
+                checkAt = now + 0.05
+                local ign = { pawn }
+                if valid(pr) then ign[2] = pr end
+                e = lineHit(start, to, ign) or to
+                local w2, tHit, u = firstOnLine(start, e, pawn)
+                who = w2
+                if who and tHit then e = { X = start.X + u.X * tHit, Y = start.Y + u.Y * tHit, Z = start.Z + u.Z * tHit } end
+            end
             last = e
             local dx, dy, dz = e.X - start.X, e.Y - start.Y, e.Z - start.Z
             local d = math.max(1, math.sqrt(dx * dx + dy * dy + dz * dz))
@@ -8806,12 +8854,19 @@ end)()
                 end
                 pcall(function() c:SetFloatParameter(FName("BeamLength"), d) end)
             end
-            if valid(line) then pcall(function()
-                local w = (CFG.BEAM_WIDTH or 14) / 100 * (0.85 + math.random() * 0.3)
-                line:K2_SetActorLocationAndRotation({ X = (start.X + e.X) / 2, Y = (start.Y + e.Y) / 2, Z = (start.Z + e.Z) / 2 },
-                    { Pitch = rot.Pitch - 90, Yaw = rot.Yaw, Roll = 0 }, false, {}, true)
-                line:SetActorScale3D({ X = w, Y = w, Z = d / 100 })
-            end) end
+            local w = (CFG.BEAM_WIDTH or 14) / 100 * (0.85 + math.random() * 0.3)
+            if valid(line2) then
+                -- side by side, across the beam (level), meeting the ground apart too
+                local gap = (CFG.ROBO_BEAM_GAP or 110)
+                local sx, sy = -math.sin(math.rad(rot.Yaw)) * gap, math.cos(math.rad(rot.Yaw)) * gap
+                lay(line, { X = start.X + sx, Y = start.Y + sy, Z = start.Z }, { X = e.X + sx * 0.6, Y = e.Y + sy * 0.6, Z = e.Z }, w, w)
+                lay(line2, { X = start.X - sx, Y = start.Y - sy, Z = start.Z }, { X = e.X - sx * 0.6, Y = e.Y - sy * 0.6, Z = e.Z }, w, w)
+                -- the wave: a thin sheet between them, rippling (its width and thickness flicker)
+                local ripple = 0.75 + math.sin(now * 28) * 0.2 + math.random() * 0.1
+                lay(wave, start, e, 0.02 + math.random() * 0.02, gap * 2 / 100 * 0.8 * ripple)
+            else
+                lay(line, start, e, w, w)
+            end
             if now >= sparkAt then sparkAt = now + 0.2; pcall(playFx, SPARK, e, 1.2) end
             if who and now >= hurtAt then
                 hurtAt = now + 0.15
@@ -8819,7 +8874,7 @@ end)()
             end
             return now - t0 < secs
         end, function()
-            destroy(line)
+            destroy(line); destroy(line2); destroy(wave)
             if valid(pr) and last and CFG.GUN_NATIVE_IMPACT ~= false then
                 local dx, dy, dz = last.X - start.X, last.Y - start.Y, last.Z - start.Z
                 local dl = math.max(1, math.sqrt(dx * dx + dy * dy + dz * dz))
@@ -8837,14 +8892,21 @@ end)()
         if not valid(cls) and state.loadClass then cls = state.loadClass(g.proj) end
         if not valid(cls) then return false end
         local spd, lob = projSpeed(cls, g.proj), lobFor(gunName)
-        local pellets = (g.pellets and g.pellets > 1 and g.pellets) or (isShotgun(gunName) and (CFG.SHOTGUN_PELLETS or 6)) or 1
+        local pellets = (g.pellets and g.pellets > 1 and g.pellets) or (isShotgun(gunName) and (CFG.NPC_SHOTGUN_PELLETS or 3)) or 1
         local spread = math.max(g.spread or 0, pellets > 1 and (CFG.SHOTGUN_SPREAD or 5) or (CFG.NPC_GUN_SPREAD or 2))
         state.gunSkipKey = OK.keyOf(owner)
         local fired = 0
         for _ = 1, pellets do
             local aimAt = spreadTo(from, to, spread)
             local ok, pr = pcall(fireProjectile, cls, from, aimAt, owner, spd, lob, { weapon = weaponActor, ignore = owner })
-            if ok and pr then fired = fired + 1; flyShot(pr, from, aimAt, spd, owner, gunName, pellets, nil, realDamage(gunName)) end
+            if ok and pr then
+                fired = fired + 1
+                if state.gunSkipSet then pcall(function()
+                    local root = pr:K2_GetRootComponent()
+                    for _, a in pairs(state.gunSkipSet) do if valid(a) then root:IgnoreActorWhenMoving(a, true) end end
+                end) end
+                flyShot(pr, from, aimAt, spd, owner, gunName, pellets, nil, realDamage(gunName))
+            end
         end
         state.gunSkipKey = nil
         local snd = g.sound or (state.gunFireSound and state.gunFireSound(gunName))
@@ -8943,7 +9005,7 @@ end)()
                 local lethal = (not opt and state.humanGunReal == true) and realDamage(n) or nil
                 if g.realBeam and CFG.BEAM_REAL ~= false then
                     local aimP, org, clr = opt and opt.aimPawn or pawn, opt and opt.origin, opt and opt.clear
-                    beamShot(pr, start, aimAt, owner, n, g.beamCol, function() return aimLine(pc, aimP, org, clr) end)
+                    beamShot(pr, start, aimAt, owner, n, g.beamCol, function() return aimLine(pc, aimP, org, clr) end, g.twin)
                 else
                     flyShot(pr, start, aimAt, spd, owner, n, pellets, nil, lethal)
                 end

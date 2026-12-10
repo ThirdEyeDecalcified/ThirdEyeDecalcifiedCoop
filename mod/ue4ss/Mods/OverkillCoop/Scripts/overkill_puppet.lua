@@ -72,7 +72,10 @@ local function gunsOf(n)
             -- (a gun the mod hasn't recorded, like Robo-Prez's chest beam: it fires itself,
             -- told to by RT)
             unknown[#unknown + 1] = gname
-            if CFG.PUPPET_NATIVE_GUNS ~= false then out[#out + 1] = { name = gname, actor = w, native = true, standIn = guns[gname] ~= nil } end
+            -- (Robo-Prez's AOE told to fire itself crashed the game: left off the list)
+            local crashy = false
+            for _, bad in ipairs(CFG.PUPPET_NATIVE_SKIP or { "BFGWeapon_RoboprezAOE" }) do if gname:find(bad, 1, true) then crashy = true end end
+            if CFG.PUPPET_NATIVE_GUNS ~= false and not crashy then out[#out + 1] = { name = gname, actor = w, native = true, standIn = guns[gname] ~= nil } end
         end
     end
     local em = equipOf(n)
@@ -847,7 +850,7 @@ OK.addTickJob("puppet", 0.0, function()
                                 c = { X = o.X, Y = o.Y, Z = o.Z }
                                 mid = o.Z
                                 high = CFG.PUPPET_BOSS_CAM_HIGH or 0.7
-                                back = (CFG.PUPPET_CAM_BACK or 420) + pp.h * (CFG.PUPPET_BOSS_CAM_SCALE or 2.6)
+                                back = (CFG.PUPPET_CAM_BACK or 420) + (CFG.PUPPET_BOSS_CAM_EXTRA or 300) + pp.h * (CFG.PUPPET_BOSS_CAM_SCALE or 2.6)
                                 if not pp.boundsLogged then pp.boundsLogged = true; plog("camera centre for %s: its body's bounds (%.0f cm up from its capsule)", short(n:GetClass()), o.Z - (locOf(n) or o).Z) end
                             end
                         end)
