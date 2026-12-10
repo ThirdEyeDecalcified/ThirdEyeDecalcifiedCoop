@@ -576,7 +576,7 @@ end)()
         end
         if #noPart > 0 and nmat > 0 then
             flog("Player %d skin: this skin has no separate %s picture (it's on the body picture)", slot, table.concat(noPart, "/"))
-            pcall(function() if state.toast then state.toast("This skin has no separate " .. table.concat(noPart, "/") .. " picture: it's part of the body", 5) end end)
+            pcall(function() if state.toast and not (state.shuffleQuietUntil and os.clock() < state.shuffleQuietUntil) then state.toast("This skin has no separate " .. table.concat(noPart, "/") .. " picture: it's part of the body", 5) end end)
         end
         flog("Player %d skin colours (body|head|jetpack) %s: %d picture(s) swapped%s", slot, sig, swapped,
             #missing > 0 and (" | no recoloured copy yet for: " .. table.concat(missing, ", ")) or "")
@@ -611,7 +611,7 @@ end)()
             if state.toast then pcall(state.toast, string.format("Player %d: %s", slot, LABEL[nxt] or nxt), 2) end
         else
             for _, part in ipairs(PARTS) do sk.parts[part] = BYLABEL[OPTS[math.random(#OPTS)]] or "Normal" end
-            if state.toast then pcall(state.toast, string.format("Player %d: mixed colours", slot), 2) end
+            if state.toast and not (state.shuffleQuietUntil and os.clock() < state.shuffleQuietUntil) then pcall(state.toast, string.format("Player %d: mixed colours", slot), 2) end
         end
         sk.applied = nil
         pcall(applySkin, slot)
@@ -695,9 +695,14 @@ end)()
     -- recoloured materials go onto it slot for slot (looked for while the game's HUD is off)
     local cutLogged = false
     OK.addTickJob("funSkinCutscene", 2.0, function()
-        if CFG.SKIN_IN_CUTSCENES == false or sigOf(skin[1]) == NORMAL_SIG then return end
-        -- (the meter already knows if the game's HUD is up: nothing to do while it is)
-        if state.wheelGameHudShown and state.wheelGameHudShown(1) == true then return end
+        if CFG.SKIN_IN_CUTSCENES == false then return end
+        -- (a shuffled skin counts too: its model and colours go onto the cutscene's Crypto)
+        local shuffled = state.shuffleLastAt ~= nil
+        if sigOf(skin[1]) == NORMAL_SIG and not shuffled then return end
+        -- (the meter already knows if the game's HUD is up: nothing to do while it is, unless a
+        -- cutscene is playing)
+        local cut = state.inCutscene and state.inCutscene(OK.player1Controller())
+        if not cut and state.wheelGameHudShown and state.wheelGameHudShown(1) == true then return end
         local pc = OK.player1Controller()
         local pw = valid(pc) and getPawn(pc)
         local body = valid(pw) and subObj(pw, "Mesh")
@@ -712,7 +717,7 @@ end)()
                 end
             end)
         end
-        if hudOn and state.inCutscene and state.inCutscene(pc) then hudOn = false end
+        if hudOn and cut then hudOn = false end
         if hudOn then return end
         local model = nil
         pcall(function() model = body.SkeletalMesh end)
@@ -732,6 +737,16 @@ end)()
             if valid(c) and OK.keyOf(c) ~= bk and not (okO and valid(own) and mine[OK.keyOf(own)]) then
                 local okM, m = pcall(function() return c.SkeletalMesh end)
                 local same = okM and valid(m) and OK.keyOf(m) == mk
+                -- (a skin with its own model: the cutscene's Crypto is given the player's model
+                -- first, then its materials; every Crypto model shares one skeleton)
+                if not same and okM and valid(m) and CFG.SKIN_CUTSCENE_MODEL ~= false then
+                    local nm = (OK.shortName(m) or ""):lower()
+                    local okS1, s1 = pcall(function() return m.Skeleton end)
+                    local okS2, s2 = pcall(function() return model.Skeleton end)
+                    if nm:find("crypto") and okS1 and okS2 and valid(s1) and valid(s2) and OK.keyOf(s1) == OK.keyOf(s2) then
+                        if pcall(function() c:SetSkeletalMesh(model, false) end) then same = true end
+                    end
+                end
                 -- (the cutscene's Crypto can be a copy of the model: same name family, same slots)
                 if not same and okM and valid(m) and CFG.SKIN_CUTSCENE_LOOSE ~= false then
                     local nm = (OK.shortName(m) or ""):lower()
@@ -2801,4 +2816,59 @@ end)()
             if b then note(string.format("%s shot: %s (while %s)", OK.shortName(b:GetClass()) or "?", OK.shortName(pr:GetClass()) or "?", doing(b))) end
         end
     end)
+end)()
+
+------------------------------------------------------------------------------------------
+-- The mod's powers on bosses: no more than an Ion Detonator's worth. Every hit from a power
+-- (through the powers' shared damage helpers) goes through the game's own damage, capped per
+-- hit, and each boss can lose at most a small share of its health to powers every few
+-- seconds; powers never finish a boss off in one go. Overload Mutation doesn't take on
+-- bosses at all. Guns (the game's and the human ones) are untouched.
+------------------------------------------------------------------------------------------
+;(function()
+    local BOSS_WORDS = { "Boss", "Roboprez", "Silhouette", "Armquist", "Armquest" }
+    state.isBossActor = function(n)
+        if not valid(n) then return false end
+        local cn = ""
+        pcall(function() cn = OK.shortName(n:GetClass()) or "" end)
+        for _, w in ipairs(BOSS_WORDS) do if cn:find(w, 1, true) then return true end end
+        return false
+    end
+    local CAPS = { ["Ion Detonator cap"] = 1, ["Half that"] = 0.5, ["Off (full damage)"] = false }
+    local mode = "Ion Detonator cap"
+    local used = {}   -- [boss key] = { t0, lost }
+    OK.onWorldChange(function() used = {} end)
+    add({ key = "c_bosscap", page = P_COMBAT, label = "Mod powers on bosses (Overload never works on them)", options = { "Ion Detonator cap", "Half that", "Off (full damage)" },
+        get = function() return mode end,
+        set = function(v) mode = CAPS[v] ~= nil and v or "Ion Detonator cap"; CFG.BOSS_POWER_CAP = CAPS[mode] ~= false; flog("Mod powers on bosses: %s", mode) end })
+    local logged = {}
+    -- true = handled here (the caller does nothing more)
+    state.bossGuard = function(n, amount, pawn)
+        if CFG.BOSS_POWER_CAP == false or CAPS[mode] == false then return false end
+        if not state.isBossActor(n) then return false end
+        local scale = CAPS[mode] or 1
+        local k = OK.keyOf(n)
+        local now = os.clock()
+        local u = used[k]
+        if not u or now - u.t0 > (CFG.BOSS_POWER_WINDOW or 3) then u = { t0 = now, lost = 0 }; used[k] = u end
+        local maxLoss = (CFG.BOSS_POWER_MAX_SHARE or 0.05) * scale   -- (a share of the boss's health per window)
+        if u.lost >= maxLoss then return true end
+        local before = OK.healthRatio(n)
+        local hit = math.min(amount, (CFG.BOSS_POWER_MAX_HIT or 250) * scale)
+        if state.gameDamage then pcall(state.gameDamage, n, hit, pawn) end
+        local after = OK.healthRatio(n)
+        if type(before) == "number" and type(after) == "number" then
+            local loss = before - after
+            if loss > 0 then
+                -- (more than this window allows: given back, and never down to nothing)
+                local allowed = math.max(0, maxLoss - u.lost)
+                local floor = CFG.BOSS_POWER_FLOOR or 0.02
+                local target = math.max(before - allowed, floor)
+                if after < target then pcall(function() OK.setRatio(OK.stat(n, "m_pHealthStat"), target) end); loss = before - target end
+                u.lost = u.lost + loss
+            end
+        end
+        if not logged[k] then logged[k] = true; flog("Mod powers on boss %s: capped (%s)", OK.shortName(n:GetClass()) or "?", mode) end
+        return true
+    end
 end)()

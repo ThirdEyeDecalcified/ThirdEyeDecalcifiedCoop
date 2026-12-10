@@ -3853,6 +3853,7 @@ state.shuffleSig = function(pawn)
 end
 state.shuffleApply = function(slot, skin, colourFn)
     state.shuffleQuietUntil = os.clock() + 6
+    state.shuffleLastAt = os.clock()
     if skin then pcall(state.setSkinFor, slot, skin) end
     -- (the skin change itself runs on the game's next turn, and clears the colours: this goes
     -- in the queue right behind it, so both happen in the same frame)
@@ -3880,6 +3881,7 @@ state.shuffleApplyNow = function(slot, skin, colourFn)
         end)
     end
     state.shuffleQuietUntil = os.clock() + 6
+    state.shuffleLastAt = os.clock()
     if list then
         pcall(function()
             local m = pawn.Mesh
@@ -3982,7 +3984,7 @@ state.shuffleLooksMode = function(mode)
             end)
         end
     end
-    if state.toast then pcall(state.toast, mode == "same" and ("Everyone: " .. tostring(shared) .. (sharedTint and (", " .. tostring(sharedTint) .. " lights") or "")) or "Random skins, colours, lights and eyes", 2) end
+    if CFG.SHUFFLE_TOAST == true and state.toast then pcall(state.toast, mode == "same" and ("Everyone: " .. tostring(shared) .. (sharedTint and (", " .. tostring(sharedTint) .. " lights") or "")) or "Random skins, colours, lights and eyes", 2) end
     log("Looks shuffled (%s)%s%s", mode == "same" and "8, same colours" or "F9 / 7, own colours", shared and (": " .. tostring(shared)) or "", sharedTint and (", lights and eyes " .. tostring(sharedTint)) or "")
 end
 if Key.L then pcall(state.realBind or RegisterKeyBind, Key.L, { ModifierKey.CONTROL, ModifierKey.SHIFT }, function() runGame("shuffle", function() pcall(state.shuffleLooks) end) end) end

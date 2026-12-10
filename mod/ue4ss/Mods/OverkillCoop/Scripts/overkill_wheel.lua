@@ -1589,10 +1589,12 @@ local function locOf(a)
 end
 local function isNPC(a) return valid(a) and OK.nameOf(a):find("NPC") ~= nil end
 local function kill(n, pawn)
+    if state.bossGuard and state.bossGuard(n, 100000, pawn) then return end
     if state.gameDamage then pcall(state.gameDamage, n, 100000, pawn) return end
     pcall(function() OK.getStatics():ApplyDamage(n, 100000, pawn:GetController(), pawn, StaticFindObject("/Script/Engine.DamageType")) end)
 end
 local function hurt(n, amount, pawn)
+    if state.bossGuard and state.bossGuard(n, amount, pawn) then return end
     local before = (amount < 10000) and OK.healthRatio(n) or nil
     if state.gameDamage then pcall(state.gameDamage, n, amount, pawn) end
     -- when the game's damage didn't take (most powers' hits did nothing to people), take it
@@ -1608,6 +1610,7 @@ local function hurt(n, amount, pawn)
 end
 -- damage that always shows: take a share of their health; the last share kills through the game
 local function sliceHurt(n, frac, pawn)
+    if state.bossGuard and state.bossGuard(n, frac * (CFG.HURT_FULL_HEALTH or 120), pawn) then return end
     local hp = OK.healthRatio(n)
     if type(hp) == "number" and hp - frac > 0.02 then
         pcall(function() OK.setRatio(OK.stat(n, "m_pHealthStat"), hp - frac) end)
@@ -1686,6 +1689,22 @@ state.inCutscene = function(pc)
             local nm = valid(vt) and OK.nameOf(vt) or ""
             if nm:find("CineCamera", 1, true) or nm:find("LevelSequence", 1, true) or nm:find("Sequence", 1, true) then cine = true end
         end)
+    end
+    -- (and any of the game's cutscene sequences playing, looked up twice a second: the music
+    -- uses the same test; some cutscenes keep the normal camera and HUD flags, and the meter
+    -- showed in one)
+    if not cine and CFG.CUTSCENE_BY_SEQUENCE ~= false then
+        local now = os.clock()
+        if now >= (state.seqCheckAt or 0) then
+            state.seqCheckAt = now + 0.5
+            local playing = false
+            for _, sp in ipairs(FindAllOf("LevelSequencePlayer") or {}) do
+                local okP, on = pcall(function() return sp:IsPlaying() end)
+                if okP and on then playing = true break end
+            end
+            state.seqPlaying = playing
+        end
+        if state.seqPlaying then cine = true end
     end
     if cine and (state.freecamOn or (state.puppetBusy and state.puppetBusy(1))) then cine = false end
     return cine
@@ -3702,6 +3721,8 @@ CAST.overload = function(i, p, pc, pawn, pressed)
     if not pressed then return end
     local n = aimedNPC(pc, pawn, 1600)
     if not n then wlog("P%d Overload Mutation: nobody in front of you", i) return end
+    -- (never on a boss: it's a sure death for whoever has it)
+    if state.isBossActor and state.isBossActor(n) and CFG.BOSS_POWER_CAP ~= false then wlog("P%d Overload Mutation: bosses can't be overloaded", i) return end
     -- (three quarters of the bar)
     if not spend(p, CFG.OVERLOAD_COST or 4.5) then wlog("P%d: not enough concentration", i) return end
     state.overloadOn(i, pawn, n, 0)
