@@ -7309,11 +7309,22 @@ end)()
             local cm = StaticFindObject(holoCow.mats[1])
             if valid(cm) then holo = cm end
         end
+        -- (the woman, "clothes real": her clothes keep their own look, the rest of her is
+        -- hologram; which slots are skin / hair / eyes goes by the material's name)
+        local SKINLIKE = { "skin", "body", "head", "face", "hair", "eye", "teeth", "mouth", "arm", "leg", "hand", "lash", "brow" }
+        local keepClothes = pick == "Woman (random)" and state.holoWomanLook == "Clothes real, the rest hologram"
+        local slotsLog = {}
         if valid(holo) then
           for _, sk in ipairs(parts) do
             local nmat = 1
             pcall(function() nmat = sk:GetNumMaterials() end)
             for k = 0, math.max(0, (nmat or 1) - 1) do
+                local mname = ""
+                pcall(function() mname = (OK.shortName(sk:GetMaterial(k)) or ""):lower() end)
+                local skin = false
+                for _, w in ipairs(SKINLIKE) do if mname:find(w, 1, true) then skin = true break end end
+                if pick == "Woman (random)" then slotsLog[#slotsLog + 1] = mname .. (keepClothes and (skin and "=holo" or "=real") or "") end
+                if not keepClothes or skin then
                 pcall(function()
                     local mid = sk:CreateDynamicMaterialInstance(k, holo)
                     -- (brighter and less see-through than before: it was hard to make out)
@@ -7324,9 +7335,11 @@ end)()
                     pcall(function() mid:SetScalarParameterValue(FName("HoloLine_GapOpacity"), CFG.DRONE_HOLO_OPACITY or 0.9) end)
                     pcall(function() mid:SetScalarParameterValue(FName("Hologram_Emissive"), CFG.DRONE_HOLO_GLOW or 22) end)
                 end)
+                end
             end
           end
         end
+        if #slotsLog > 0 then wlog("Drone hologram woman's materials: %s", table.concat(slotsLog, ", ")) end
         -- the dancing cow: its materials and its dance
         if pick == "Cow" and holoCow and ownLook then
             for k, mp in ipairs(holoCow.mats) do
@@ -7360,6 +7373,36 @@ end)()
                 wlog("Drone hologram: Pox's animation isn't known yet (visit the mothership once, then start from the main menu)")
             end
         end
+        -- everyone on the drone dances when their body has a dance: the dance learned from Free
+        -- Love if it fits their skeleton, else any dance animation loaded for that skeleton
+        if pick ~= "Cow" and pick ~= "Woman (random)" and CFG.DRONE_HOLO_DANCE ~= false then pcall(function()
+            local skel = nil
+            pcall(function() skel = mesh.Skeleton end)
+            if not valid(skel) then return end
+            local sk0 = OK.keyOf(skel)
+            local found, how = nil, nil
+            local learned = state.holoDance
+            if valid(learned) then
+                local okS, s2 = pcall(function() return learned:GetSkeleton() end)
+                if not (okS and valid(s2)) then okS, s2 = pcall(function() return learned.Skeleton end) end
+                if okS and valid(s2) and OK.keyOf(s2) == sk0 then found, how = learned, "montage" end
+            end
+            if not found then
+                for _, an in ipairs(FindAllOf("AnimSequence") or {}) do
+                    local nm = (OK.shortName(an) or ""):lower()
+                    if nm:find("dance") or nm:find("dancing") or nm:find("disco") or nm:find("celebrat") or nm:find("hypno") then
+                        local okS, s2 = pcall(function() return an.Skeleton end)
+                        if okS and valid(s2) and OK.keyOf(s2) == sk0 then found, how = an, "sequence" break end
+                    end
+                end
+            end
+            if found and how == "sequence" then
+                pcall(function() sk:PlayAnimation(found, true) end)
+            elseif found then
+                pcall(function() sk:GetAnimInstance():Montage_Play(found, 1, 0, 0, true) end)
+            end
+            wlog("Drone hologram %s: %s", pick, found and ("dancing " .. (OK.shortName(found) or "")) or "no dance for this body")
+        end) end
         pcall(function() a:K2_AttachToActor(drone, FName("None"), 1, 1, 0, false) end)
         pcall(function() a:K2_SetActorRelativeLocation({ X = 0, Y = 0, Z = CFG.DRONE_HOLO_HEIGHT or 45 }, false, {}, true) end)
         -- (the dancing cow: centred over the drone, standing right on it; its model's middle
@@ -7396,6 +7439,16 @@ end)()
         label = "Sentry drone hologram", options = { "Off", "Pox hologram", "Pox", "Cow", "Woman (random)", "Chicken", "Crypto", "Psi mutant" },
         get = function() return state.droneHoloPick or "Off" end,
         set = function(v) state.droneHoloPick = v; wlog("Trainer: drone hologram %s", v) end }
+    state.holoWomanLook = state.holoWomanLook or "All hologram"
+    state.trainerExtras[#state.trainerExtras + 1] = { key = "x_holowoman", page = 10,
+        label = "Drone hologram woman's look", options = { "All hologram", "Clothes real, the rest hologram" },
+        get = function() return state.holoWomanLook end,
+        set = function(v)
+            state.holoWomanLook = v
+            -- (made again with the new look)
+            if state.droneHoloPick == "Woman (random)" then state.droneHoloPick = "Off"; OK.later(0.6, "holoRemake", function() state.droneHoloPick = "Woman (random)" end) end
+            wlog("Trainer: drone hologram woman: %s", v)
+        end }
     OK.addTickJob("droneHolo", 0.25, function()
         for i, pc in ipairs(controllers()) do
             local p = P[i]
@@ -8216,6 +8269,14 @@ end)()
             guns["BP_Weapon_BossBeam_Roboprez"] = { proj = "/Game/Blueprints/Projectiles/BP_Projectile_Beam_Roboprez.BP_Projectile_Beam_Roboprez_C",
                 salvoMin = 1, salvoMax = 1, gap = 0.5, reload = 2.0, clip = 1, spread = 0, pellets = 1 }
             if state.bankAdd then pcall(state.bankAdd, "/Game/Blueprints/Projectiles/BP_Projectile_Beam_Roboprez.BP_Projectile_Beam_Roboprez_C") end
+        end
+        -- her real purple beam (its shot recorded in her fight); the atomizer stream only if the
+        -- real one isn't loaded
+        local SHOCK = CFG.SHOCKOMATOR_SHOT or "/Game/Blueprints/Projectiles/BP_Projectile_Beam_Shockomator.BP_Projectile_Beam_Shockomator_C"
+        if state.bankAdd then pcall(state.bankAdd, SHOCK) end
+        if CFG.SHOCKOMATOR_REAL ~= false and (not guns["BP_Weapon_BossBeam_Shockomator"] or guns["BP_Weapon_BossBeam_Shockomator"].standIn) then
+            guns["BP_Weapon_BossBeam_Shockomator"] = { proj = SHOCK, salvoMin = 1, salvoMax = 1, gap = 0.6, reload = 2.0,
+                clip = 1, spread = 0, pellets = 1, realBeam = true }
         end
         -- (her Shockomator beam wouldn't fire by itself: a stream of her atomizer shots stands in)
         if at and not guns["BP_Weapon_BossBeam_Shockomator"] and CFG.SHOCKOMATOR_STANDIN ~= false then

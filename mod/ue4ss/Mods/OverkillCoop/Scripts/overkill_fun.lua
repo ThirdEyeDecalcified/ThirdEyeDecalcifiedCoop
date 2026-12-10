@@ -3257,6 +3257,35 @@ end)()
 -- A boss removed by the trainer left its health bar on the HUD: with no boss alive, the
 -- game's boss bar is put away (the game shows it again when a boss fight starts).
 ------------------------------------------------------------------------------------------
+-- and while every boss alive is on our side (a bodyguard or a puppet), its bar stays away
+-- too; it comes back when a boss is an enemy again
+;(function()
+    local hiddenByUs = false
+    OK.addTickJob("bossBarOurSide", 0.5, function()
+        if CFG.BOSS_BAR_OUR_SIDE == false then return end
+        local ours, enemy = 0, 0
+        for _, n in ipairs(wx().npcList and wx().npcList() or {}) do
+            if valid(n) and state.isBossActor and state.isBossActor(n) and not (state.deadChar and state.deadChar(n)) then
+                local k = OK.keyOf(n)
+                if (state.guards and state.guards[k] ~= nil) or (state.isPuppet and state.isPuppet(n)) then ours = ours + 1 else enemy = enemy + 1 end
+            end
+        end
+        local want = ours > 0 and enemy == 0
+        if want or hiddenByUs then
+            for _, pc in ipairs(controllers()) do
+                for _, hud in ipairs(OK.hudWidgetsOf(pc)) do
+                    local bar = subObj(hud, "BPW_UI_HUD_BossHealthBar")
+                    if bar then
+                        if want then pcall(function() if bar:GetVisibility() ~= 1 then bar:SetVisibility(1) end end)
+                        elseif enemy > 0 then pcall(function() bar:SetVisibility(3) end) end
+                    end
+                end
+            end
+            if want and not hiddenByUs then flog("Boss on your side: its health bar put away") end
+            hiddenByUs = want
+        end
+    end)
+end)()
 state.hideBossBarIfNone = function()
     for _, n in ipairs(wx().npcList and wx().npcList() or {}) do
         if valid(n) and state.isBossActor and state.isBossActor(n) and not (state.deadChar and state.deadChar(n)) then return end
