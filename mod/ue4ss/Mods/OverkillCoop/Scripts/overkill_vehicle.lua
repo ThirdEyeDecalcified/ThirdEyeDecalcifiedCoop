@@ -79,6 +79,7 @@ local function driverOff(v, off)
     pcall(function() v:SetPhysicsEnabled(false) end)
 end
 
+local spinWheels   -- (below; drive() needs it)
 -- one step of the mod's own driving: speed and heading from the inputs, onto the ground
 local function drive(car, dt, steer, gas, brake)
     local v = car.v
@@ -194,7 +195,7 @@ local function findWheels(v)
     end)
     return out
 end
-local function spinWheels(car, dt)
+spinWheels = function(car, dt)
     -- (the car's own wheel turning goes by its last speed: kept up to date while we drive it)
     pcall(function() car.v.m_fLastSpeed = car.speed end)
     if not car.wheels or #car.wheels == 0 then return end
@@ -236,6 +237,10 @@ local function leave(i)
     if not d then return end
     driving[i] = nil
     if valid(d.car.v) then driverOff(d.car.v, false) end
+    if valid(d.car.v) and CFG.VEHICLE_TICK_OFF ~= false then
+        pcall(function() d.car.v:SetActorTickEnabled(true) end)
+        for _, c in ipairs(d.ticks or {}) do if valid(c) then pcall(function() c:SetComponentTickEnabled(true) end) end end
+    end
     if valid(d.pawn) then
         pcall(function() d.pawn:K2_DetachFromActor(1, 1, 1) end)
         local l = valid(d.car.v) and locOf(d.car.v)
@@ -268,6 +273,22 @@ local function enter(i, pc, pawn)
         end
     end
     driverOff(v, true)
+    -- (the car's own logic off while driven: some cars were put back where they stood every
+    -- frame - speed 2400 and not a metre moved - by their own traffic logic)
+    local ticks = {}
+    if CFG.VEHICLE_TICK_OFF ~= false then
+        pcall(function() v:SetActorTickEnabled(false) end)
+        pcall(function()
+            for _, c in ipairs(OK.arrayToList(v:K2_GetComponentsByClass(StaticFindObject("/Script/Engine.ActorComponent")))) do
+                local cn = valid(c) and (OK.nameOf(c:GetClass()) or "") or ""
+                if cn ~= "" and not cn:find("Mesh", 1, true) and not cn:find("Audio", 1, true) and not cn:find("Particle", 1, true) and not cn:find("Niagara", 1, true) then
+                    local on = false
+                    pcall(function() on = c:IsComponentTickEnabled() end)
+                    if on then pcall(function() c:SetComponentTickEnabled(false) end); ticks[#ticks + 1] = c end
+                end
+            end
+        end)
+    end
     -- (the driver out: a person left at the wheel steered against us)
     local okC, cam = pcall(function() return OK.getWorld():SpawnActor(StaticFindObject("/Script/Engine.CameraActor"), locOf(v), { Pitch = 0, Yaw = 0, Roll = 0 }) end)
     pcall(function() pawn:DisableInput(pc) end)
@@ -281,7 +302,7 @@ local function enter(i, pc, pawn)
     car.runOver = CFG.RUNOVER ~= false
     car.driver = pawn
     vlog("P%d %s: %d wheel(s) to turn%s", i, short(v:GetClass()), #car.wheels, #car.wheels > 0 and (" (" .. car.wheels[1].name .. "...)") or "")
-    driving[i] = { car = car, cam = valid(cam) and cam or nil, pc = pc, pawn = pawn, yaw = car.yaw, pitch = -12, fireAt = 0 }
+    driving[i] = { car = car, cam = valid(cam) and cam or nil, pc = pc, pawn = pawn, yaw = car.yaw, pitch = -12, fireAt = 0, ticks = ticks }
     vlog("P%d took over %s (%s)", i, short(v:GetClass()), car.tank and "tank: RB fires" or "car")
 end
 -- THE DRIVING HUD: a card like the puppet's (bottom middle of your part of the screen):
@@ -392,7 +413,7 @@ function VHUD.update(i, d, now)
             local sc = wbl:GetViewportScale(OK.getWorld())
             sc = (type(sc) == "number" and sc > 0) and sc or 1
             local aw, ah = ui.areaOf(i, size)
-            h.w:SetPositionInViewport({ X = aw / 2, Y = ah - (CFG.VEHICLE_HUD_BOTTOM or 30) * sc }, true)
+            h.w:SetPositionInViewport({ X = aw * (CFG.VEHICLE_HUD_X or 0.14), Y = ah - (CFG.VEHICLE_HUD_BOTTOM or 30) * sc }, true)
         end)
     end
     local mx, mph = dialMax(d.car)
@@ -513,6 +534,18 @@ OK.addTickJob("vehiclePilot", 0.0, function()
                     local okD, errD = pcall(drive, d.car, dt, steer, gas, brake)
                     if not okD and not d.errLogged then d.errLogged = true; vlog("P%d driving failed: %s", i, tostring(errD)) end
                     d.reportN = d.reportN or 0
+                    if now >= (d.stuckAt or 0) then
+                        d.stuckAt = now + 2
+                        local cl0 = locOf(d.car.v)
+                        if cl0 and d.lastAt and math.abs(d.car.speed) > 600 and now - d.lastT > 1.5 then
+                            local went = math.sqrt((cl0.X - d.lastAt.X) ^ 2 + (cl0.Y - d.lastAt.Y) ^ 2)
+                            if went < 150 and not d.stuckLogged then
+                                d.stuckLogged = true
+                                vlog("P%d %s: speed %.0f but only %.0f cm moved in %.1f s (%d of its parts' own updates were off)", i, short(d.car.v:GetClass()), d.car.speed, went, now - d.lastT, #(d.ticks or {}))
+                            end
+                        end
+                        d.lastAt, d.lastT = cl0, now
+                    end
                     if d.reportN < 6 and now >= (d.reportAt or 0) then
                         d.reportAt = now + 2
                         d.reportN = d.reportN + 1

@@ -2642,17 +2642,32 @@ CAST.kinetic = function(i, p, pc, pawn, pressed, held, dt)
     local speed = CFG.BALL_SPEED * (0.8 + size / CFG.BALL_SIZE * 0.5)
     wlog("P%d Kinetic Overload: ball rolling (size %.1f)", i, size)
     local groundAt, strikeAt = 0, 0
+    local groundZ, vz, landed = nil, 0, false
     addJob("ball", function(dt2)
         local now = os.clock()
-        pos.X = pos.X + fx0 * speed * dt2
-        pos.Y = pos.Y + fy0 * speed * dt2
+        -- (cast in the air: it drops to the ground first, then rolls on)
+        local falling = groundZ and pos.Z > groundZ + 8
+        local roll = falling and (CFG.KINETIC_AIR_DRIFT or 0.25) or 1
+        pos.X = pos.X + fx0 * speed * dt2 * roll
+        pos.Y = pos.Y + fy0 * speed * dt2 * roll
+        if falling then
+            vz = vz - (CFG.KINETIC_FALL_GRAVITY or 2600) * dt2
+            pos.Z = math.max(groundZ, pos.Z + vz * dt2)
+            if pos.Z <= groundZ + 8 then
+                vz = 0
+                if not landed then
+                    landed = true
+                    pcall(playFx, CFG.KINETIC_BOUNCE_FX or "/Game/VFX/PFX/Gameplay/Jetpack/PFX_Dash_ShockWave_LVL1.PFX_Dash_ShockWave_LVL1", { X = pos.X, Y = pos.Y, Z = pos.Z - 50 * size }, 1.0)
+                end
+            end
+        end
         -- (it follows the ground, up hills and down: at a fixed height it went into slopes
         -- and out of sight)
         if now >= groundAt then
             groundAt = now + 0.1
             pcall(function()
                 local hit = {}
-                local from, to = { X = pos.X, Y = pos.Y, Z = pos.Z + 120 }, { X = pos.X, Y = pos.Y, Z = pos.Z - 600 }
+                local from, to = { X = pos.X, Y = pos.Y, Z = pos.Z + 120 }, { X = pos.X, Y = pos.Y, Z = pos.Z - (CFG.KINETIC_GROUND_REACH or 6000) }
                 local skipA = {}
                 if valid(ball) then skipA[1] = ball end
                 local okT = StaticFindObject("/Script/Engine.Default__KismetSystemLibrary"):LineTraceSingle(OK.getWorld(), from, to, 0, false, skipA, 0, hit, true,
@@ -2662,7 +2677,8 @@ CAST.kinetic = function(i, p, pc, pawn, pressed, held, dt)
                 -- had it jump up out of sight)
                 if okT and hp and type(hp.Z) == "number" then
                     local want = hp.Z + 50 * size
-                    if math.abs(want - pos.Z) < (CFG.BALL_GROUND_STEP or 180) then pos.Z = pos.Z + (want - pos.Z) * 0.5 end
+                    if want < pos.Z - (CFG.BALL_GROUND_STEP or 180) then groundZ = want   -- (well above the ground: it falls)
+                    elseif math.abs(want - pos.Z) < (CFG.BALL_GROUND_STEP or 180) then groundZ = want; pos.Z = pos.Z + (want - pos.Z) * 0.5 end
                 end
             end)
         end
@@ -6869,7 +6885,7 @@ end)()
     -- Ball Lightning: the Tesla coil's shot, gold and blue, jumping from one to the next
     -- (people first, then cars); a person it kills is left a glowing yellow skeleton, and
     -- everyone it hits flashes one for a moment, the Zap-O-Matic's way
-    local function flashSkeleton(n, col)
+    local function flashSkeleton(n, col, secs)
         if not (valid(n) and state.glowSkeleton) then return end
         local mesh = n.Mesh
         local oldMesh, mats = nil, {}
@@ -6879,7 +6895,7 @@ end)()
             for k = 0, cnt - 1 do mats[k] = mesh:GetMaterial(k) end
         end)
         if not state.glowSkeleton(n, col, nil) then return end
-        after(CFG.BALL_FLASH_SECONDS or 0.35, function()
+        after(secs or CFG.BALL_FLASH_SECONDS or 0.35, function()
             if not valid(n) then return end
             if state.deadChar and state.deadChar(n) then
                 -- dead: stays a skeleton, cleared after a while
@@ -6963,7 +6979,43 @@ end)()
                     pcall(function() person = valid(t.CharacterMovement) end)
                     if person then
                         hurt(t, CFG.BALL_LIGHTNING_DAMAGE or 45, pawn)
-                        pcall(flashSkeleton, t, { R = 1.0, G = 0.85, B = 0.1 })
+                        local fsecs = CFG.BALL_FLOAT_SECONDS or 4.5
+                        local floats = CFG.BALL_LIGHTNING_FLOAT ~= false and not OK.nameOf(t):find("Boss", 1, true)
+                        pcall(flashSkeleton, t, { R = 1.0, G = 0.85, B = 0.1 }, floats and fsecs or nil)
+                        -- (no gravity for a while: limp, they float up and drift away from
+                        -- Crypto, turning over, the electric skeleton on them the whole time,
+                        -- sparks crackling on them; then they drop)
+                        if floats then
+                            local from = locOf(pawn) or a0
+                            local tl = locOf(t) or b0
+                            local ax, ay = tl.X - from.X, tl.Y - from.Y
+                            local al = math.max(1, math.sqrt(ax * ax + ay * ay))
+                            ax, ay = ax / al, ay / al
+                            goLimp(t)
+                            local spinV = { X = (math.random() - 0.5) * 360, Y = (math.random() - 0.5) * 360, Z = (math.random() - 0.5) * 240 }
+                            local f0, sparkAt2 = os.clock(), 0
+                            addJob("ballFloat", function()
+                                if not valid(t) then return false end
+                                local tt = os.clock() - f0
+                                if not isLimp(t) then goLimp(t) end
+                                pcall(function() t.Mesh:SetEnableGravity(false) end)
+                                local up = tt < 1.2 and 160 or 25
+                                local drift = CFG.BALL_FLOAT_DRIFT or 170
+                                pcall(function() t.Mesh:SetAllPhysicsLinearVelocity({ X = ax * drift, Y = ay * drift, Z = up }, false) end)
+                                pcall(function() t.Mesh:SetAllPhysicsAngularVelocityInDegrees(spinV, false) end)
+                                pcall(function() t.Mesh:SetPhysicsAngularVelocityInDegrees(spinV, false, FName("pelvis")) end)
+                                if os.clock() >= sparkAt2 then
+                                    sparkAt2 = os.clock() + 0.35
+                                    local sl = nil
+                                    pcall(function() sl = t.Mesh:GetSocketLocation(FName("spine_02")) end)
+                                    if not (sl and (sl.X ~= 0 or sl.Y ~= 0)) then sl = locOf(t) end
+                                    if sl then pcall(playFx, "/Game/VFX/PFX/Gameplay/Weapons/PFX_Zap-o-Matic_hit_impact_01.PFX_Zap-o-Matic_hit_impact_01", sl, 0.8) end
+                                end
+                                return tt < fsecs
+                            end, function()
+                                if valid(t) then pcall(function() t.Mesh:SetEnableGravity(true) end) end
+                            end)
+                        end
                     else
                         hurt(t, CFG.BALL_LIGHTNING_CAR_DAMAGE or 120, pawn)
                         pcall(fling, t, { X = 0, Y = 0, Z = 250 }, true)
@@ -7244,6 +7296,7 @@ end)()
             pcall(function() mesh = state.holoWoman.Mesh.SkeletalMesh end)
             scaleFor = CFG.HOLO_WOMAN_SCALE or 0.35
             if not valid(mesh) then return nil end
+        elseif HOLO_MODELS[pick] then
             mesh = StaticFindObject(HOLO_MODELS[pick][1])
             scaleFor = HOLO_MODELS[pick][2]
             if HOLO_MODELS[pick].own then ownLook = true end
@@ -7942,6 +7995,101 @@ end)()
             return os.clock() - t0 < secs
         end, function() if valid(a) then pcall(function() a:K2_DestroyActor() end) end end)
     end
+    -- CRYPTO'S LEFT HAND UP: his own mind-power pose (Brain Extract's, by default) played on
+    -- his upper body for the length of the link, the way his real mind powers lift his hand.
+    -- The upper-body slot is read from one of his own gun montages.
+    local HAND_ANIMS = {
+        "/Game/Animation/Characters/Crypto/Locomotion_psi/Extract/c_pose_psi_extract_F.c_pose_psi_extract_F",
+        "/Game/Animation/Characters/Crypto/Locomotion_psi/CortexScan/c_psi_pose_cortex_scan.c_psi_pose_cortex_scan",
+        "/Game/Animation/Characters/Crypto/Locomotion_psi/c_pose_psi_aim_PK.c_pose_psi_aim_PK",
+    }
+    if state.bankAdd then
+        for _, a in ipairs(HAND_ANIMS) do state.bankAdd(a) end
+        state.bankAdd("/Game/Animation/Characters/Crypto/Locomotion_gun/c_gun_zap_shoot_start_Montage.c_gun_zap_shoot_start_Montage")
+        state.bankAdd("/Game/Blueprints/Weapon/PSI/BP_PSI_Link.BP_PSI_Link_C")
+    end
+    local handSlot = nil
+    local function handAnim(pawn, secs)
+        if CFG.MIND_HAND_ANIM == false or not valid(pawn) then return false end
+        if handSlot == nil then
+            handSlot = CFG.MIND_HAND_SLOT or false
+            if not handSlot then pcall(function()
+                local m = StaticFindObject("/Game/Animation/Characters/Crypto/Locomotion_gun/c_gun_zap_shoot_start_Montage.c_gun_zap_shoot_start_Montage")
+                local tr = m.SlotAnimTracks
+                local first = nil
+                pcall(function() first = tr[1] end)
+                if not first then pcall(function() tr:ForEach(function(_, e) if not first then first = e:get() end end) end) end
+                handSlot = first.SlotName:ToString()
+            end) end
+            if not handSlot or handSlot == "" or handSlot == "None" then handSlot = "UpperBody" end
+        end
+        local anim = nil
+        for _, a in ipairs(CFG.MIND_HAND_ANIM_PATH and { CFG.MIND_HAND_ANIM_PATH } or HAND_ANIMS) do
+            if not valid(anim) then anim = StaticFindObject(a) end
+        end
+        if not valid(anim) then
+            if not state.handAnimMiss then state.handAnimMiss = true; wlog("Mind hand: his mind-power pose isn't loaded yet (it loads from the main menu)") end
+            return false
+        end
+        local okP, mont = pcall(function()
+            return pawn.Mesh:GetAnimInstance():PlaySlotAnimationAsDynamicMontage(anim, FName(handSlot), 0.15, 0.25, 1.0, 999, -1, 0)
+        end)
+        local ok = okP and valid(mont)
+        if ok then
+            local key = OK.keyOf(pawn)
+            state.handMont = state.handMont or {}
+            state.handMont[key] = { m = mont, untilT = os.clock() + secs }
+            OK.later(secs, "mindHand" .. tostring(key), function()
+                local e = state.handMont and state.handMont[key]
+                if e and os.clock() >= e.untilT - 0.05 and valid(pawn) then
+                    pcall(function() pawn.Mesh:GetAnimInstance():Montage_Stop(0.25, e.m) end)
+                    state.handMont[key] = nil
+                end
+            end)
+        end
+        state.handAnimWorks = ok
+        if not state.handAnimLogged then state.handAnimLogged = true; wlog("Mind hand: %s on slot %s: %s", OK.shortName(anim) or "?", handSlot, ok and "playing" or "wouldn't play") end
+        return ok
+    end
+    -- THE GAME'S OWN CHAIN: its mind-link actor (BP_PSI_Link, the lightning rope the real
+    -- powers draw) made at his left hand and told its target, held for the link's length
+    local function realChain(pawn, n, secs)
+        if CFG.MIND_REAL_CHAIN == false then return false end
+        local cls = StaticFindObject("/Game/Blueprints/Weapon/PSI/BP_PSI_Link.BP_PSI_Link_C")
+        local at = handPoint(pawn)
+        if not (valid(cls) and at) then
+            if not state.realChainMiss then state.realChainMiss = true; wlog("Mind chain: the game's link isn't loaded yet") end
+            return false
+        end
+        local okS, a = pcall(function() return OK.getWorld():SpawnActor(cls, at, { Pitch = 0, Yaw = 0, Roll = 0 }) end)
+        if not (okS and valid(a)) then return false end
+        local sock = CFG.MIND_CHAIN_HAND or "l_hand_item_01_01SHJntSocket"
+        pcall(function() a:K2_AttachToComponent(pawn.Mesh, FName(sock), 2, 2, 2, false) end)
+        pcall(function() a.m_pTargetActor = n end)
+        pcall(function() a.m_bIsBeamActive = true end)
+        local head = headPoint(n)
+        pcall(function() a:HandleObjectChanged(FName("BEAM_TARGET_ACTOR"), n) end)
+        if head then pcall(function() a:HandleVectorChanged(FName("PSY TARGET LOCATION"), head) end) end
+        local okT = pcall(function() a:TriggerEffect() end)
+        local t0 = os.clock()
+        addJob("realChain", function()
+            if not (valid(a) and valid(n) and valid(pawn)) then return false end
+            local h = headPoint(n)
+            if h then pcall(function() a:HandleVectorChanged(FName("PSY TARGET LOCATION"), h) end) end
+            pcall(function() if not a.m_bIsBeamActive then a.m_bIsBeamActive = true end end)
+            return os.clock() - t0 < secs
+        end, function()
+            if valid(a) then pcall(function() a:StopEffect() end) end
+            after(0.6, function() destroy(a) end)
+        end)
+        if not state.realChainLogged then
+            state.realChainLogged = true
+            local vis = nil
+            pcall(function() vis = a.Lightning_Beam:IsVisible() end)
+            wlog("Mind chain: the game's link made (started %s, its beam part visible %s)", tostring(okT), tostring(vis))
+        end
+        return true
+    end
     local function linkLook(ctx, n, power)
         if CFG.MIND_LINK_LOOK == false then return end
         local pawn, pc = ctx.pawn, ctx.pc
@@ -8015,6 +8163,11 @@ end)()
         -- for the others)
         -- (the power's own colour drawn over the borrowed chain too: it was always the game's green)
         local realFirst = CFG.MIND_POSE_REAL ~= false and CFG.MIND_POSE_ABILITY == true and (ctx.links or 1) <= 1 and CFG.MIND_POSE_OWN_COLOUR == false
+        -- (his hand up, and the game's own chain from it; the plain line only if that can't be made)
+        local lsecs = CFG.MIND_LINK_SECONDS or 1.5
+        if (ctx.links or 1) <= 1 then pcall(handAnim, pawn, lsecs) end
+        local okReal, madeReal = pcall(realChain, pawn, n, lsecs)
+        if okReal and madeReal then realFirst = true end
         if CFG.MIND_LINK_MESH ~= false and not realFirst then pcall(linkMesh, pawn, n, col, CFG.MIND_LINK_SECONDS or 1.5) end
         -- (the borrowed ability carried over to a new cast, so it's always let go after)
         local oldPose = poses[OK.keyOf(pawn)]
@@ -8072,6 +8225,7 @@ end)()
         for k, e in pairs(poses) do
             -- (off: the real Forget press put Forget's bubble on people's heads and held them
             -- still (no Free Love dancing), and his hand still didn't lift)
+            if CFG.MIND_POSE_ABILITY == true and state.handAnimWorks and CFG.MIND_POSE_WITH_HAND ~= true and e.ab == nil then e.ab = false end
             if CFG.MIND_POSE_ABILITY == true and valid(e.pawn) and e.ab == nil then
                 e.ab = false
                 pcall(function()
@@ -8269,7 +8423,7 @@ end)()
         -- (Robo-Prez's beam, seen in his fight: a gun to try)
         if not guns["BP_Weapon_BossBeam_Roboprez"] and CFG.ROBOPREZ_BEAM_GUN ~= false then
             guns["BP_Weapon_BossBeam_Roboprez"] = { proj = "/Game/Blueprints/Projectiles/BP_Projectile_Beam_Roboprez.BP_Projectile_Beam_Roboprez_C",
-                salvoMin = 1, salvoMax = 1, gap = 0.5, reload = 2.0, clip = 1, spread = 0, pellets = 1 }
+                salvoMin = 1, salvoMax = 1, gap = 0.5, reload = 2.0, clip = 1, spread = 0, pellets = 1, realBeam = true, beamCol = { R = 1.0, G = 0.25, B = 0.1 } }
             if state.bankAdd then pcall(state.bankAdd, "/Game/Blueprints/Projectiles/BP_Projectile_Beam_Roboprez.BP_Projectile_Beam_Roboprez_C") end
         end
         -- her real purple beam (its shot recorded in her fight); the atomizer stream only if the
@@ -8278,7 +8432,7 @@ end)()
         if state.bankAdd then pcall(state.bankAdd, SHOCK) end
         if CFG.SHOCKOMATOR_REAL ~= false and (not guns["BP_Weapon_BossBeam_Shockomator"] or guns["BP_Weapon_BossBeam_Shockomator"].standIn) then
             guns["BP_Weapon_BossBeam_Shockomator"] = { proj = SHOCK, salvoMin = 1, salvoMax = 1, gap = 0.6, reload = 2.0,
-                clip = 1, spread = 0, pellets = 1, realBeam = true }
+                clip = 1, spread = 0, pellets = 1, realBeam = true, beamCol = { R = 0.75, G = 0.25, B = 1.0 } }
         end
         -- (her Shockomator beam wouldn't fire by itself: a stream of her atomizer shots stands in)
         if at and not guns["BP_Weapon_BossBeam_Shockomator"] and CFG.SHOCKOMATOR_STANDIN ~= false then
@@ -8575,6 +8729,128 @@ end)()
         end)
     end
     state.flyShot = flyShot
+    -- THE BEAM GUNS (Robo-Prez's beam, Silhouette's purple beam): their projectile is a beam
+    -- that the boss's gun normally holds open from its barrel to where it hits. Here it's held
+    -- at the barrel and its beam ends are set every frame to the first thing on the aim line
+    -- (re-aimed as you turn), for a second and a half; whoever stands in it is hurt, and its
+    -- own hit goes off where it lands at the end. A glowing line of the beam's colour is drawn
+    -- along it too (CFG.BEAM_OWN_LINE = false: the game's beam only).
+    local KSLb = nil
+    local function lineHit(a, b, ignore)
+        KSLb = KSLb or StaticFindObject("/Script/Engine.Default__KismetSystemLibrary")
+        local out = nil
+        pcall(function()
+            local hit = {}
+            local okT = KSLb:LineTraceSingle(OK.getWorld(), a, b, 0, false, ignore or {}, 0, hit, true,
+                { R = 0, G = 0, B = 0, A = 0 }, { R = 0, G = 0, B = 0, A = 0 }, 0)
+            local hp = hit.ImpactPoint or hit.Location
+            if okT and hp and type(hp.X) == "number" and (hp.X ~= 0 or hp.Y ~= 0) then out = { X = hp.X, Y = hp.Y, Z = hp.Z } end
+        end)
+        return out
+    end
+    local function beamShot(pr, start, to, pawn, n, col, reaim)
+        local label = n and niceName(n) or "beam"
+        local secs = CFG.BEAM_SECONDS or 1.6
+        local comps = {}
+        for _, cp in ipairs({ "/Script/Engine.ParticleSystemComponent", "/Script/Niagara.NiagaraComponent" }) do
+            local cc = StaticFindObject(cp)
+            if valid(cc) then pcall(function()
+                for _, c in ipairs(OK.arrayToList(pr:K2_GetComponentsByClass(cc))) do if valid(c) then comps[#comps + 1] = c end end
+            end) end
+        end
+        if not flightLogged[label .. "beam"] then
+            flightLogged[label .. "beam"] = true
+            local names = {}
+            for _, c in ipairs(comps) do
+                local t = nil
+                pcall(function() t = c.Template end)
+                if not valid(t) then pcall(function() t = c:GetAsset() end) end
+                names[#names + 1] = (OK.shortName(c) or "?") .. "=" .. (valid(t) and (OK.shortName(t) or "?") or "no effect")
+            end
+            wlog("Beam %s: %d effect part(s) on its shot: %s", label, #comps, table.concat(names, ", "))
+        end
+        for _, c in ipairs(comps) do pcall(function() c:Activate(true) end) end
+        local line = nil
+        if CFG.BEAM_OWN_LINE ~= false then
+            local cyl = StaticFindObject(CYLINDER)
+            col = col or { R = 1, G = 0.3, B = 0.1 }
+            line = valid(cyl) and spawnSphere(start, 0.05, { R = col.R, G = col.G, B = col.B, A = 1, op = 0.85, glow = CFG.BEAM_GLOW or 40, lines = 0.2 }, true) or nil
+            if valid(line) then
+                pcall(function() line.StaticMeshComponent:SetStaticMesh(cyl) end)
+                pcall(function() line.StaticMeshComponent:SetCastShadow(false) end)
+            end
+        end
+        local t0, hurtAt, sparkAt, last = os.clock(), 0, 0, nil
+        local SPARK = CFG.BEAM_SPARK_FX or "/Game/VFX/PFX/Gameplay/Weapons/PFX_Zap-o-Matic_hit_impact_01.PFX_Zap-o-Matic_hit_impact_01"
+        addJob("beamShot", function()
+            local now = os.clock()
+            if reaim then local s2, t2 = reaim(); if s2 and t2 then start, to = s2, t2 end end
+            local ign = { pawn }
+            if valid(pr) then ign[2] = pr end
+            local e = lineHit(start, to, ign) or to
+            local who, tHit, u = firstOnLine(start, e, pawn)
+            if who and tHit then e = { X = start.X + u.X * tHit, Y = start.Y + u.Y * tHit, Z = start.Z + u.Z * tHit } end
+            last = e
+            local dx, dy, dz = e.X - start.X, e.Y - start.Y, e.Z - start.Z
+            local d = math.max(1, math.sqrt(dx * dx + dy * dy + dz * dz))
+            local rot = { Pitch = math.deg(math.atan(dz, math.sqrt(dx * dx + dy * dy))), Yaw = math.deg(math.atan(dy, dx)), Roll = 0 }
+            if valid(pr) then pcall(function() pr:K2_SetActorLocationAndRotation(start, rot, false, {}, true) end) end
+            for _, c in ipairs(comps) do
+                pcall(function() c:SetBeamSourcePoint(0, start, 0) end)
+                pcall(function() c:SetBeamTargetPoint(0, e, 0) end)
+                pcall(function() c:SetBeamEndPoint(0, e) end)
+                for _, key in ipairs({ "BeamEnd", "Target", "BeamTarget", "TargetLocation", "End", "EndPoint" }) do
+                    pcall(function() c:SetVectorParameter(FName(key), e) end)
+                    pcall(function() c:SetNiagaraVariableVec3(key, e) end)
+                    pcall(function() c:SetNiagaraVariableVec3("User." .. key, e) end)
+                end
+                pcall(function() c:SetFloatParameter(FName("BeamLength"), d) end)
+            end
+            if valid(line) then pcall(function()
+                local w = (CFG.BEAM_WIDTH or 14) / 100 * (0.85 + math.random() * 0.3)
+                line:K2_SetActorLocationAndRotation({ X = (start.X + e.X) / 2, Y = (start.Y + e.Y) / 2, Z = (start.Z + e.Z) / 2 },
+                    { Pitch = rot.Pitch - 90, Yaw = rot.Yaw, Roll = 0 }, false, {}, true)
+                line:SetActorScale3D({ X = w, Y = w, Z = d / 100 })
+            end) end
+            if now >= sparkAt then sparkAt = now + 0.2; pcall(playFx, SPARK, e, 1.2) end
+            if who and now >= hurtAt then
+                hurtAt = now + 0.15
+                pcall(hurt, who, (CFG.BEAM_DPS or 220) * 0.15 * (state.humanGunDmg or 1), pawn)
+            end
+            return now - t0 < secs
+        end, function()
+            destroy(line)
+            if valid(pr) and last and CFG.GUN_NATIVE_IMPACT ~= false then
+                local dx, dy, dz = last.X - start.X, last.Y - start.Y, last.Z - start.Z
+                local dl = math.max(1, math.sqrt(dx * dx + dy * dy + dz * dz))
+                pcall(function() pr:OnImpact(last, { X = dx / dl, Y = dy / dl, Z = dz / dl }, { X = -dx / dl, Y = -dy / dl, Z = -dz / dl }, nil) end)
+            end
+            OK.later(0.6, "beamGone" .. tostring(OK.keyOf(pr)), function() destroy(pr) end)
+        end)
+    end
+    -- a person the mod armed fires their gun: its own projectile from their barrel at a point
+    -- (Guns for people); false if that gun's shot isn't known
+    state.shootAt = function(gunName, from, to, owner, weaponActor)
+        local g = guns[gunName]
+        if not g then return false end
+        local cls = StaticFindObject(g.proj)
+        if not valid(cls) and state.loadClass then cls = state.loadClass(g.proj) end
+        if not valid(cls) then return false end
+        local spd, lob = projSpeed(cls, g.proj), lobFor(gunName)
+        local pellets = (g.pellets and g.pellets > 1 and g.pellets) or (isShotgun(gunName) and (CFG.SHOTGUN_PELLETS or 6)) or 1
+        local spread = math.max(g.spread or 0, pellets > 1 and (CFG.SHOTGUN_SPREAD or 5) or (CFG.NPC_GUN_SPREAD or 2))
+        state.gunSkipKey = OK.keyOf(owner)
+        local fired = 0
+        for _ = 1, pellets do
+            local aimAt = spreadTo(from, to, spread)
+            local ok, pr = pcall(fireProjectile, cls, from, aimAt, owner, spd, lob, { weapon = weaponActor, ignore = owner })
+            if ok and pr then fired = fired + 1; flyShot(pr, from, aimAt, spd, owner, gunName, pellets, nil, realDamage(gunName)) end
+        end
+        state.gunSkipKey = nil
+        local snd = g.sound or (state.gunFireSound and state.gunFireSound(gunName))
+        if snd then pcall(playSound, snd, from, 0.8) end
+        return fired > 0
+    end
     state.gunNice = function(n) return niceName(n) end
     state.gunProjSpeed = function(cls, path) return projSpeed(cls, path) end
     -- opt (another body firing, Puppet): { aimPawn = the body (aim ignores it), origin = the
@@ -8665,7 +8941,12 @@ end)()
                         wlog("Human gun damage x%.2f on %s: %s", mul, label, #hit > 0 and table.concat(hit, ", ") or "no damage number on the shot (extra hits only)") end
                 end
                 local lethal = (not opt and state.humanGunReal == true) and realDamage(n) or nil
-                flyShot(pr, start, aimAt, spd, owner, n, pellets, nil, lethal)
+                if g.realBeam and CFG.BEAM_REAL ~= false then
+                    local aimP, org, clr = opt and opt.aimPawn or pawn, opt and opt.origin, opt and opt.clear
+                    beamShot(pr, start, aimAt, owner, n, g.beamCol, function() return aimLine(pc, aimP, org, clr) end)
+                else
+                    flyShot(pr, start, aimAt, spd, owner, n, pellets, nil, lethal)
+                end
             end
         end
         state.gunSkipKey = nil

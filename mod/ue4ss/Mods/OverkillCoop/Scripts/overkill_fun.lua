@@ -3023,7 +3023,7 @@ end)()
         if not state.gunSockLogged then state.gunSockLogged = true; flog("Guns for people: hand point %s (%s)", tostring(sock), okA and "attached" or "not attached") end
         -- (they hold it now; they fight with it through a soldier's attack routine)
         state.armedByMod = state.armedByMod or {}
-        state.armedByMod[OK.keyOf(n)] = { n = n, why = state.gunGiveWhy or "spawned" }
+        state.armedByMod[OK.keyOf(n)] = { n = n, why = state.gunGiveWhy or "spawned", gun = name, w = w }
         flog("Guns for people: %s given %s | before: %s | added to list %s, equip asked %s, in their hands %s | after: %s",
             who, name, before, tostring(added), tostring(okE), (valid(par) and OK.keyOf(par) == OK.keyOf(n)) and "yes" or "no", state.npcGunReport(n))
         return true
@@ -3040,60 +3040,120 @@ end)()
             state.gunGiveWhy = nil
         end
     end
-    -- people the mod armed fight with it: a soldier's attack routine on them, aimed at someone
-    -- (rioters: the nearest other person; bodyguards: the nearest enemy; spawned ones: a
-    -- player close by), re-aimed every few seconds
+    -- people the mod armed fight with it: they turn to someone and their gun fires its own
+    -- shots from its barrel, in bursts (the soldiers' attack routine was tried: it took over
+    -- bodyguards' follow, and nobody fired). Bodyguards shoot every person near (hostile or
+    -- not) and keep following; rioters shoot the nearest other person (and chase them with
+    -- the soldiers' routine); spawned ones shoot at the nearest player.
     local ATTACK_BT = "/Game/Blueprints/Behaviour/BehaviorTrees/Enemy/BT_Enemy_Combat_Attack.BT_Enemy_Combat_Attack"
     if state.bankAdd then pcall(state.bankAdd, ATTACK_BT) end
-    local ENEMYISH = { "Soldier", "Cop", "Police", "Majestic", "Army", "Agent", "Marine", "MIB" }
-    OK.addTickJob("armedPeopleFight", 0.5, function()
+    local function muzzleOf(w, n)
+        local at = nil
+        for _, cn in ipairs({ "m_pMesh", "Mesh", "WeaponMesh", "SkeletalMeshComponent" }) do
+            if not at then pcall(function()
+                local m = w[cn]
+                for _, sn in ipairs({ "Muzzle", "muzzle", "MuzzleFlash", "Barrel", "muzzle_jnt" }) do
+                    if not at and m:DoesSocketExist(FName(sn)) then at = m:GetSocketLocation(FName(sn)) end
+                end
+            end) end
+        end
+        if not (at and type(at.X) == "number" and (at.X ~= 0 or at.Y ~= 0)) then
+            pcall(function() at = w:K2_GetActorLocation() end)
+        end
+        if not (at and type(at.X) == "number" and (at.X ~= 0 or at.Y ~= 0)) then
+            local l = locOf(n)
+            at = l and { X = l.X, Y = l.Y, Z = l.Z + 40 } or nil
+        end
+        return at
+    end
+    OK.addTickJob("armedPeopleFight", 0.1, function()
         if not state.armedByMod or CFG.ARMED_PEOPLE_FIGHT == false then return end
         local now = os.clock()
-        local tree = nil
+        local players = {}
+        for _, pc in ipairs(controllers()) do local pw = getPawn(pc); if valid(pw) then players[OK.keyOf(pw)] = pw end end
         for k, e in pairs(state.armedByMod) do
             local n = e.n
             if not valid(n) or (state.deadChar and state.deadChar(n)) then state.armedByMod[k] = nil
-            elseif now >= (e.at or 0) then
-                e.at = now + (CFG.ARMED_REAIM or 4)
-                tree = tree or StaticFindObject(ATTACK_BT)
-                if not valid(tree) then if not state.armedBtLogged then state.armedBtLogged = true; flog("Guns for people: the soldier attack routine isn't loaded") end return end
+            elseif not (state.isPuppet and state.isPuppet(n)) and not (state.wIsLimp and state.wIsLimp(n)) then
                 local me = locOf(n)
-                local target, best = nil, (CFG.ARMED_REACH or 3500) ^ 2
                 local guard = state.guards and state.guards[k] ~= nil
-                if e.why == "spawned" and not guard then
-                    for _, pc in ipairs(controllers()) do
-                        local pw = getPawn(pc)
-                        local l = valid(pw) and locOf(pw)
-                        if l and me and dist2(l, me) < best then target, best = pw, dist2(l, me) end
-                    end
-                else
-                    for _, m in ipairs(wx().npcList and wx().npcList() or {}) do
-                        local l = valid(m) and OK.keyOf(m) ~= k and locOf(m)
-                        if l and me and not (state.deadChar and state.deadChar(m)) then
-                            local ok2 = true
-                            if guard then
-                                ok2 = false
-                                local cn = OK.shortName(m:GetClass()) or ""
-                                for _, w in ipairs(ENEMYISH) do if cn:find(w, 1, true) then ok2 = true break end end
-                                if state.guards[OK.keyOf(m)] then ok2 = false end
+                -- (a new target every couple of seconds)
+                if me and (now >= (e.pickAt or 0) or not valid(e.target) or (state.deadChar and state.deadChar(e.target))) then
+                    e.pickAt = now + 2
+                    local target, best = nil, (CFG.ARMED_REACH or 3000) ^ 2
+                    if e.why == "spawned" and not guard then
+                        for _, pw in pairs(players) do
+                            local l = locOf(pw)
+                            if l and dist2(l, me) < best then target, best = pw, dist2(l, me) end
+                        end
+                    else
+                        for _, m in ipairs(wx().npcList and wx().npcList() or {}) do
+                            local mk = valid(m) and OK.keyOf(m)
+                            local l = mk and mk ~= k and not players[mk] and locOf(m)
+                            if l and not (state.deadChar and state.deadChar(m)) and not (state.isPuppet and state.isPuppet(m))
+                                and not (guard and state.guards[mk]) and not (state.isBossActor and state.isBossActor(m) and guard and CFG.GUARDS_SHOOT_BOSSES ~= true)
+                                and dist2(l, me) < best then
+                                target, best = m, dist2(l, me)
                             end
-                            if ok2 and dist2(l, me) < best then target, best = m, dist2(l, me) end
                         end
                     end
-                end
-                if target then
-                    local c = nil
-                    pcall(function() c = n:GetController() end)
-                    if valid(c) then
-                        local okR = pcall(function() c:RunBehaviorTree(tree) end)
+                    e.target = target
+                    -- (rioters and spawned people chase with the soldiers' routine; bodyguards never:
+                    -- it took over their follow)
+                    if target and not guard and CFG.ARMED_CHASE ~= false and now >= (e.btAt or 0) then
+                        e.btAt = now + 4
                         pcall(function()
-                            local bb = c:GetBlackboardComponent()
-                            bb:SetValueAsObject(FName("AttackTarget"), target)
-                            bb:SetValueAsVector(FName("AttackTargetLocation"), target:K2_GetActorLocation())
-                            bb:SetValueAsObject(FName("SelfActor"), n)
+                            local tree = StaticFindObject(ATTACK_BT)
+                            local c = n:GetController()
+                            if valid(tree) and valid(c) then
+                                c:RunBehaviorTree(tree)
+                                local bb = c:GetBlackboardComponent()
+                                bb:SetValueAsObject(FName("AttackTarget"), target)
+                                bb:SetValueAsVector(FName("AttackTargetLocation"), target:K2_GetActorLocation())
+                                bb:SetValueAsObject(FName("SelfActor"), n)
+                            end
                         end)
-                        pcall(function() n:SetCurrentTarget(target) end)
-                        if not e.logged then e.logged = true; flog("Guns for people: %s (%s) fights %s (%s)", OK.shortName(n:GetClass()) or "?", e.why, OK.shortName(target:GetClass()) or "?", okR and "routine running" or "routine wouldn't start") end
+                    end
+                end
+                local t = e.target
+                if me and valid(t) and now >= (e.shotAt or 0) then
+                    -- the gun in their hands, and its name for its shot
+                    if not valid(e.w) then
+                        e.w = nil
+                        pcall(function()
+                            for _, w in ipairs(OK.arrayToList(n.m_pEquipmentManagerComponent.m_aWeaponList) or {}) do
+                                local hid = true
+                                pcall(function() hid = w.bHidden end)
+                                if valid(w) and not hid then e.w = w end
+                            end
+                        end)
+                        e.gun = valid(e.w) and ((OK.shortName(e.w:GetClass()) or ""):gsub("_C$", "")) or e.gun
+                    end
+                    local tl = locOf(t)
+                    -- (turned to face them)
+                    if tl then pcall(function()
+                        n:K2_SetActorRotation({ Pitch = 0, Yaw = math.deg(math.atan(tl.Y - me.Y, tl.X - me.X)), Roll = 0 }, false)
+                    end) end
+                    local from = valid(e.w) and muzzleOf(e.w, n) or nil
+                    if from and tl and e.gun and state.shootAt then
+                        local aim = { X = tl.X, Y = tl.Y, Z = tl.Z + (CFG.ARMED_AIM_Z or 20) }
+                        local ok, fired = pcall(state.shootAt, e.gun, from, aim, n, e.w)
+                        if ok and fired then pcall(function() e.w:OnWeaponFire(FName("Muzzle")) end) end
+                        e.burst = (e.burst or 0) + 1
+                        local sg = e.gun:lower():find("shotgun") ~= nil
+                        if e.burst >= (sg and 1 or (CFG.ARMED_BURST or 3)) then
+                            e.burst = 0
+                            e.shotAt = now + (sg and 1.3 or 1.0) + math.random() * 0.6
+                        else
+                            e.shotAt = now + (CFG.ARMED_GAP or 0.18)
+                        end
+                        if not e.logged then
+                            e.logged = true
+                            flog("Guns for people: %s (%s) shoots %s at %s (%s)", OK.shortName(n:GetClass()) or "?", guard and "bodyguard" or e.why,
+                                e.gun, OK.shortName(t:GetClass()) or "?", (ok and fired) and "shot out" or "its shot isn't known")
+                        end
+                    else
+                        e.shotAt = now + 1
                     end
                 end
             end
@@ -3332,11 +3392,27 @@ end)()
     OK.addTickJob("bossBarOurSide", 0.5, function()
         if CFG.BOSS_BAR_OUR_SIDE == false then return end
         local ours, enemy = 0, 0
+        state.ourBosses = state.ourBosses or {}
+        local pl = {}
+        for _, pc in ipairs(controllers()) do local pw = getPawn(pc); local l = valid(pw) and locOf(pw); if l then pl[#pl + 1] = l end end
+        local enemyNames = {}
         for _, n in ipairs(wx().npcList and wx().npcList() or {}) do
             if valid(n) and state.isBossActor and state.isBossActor(n) and not (state.deadChar and state.deadChar(n)) then
                 local k = OK.keyOf(n)
-                if (state.guards and state.guards[k] ~= nil) or (state.isPuppet and state.isPuppet(n)) then ours = ours + 1 else enemy = enemy + 1 end
+                if (state.guards and state.guards[k] ~= nil) or (state.isPuppet and state.isPuppet(n)) then state.ourBosses[k] = true end
+                if state.ourBosses[k] then ours = ours + 1
+                else
+                    -- (an enemy boss only counts near a player: one standing far off in the map
+                    -- kept the bar up)
+                    local l, near = locOf(n), false
+                    for _, p in ipairs(pl) do if l and dist2(l, p) < (CFG.BOSS_BAR_NEAR or 15000) ^ 2 then near = true end end
+                    if near then enemy = enemy + 1; enemyNames[#enemyNames + 1] = OK.shortName(n:GetClass()) or "?" end
+                end
             end
+        end
+        if ours > 0 and enemy > 0 and not state.bossBarWhyLogged then
+            state.bossBarWhyLogged = true
+            flog("Boss on your side, but its bar stays: enemy boss(es) near: %s", table.concat(enemyNames, ", "))
         end
         local want = ours > 0 and enemy == 0
         if want or hiddenByUs then

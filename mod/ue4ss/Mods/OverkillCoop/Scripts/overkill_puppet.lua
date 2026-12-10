@@ -176,11 +176,19 @@ local function standUp(n, pp)
         local limp = state.wIsLimp and state.wIsLimp(n)
         if not limp then return end
         local at = nil
-        pcall(function() at = n.Mesh:GetSocketLocation(FName("pelvis")) end)
+        pcall(function() if n.Mesh:DoesSocketExist(FName("pelvis")) then at = n.Mesh:GetSocketLocation(FName("pelvis")) end end)
+        if not (at and type(at.X) == "number" and (at.X ~= 0 or at.Y ~= 0)) then pcall(function()
+            local o, e, rad = {}, {}, {}
+            StaticFindObject("/Script/Engine.Default__KismetSystemLibrary"):GetComponentBounds(n.Mesh, o, e, rad)
+            if type(o.X) == "number" then at = { X = o.X, Y = o.Y, Z = o.Z - (e.Z or 0) } end
+        end) end
         pcall(function() n.Mesh:SetSimulatePhysics(false) end)
+        pcall(function() n.Mesh:SetCollisionProfileName(FName("CharacterMesh"), true) end)
         pcall(function() n.Mesh:SetAllBodiesSimulatePhysics(false) end)
         if at and type(at.X) == "number" and (at.X ~= 0 or at.Y ~= 0) then
-            pcall(function() n:K2_SetActorLocation({ X = at.X, Y = at.Y, Z = at.Z + (pp and pp.h or 90) }, false, {}, true) end)
+            local hh = 90
+            pcall(function() hh = n.CapsuleComponent:GetScaledCapsuleHalfHeight() end)
+            pcall(function() n:K2_SetActorLocation({ X = at.X, Y = at.Y, Z = at.Z + (type(hh) == "number" and hh or 90) + 20 }, false, {}, true) end)
         end
         pcall(function() n.Mesh:K2_AttachToComponent(n.CapsuleComponent, FName("None"), 1, 1, 1, true) end)
         if pp and pp.meshRel then
@@ -830,7 +838,21 @@ OK.addTickJob("puppet", 0.0, function()
                             mid = l.Z
                         end) end
                     end
-                    local tz = mid + pp.h * (CFG.PUPPET_CAM_HIGH or 1.35)
+                    local high = CFG.PUPPET_CAM_HIGH or 1.35
+                    if isBoss(n) and not pp.camBone and CFG.PUPPET_CAM_BOUNDS ~= false then
+                        pcall(function()
+                            local o, e, rad = {}, {}, {}
+                            StaticFindObject("/Script/Engine.Default__KismetSystemLibrary"):GetComponentBounds(n.Mesh, o, e, rad)
+                            if type(o.X) == "number" and type(e.Z) == "number" and e.Z > 50 and e.Z < 3000 then
+                                c = { X = o.X, Y = o.Y, Z = o.Z }
+                                mid = o.Z
+                                high = CFG.PUPPET_BOSS_CAM_HIGH or 0.7
+                                back = (CFG.PUPPET_CAM_BACK or 420) + pp.h * (CFG.PUPPET_BOSS_CAM_SCALE or 2.6)
+                                if not pp.boundsLogged then pp.boundsLogged = true; plog("camera centre for %s: its body's bounds (%.0f cm up from its capsule)", short(n:GetClass()), o.Z - (locOf(n) or o).Z) end
+                            end
+                        end)
+                    end
+                    local tz = mid + pp.h * high
                     local side = pp.r + (CFG.PUPPET_CAM_SIDE or 70)
                     local sx, sy = -math.sin(y) * side, math.cos(y) * side
                     local camL = { X = c.X + sx - math.cos(pt) * math.cos(y) * back, Y = c.Y + sy - math.cos(pt) * math.sin(y) * back, Z = tz - math.sin(pt) * back }
@@ -941,14 +963,14 @@ OK.addTickJob("puppet", 0.0, function()
                     -- people: a real jump (the character's own, as Holobob's), not a launch:
                     -- launched, a person was knocked over
                     local okJ = false
-                    if not isBoss(n) and CFG.PUPPET_REAL_JUMP ~= false then
+                    if CFG.PUPPET_REAL_JUMP ~= false then
                         okJ = pcall(function()
-                            n.CharacterMovement.JumpZVelocity = CFG.PUPPET_JUMP_PERSON or 520
+                            n.CharacterMovement.JumpZVelocity = isBoss(n) and (CFG.PUPPET_JUMP_BOSS or 700) or (CFG.PUPPET_JUMP_PERSON or 520)
                             n:Jump()
                         end)
                         if okJ then OK.later(0.25, "puppetJumpStop" .. i, function() if valid(n) then pcall(function() n:StopJumping() end) end end) end
                     end
-                    if not okJ then
+                    if not okJ and not isBoss(n) then
                         local v = { X = 0, Y = 0, Z = 0 }
                         pcall(function() v = n.CharacterMovement.Velocity end)
                         pcall(function() n:LaunchCharacter({ X = (v.X or 0) * 0.3, Y = (v.Y or 0) * 0.3, Z = CFG.PUPPET_JUMP or 760 }, false, true) end)
@@ -956,7 +978,7 @@ OK.addTickJob("puppet", 0.0, function()
                     pp.jumpAt = now
                 end
                 -- a person left lying (a fall, a hit): back up by themselves after a moment
-                if not isBoss(n) and state.wIsLimp then
+                if state.wIsLimp and CFG.PUPPET_AUTO_STAND_ON ~= false and not (state.deadChar and state.deadChar(n)) then
                     local limp = false
                     pcall(function() limp = state.wIsLimp(n) end)
                     if limp then
@@ -970,7 +992,21 @@ OK.addTickJob("puppet", 0.0, function()
                 -- Y: ragdoll on purpose; they get back up by themselves
                 if edge("Gamepad_FaceButton_Top") and state.wheelGoLimp then
                     pcall(state.wheelGoLimp, n)
-                    pcall(function() n.Mesh:SetAllPhysicsLinearVelocity({ X = math.cos(y) * 300, Y = math.sin(y) * 300, Z = 250 }, false) end)
+                    pp.limpSince = now   -- (time to lie there before getting up)
+                    local yy = y
+                    OK.later(0.2, "puppetRagdoll" .. i, function()
+                        if not valid(n) then return end
+                        local limp = state.wIsLimp and state.wIsLimp(n)
+                        if not limp then
+                            pcall(function() n.CharacterMovement:DisableMovement() end)
+                            pcall(function() n.Mesh:SetCollisionProfileName(FName("Ragdoll"), true) end)
+                            pcall(function() n.Mesh:SetAllBodiesSimulatePhysics(true) end)
+                            pcall(function() n.Mesh:SetSimulatePhysics(true) end)
+                            pcall(function() n.Mesh:WakeAllRigidBodies() end)
+                        end
+                        pcall(function() n.Mesh:SetAllPhysicsLinearVelocity({ X = math.cos(yy) * 300, Y = math.sin(yy) * 300, Z = 250 }, false) end)
+                        plog("P%d ragdoll: %s", i, limp and "the game's own" or ((state.wIsLimp and state.wIsLimp(n)) and "physics switched on" or "wouldn't go limp"))
+                    end)
                 end
                 -- D-pad down: a mech stomps; in the air, a ground slam; on foot, a kick
                 if edge("Gamepad_DPad_Down") and c then
