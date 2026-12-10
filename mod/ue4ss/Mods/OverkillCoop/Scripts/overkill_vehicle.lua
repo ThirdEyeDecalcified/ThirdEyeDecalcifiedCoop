@@ -270,6 +270,7 @@ local function leave(i)
         pcall(function() d.pawn:K2_DetachFromActor(1, 1, 1) end)
         local l = valid(d.car.v) and locOf(d.car.v)
         if l then pcall(function() d.pawn:K2_SetActorLocation({ X = l.X + 300, Y = l.Y, Z = l.Z + 150 }, false, {}, true) end) end
+        pcall(function() d.pawn.Mesh:SetComponentTickEnabled(true) end)
         pcall(function() d.pawn:SetActorHiddenInGame(false) end)
         pcall(function() d.pawn:SetActorEnableCollision(true) end)
         pcall(function() d.pawn.CharacterMovement:SetMovementMode(1, 0) end)
@@ -580,13 +581,36 @@ OK.addTickJob("vehiclePilot", 0.0, function()
                         end
                         d.car.people = list
                         -- (his jetpack's boost sound kept looping in the car: his own sounds off)
+                        -- (every sound of his: his own, and those of what he carries - guns, jetpack;
+                        -- an on-foot sound kept looping. Read from him, not from every sound in the
+                        -- world: walking all of those can crash UE4SS)
                         pcall(function()
-                            for _, c in ipairs(FindAllOf("AudioComponent") or {}) do
-                                local o = nil
-                                pcall(function() o = c:GetOwner() end)
-                                if valid(o) and OK.keyOf(o) == OK.keyOf(d.pawn) then pcall(function() if c:IsPlaying() then c:Stop() end end) end
+                            local AC = StaticFindObject("/Script/Engine.AudioComponent")
+                            local owners = { d.pawn }
+                            pcall(function()
+                                local out = {}
+                                d.pawn:GetAttachedActors(out)
+                                for _, a in ipairs(out) do local x = a; if type(a) == "userdata" and not valid(a) then pcall(function() x = a:get() end) end; if valid(x) then owners[#owners + 1] = x end end
+                            end)
+                            pcall(function() for _, w in ipairs(OK.arrayToList(d.pawn.m_pEquipmentManagerComponent.m_aWeaponList) or {}) do if valid(w) then owners[#owners + 1] = w end end end)
+                            local stopped = {}
+                            for _, o in ipairs(owners) do
+                                for _, c in ipairs(OK.arrayToList(o:K2_GetComponentsByClass(AC)) or {}) do
+                                    local playing = false
+                                    pcall(function() playing = c:IsPlaying() end)
+                                    if playing then
+                                        local snd = nil
+                                        pcall(function() snd = c.Sound end)
+                                        stopped[#stopped + 1] = valid(snd) and (OK.shortName(snd) or "?") or "?"
+                                        pcall(function() c:Stop() end)
+                                    end
+                                end
                             end
+                            if #stopped > 0 and (d.soundLogN or 0) < 3 then d.soundLogN = (d.soundLogN or 0) + 1; vlog("P%d Crypto's sounds stopped in the car: %s", i, table.concat(stopped, ", ")) end
                         end)
+                        -- (his body's animation paused while he sits unseen in the car: its footstep
+                        -- and landing sounds kept playing)
+                        if not d.animOff then d.animOff = true; pcall(function() d.pawn.Mesh:SetComponentTickEnabled(false) end) end
                     end
                     if not d.hudTried then d.hudTried = true; pcall(VHUD.build, i, d) end
                     local okH, up = pcall(VHUD.update, i, d, now)
