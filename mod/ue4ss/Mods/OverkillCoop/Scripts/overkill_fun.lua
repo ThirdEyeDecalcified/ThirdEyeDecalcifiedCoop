@@ -3059,3 +3059,78 @@ end)()
         end
     end)
 end)()
+
+------------------------------------------------------------------------------------------
+-- Silhouette on your side (your puppet, or your bodyguard): her shots hurt people too. In
+-- her fight they're made to hurt only Crypto; here every shot of hers (probe, atomizer,
+-- purple beam, her blasts) damages the people it passes, never the players.
+------------------------------------------------------------------------------------------
+;(function()
+    local hit = {}      -- [shot key .. person key] = time
+    OK.onWorldChange(function() hit = {} end)
+    local DMG = { NasalProbe = 60, Atomizer = 35, Shockomator = 25, AOE = 80 }
+    local function kindOf(cn)
+        for k in pairs(DMG) do if cn:find(k, 1, true) then return k end end
+        return nil
+    end
+    local function onOurSide(b)
+        local k = OK.keyOf(b)
+        return (state.isPuppet and state.isPuppet(b)) or (state.guards and state.guards[k] ~= nil)
+    end
+    OK.addTickJob("silhouetteHurtsPeople", 0.1, function()
+        if CFG.SILHOUETTE_HURTS_PEOPLE == false or not state.gameDamage then return end
+        local sils = {}
+        for _, b in ipairs(FindAllOf("BP_Character_Enemy_BossSilhouette_C") or {}) do
+            if valid(b) and onOurSide(b) then sils[OK.keyOf(b)] = b end
+        end
+        if not next(sils) then return end
+        local people = nil
+        local now = os.clock()
+        if now >= (state.silHitTrimAt or 0) then
+            state.silHitTrimAt = now + 20
+            for k, t in pairs(hit) do if now - t > 10 then hit[k] = nil end end
+        end
+        local players = {}
+        for _, pc in ipairs(controllers()) do local pw = getPawn(pc); if valid(pw) then players[OK.keyOf(pw)] = true end end
+        for _, pr in ipairs(FindAllOf("BFGProjectile") or {}) do
+            if valid(pr) then
+                local o = nil
+                pcall(function() o = pr:GetOwner() end)
+                if valid(o) and not sils[OK.keyOf(o)] then pcall(function() o = o:GetOwner() end) end
+                local b = valid(o) and sils[OK.keyOf(o)] or nil
+                local kind = b and kindOf(OK.shortName(pr:GetClass()) or "") or nil
+                if kind then
+                    people = people or (wx().npcList and wx().npcList() or {})
+                    local pl = locOf(pr)
+                    local bl = locOf(b)
+                    local beam = kind == "Shockomator"
+                    for _, n in ipairs(people) do
+                        local nk = valid(n) and OK.keyOf(n)
+                        if nk and nk ~= OK.keyOf(b) and not players[nk] and not (state.deadChar and state.deadChar(n)) then
+                            local nl = locOf(n)
+                            local near = false
+                            if nl and pl then
+                                if beam and bl then
+                                    -- (the beam: anywhere along the line from her to its end)
+                                    local dx, dy, dz = pl.X - bl.X, pl.Y - bl.Y, pl.Z - bl.Z
+                                    local len2 = dx * dx + dy * dy + dz * dz
+                                    local t = len2 > 0 and math.max(0, math.min(1, ((nl.X - bl.X) * dx + (nl.Y - bl.Y) * dy + (nl.Z - bl.Z) * dz) / len2)) or 0
+                                    near = dist2(nl, { X = bl.X + dx * t, Y = bl.Y + dy * t, Z = bl.Z + dz * t }) < (CFG.SIL_BEAM_WIDTH or 160) ^ 2
+                                else
+                                    near = dist2(nl, pl) < (CFG.SIL_SHOT_REACH or (kind == "AOE" and 450 or 180)) ^ 2
+                                end
+                            end
+                            local key = OK.keyOf(pr) .. ":" .. nk
+                            -- (once per shot; the beam again every half second)
+                            if near and (not hit[key] or (beam and now - hit[key] > 0.5)) then
+                                hit[key] = now
+                                pcall(state.gameDamage, n, DMG[kind] * (CFG.SIL_PEOPLE_DAMAGE or 1), b)
+                                if not state.silHurtLogged then state.silHurtLogged = true; flog("Silhouette on your side: her %s hurts people", kind) end
+                            end
+                        end
+                    end
+                end
+            end
+        end
+    end)
+end)()

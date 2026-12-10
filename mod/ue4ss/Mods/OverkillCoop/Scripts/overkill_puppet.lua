@@ -461,6 +461,7 @@ local MOVES = {
     { match = "Silhouette", moves = {
         -- (her beam routine crashed the game when run at a person: it's tied to her fight's
         -- setup. Her beam gun stays on RT)
+        { "Spin attack", "SPIN" },
         { "Nasal probe", bt("Enemy/Boss/Silhouette/", "BT_Boss_Silhouette_NasalProbe"), "NasalProbe" },
         { "Strafe and fire", bt("Enemy/Boss/Silhouette/", "BT_Boss_Silhouette_Strafe_Fire_Run") },
         { "Stand and fire", bt("Enemy/Boss/Silhouette/", "BT_Boss_Silhouette_Stand_Fire") } } },
@@ -473,7 +474,7 @@ local MOVES = {
     { match = "Psi_Mutant", moves = { { "Attack", bt("PsiMutant/", "BT_PsiMutant_Combat") } } },
     { match = "", moves = { { "Attack", bt("Enemy/", "BT_Enemy_Combat_Attack") } } },
 }
-for _, m in ipairs(MOVES) do for _, mv in ipairs(m.moves) do if state.bankAdd then state.bankAdd(mv[2]) end end end
+for _, m in ipairs(MOVES) do for _, mv in ipairs(m.moves) do if state.bankAdd and mv[2]:sub(1, 1) == "/" then state.bankAdd(mv[2]) end end end
 local function movesFor(n)
     local nm = OK.nameOf(n)
     for _, m in ipairs(MOVES) do if m.match == "" or nm:find(m.match, 1, true) then return m.moves end end
@@ -567,6 +568,14 @@ local function ownAttack(i, pp, pc, n, which)
     pp.mi = which or ((pp.mi or 0) % #moves + 1)
     local mv = moves[pp.mi]
     if not mv then return end
+    -- Silhouette's spin: her own spin (the game's start and stop for it), a few seconds
+    if mv[2] == "SPIN" then
+        local okS = pcall(function() n:StartSpin() end)
+        OK.later(CFG.PUPPET_SPIN_SECONDS or 3.5, "puppetSpinStop" .. i, function() if valid(n) then pcall(function() n:StopSpin() end) end end)
+        plog("P%d own attack: Silhouette's spin %s", i, okS and "started" or "not available")
+        if state.toast then pcall(state.toast, "Own attack: " .. mv[1] .. (#moves > 1 and ("   (next: " .. moves[pp.mi % #moves + 1][1] .. ")") or ""), 3) end
+        return
+    end
     local tree = StaticFindObject(mv[2])
     if not valid(tree) then plog("own attack %s: its routine isn't loaded (start from the main menu)", mv[1]) return end
     -- who: the person under the crosshair, or the nearest one to where it points
@@ -609,6 +618,12 @@ local function ownAttack(i, pp, pc, n, which)
 end
 local function start(i, p, pc, pawn, n)
     local h, r = sizeOf(n)
+    -- (how this body moves: walking, flying, its speed; Silhouette's puppet didn't play her walk)
+    pcall(function()
+        local cm = n.CharacterMovement
+        local ai = n.Mesh:GetAnimInstance()
+        plog("P%d puppet body: moves by mode %s, top speed %.0f, animation %s", i, tostring(cm.MovementMode), cm.MaxWalkSpeed or -1, short(ai:GetClass()))
+    end)
     local cam
     local okC, a = pcall(function() return OK.getWorld():SpawnActor(StaticFindObject("/Script/Engine.CameraActor"), locOf(n), { Pitch = 0, Yaw = 0, Roll = 0 }) end)
     if okC and valid(a) then cam = a else plog("couldn't make the camera") return false end
