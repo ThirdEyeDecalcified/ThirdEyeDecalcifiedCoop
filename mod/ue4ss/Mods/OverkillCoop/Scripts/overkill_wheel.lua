@@ -936,6 +936,19 @@ local function placePanel(i, p)
     local x = areaW - CFG.WHEEL_PANEL_RIGHT * scale
     local y = areaH - CFG.WHEEL_PANEL_BOTTOM * scale
     pcall(function() p.panel.widget:SetPositionInViewport({ X = x, Y = y }, true) end)
+    pcall(function()
+        local w = p.panel.widget
+        local rs = w.RenderTransform and w.RenderTransform.Scale
+        if rs and type(rs.X) == "number" and math.abs(rs.X - 1) > 0.01 then
+            if not p.panelScaleLogged then p.panelScaleLogged = true; wlog("Meter: something scaled it to %.2f; put back", rs.X) end
+            w:SetRenderScale({ X = 1, Y = 1 })
+        end
+        local ok2, dsz = pcall(function() return w:GetDesiredSize() end)
+        if ok2 and dsz and type(dsz.X) == "number" then
+            p.panelW0 = p.panelW0 or dsz.X
+            if dsz.X > p.panelW0 * 1.4 and not p.panelGrowLogged then p.panelGrowLogged = true; wlog("Meter: its size grew from %.0f to %.0f wide", p.panelW0, dsz.X) end
+        end
+    end)
 end
 
 ------------------------------------------------------------------------------------------
@@ -7428,10 +7441,10 @@ end)()
         if pick == "Woman (random)" and valid(state.holoWoman) then
             local src = state.holoWoman
             local sk0 = src.Mesh
-            for _, c in ipairs(FindAllOf("SkeletalMeshComponent") or {}) do
-                local o = nil
-                pcall(function() o = c:GetOwner() end)
-                if valid(o) and OK.keyOf(o) == OK.keyOf(src) and OK.keyOf(c) ~= OK.keyOf(sk0) then
+            local own = {}
+            pcall(function() own = OK.arrayToList(src:K2_GetComponentsByClass(StaticFindObject("/Script/Engine.SkeletalMeshComponent"))) or {} end)
+            for _, c in ipairs(own) do
+                if valid(c) and OK.keyOf(c) ~= OK.keyOf(sk0) then
                     local m2 = nil
                     pcall(function() m2 = c.SkeletalMesh end)
                     if valid(m2) then
@@ -8174,12 +8187,12 @@ end)()
         return ok
     end
     OK.addTickJob("psiLinkRecorder", 0.5, function()
-        if state.psiLinkRecDone then return end
-        for _, cn in ipairs({ "BP_PSI_Link_C", "BP_PSI_Link_Base2_In_and_Out_C", "BP_PSI_Link_Base_C" }) do
+        state.psiLinkSeen = state.psiLinkSeen or {}
+        for _, cn in ipairs({ "BP_PSI_Link_Base_C" }) do
             for _, a in ipairs(FindAllOf(cn) or {}) do
-                -- (not the anal probe's own link: it's one of these too)
-                if valid(a) and not (state.ourChains and state.ourChains[OK.keyOf(a)]) and not OK.nameOf(a:GetClass()):find("AnalProbe", 1, true) then
-                    state.psiLinkRecDone = true
+                local cls = valid(a) and OK.nameOf(a:GetClass()) or ""
+                if cls ~= "" and not state.psiLinkSeen[cls] and not (state.ourChains and state.ourChains[OK.keyOf(a)]) then
+                    state.psiLinkSeen[cls] = true
                     local mats = {}
                     pcall(function()
                         local m = a.Lightning_Beam

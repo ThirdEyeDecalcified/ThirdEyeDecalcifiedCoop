@@ -3052,6 +3052,7 @@ end)()
     local AIM = {
         { "Shotgun_Cop", AH .. "shotgun/M_police_shotgun_aim_shoot.M_police_shotgun_aim_shoot" },
         { "DoubleBarrel", AH .. "double_barrel/M_double_barrel_shotgun_aim_shoot.M_double_barrel_shotgun_aim_shoot" },
+        { "EnemyShotgun", AH .. "double_barrel/M_double_barrel_shotgun_aim_shoot.M_double_barrel_shotgun_aim_shoot" },
         { "Shotgun", AH .. "shotgun/M_police_shotgun_aim_shoot.M_police_shotgun_aim_shoot" },
         { "Rifle", AH .. "rifle_01/M_rifle_aim_shoot.M_rifle_aim_shoot" },
         { "Tommy", AH .. "rifle_01/M_rifle_aim_shoot.M_rifle_aim_shoot" },
@@ -3097,10 +3098,14 @@ end)()
         local players = {}
         for _, pc in ipairs(controllers()) do local pw = getPawn(pc); if valid(pw) then players[OK.keyOf(pw)] = pw end end
         local people = nil   -- (read once a tick, only when someone needs a new target)
+        -- (the world frozen - the trainer's speed, a pause: nobody fights)
+        local okG, gd = pcall(function() return OK.getStatics():GetGlobalTimeDilation(OK.getWorld()) end)
+        if okG and type(gd) == "number" and gd < 0.05 then return end
         for k, e in pairs(state.armedByMod) do
             local n = e.n
             if not valid(n) or (state.deadChar and state.deadChar(n)) then state.armedByMod[k] = nil
-            elseif not (state.isPuppet and state.isPuppet(n)) and not (state.wIsLimp and state.wIsLimp(n)) then
+            elseif not (state.isPuppet and state.isPuppet(n)) and not (state.wIsLimp and state.wIsLimp(n))
+                and not (function() local okT, td = pcall(function() return n.CustomTimeDilation end); return okT and type(td) == "number" and td < 0.05 end)() then
                 local me = locOf(n)
                 local guard = state.guards and state.guards[k] ~= nil
                 -- (a new target every couple of seconds)
@@ -3159,9 +3164,25 @@ end)()
                     local tl0 = locOf(t)
                     local wl = nil
                     pcall(function() wl = e.w:K2_GetActorLocation() end)
+                    -- (which way its barrel runs, measured once against the gun's own axes from
+                    -- its muzzle point: the guns' models don't all point along the same axis)
+                    if not e.barrel and e.mz and valid(e.mz.m) and wl then pcall(function()
+                        local mzl = e.mz.m:GetSocketLocation(FName(e.mz.s))
+                        local dx, dy, dz = mzl.X - wl.X, mzl.Y - wl.Y, mzl.Z - wl.Z
+                        local F, R, U = e.w:GetActorForwardVector(), e.w:GetActorRightVector(), e.w:GetActorUpVector()
+                        local lx = dx * F.X + dy * F.Y + dz * F.Z
+                        local ly = dx * R.X + dy * R.Y + dz * R.Z
+                        local lz = dx * U.X + dy * U.Y + dz * U.Z
+                        if math.abs(lx) + math.abs(ly) + math.abs(lz) > 5 then
+                            e.barrel = { yaw = math.deg(math.atan(ly, lx)), pitch = math.deg(math.atan(lz, math.sqrt(lx * lx + ly * ly))) }
+                            if not state.barrelLogged then state.barrelLogged = true; flog("Guns for people: %s's barrel runs %.0f deg round, %.0f deg up from its forward", e.gun or "?", e.barrel.yaw, e.barrel.pitch) end
+                        end
+                    end) end
                     if tl0 and wl then pcall(function()
                         local dx, dy, dz = tl0.X - wl.X, tl0.Y - wl.Y, tl0.Z + 30 - wl.Z
-                        e.w:K2_SetActorRotation({ Pitch = math.deg(math.atan(dz, math.sqrt(dx * dx + dy * dy))), Yaw = math.deg(math.atan(dy, dx)) + (CFG.NPC_GUN_YAW or 0), Roll = 0 }, false)
+                        local b = e.barrel or { yaw = 0, pitch = 0 }
+                        e.w:K2_SetActorRotation({ Pitch = math.deg(math.atan(dz, math.sqrt(dx * dx + dy * dy))) - b.pitch,
+                            Yaw = math.deg(math.atan(dy, dx)) - b.yaw + (CFG.NPC_GUN_YAW or 0), Roll = 0 }, false)
                     end) end
                 end
                 if me and valid(t) and now >= (e.shotAt or 0) then
