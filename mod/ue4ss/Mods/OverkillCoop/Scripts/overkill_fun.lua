@@ -2513,8 +2513,52 @@ end)()
 -- marked as probed after a few seconds, the mark is cleared and the effect on his head put out.
 ------------------------------------------------------------------------------------------
 ;(function()
-    local since, lockSince, lastProbed = {}, {}, {}
-    OK.onWorldChange(function() since = {}; lockSince = {}; lastProbed = {} end)
+    local since, lockSince, lastProbed, probeSince = {}, {}, {}, {}
+    OK.onWorldChange(function() since = {}; lockSince = {}; lastProbed = {}; probeSince = {} end)
+    -- (snapshots) what holds each player in the probe: the flag, his speed, the probe's own
+    -- effects / sounds on him, her probe shots near him, and his animation's probe settings
+    state.nasalReport = function()
+        for slot, pc in ipairs(controllers()) do
+            local pw = getPawn(pc)
+            if valid(pw) then
+                local flag, speed = "?", "?"
+                pcall(function() flag = tostring(pw.m_bIsNasalProbed) end)
+                pcall(function() speed = string.format("%.0f", pw.CharacterMovement.MaxWalkSpeed) end)
+                local pk, on = OK.keyOf(pw), {}
+                for _, cn in ipairs({ "ParticleSystemComponent", "NiagaraComponent", "AudioComponent" }) do
+                    for _, c in ipairs(FindAllOf(cn) or {}) do
+                        local o, act = nil, false
+                        pcall(function() o = c:GetOwner() end)
+                        pcall(function() act = c:IsActive() end)
+                        if act and valid(o) and OK.keyOf(o) == pk then
+                            local tn = "?"
+                            pcall(function() tn = OK.shortName(c.Template) or OK.shortName(c.Asset) or OK.shortName(c.Sound) or "?" end)
+                            on[#on + 1] = tn
+                        end
+                    end
+                end
+                local me, probesNear = locOf(pw), 0
+                for _, a in ipairs(FindAllOf("BFGProjectile_NasalProbe") or {}) do
+                    local al = locOf(a)
+                    if me and al and ((al.X - me.X) ^ 2 + (al.Y - me.Y) ^ 2 + (al.Z - me.Z) ^ 2) < 1000 ^ 2 then probesNear = probesNear + 1 end
+                end
+                local av = {}
+                pcall(function()
+                    local v = pw.Mesh:GetAnimInstance().m_pVariables
+                    v:GetClass():ForEachProperty(function(prop)
+                        local nm = prop:GetFName():ToString()
+                        local l = nm:lower()
+                        if l:find("nasal") or l:find("probe") or l:find("stun") or l:find("shock") or l:find("disable") then
+                            local okV, x = pcall(function() return v[nm] end)
+                            av[#av + 1] = nm .. "=" .. tostring(okV and x or "?")
+                        end
+                    end)
+                end)
+                flog("  P%d probe state: flag %s, walk speed %s, probe shots within 10 m %d, effects/sounds on him: %s | animation: %s",
+                    slot, flag, speed, probesNear, #on > 0 and table.concat(on, ", ") or "none", #av > 0 and table.concat(av, ", ") or "-")
+            end
+        end
+    end
     local function silhouettes()
         local out = {}
         for _, b in ipairs(FindAllOf("BP_Character_Enemy_BossSilhouette_C") or {}) do if valid(b) then out[#out + 1] = b end end
@@ -2550,6 +2594,41 @@ end)()
                 end
             end
         end
+        -- the probe itself: her probe shot stays stuck on him and keeps its effect and sound going
+        local pk, probes = OK.keyOf(pw), 0
+        local me = locOf(pw)
+        for _, cn in ipairs({ "BFGProjectile_NasalProbe", "BP_Projectile_NasalProbe_C" }) do
+            for _, a in ipairs(FindAllOf(cn) or {}) do
+                if valid(a) then
+                    local par, near = nil, false
+                    pcall(function() par = a:GetAttachParentActor() end)
+                    local al = locOf(a)
+                    if me and al then near = ((al.X - me.X) ^ 2 + (al.Y - me.Y) ^ 2 + (al.Z - me.Z) ^ 2) < 600 ^ 2 end
+                    if (valid(par) and OK.keyOf(par) == pk) or near then
+                        pcall(function() a.m_pNasalProbeProjectileComp:DeactivateSystem() end)
+                        pcall(function() a:K2_DestroyActor() end)
+                        probes = probes + 1
+                    end
+                end
+            end
+        end
+        -- and the probe's effects and sounds anywhere on his body (not only on his mesh)
+        for _, cn in ipairs({ "ParticleSystemComponent", "NiagaraComponent", "AudioComponent" }) do
+            for _, c in ipairs(FindAllOf(cn) or {}) do
+                local o = nil
+                pcall(function() o = c:GetOwner() end)
+                if valid(o) and OK.keyOf(o) == pk then
+                    local tn = ""
+                    pcall(function() tn = (OK.shortName(c.Template) or OK.shortName(c.Asset) or OK.shortName(c.Sound) or ""):lower() end)
+                    if tn:find("nasal") or tn:find("probe") then
+                        pcall(function() c:DeactivateSystem() end)
+                        pcall(function() c:Stop() end)
+                        pcall(function() c:K2_DestroyComponent(c) end)
+                        put = put + 1
+                    end
+                end
+            end
+        end
         local ia = subObj(pw, "m_pInputActionsComponent")
         local locks = ia and lockList(ia) or {}
         local scheme = "none"
@@ -2568,8 +2647,8 @@ end)()
             if pcall(function() b:BeginBossAction_NasalProbe_EndSequence(true) end) then ended = ended + 1 end
         end
         pcall(function() pw:ShowWeapons() end)
-        flog("Player %d was stuck (%s): let go (%d effect(s) put out, locks [%s] cleared, control override %s, Silhouette's probe ended %d)",
-            slot, why, put, table.concat(locks, ","), scheme, ended)
+        flog("Player %d was stuck (%s): let go (%d effect(s) put out, %d probe(s) taken off, locks [%s] cleared, control override %s, Silhouette's probe ended %d)",
+            slot, why, put, probes, table.concat(locks, ","), scheme, ended)
     end
     OK.addTickJob("nasalUnstick", 0.5, function()
         if CFG.NASAL_UNSTICK == false then return end
@@ -2589,6 +2668,20 @@ end)()
                     lockSince[slot] = nil
                     release(slot, pw, "nasal probe")
                 end
+            end
+            -- her probe still stuck on him after the flag went (its effect and sound kept going)
+            if valid(pw) and not probed then
+                local stuck = false
+                local me = locOf(pw)
+                for _, a in ipairs(FindAllOf("BFGProjectile_NasalProbe") or {}) do
+                    local par = nil
+                    pcall(function() par = a:GetAttachParentActor() end)
+                    if valid(par) and OK.keyOf(par) == OK.keyOf(pw) then stuck = true break end
+                end
+                if stuck then
+                    probeSince[slot] = probeSince[slot] or now
+                    if now - probeSince[slot] > (CFG.NASAL_MAX_SECONDS or 6) then probeSince[slot] = nil; release(slot, pw, "probe still on him") end
+                else probeSince[slot] = nil end
             end
             -- her purple beam and a probe that already let go of the flag: locked controls that
             -- last while Silhouette is about (or soon after a probe), outside cutscenes
@@ -2625,7 +2718,7 @@ end)()
     local function bossList()
         local out = {}
         for _, n in ipairs(wx().npcList and wx().npcList() or {}) do
-            local nm = valid(n) and (OK.nameOf(n) or "") or ""
+            local nm = valid(n) and (OK.shortName(n:GetClass()) or "") or ""
             if nm:find("Boss", 1, true) or nm:find("Roboprez", 1, true) or nm:find("Silhouette", 1, true) or nm:find("Armquist", 1, true) or nm:find("PowerSuit", 1, true) then out[#out + 1] = n end
         end
         return out
@@ -2639,7 +2732,7 @@ end)()
             if f then f:write(os.date("%H:%M:%S") .. "  " .. line .. "\n"); f:close() end
         end)
     end
-    OK.addTickJob("bossRecorder", 1.0, function()
+    OK.addTickJob("bossRecorder", CFG.BOSS_RECORDER_EVERY or 2.0, function()
         if CFG.BOSS_RECORDER == false or not state.inLiveMap then return end
         local bosses = bossList()
         if #bosses == 0 then return end
@@ -2651,6 +2744,10 @@ end)()
             for _ = 1, 3 do
                 if not valid(o) then return nil end
                 if keys[OK.keyOf(o)] then return o end
+                -- (Robo-Prez's wreck in Silhouette's fight fires the red wave: any Robo-Prez piece counts)
+                local cn = ""
+                pcall(function() cn = OK.shortName(o:GetClass()) or "" end)
+                if cn:find("Roboprez", 1, true) or cn:find("RBP", 1, true) then return o end
                 local o2 = nil
                 pcall(function() o2 = o:GetOwner() end)
                 o = o2
