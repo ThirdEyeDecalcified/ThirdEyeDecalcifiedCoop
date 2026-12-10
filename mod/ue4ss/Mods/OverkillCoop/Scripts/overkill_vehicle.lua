@@ -37,12 +37,43 @@ local function ground(x, y, z, skip)
         local hit = {}
         local ign = {}
         if skip then ign = { skip } end
-        local okT = KSL:LineTraceSingle(OK.getWorld(), { X = x, Y = y, Z = z + 400 }, { X = x, Y = y, Z = z - 3000 }, 0, false, ign, 0, hit, true,
-            { R = 0, G = 0, B = 0, A = 0 }, { R = 0, G = 0, B = 0, A = 0 }, 0)
+        -- (the ground only - the world's fixed things, never people: driving over someone
+        -- read them as a kerb and threw the car into the air)
+        local okT = false
+        if CFG.CAR_GROUND_STATIC ~= false then
+            local okC, r2 = pcall(function() return KSL:LineTraceSingleForObjects(OK.getWorld(), { X = x, Y = y, Z = z + 400 }, { X = x, Y = y, Z = z - 3000 }, { 0 }, false, ign, 0, hit, true,
+                { R = 0, G = 0, B = 0, A = 0 }, { R = 0, G = 0, B = 0, A = 0 }, 0) end)
+            okT = okC and r2 == true
+        end
+        if not okT then
+            hit = {}
+            okT = KSL:LineTraceSingle(OK.getWorld(), { X = x, Y = y, Z = z + 400 }, { X = x, Y = y, Z = z - 3000 }, 0, false, ign, 0, hit, true,
+                { R = 0, G = 0, B = 0, A = 0 }, { R = 0, G = 0, B = 0, A = 0 }, 0)
+        end
         local hp = hit.ImpactPoint or hit.Location
         if okT and hp and type(hp.Z) == "number" then g = hp.Z; nrm = hit.ImpactNormal end
     end)
     return g, nrm
+end
+
+-- an actor's own parts of a kind: its own list first, every part of that kind in the world
+-- (owner checked) only if that comes back empty
+local compsHow = nil
+local function compsOf(a, cpath, short)
+    local out = {}
+    local cls = StaticFindObject(cpath)
+    if not (valid(a) and valid(cls)) then return out end
+    local ok, arr = pcall(function() return a:K2_GetComponentsByClass(cls) end)
+    if ok and arr then out = OK.arrayToList(arr) or {} end
+    if #out == 0 then
+        for _, c in ipairs(FindAllOf(short) or {}) do
+            local o = nil
+            pcall(function() o = c:GetOwner() end)
+            if valid(o) and OK.keyOf(o) == OK.keyOf(a) then out[#out + 1] = c end
+        end
+        if not compsHow then compsHow = "world list"; vlog("parts read from the world list (the actor's own list came back empty)") end
+    elseif not compsHow then compsHow = "own list" end
+    return out
 end
 
 local function isVehicle(a)
@@ -117,6 +148,7 @@ local function drive(car, dt, steer, gas, brake)
     local G = CFG.CAR_GRAVITY or 1600
     -- (the ground's own climb under the wheels this frame)
     local gv = dt > 0 and (floor - l.Z) / dt or 0
+    if math.abs(floor - l.Z) > math.max(CFG.CAR_KERB or 9, math.abs(car.speed) * dt * (CFG.CAR_RAMP_SLOPE or 0.45)) then gv = 0 end   -- (a kerb: up or down it at once, no flight from it)
     -- over a crest or off a ramp: when the ground drops away faster than gravity could pull the
     -- car down after it, the car keeps its climb and leaves the ground
     if not car.air and car.vz > (CFG.CAR_LAUNCH_MIN or 260) and gv < car.vz - G * dt * 2.5 and math.abs(car.speed) > (CFG.CAR_LAUNCH_SPEED or 1100) then
@@ -164,7 +196,7 @@ local function drive(car, dt, steer, gas, brake)
     end
     car.pitch, car.roll = pitch, roll
     pcall(function() v:K2_SetActorRotation({ Pitch = pitch, Yaw = car.yaw, Roll = roll }, false) end)
-    pcall(spinWheels, car, dt)
+    if not car.tank or CFG.TANK_WHEELS == true then pcall(spinWheels, car, dt) end
     -- people in the way are run over: knocked flying and hurt with the speed
     if car.runOver and math.abs(car.speed) > (CFG.RUNOVER_SPEED or 300) and state.wx and state.wx.npcList then
         car.hitAt = car.hitAt or {}
@@ -355,10 +387,39 @@ local function enter(i, pc, pawn)
     vlog("P%d %s: %d wheel(s) to turn%s", i, short(v:GetClass()), #car.wheels, #car.wheels > 0 and (" (" .. car.wheels[1].name .. "...)") or "")
     driving[i] = { car = car, cam = valid(cam) and cam or nil, pc = pc, pawn = pawn, yaw = car.yaw, pitch = -12, fireAt = 0, ticks = ticks, quiet = quiet, turret = turret }
     if car.tank then vlog("P%d tank: %d of its parts quietened, turret bone %s", i, #quiet, tostring(turret)) end
+    -- the driver's view for this vehicle: a little behind its steering wheel at eye height
+    -- (each car's own), or from its size if it has no steering-wheel bone
+    pcall(function()
+        local m = v.m_pMesh
+        local cl, yaw = locOf(v), math.rad(car.yaw)
+        local found, how = nil, nil
+        for b = 0, m:GetNumBones() - 1 do
+            local nm = m:GetBoneName(b):ToString()
+            local l = nm:lower()
+            if not found and (l:find("steer") or l:find("seat") or l:find("driver")) and not l:find("wheel_jnt") then
+                local wp = m:GetSocketLocation(FName(nm))
+                if wp and (wp.X ~= 0 or wp.Y ~= 0) then found, how = wp, nm end
+            end
+        end
+        if found then
+            local dx, dy = found.X - cl.X, found.Y - cl.Y
+            local lx = dx * math.cos(-yaw) - dy * math.sin(-yaw)
+            local ly = dx * math.sin(-yaw) + dy * math.cos(-yaw)
+            local isSeat = how:lower():find("seat") ~= nil
+            driving[i].fpLocal = { X = lx - (isSeat and 0 or (CFG.FP_BEHIND_WHEEL or 40)), Y = ly, Z = found.Z - cl.Z + (isSeat and (CFG.FP_EYE_OVER_SEAT or 75) or (CFG.FP_EYE_OVER_WHEEL or 45)) }
+        else
+            local b = m.SkeletalMesh:GetBounds()
+            local o, e = b.Origin, b.BoxExtent
+            driving[i].fpLocal = { X = o.X + e.X * 0.02, Y = -e.Y * 0.35, Z = o.Z + e.Z * 0.62 }
+            how = "its size"
+        end
+        local f = driving[i].fpLocal
+        vlog("P%d driver's view from %s (%.0f forward, %.0f across, %.0f up)", i, tostring(how), f.X, f.Y, f.Z)
+    end)
     -- (what it sounds like: its sound parts, once - something kept looping while driving)
     pcall(function()
         local names = {}
-        for _, c in ipairs(OK.arrayToList(v:K2_GetComponentsByClass(StaticFindObject("/Script/Engine.AudioComponent"))) or {}) do
+        for _, c in ipairs(compsOf(v, "/Script/Engine.AudioComponent", "AudioComponent")) do
             local snd, playing = nil, false
             pcall(function() snd = c.Sound end)
             pcall(function() playing = c:IsPlaying() end)
@@ -595,7 +656,7 @@ OK.addTickJob("vehiclePilot", 0.0, function()
                             pcall(function() for _, w in ipairs(OK.arrayToList(d.pawn.m_pEquipmentManagerComponent.m_aWeaponList) or {}) do if valid(w) then owners[#owners + 1] = w end end end)
                             local stopped = {}
                             for _, o in ipairs(owners) do
-                                for _, c in ipairs(OK.arrayToList(o:K2_GetComponentsByClass(AC)) or {}) do
+                                for _, c in ipairs(compsOf(o, "/Script/Engine.AudioComponent", "AudioComponent")) do
                                     local playing = false
                                     pcall(function() playing = c:IsPlaying() end)
                                     if playing then
@@ -643,8 +704,13 @@ OK.addTickJob("vehiclePilot", 0.0, function()
                     end
                     -- camera behind, the right stick looks around
                     local lx, ly = axis(pc, "Gamepad_RightX"), axis(pc, "Gamepad_RightY")
-                    d.look = (d.look or 0) + lx * 120 * dt
-                    if math.abs(lx) < 0.1 then d.look = d.look * (1 - math.min(1, 2 * dt)) end
+                    if d.car.tank then
+                        d.aimYaw = (d.aimYaw or d.car.yaw) + lx * (CFG.TANK_AIM_SPEED or 90) * dt
+                        d.look = ((d.aimYaw - d.car.yaw + 540) % 360) - 180
+                    else
+                        d.look = (d.look or 0) + lx * 120 * dt
+                        if math.abs(lx) < 0.1 then d.look = d.look * (1 - math.min(1, 2 * dt)) end
+                    end
                     d.pitch = math.max(-45, math.min(10, d.pitch - ly * 60 * dt * (CFG.VEHICLE_LOOK_INVERT and -1 or 1)))
                     d.btn = d.btn or {}
                     local function tap(k) local on = down(pc, k); local e2 = on and not d.btn[k]; d.btn[k] = on; return e2 end
@@ -677,6 +743,7 @@ OK.addTickJob("vehiclePilot", 0.0, function()
                         if d.fp then
                             local cy = math.rad(d.car.yaw)
                             local fwd, side, up = CFG.FP_FORWARD or (d.car.tank and 60 or -10), CFG.FP_SIDE or (d.car.tank and 0 or -40), CFG.FP_UP or (d.car.tank and 300 or 175)
+                            if d.fpLocal and not CFG.FP_UP then fwd, side, up = d.fpLocal.X, d.fpLocal.Y, d.fpLocal.Z end
                             camL = { X = c.X + math.cos(cy) * fwd - math.sin(cy) * side, Y = c.Y + math.sin(cy) * fwd + math.cos(cy) * side, Z = c.Z + up }
                         end
                         pcall(function() d.cam:K2_SetActorLocation(camL, false, {}, true) end)
@@ -685,11 +752,21 @@ OK.addTickJob("vehiclePilot", 0.0, function()
                     -- a tank: the turret turns with the view, the cannon fires its own shell where
                     -- the camera looks (from well out past the barrel: fired behind, it hit the tank)
                     if d.car.tank and c then
-                        local aimYaw = d.car.yaw + d.look
+                        -- the turret turns toward the aim at its own pace, and the shell leaves where
+                        -- the turret points (the head looked elsewhere)
+                        local want = d.car.yaw + d.look
+                        d.turYaw = d.turYaw or d.car.yaw
+                        local diff = ((want - d.turYaw + 540) % 360) - 180
+                        local stepT = (CFG.TANK_TURRET_SPEED or 140) * dt
+                        d.turYaw = d.turYaw + math.max(-stepT, math.min(stepT, diff))
+                        local aimYaw = d.turYaw
                         if d.turret then pcall(function()
-                            d.turretBase = d.turretBase or d.car.v.m_pMesh:GetBoneRotationByName(FName(d.turret), 0)
-                            local b0 = d.turretBase
-                            d.car.v.m_pMesh:SetBoneRotationByName(FName(d.turret), { Pitch = b0.Pitch, Yaw = b0.Yaw + d.look, Roll = b0.Roll }, 0)
+                            if not d.turretOff then
+                                local b0 = d.car.v.m_pMesh:GetBoneRotationByName(FName(d.turret), 0)
+                                d.turretOff = { P = b0.Pitch, Y = b0.Yaw - d.car.yaw, R = b0.Roll }
+                            end
+                            local o = d.turretOff
+                            d.car.v.m_pMesh:SetBoneRotationByName(FName(d.turret), { Pitch = d.car.pitch or 0, Yaw = aimYaw + o.Y, Roll = o.R }, 0)
                         end) end
                         local ay, ap = math.rad(aimYaw), math.rad(d.pitch + (CFG.TANK_AIM_UP or 12))
                         local dir = { X = math.cos(ay) * math.cos(ap), Y = math.sin(ay) * math.cos(ap), Z = math.sin(ap) }
@@ -716,7 +793,16 @@ OK.addTickJob("vehiclePilot", 0.0, function()
                             local cls = StaticFindObject("/Game/Blueprints/Projectiles/BP_ProjectileBullet_Tank.BP_ProjectileBullet_Tank_C")
                             if valid(cls) then
                                 local okF, pr = pcall(state.fireProjectile, cls, from, to, d.pawn, CFG.TANK_SHELL_SPEED or 6000, 0)
-                                if okF and pr then pcall(function() pr:K2_GetRootComponent():IgnoreActorWhenMoving(d.car.v, true) end) end
+                                if okF and pr then
+                                    pcall(function() pr:K2_GetRootComponent():IgnoreActorWhenMoving(d.car.v, true) end)
+                                    local last, t0s, tank, by = from, now, d.car.v, d.pawn
+                                    local function boom(at)
+                                        if state.wheelBlast then pcall(state.wheelBlast, at, by, CFG.TANK_BLAST_RADIUS or 750, OK.keyOf(tank)) end
+                                        if state.wheelBoom then pcall(state.wheelBoom, at, by) end
+                                    end
+                                    state.tankShells = state.tankShells or {}
+                                    state.tankShells[#state.tankShells + 1] = { pr = pr, last = last, t0 = t0s, boom = boom }
+                                end
                             elseif not d.noShell then d.noShell = true; vlog("the tank's shell isn't loaded") end
                         end
                     end
@@ -725,6 +811,27 @@ OK.addTickJob("vehiclePilot", 0.0, function()
         end
     end
 end)
+
+-- tank shells in flight: where one ends (hit, gone or after 4 s), its blast
+OK.addTickJob("tankShells", 0.0, function()
+    local list = state.tankShells
+    if not list or #list == 0 then return end
+    for k = #list, 1, -1 do
+        local e = list[k]
+        local gone = not valid(e.pr)
+        if not gone then
+            local okH, h = pcall(function() return e.pr.bHidden end)
+            gone = okH and h == true
+            local l = locOf(e.pr)
+            if l then e.last = l end
+        end
+        if gone or os.clock() - e.t0 > 4 then
+            table.remove(list, k)
+            pcall(e.boom, e.last)
+        end
+    end
+end)
+OK.onWorldChange(function() state.tankShells = {} end)
 
 ------------------------------------------------------------------------------------------
 -- Driving unseen: while a player drives, the people around don't count them (the game's

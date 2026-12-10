@@ -58,7 +58,7 @@ default("TETHER_REEL", 1100)          -- Psychic Tether: how fast the rope short
 default("TETHER_SECONDS", 8)          -- Psychic Tether: longest swing before it lets go
 default("SENTRY_SCALE", 0.8)           -- Sentry Probe: size of the Orthopox drone model
 default("SENTRY_YAW", 0)              -- Sentry Probe: turn the model if it faces sideways (90, 180, -90)
-default("SENTRY_SECONDS", 25)         -- Sentry Probe: seconds it stays
+default("SENTRY_SECONDS", 50)         -- Sentry Probe: seconds it stays
 default("SENTRY_RANGE", 1500)
 default("SENTRY_DAMAGE", 15)
 default("SENTRY_ZAP_SLICE", 0.12)     -- Sentry Probe: share of a person's health each zap takes (every 0.5 s)
@@ -2021,6 +2021,7 @@ state.borrowAnim = borrowAnim
 OK.onWorldChange(function() borrowing = {}; maleBody = nil end)
 end
 local function runAway(n, from, seconds)
+    if state.guards and state.guards[OK.keyOf(n)] then return end
     local t0 = os.clock()
     addJob("runAway", function()
         if not valid(n) or os.clock() - t0 > seconds or (state.deadChar and state.deadChar(n)) then return false end
@@ -2056,6 +2057,7 @@ local function runAway(n, from, seconds)
 end
 state.runAway = runAway
 local function makeCoward(n)
+    if state.guards and state.guards[OK.keyOf(n)] then return false end
     local ok = pcall(function() n:ForceCoward() end)
     if not ok then ok = pcall(function() n:ForceCoward(true) end) end
     if not state.cowardLogged then state.cowardLogged = true; wlog("make someone flee (ForceCoward): %s", tostring(ok)) end
@@ -7162,12 +7164,7 @@ end)()
                             local endKind = (kind == "ruralfemale" or kind == "farmerswife") and "female" or kind
                             local VOEND = "/Game/Audio/Cues/VO/v_behav_zappedend_" .. endKind .. "_cue.v_behav_zappedend_" .. endKind .. "_cue"
                             pcall(playSound, VO, locOf(t), 1.0)
-                            local cryAt = os.clock() + 1.4
-                            addJob("ballCry", function()
-                                if not valid(t) then return false end
-                                if os.clock() >= cryAt then cryAt = os.clock() + 1.4; pcall(playSound, VO, locOf(t), 1.0) end
-                                return os.clock() - f0 < fsecs - 0.3
-                            end, function() if valid(t) then pcall(playSound, VOEND, locOf(t), 1.0) end end)
+                            after(math.max(0.5, fsecs - 0.3), function() if valid(t) then pcall(playSound, VOEND, locOf(t), 0.9) end end)
                         end
                     else
                         hurt(t, CFG.BALL_LIGHTNING_CAR_DAMAGE or 120, pawn)
@@ -7665,7 +7662,8 @@ end)()
         get = function() return state.droneHoloPick or "Off" end,
         set = function(v) state.droneHoloPick = v; wlog("Trainer: drone hologram %s", v) end }
     state.holoWomanLook = state.holoWomanLook or "All hologram"
-    state.trainerExtras[#state.trainerExtras + 1] = { key = "x_holowoman", page = 10,
+    state.holoWomanLook = "All hologram"
+    ;(function(e) end)({ key = "x_holowoman", page = 10,
         label = "Drone hologram woman's look", options = { "All hologram", "Clothes real, the rest hologram" },
         get = function() return state.holoWomanLook end,
         set = function(v)
@@ -7673,7 +7671,7 @@ end)()
             -- (made again with the new look)
             if state.droneHoloPick == "Woman (random)" then state.droneHoloPick = "Off"; OK.later(0.6, "holoRemake", function() state.droneHoloPick = "Woman (random)" end) end
             wlog("Trainer: drone hologram woman: %s", v)
-        end }
+        end })
     OK.addTickJob("droneHolo", 0.25, function()
         for i, pc in ipairs(controllers()) do
             local p = P[i]
@@ -8327,6 +8325,7 @@ end)()
         pcall(function() a:HandleObjectChanged(FName("BEAM_TARGET_ACTOR"), n) end)
         if head then pcall(function() a:HandleVectorChanged(FName("PSY TARGET LOCATION"), head) end) end
         local okT = pcall(function() a:TriggerEffect() end)
+        local cst = {}   -- (the chain's own numbers, kept on the Lua side)
         -- (in the power's own colour: the chain's material and its two lights; the game's is green)
         local function tint()
             if not col or CFG.MIND_REAL_CHAIN_TINT == false then return end
@@ -8395,8 +8394,44 @@ end)()
                         state.chainBeamLen = len
                         wlog("Mind chain: its beam model is %.0f long (%s)", len, OK.shortName(beam.StaticMesh) or "?")
                     end
-                    local s3 = beam:K2_GetComponentScale()
-                    beam:SetWorldScale3D({ X = d / state.chainBeamLen, Y = s3.Y, Z = s3.Z })
+                    -- (thinner than the game draws it: it looked too big at this length)
+                    cst.S0 = cst.S0 or beam:K2_GetComponentScale()
+                    local th = CFG.MIND_CHAIN_THIN or 0.4
+                    beam:SetWorldScale3D({ X = d / state.chainBeamLen, Y = cst.S0.Y * th, Z = cst.S0.Z * th })
+                    -- (its material bends it out in an arc: the bend and width numbers turned down,
+                    -- found by name once and logged)
+                    if not cst.bendDone then
+                        cst.bendDone = true
+                        local mi = beam:GetMaterial(0)
+                        local base = mi
+                        for _ = 1, 6 do
+                            local okP, par = pcall(function() return base.Parent end)
+                            if okP and valid(par) then base = par else break end
+                        end
+                        local names = {}
+                        local bp = OK.nameOf(base):match("(/%S+)$") or ""
+                        for k3 = 0, 30 do
+                            local ex = StaticFindObject(bp .. ":MaterialExpressionScalarParameter_" .. k3)
+                            if valid(ex) then pcall(function() names[#names + 1] = ex.ParameterName:ToString() end) end
+                        end
+                        if not state.chainParamsLogged then state.chainParamsLogged = true; wlog("Mind chain: its material %s, numbers: %s", OK.shortName(base) or "?", table.concat(names, ", ")) end
+                        cst.params = names
+                    end
+                    for _, pn in ipairs(cst.params or {}) do
+                        local l2 = pn:lower()
+                        local k4 = nil
+                        if l2:find("bend") or l2:find("curv") or l2:find("arc") or l2:find("sag") or l2:find("amplitude") or l2:find("wave") or l2:find("offset") or l2:find("noise") then k4 = CFG.MIND_CHAIN_BEND or 0.15
+                        elseif l2:find("width") or l2:find("thick") or l2:find("radius") or l2:find("size") then k4 = CFG.MIND_CHAIN_THIN or 0.4 end
+                        if k4 then
+                            for _, mi2 in ipairs({ beam:GetMaterial(0), a.dyn_beam_material }) do
+                                if valid(mi2) then pcall(function()
+                                    cst.P0 = cst.P0 or {}
+                                    if cst.P0[pn] == nil then cst.P0[pn] = mi2:K2_GetScalarParameterValue(FName(pn)) end
+                                    mi2:SetScalarParameterValue(FName(pn), (cst.P0[pn] or 0) * k4)
+                                end) end
+                            end
+                        end
+                    end
                 end) end
             end
             pcall(function() if not a.m_bIsBeamActive then a.m_bIsBeamActive = true end end)
@@ -8627,7 +8662,7 @@ end)()
     mark = function(n, power, seconds)
         local r = plainMark(n, power, seconds)
         local ctx = state.castCtx
-        if ctx and os.clock() - ctx.at < 0.35 and ctx.links < (CFG.MIND_LINK_MAX or 3) and power ~= "Smitten" then
+        if ctx and os.clock() - ctx.at < 0.35 and ctx.links < (CFG.MIND_LINK_MAX or 3) and power ~= "Smitten" and power ~= "Furon Sentry Probe" and (ctx.power or "") ~= "Furon Sentry Probe" then
             ctx.links = ctx.links + 1
             pcall(linkLook, ctx, n, ctx.power or power)
         end
@@ -10788,6 +10823,7 @@ end)()
     state.wheelGoLimp = function(n) return goLimp(n) end
     state.wheelFling = function(a, v, car) return fling(a, v, car) end
     state.wheelBoom = function(at, by) return gameExplosion(at, by) end
+    state.wheelBlast = function(at, by, radius, skipKey) return blast(at, by, radius, skipKey) end
     state.wheelCars = function() return carList() end
 
     -- Trainer > Combat & Powers: which gun powers are on the wheel
