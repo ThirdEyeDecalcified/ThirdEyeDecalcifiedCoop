@@ -10677,10 +10677,22 @@ log("Keys: Ctrl+Y add Player 2 | Ctrl+I remove Player 2 | Ctrl+T bring P2 to P1 
             if valid(pw) then
                 now[keyOf(pw)] = true
                 if not godOn[keyOf(pw)] then godOn[keyOf(pw)] = pw end
+                -- Silhouette's nasal probe ends once it has drained enough from him: with no
+                -- damage taken it never could, and he stayed probed for good. While probed he
+                -- takes the drain (kept from going down), and is filled up again after.
+                local probed = false
+                pcall(function() probed = pw.m_bIsNasalProbed == true end)
+                if probed and CFG.GOD_LETS_PROBE_DRAIN ~= false then
+                    pcall(function() pw.bCanBeDamaged = true end)
+                    if not state.godProbeLogged then state.godProbeLogged = true; log("Trainer: god mode lets Silhouette's probe drain (so it can end), never down to 0") end
+                    local hp = stat(pw, "m_pHealthStat")
+                    if hp and (ratioOf(hp) or 1) < (CFG.GOD_PROBE_FLOOR or 0.25) then fillStat(hp, CFG.GOD_PROBE_FLOOR or 0.25) end
+                else
                 pcall(function() pw.bCanBeDamaged = false end)
                 local sh, hp = stat(pw, "m_pShieldStat"), stat(pw, "m_pHealthStat")
                 if sh and (ratioOf(sh) or 1) < 0.999 then fillStat(sh, 1.0) end
                 if hp and (ratioOf(hp) or 1) < 0.999 then fillStat(hp, 1.0) end
+                end
             end
         end
         for k, pw in pairs(godOn) do

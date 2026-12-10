@@ -2533,7 +2533,7 @@ end)()
                         if act and valid(o) and OK.keyOf(o) == pk then
                             local tn = "?"
                             pcall(function() tn = OK.shortName(c.Template) or OK.shortName(c.Asset) or OK.shortName(c.Sound) or "?" end)
-                            on[#on + 1] = tn
+                            if tn ~= "?" and tn ~= "<invalid>" then on[#on + 1] = tn end
                         end
                     end
                 end
