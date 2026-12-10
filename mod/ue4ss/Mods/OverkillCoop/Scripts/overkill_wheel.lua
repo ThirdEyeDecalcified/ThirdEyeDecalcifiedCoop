@@ -7922,6 +7922,14 @@ end)()
     -- The mind-link's lightning look (the game's link beam and its material) from Crypto's
     -- left hand to a point, kept up until stopFn says so: the Psychic Tether's rope
     state.linkToPoint = function(pawn, pointFn, col, stopFn)
+        -- (his left hand up for as long as the line holds: a web from his hand)
+        if CFG.TETHER_HAND ~= false and state.mindHandOn and valid(pawn) then
+            pcall(state.mindHandOn, pawn)
+            addJob("tetherHand", function()
+                if not valid(pawn) or (stopFn and stopFn()) then return false end
+                return true
+            end, function() if state.mindHandOff then pcall(state.mindHandOff, pawn) end end)
+        end
         -- (the straight glowing line the mind chains use, white: the game's link model curled
         -- and swung about over long distances)
         if CFG.TETHER_STRAIGHT ~= false then
@@ -8140,6 +8148,46 @@ end)()
         if not state.handAnimLogged then state.handAnimLogged = true; wlog("Mind hand: %s on slot %s: %s", OK.shortName(anim) or "?", handSlot, ok and "playing" or "wouldn't play") end
         return ok
     end
+    state.mindHandOn = function(pawn) return handAnim(pawn, 600) end
+    state.mindHandOff = function(pawn)
+        local key = OK.keyOf(pawn)
+        local e = state.handMont and state.handMont[key]
+        if e then
+            pcall(function() pawn.Mesh:GetAnimInstance():Montage_Stop(0.25, e.m) end)
+            state.handMont[key] = nil
+        end
+    end
+    -- (once: how many of Crypto's bones share a name with a person's: whether a person's arm
+    -- moves could ever be copied onto him)
+    OK.later(20, "cryptoBones", function() pcall(function()
+        local pawn = getPawn(OK.player1Controller())
+        local man = nil
+        for _, m in ipairs(npcList()) do
+            local cn = valid(m) and OK.nameOf(m:GetClass()) or ""
+            if cn:find("Male", 1, true) and not cn:find("Female", 1, true) then man = m break end
+        end
+        if not (valid(pawn) and valid(man)) then wlog("Crypto's bones: no person near to compare with") return end
+        local function bones(mesh)
+            local out, list = {}, {}
+            local nb = mesh:GetNumBones()
+            for b = 0, nb - 1 do local nm = mesh:GetBoneName(b):ToString(); out[nm] = true; list[#list + 1] = nm end
+            return out, list
+        end
+        local cset, clist = bones(pawn.Mesh)
+        local hset, hlist = bones(man.Mesh)
+        local same, armSame, arm = {}, {}, {}
+        for _, nm in ipairs(clist) do if hset[nm] then same[#same + 1] = nm end end
+        for _, nm in ipairs(hlist) do
+            local l = nm:lower()
+            if l:find("arm") or l:find("hand") or l:find("clavicle") or l:find("shoulder") or l:find("elbow") then
+                arm[#arm + 1] = nm
+                if cset[nm] then armSame[#armSame + 1] = nm end
+            end
+        end
+        wlog("Crypto's bones: %d (a person %d), %d share a name; arm bones shared %d of %d: %s", #clist, #hlist, #same, #armSame, #arm, table.concat(armSame, ", "))
+        wlog("Crypto's bone names: %s", table.concat(clist, ", "))
+        wlog("A person's bone names: %s", table.concat(hlist, ", "))
+    end) end)
     -- THE GAME'S OWN CHAIN: its mind-link actor (BP_PSI_Link, the lightning rope the real
     -- powers draw) made at his left hand and told its target, held for the link's length
     local function realChain(pawn, n, secs)
