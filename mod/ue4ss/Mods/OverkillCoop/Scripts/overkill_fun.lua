@@ -2941,6 +2941,29 @@ end)()
         return string.format("weapon slots %d %s | weapons %s | in hand %s", #slots, table.concat(slots, " "),
             #list > 0 and table.concat(list, ", ") or "none", #cur > 0 and table.concat(cur, ", ") or "none")
     end
+    local handSock = {}
+    state.npcHandSocket = function(n)
+        local skel = "?"
+        pcall(function() skel = OK.keyOf(n.Mesh.SkeletalMesh.Skeleton) end)
+        if handSock[skel] then return handSock[skel] end
+        -- someone of the same build already holding a gun: where it sits
+        for _, w in ipairs(FindAllOf("BFGWeapon") or {}) do
+            local par, sk2, sn = nil, nil, nil
+            pcall(function() par = w:GetAttachParentActor() end)
+            pcall(function() sk2 = OK.keyOf(par.Mesh.SkeletalMesh.Skeleton) end)
+            pcall(function() sn = w:GetAttachParentSocketName():ToString() end)
+            if valid(par) and sk2 == skel and sn and sn ~= "None" and not OK.nameOf(par):find("Player", 1, true) then
+                handSock[skel] = sn
+                flog("Guns for people: hand point learned from %s: %s", OK.shortName(par:GetClass()) or "?", sn)
+                return sn
+            end
+        end
+        for _, sn in ipairs(CFG.NPC_HAND_SOCKETS or { "WeaponSocket", "weapon_r", "RightHandSocket", "r_hand_item_01_01SHJntSocket", "r_hand_weapon", "hand_r" }) do
+            local ok, has = pcall(function() return n.Mesh:DoesSocketExist(FName(sn)) end)
+            if ok and has then handSock[skel] = sn; return sn end
+        end
+        return nil
+    end
     state.giveNpcGun = function(n, label)
         if not valid(n) or not label or label == "Off" or label == "None (as made)" then return false end
         local who = OK.shortName(n:GetClass()) or "?"
@@ -2967,8 +2990,20 @@ end)()
         pcall(function() w.Instigator = n end)
         local added = pcall(function() local arr = eq.m_aWeaponList; arr[arr:GetArrayNum() + 1] = w end)
         local okE = pcall(function() eq:RequestWeaponEquipped(w) end)
+        -- (the game marks it equipped, but the hand is filled by an equip animation the person
+        -- never plays: the gun is put in the hand here, at the same hand point as anyone's
+        -- gun already in hand, and whatever they held before is put away)
+        local sock = state.npcHandSocket and state.npcHandSocket(n) or nil
+        for _, old in ipairs(OK.arrayToList(eq.m_aWeaponList) or {}) do
+            if valid(old) and OK.keyOf(old) ~= OK.keyOf(w) then pcall(function() old:SetActorHiddenInGame(true) end) end
+        end
+        pcall(function() w:SetActorHiddenInGame(false) end)
+        local okA = sock and pcall(function() w:K2_AttachToComponent(n.Mesh, FName(sock), 2, 2, 1, false) end)
+        pcall(function() eq:OnWeaponVisibile(cls) end)
+        pcall(function() eq:OnWeaponReady(cls) end)
         local par = nil
         pcall(function() par = w:GetAttachParentActor() end)
+        if not state.gunSockLogged then state.gunSockLogged = true; flog("Guns for people: hand point %s (%s)", tostring(sock), okA and "attached" or "not attached") end
         flog("Guns for people: %s given %s | before: %s | added to list %s, equip asked %s, in their hands %s | after: %s",
             who, name, before, tostring(added), tostring(okE), (valid(par) and OK.keyOf(par) == OK.keyOf(n)) and "yes" or "no", state.npcGunReport(n))
         return true
@@ -3077,7 +3112,8 @@ end)()
         local k = OK.keyOf(b)
         return (state.isPuppet and state.isPuppet(b)) or (state.guards and state.guards[k] ~= nil)
     end
-    OK.addTickJob("silhouetteHurtsPeople", 0.1, function()
+    local SHOTS = { "BP_Projectile_NasalProbe_C", "BP_ProjectileBullet_AtomizerBeam_C", "BP_Projectile_Beam_Shockomator_C", "BP_Projectile_BossAOE_ParticleExploder_C" }
+    OK.addTickJob("silhouetteHurtsPeople", 0.2, function()
         if CFG.SILHOUETTE_HURTS_PEOPLE == false or not state.gameDamage then return end
         local sils = {}
         for _, b in ipairs(FindAllOf("BP_Character_Enemy_BossSilhouette_C") or {}) do
@@ -3092,7 +3128,27 @@ end)()
         end
         local players = {}
         for _, pc in ipairs(controllers()) do local pw = getPawn(pc); if valid(pw) then players[OK.keyOf(pw)] = true end end
-        for _, pr in ipairs(FindAllOf("BFGProjectile") or {}) do
+        -- (only her own kinds of shot: looking through every shot in the world and every person
+        -- for each one cost most of a second each second, and the frame rate fell apart)
+        local shots = {}
+        for _, cn in ipairs(SHOTS) do for _, pr in ipairs(FindAllOf(cn) or {}) do shots[#shots + 1] = pr end end
+        if #shots > (CFG.SIL_SHOTS_MAX or 40) then
+            -- (her probe shots never go away: only the newest ones count)
+            local keep = {}
+            for k = #shots - (CFG.SIL_SHOTS_MAX or 40) + 1, #shots do keep[#keep + 1] = shots[k] end
+            shots = keep
+        end
+        if not state.silPeopleAt or now >= state.silPeopleAt then
+            state.silPeopleAt = now + 1
+            state.silPeople = {}
+            local bl0 = nil
+            for _, b in pairs(sils) do bl0 = locOf(b) break end
+            for _, n in ipairs(wx().npcList and wx().npcList() or {}) do
+                local nl = valid(n) and locOf(n)
+                if nl and bl0 and dist2(nl, bl0) < (CFG.SIL_PEOPLE_RANGE or 6000) ^ 2 then state.silPeople[#state.silPeople + 1] = n end
+            end
+        end
+        for _, pr in ipairs(shots) do
             if valid(pr) then
                 local o = nil
                 pcall(function() o = pr:GetOwner() end)
@@ -3100,7 +3156,7 @@ end)()
                 local b = valid(o) and sils[OK.keyOf(o)] or nil
                 local kind = b and kindOf(OK.shortName(pr:GetClass()) or "") or nil
                 if kind then
-                    people = people or (wx().npcList and wx().npcList() or {})
+                    people = state.silPeople or {}
                     local pl = locOf(pr)
                     local bl = locOf(b)
                     local beam = kind == "Shockomator"
