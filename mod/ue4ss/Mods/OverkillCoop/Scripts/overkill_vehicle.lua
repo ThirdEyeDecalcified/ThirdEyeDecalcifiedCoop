@@ -132,11 +132,20 @@ local function drive(car, dt, steer, gas, brake)
                     and (not car.hitAt[k] or os.clock() - car.hitAt[k] > 1.5) then
                     car.hitAt[k] = os.clock()
                     local sp = math.abs(car.speed)
+                    -- (thrown well clear of the car, a little off to the side they were on, up
+                    -- and over: the way a car sends people flying)
+                    local sideSign = (-dx * fy + dy * fx) >= 0 and 1 or -1
+                    local throw = (CFG.RUNOVER_THROW or 1.6)
+                    local vx = (fx * dir * 1.0 + -fy * sideSign * 0.35) * sp * throw
+                    local vy = (fy * dir * 1.0 + fx * sideSign * 0.35) * sp * throw
                     pcall(function() n:OnPKPickUp() end)
                     pcall(function() n:OnPKDrop() end)
-                    pcall(function() n:LaunchCharacter({ X = fx * dir * sp * 0.9, Y = fy * dir * sp * 0.9, Z = 250 + sp * 0.25 }, true, true) end)
+                    pcall(function() n:LaunchCharacter({ X = vx, Y = vy, Z = 400 + sp * 0.45 }, true, true) end)
+                    -- (ragdolled bodies take a push on their physics too)
+                    pcall(function() n.Mesh:AddImpulse({ X = vx * 60, Y = vy * 60, Z = (400 + sp * 0.45) * 60 }, FName("None"), false) end)
                     if state.gameDamage then pcall(state.gameDamage, n, sp * (CFG.RUNOVER_DAMAGE or 0.08), car.driver) end
-                    car.speed = car.speed * (car.tank and 0.97 or 0.85)
+                    car.speed = car.speed * (car.tank and 0.995 or (CFG.RUNOVER_SLOW or 0.97))
+                    car.ranOver = os.clock()
                 end
             end
         end
@@ -201,6 +210,7 @@ local function leave(i)
         if valid(d.pc) then pcall(function() d.pc:SetViewTargetWithBlend(d.pawn, 0.3, 0, 0, false) end) end
     end
     if valid(d.cam) then pcall(function() d.cam:K2_DestroyActor() end) end
+    if state.vehicleUnseenOff then pcall(state.vehicleUnseenOff, i, d) end
     if state.setHudHidden then pcall(state.setHudHidden, i, false) end
     vlog("P%d got out of %s", i, valid(d.car.v) and short(d.car.v:GetClass()) or "the vehicle")
 end
@@ -337,6 +347,51 @@ OK.addTickJob("vehiclePilot", 0.0, function()
 end)
 
 ------------------------------------------------------------------------------------------
+-- Driving unseen: while a player drives, the people around don't count them (the game's
+-- own "invisible" state, as the trainer's "NPCs ignore you"), and the alert doesn't climb
+-- from just driving around. "Unless you run people over": running someone over lets the
+-- game raise it as normal for a while.
+------------------------------------------------------------------------------------------
+local stealth = { mode = "Hidden unless you run people over" }
+local function setUnseen(pawn, on)
+    local inv = OK.stat and OK.stat(pawn, "m_pIsInvisibleStat")
+    if inv then
+        pcall(function() inv:SetValue(on, true, true, false) end)
+        pcall(function() inv:SetValue(on) end)
+        pcall(function() inv.m_bValue = on end)
+    end
+    local ai = OK.subObj(pawn, "m_pAITargetComponent")
+    if ai then if on then pcall(function() ai:Deactivate() end) else pcall(function() ai:Activate(true) end) end end
+end
+local function alertMgr()
+    local gs = FindFirstOf("GameStateBase")
+    local ok, mgr = pcall(function() return gs:GetAlertSystemManager() end)
+    return ok and valid(mgr) and mgr or nil
+end
+OK.addTickJob("vehicleStealth", 0.25, function()
+    local any = false
+    for i, d in pairs(driving) do
+        any = true
+        local hide = stealth.mode ~= "Seen as normal"
+        local ranRecently = d.car.ranOver and os.clock() - d.car.ranOver < (CFG.RUNOVER_SEEN_FOR or 20)
+        if stealth.mode == "Hidden unless you run people over" and ranRecently then hide = false end
+        if hide ~= d.unseen then d.unseen = hide; pcall(setUnseen, d.pawn, hide); vlog("P%d driving %s", i, hide and "unseen" or "seen") end
+        -- the alert held where it was when they got in (it can still fall)
+        local mgr = alertMgr()
+        if mgr then
+            local okC, cur = pcall(function() return mgr:GetCurrentResponseLevelIndex() end)
+            if okC and type(cur) == "number" then
+                if d.level0 == nil then d.level0 = cur end
+                if hide and cur > d.level0 then pcall(function() mgr:SetResponseLevelIndex(d.level0, false) end) end
+                if cur < d.level0 then d.level0 = cur end
+            end
+        end
+    end
+    if not any then stealth.lastAny = false end
+end)
+state.vehicleUnseenOff = function(i, d) if d and d.unseen and valid(d.pawn) and state.trIgnore ~= "On" then pcall(setUnseen, d.pawn, false) end end
+
+------------------------------------------------------------------------------------------
 -- Traffic off the rules
 ------------------------------------------------------------------------------------------
 local traffic = { mode = "Normal" }
@@ -416,6 +471,9 @@ local function add(e) state.trainerExtras[#state.trainerExtras + 1] = e end
 add({ key = "v_pilot", page = 11, label = "TEST Vehicle pilot (Select + A or Ctrl+Shift+V by a car or tank)", options = { "Off", "On" },
     get = function() return pilot.mode end,
     set = function(v) pilot.mode = v; vlog("pilot %s", v) end })
+add({ key = "v_stealth", page = 11, label = "While driving, people see you", options = { "Hidden unless you run people over", "Hidden always", "Seen as normal" },
+    get = function() return stealth.mode end,
+    set = function(v) stealth.mode = v; vlog("while driving: %s", v) end })
 add({ key = "v_traffic", page = 11, label = "TEST Traffic off the rules (near the players)", options = { "Normal", "Drive anywhere (wander)", "Chase the players", "Ram the players" },
     get = function() return traffic.mode end,
     set = function(v) traffic.mode = v; traffic.logged = nil; vlog("traffic: %s", v) end })
