@@ -7662,6 +7662,44 @@ end)()
         get = function() return state.droneHoloPick or "Off" end,
         set = function(v) state.droneHoloPick = v; wlog("Trainer: drone hologram %s", v) end }
     state.holoWomanLook = state.holoWomanLook or "All hologram"
+    -- TEST: the mind chain dialled in live (Test page); each cast uses what's set
+    local function testRow(key, label, opts, getf, setf)
+        state.trainerExtras[#state.trainerExtras + 1] = { key = key, page = 15, label = label, options = opts, get = getf,
+            set = function(v) setf(v); wlog("Trainer: %s = %s", label, v) end }
+    end
+    local function numRow(key, label, cfgKey, opts, default)
+        testRow(key, label, opts, function()
+            local cur = CFG[cfgKey] or default
+            for _, o in ipairs(opts) do if math.abs((tonumber(o:match("^[%d%.]+")) or -1) - cur) < 1e-6 then return o end end
+            return opts[1]
+        end, function(v) CFG[cfgKey] = tonumber(v:match("^[%d%.]+")) end)
+    end
+    numRow("t_chainthin", "TEST Mind chain: thickness", "MIND_CHAIN_THIN", { "0.1", "0.2", "0.3", "0.4", "0.6", "0.8", "1.0 (game's own)" }, 0.4)
+    numRow("t_chainbend", "TEST Mind chain: bend", "MIND_CHAIN_BEND", { "0 (straight)", "0.05", "0.15", "0.3", "0.5", "1.0 (game's own)" }, 0.15)
+    numRow("t_chainsecs", "TEST Mind chain: how long it stays", "MIND_LINK_SECONDS", { "1.5 s", "3 s", "5 s", "10 s" }, 1.5)
+    testRow("t_chainend", "TEST Mind chain: lands on their", { "Head", "Neck", "Chest", "Pelvis" },
+        function() return ({ head = "Head", neck_01 = "Neck", spine_03 = "Chest", pelvis = "Pelvis" })[CFG.MIND_CHAIN_END or "head"] or "Head" end,
+        function(v) CFG.MIND_CHAIN_END = ({ Head = "head", Neck = "neck_01", Chest = "spine_03", Pelvis = "pelvis" })[v] or "head" end)
+    testRow("t_chainlay", "TEST Mind chain: laid out by", { "The mod (hand to target)", "The game itself" },
+        function() return CFG.MIND_CHAIN_STRETCH == false and "The game itself" or "The mod (hand to target)" end,
+        function(v) CFG.MIND_CHAIN_STRETCH = (v ~= "The game itself") end)
+    testRow("t_chainkind", "TEST Mind chain: which chain", { "Brain Extract", "Transmogrify", "Cortex Scan", "Plain line (the mod's)" },
+        function()
+            local c = CFG.MIND_CHAIN_CLASS or ""
+            if CFG.MIND_REAL_CHAIN == false then return "Plain line (the mod's)" end
+            if c:find("Transmog", 1, true) then return "Transmogrify" elseif c:find("CortexScan", 1, true) then return "Cortex Scan" end
+            return "Brain Extract"
+        end,
+        function(v)
+            CFG.MIND_REAL_CHAIN = v ~= "Plain line (the mod's)"
+            local P = { ["Brain Extract"] = "BrainExtract", ["Transmogrify"] = "Transmog", ["Cortex Scan"] = "CortexScan" }
+            local k = P[v]
+            if k then CFG.MIND_CHAIN_CLASS = "/Game/Blueprints/Weapon/PSI/BP_" .. k .. "_Link.BP_" .. k .. "_Link_C" end
+        end)
+    if state.bankAdd then
+        state.bankAdd("/Game/Blueprints/Weapon/PSI/BP_Transmog_Link.BP_Transmog_Link_C")
+        state.bankAdd("/Game/Blueprints/Weapon/PSI/BP_CortexScan_Link.BP_CortexScan_Link_C")
+    end
     state.holoWomanLook = "All hologram"
     ;(function(e) end)({ key = "x_holowoman", page = 10,
         label = "Drone hologram woman's look", options = { "All hologram", "Clothes real, the rest hologram" },
@@ -7929,7 +7967,9 @@ end)()
     end
     local function headPoint(n)
         local p1 = nil
-        pcall(function() p1 = n.Mesh:GetSocketLocation(FName("head")) end)
+        local sock = CFG.MIND_CHAIN_END or "head"
+        pcall(function() if sock ~= "head" and n.Mesh:DoesSocketExist(FName(sock)) then p1 = n.Mesh:GetSocketLocation(FName(sock)) end end)
+        if not p1 then pcall(function() p1 = n.Mesh:GetSocketLocation(FName("head")) end) end
         if not (p1 and (p1.X ~= 0 or p1.Y ~= 0)) then
             local l = locOf(n)
             p1 = l and { X = l.X, Y = l.Y, Z = l.Z + 60 } or nil
