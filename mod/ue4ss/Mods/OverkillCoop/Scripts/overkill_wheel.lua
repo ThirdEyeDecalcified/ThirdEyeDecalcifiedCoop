@@ -3251,6 +3251,8 @@ local function goBerserk(n, by, depth)
         for _ = 1, 8 do pick = vals[math.random(#vals)]; if pick ~= f then break end end
         pcall(function() n.m_faction = pick end)
     end
+    -- (TEST) a real gun handed out first, when the Test tab asks for it
+    if state.hystGunHook then pcall(state.hystGunHook, n) end
     -- unarmed people brawl (run at someone and swing); armed ones fight with their guns
     local armed = false
     pcall(function()

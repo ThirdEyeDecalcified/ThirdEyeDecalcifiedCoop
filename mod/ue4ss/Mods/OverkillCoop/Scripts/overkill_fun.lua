@@ -2872,3 +2872,179 @@ end)()
         return true
     end
 end)()
+
+------------------------------------------------------------------------------------------
+-- Guns for people (TEST): a real game gun put in a person's hands, the game's own way (made
+-- as theirs, added to their equipment, equipped). Used by the Riot Hysteria test and by the
+-- spawner ("Spawned people carry"). Each time, the log also says what the person had before:
+-- their equipment's weapon slots (what decides why the same kind of person is armed one time
+-- and not the next) and their weapon list.
+------------------------------------------------------------------------------------------
+;(function()
+    local GUNS = {
+        ["Shotgun (farmer)"] = "BP_Weapon_EnemyShotgun", ["Cop shotgun"] = "BP_Weapon_EnemyShotgun_Cop",
+        ["Pistol"] = "BP_Weapon_EnemyPistol", ["Rifle"] = "BP_Weapon_EnemySemiAutoRifle",
+        ["Tommy gun"] = "BP_Weapon_EnemyMajesticTommyGun", ["Revolver"] = "BP_Weapon_EnemyMajesticRevolver",
+        ["Alien-tech rifle"] = "BP_Weapon_EnemyMajesticAlienTechRifle", ["Alien-tech pistol"] = "BP_Weapon_EnemyMajesticAlienTechPistol",
+    }
+    local NAMES = { "Shotgun (farmer)", "Cop shotgun", "Pistol", "Rifle", "Tommy gun", "Revolver", "Alien-tech rifle", "Alien-tech pistol" }
+    local function gunClass(name)
+        local path = "/Game/Blueprints/Weapon/Enemies/" .. name .. "." .. name .. "_C"
+        local c = StaticFindObject(path)
+        if not valid(c) then
+            -- (one already in someone's hands)
+            for _, w in ipairs(FindAllOf(name .. "_C") or {}) do if valid(w) then pcall(function() c = w:GetClass() end) break end end
+        end
+        if not valid(c) then pcall(function() LoadAsset("/Game/Blueprints/Weapon/Enemies/" .. name) end); c = StaticFindObject(path) end
+        return valid(c) and c or nil, path
+    end
+    -- what the person carries now (the log's answer to "why armed this time")
+    state.npcGunReport = function(n)
+        local eq = subObj(n, "m_pEquipmentManagerComponent")
+        if not eq then return "no equipment part" end
+        local slots, list, cur = {}, {}, {}
+        pcall(function()
+            eq.m_aWeaponInfo:ForEach(function(_, e)
+                local info = e:get()
+                local parts = {}
+                for _, f in ipairs({ "m_pWeaponClass", "m_WeaponClass", "WeaponClass", "m_oWeaponClass" }) do
+                    local okV, v = pcall(function() return info[f] end)
+                    if okV and v ~= nil then
+                        local s = nil
+                        pcall(function() s = OK.shortName(v) end)
+                        if not s then pcall(function() s = v.AssetPathName:ToString() end) end
+                        if not s then pcall(function() s = v:ToString() end) end
+                        if s then parts[#parts + 1] = f .. "=" .. s end
+                    end
+                end
+                local okI, inst = pcall(function() return info.m_pWeaponInstance end)
+                parts[#parts + 1] = "made " .. ((okI and valid(inst)) and (OK.shortName(inst) or "yes") or "no")
+                slots[#slots + 1] = "[" .. table.concat(parts, " ") .. "]"
+            end)
+        end)
+        pcall(function() eq.m_aWeaponList:ForEach(function(_, e) local w = e:get(); if valid(w) then list[#list + 1] = OK.shortName(w) or "?" end end) end)
+        pcall(function() eq.m_apCurrentlyEquipWeapons:ForEach(function(_, e) local w = e:get(); if valid(w) then cur[#cur + 1] = OK.shortName(w) or "?" end end) end)
+        return string.format("weapon slots %d %s | weapons %s | in hand %s", #slots, table.concat(slots, " "),
+            #list > 0 and table.concat(list, ", ") or "none", #cur > 0 and table.concat(cur, ", ") or "none")
+    end
+    state.giveNpcGun = function(n, label)
+        if not valid(n) or not label or label == "Off" or label == "None (as made)" then return false end
+        local who = OK.shortName(n:GetClass()) or "?"
+        local before = state.npcGunReport(n)
+        local eq = subObj(n, "m_pEquipmentManagerComponent")
+        if not eq then flog("Guns for people: %s has no equipment part (can't hold a gun)", who) return false end
+        local name = GUNS[label]
+        if label == "Their own (if they have a slot)" then
+            -- (a weapon slot with nothing made in it: the game's own equip from the first slot)
+            local okR = pcall(function() eq:RequestFirstWeaponEquipped(0, false) end)
+            flog("Guns for people: %s before: %s | first slot equipped: %s | after: %s", who, before, tostring(okR), state.npcGunReport(n))
+            return okR
+        end
+        local cls, path = gunClass(name)
+        if not cls then flog("Guns for people: %s isn't loaded (%s)", name, path) return false end
+        local xf = { Rotation = { X = 0, Y = 0, Z = 0, W = 1 }, Translation = locOf(n) or { X = 0, Y = 0, Z = 0 }, Scale3D = { X = 1, Y = 1, Z = 1 } }
+        local okS, w = pcall(function()
+            local st = OK.getStatics()
+            local d = st:BeginDeferredActorSpawnFromClass(OK.getWorld(), cls, xf, 1, n)
+            return st:FinishSpawningActor(d, xf)
+        end)
+        if not (okS and valid(w)) then flog("Guns for people: couldn't make %s (%s)", name, tostring(w)) return false end
+        pcall(function() w:SetOwner(n) end)
+        pcall(function() w.Instigator = n end)
+        local added = pcall(function() local arr = eq.m_aWeaponList; arr[arr:GetArrayNum() + 1] = w end)
+        local okE = pcall(function() eq:RequestWeaponEquipped(w) end)
+        local par = nil
+        pcall(function() par = w:GetAttachParentActor() end)
+        flog("Guns for people: %s given %s | before: %s | added to list %s, equip asked %s, in their hands %s | after: %s",
+            who, name, before, tostring(added), tostring(okE), (valid(par) and OK.keyOf(par) == OK.keyOf(n)) and "yes" or "no", state.npcGunReport(n))
+        return true
+    end
+    -- TEST row: Riot Hysteria hands out a gun (to find out what makes a person armed)
+    local hyst = "Off"
+    state.trainerExtras[#state.trainerExtras + 1] = { key = "x_hystgun", page = 15, label = "TEST Riot Hysteria hands out a real gun",
+        options = { "Off", "Their own (if they have a slot)", table.unpack(NAMES) },
+        get = function() return hyst end, set = function(v) hyst = v; flog("TEST Riot Hysteria hands out: %s", v) end }
+    state.hystGunHook = function(n) if hyst ~= "Off" then pcall(state.giveNpcGun, n, hyst) end end
+    -- spawner: people made by the trainer carry a gun (bosses never)
+    local spawnGun = "None (as made)"
+    add({ key = "s_spawngun", page = P_SPAWN, label = "Spawned people carry (not bosses)", options = { "None (as made)", table.unpack(NAMES) },
+        get = function() return spawnGun end, set = function(v) spawnGun = v; flog("Spawned people carry: %s", v) end })
+    state.spawnGunHook = function(a)
+        if spawnGun == "None (as made)" or (state.isBossActor and state.isBossActor(a)) then return end
+        local cn = ""
+        pcall(function() cn = OK.nameOf(a:GetClass()) end)
+        if not cn:find("/Humanoids/", 1, true) then return end
+        -- (a moment after it's made, once its equipment has set itself up)
+        OK.later(1.0, "spawnGun", function() if valid(a) then pcall(state.giveNpcGun, a, spawnGun) end end)
+    end
+end)()
+
+------------------------------------------------------------------------------------------
+-- Spawned bosses roam: a boss the trainer made (Robo-Prez only moves when his fight's script
+-- tells him to) walks after the nearest player, wherever they are, instead of standing still.
+-- The AI's own path-finding move first; if he doesn't budge, he's walked there directly.
+------------------------------------------------------------------------------------------
+;(function()
+    local mode = "On (chase the nearest player)"
+    add({ key = "s_bossroam", page = P_SPAWN, label = "Spawned bosses walk after players", options = { "On (chase the nearest player)", "Off" },
+        get = function() return mode end, set = function(v) mode = v; flog("Spawned bosses walk after players: %s", v) end })
+    local track = {}
+    OK.onWorldChange(function() track = {} end)
+    local logged = {}
+    OK.addTickJob("bossRoam", 0.1, function()
+        if mode == "Off" or not state.modSpawned or not state.isBossActor then return end
+        local now = os.clock()
+        for k in pairs(state.modSpawned) do
+            local b = track[k] and track[k].b
+            if not b and (not track[k] or (now >= (track[k].retryAt or 0) and (track[k].tries or 0) < 4)) then
+                -- (looked up now and then: the spawner only keeps keys, and people aren't bosses)
+                local tries = track[k] and track[k].tries or 0
+                for _, n in ipairs(wx().npcList and wx().npcList() or {}) do
+                    if valid(n) and OK.keyOf(n) == k then
+                        if state.isBossActor(n) then track[k] = { b = n, at = 0 }; b = n else track[k] = { b = false, tries = 99 } end
+                        break
+                    end
+                end
+                if not b and not (track[k] and track[k].tries == 99) then track[k] = { b = false, tries = tries + 1, retryAt = now + 3 } end
+            end
+            local t = track[k]
+            if b and valid(b) and not (state.deadChar and state.deadChar(b)) and not (state.isPuppet and state.isPuppet(b)) then
+                local bl = locOf(b)
+                local target, best = nil, nil
+                for _, pc in ipairs(controllers()) do
+                    local pw = getPawn(pc)
+                    local l = valid(pw) and locOf(pw)
+                    if l and bl then local d = dist2(l, bl); if not best or d < best then target, best = pw, d end end
+                end
+                local keep = (CFG.BOSS_ROAM_STOP or 1500)
+                if target and best and best > keep ^ 2 then
+                    -- the AI's own walk, asked again every 2 s
+                    if now >= (t.at or 0) then
+                        t.at = now + 2
+                        local ctl = nil
+                        pcall(function() ctl = b:GetController() end)
+                        local okM, r = pcall(function() return ctl:MoveToActor(target, keep * 0.6, true, true, false, nil, true) end)
+                        pcall(function() b.CharacterMovement:SetMovementMode(1, 0) end)
+                        if not logged[k] then logged[k] = true; flog("Spawned boss %s walks after the nearest player (AI move: %s)", OK.shortName(b:GetClass()) or "?", okM and tostring(r) or "not taken") end
+                        -- (has he moved since the last ask? if not, walk him directly)
+                        if t.last and bl and dist2(t.last, bl) < 60 ^ 2 then t.push = true else t.push = false end
+                        t.last = bl
+                    end
+                    if t.push then
+                        local tl = locOf(target)
+                        if tl and bl then
+                            local dx, dy = tl.X - bl.X, tl.Y - bl.Y
+                            local len = math.sqrt(dx * dx + dy * dy)
+                            if len > 1 then
+                                pcall(function() b:AddMovementInput({ X = dx / len, Y = dy / len, Z = 0 }, 1.0, true) end)
+                                pcall(function() b:K2_SetActorRotation({ Pitch = 0, Yaw = math.deg(math.atan(dy, dx)), Roll = 0 }, false) end)
+                            end
+                        end
+                    end
+                else
+                    t.push = false
+                end
+            end
+        end
+    end)
+end)()

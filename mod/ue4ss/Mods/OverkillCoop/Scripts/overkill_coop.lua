@@ -9684,6 +9684,7 @@ log("Keys: Ctrl+Y add Player 2 | Ctrl+I remove Player 2 | Ctrl+T bring P2 to P1 
                 pcall(function() a:SpawnDefaultController() end)
                 spawned[#spawned + 1] = a
                 state.modSpawned = state.modSpawned or {}; state.modSpawned[keyOf(a)] = true
+                if state.spawnGunHook then pcall(state.spawnGunHook, a) end
                 made = made + 1
                 if state.trGuards == "On" and state.makeGuard then pcall(state.makeGuard, a, pawn) end
                 -- (the trainer's spawn size)
