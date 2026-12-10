@@ -195,10 +195,21 @@ local function findWheels(v)
     return out
 end
 local function spinWheels(car, dt)
+    -- (the car's own wheel turning goes by its last speed: kept up to date while we drive it)
+    pcall(function() car.v.m_fLastSpeed = car.speed end)
     if not car.wheels or #car.wheels == 0 then return end
     car.spin = ((car.spin or 0) + car.speed * dt * (CFG.WHEEL_SPIN or 0.9)) % 360
+    local ax = CFG.WHEEL_AXIS or "Roll"
     for _, w in ipairs(car.wheels) do
-        pcall(function() car.v.m_pMesh:SetBoneRotationByName(FName(w.name), { Pitch = w.base.Pitch - car.spin, Yaw = w.base.Yaw, Roll = w.base.Roll }, 1) end)
+        local rot = { Pitch = w.base.Pitch, Yaw = w.base.Yaw, Roll = w.base.Roll }
+        rot[ax] = rot[ax] - car.spin
+        pcall(function() car.v.m_pMesh:SetBoneRotationByName(FName(w.name), rot, 1) end)
+    end
+    if not car.wheelLogged and math.abs(car.speed) > 300 then
+        car.wheelLogged = true
+        local okR, now = pcall(function() return car.v.m_pMesh:GetBoneRotationByName(FName(car.wheels[1].name), 1) end)
+        vlog("wheel %s: base %.0f/%.0f/%.0f, now %s (turned on %s)", car.wheels[1].name, car.wheels[1].base.Pitch, car.wheels[1].base.Yaw, car.wheels[1].base.Roll,
+            okR and now and string.format("%.0f/%.0f/%.0f", now.Pitch, now.Yaw, now.Roll) or "?", ax)
     end
 end
 local function newCar(v)
@@ -514,7 +525,7 @@ OK.addTickJob("vehiclePilot", 0.0, function()
                     local lx, ly = axis(pc, "Gamepad_RightX"), axis(pc, "Gamepad_RightY")
                     d.look = (d.look or 0) + lx * 120 * dt
                     if math.abs(lx) < 0.1 then d.look = d.look * (1 - math.min(1, 2 * dt)) end
-                    d.pitch = math.max(-45, math.min(10, d.pitch + ly * 60 * dt))
+                    d.pitch = math.max(-45, math.min(10, d.pitch - ly * 60 * dt * (CFG.VEHICLE_LOOK_INVERT and -1 or 1)))
                     local c = locOf(d.car.v)
                     if c and d.cam then
                         local yaw = d.car.yaw + d.look

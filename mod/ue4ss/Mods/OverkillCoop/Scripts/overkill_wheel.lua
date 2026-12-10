@@ -6784,7 +6784,7 @@ end)()
                         if tl and hitN < (CFG.TORNADO_ZAPS or 3) and (tl.X - me.X) ^ 2 + (tl.Y - me.Y) ^ 2 < (CFG.TORNADO_ZAP_REACH or 2200) ^ 2
                             and math.random() < 0.5 and not (state.deadChar and state.deadChar(t)) then
                             hitN = hitN + 1
-                            pcall(arcTo, pawn, t, 0.3, { force = true })
+                            if CFG.TORNADO_ARCS == true then pcall(arcTo, pawn, t, 0.3, { force = true }) end
                             pcall(playFx, CFG.TORNADO_SPARK or "/Game/VFX/PFX/Gameplay/Weapons/PFX_Zap-o-Matic_hit_impact_01.PFX_Zap-o-Matic_hit_impact_01", { X = tl.X, Y = tl.Y, Z = tl.Z + 60 }, 1.0)
                             pcall(hurt, t, CFG.TORNADO_ZAP_DAMAGE or 25, pawn)
                         end
@@ -6793,7 +6793,9 @@ end)()
                         local a = math.rad(yaw + k * 360 / n + ringN * 17)
                         local far = math.random(600, 1600)
                         local pt = { X = me.X + math.cos(a) * far, Y = me.Y + math.sin(a) * far, Z = me.Z + math.random(-40, 160) }
-                        pcall(arcTo, pawn, nil, 0.25, { force = true, toFn = function() return pt end })
+                        -- (no lightning actor here: aimed at nothing, one kind of Zap-O-Matic beam
+                        -- crashed the game; the sparks show where each bolt lands)
+                        if CFG.TORNADO_ARCS == true then pcall(arcTo, pawn, nil, 0.25, { force = true, toFn = function() return pt end }) end
                         -- (sparks where each bolt ends: the lightning alone didn't show)
                         pcall(playFx, CFG.TORNADO_SPARK or "/Game/VFX/PFX/Gameplay/Weapons/PFX_Zap-o-Matic_hit_impact_01.PFX_Zap-o-Matic_hit_impact_01", pt, 0.8)
                     end
@@ -8298,6 +8300,8 @@ end)()
         BP_WeaponEnemyMindLinkPulseField = "Mutant Pulse Field",
         BP_Weapon_EnemyShotgun_Cop = "Cop Shotgun",
         BP_Weapon_EnemyShotgun = "Farmer Shotgun",
+        BP_Weapon_BossBeam_Roboprez = "Robo-Prez Beam",
+        BP_Weapon_BossBeam_Shockomator = "Silhouette Purple Beam",
         BP_Weapon_EnemySemiAutoRifle = "Army Rifle",
         BP_Weapon_EnemyPistol = "Cop Pistol",
         BP_Weapon_EnemyTank = "Tank Cannon",
@@ -8369,7 +8373,8 @@ end)()
             local hasModel = state.handMeshFor and state.handMeshFor(n)
             -- (the ones with no gun model used to go on the power grid: off it now, only
             -- CFG.GUNS_IN_POWERS = true puts guns there)
-            if CFG.GUNS_IN_POWERS == true then POWERS[#POWERS + 1] = e
+            -- (the two boss beams have no gun model: they go on the power grid to try)
+            if CFG.GUNS_IN_POWERS == true or (n:find("BossBeam", 1, true) and CFG.BEAMS_IN_POWERS ~= false) then POWERS[#POWERS + 1] = e
             elseif hasModel then state.gunSlot[#state.gunSlot + 1] = n end
             inList[n] = e
         end

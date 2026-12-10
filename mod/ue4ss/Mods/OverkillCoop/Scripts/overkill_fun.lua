@@ -3021,6 +3021,9 @@ end)()
         local par = nil
         pcall(function() par = w:GetAttachParentActor() end)
         if not state.gunSockLogged then state.gunSockLogged = true; flog("Guns for people: hand point %s (%s)", tostring(sock), okA and "attached" or "not attached") end
+        -- (they hold it now; they fight with it through a soldier's attack routine)
+        state.armedByMod = state.armedByMod or {}
+        state.armedByMod[OK.keyOf(n)] = { n = n, why = state.gunGiveWhy or "spawned" }
         flog("Guns for people: %s given %s | before: %s | added to list %s, equip asked %s, in their hands %s | after: %s",
             who, name, before, tostring(added), tostring(okE), (valid(par) and OK.keyOf(par) == OK.keyOf(n)) and "yes" or "no", state.npcGunReport(n))
         return true
@@ -3030,7 +3033,72 @@ end)()
     state.trainerExtras[#state.trainerExtras + 1] = { key = "x_hystgun", page = 15, label = "TEST Riot Hysteria hands out a real gun",
         options = { "Off", "Their own (if they have a slot)", table.unpack(NAMES) },
         get = function() return hyst end, set = function(v) hyst = v; flog("TEST Riot Hysteria hands out: %s", v) end }
-    state.hystGunHook = function(n) if hyst ~= "Off" and state.isGunPerson(n) then pcall(state.giveNpcGun, n, hyst) end end
+    state.hystGunHook = function(n)
+        if hyst ~= "Off" and state.isGunPerson(n) then
+            state.gunGiveWhy = "riot"
+            pcall(state.giveNpcGun, n, hyst)
+            state.gunGiveWhy = nil
+        end
+    end
+    -- people the mod armed fight with it: a soldier's attack routine on them, aimed at someone
+    -- (rioters: the nearest other person; bodyguards: the nearest enemy; spawned ones: a
+    -- player close by), re-aimed every few seconds
+    local ATTACK_BT = "/Game/Blueprints/Behaviour/BehaviorTrees/Enemy/BT_Enemy_Combat_Attack.BT_Enemy_Combat_Attack"
+    if state.bankAdd then pcall(state.bankAdd, ATTACK_BT) end
+    local ENEMYISH = { "Soldier", "Cop", "Police", "Majestic", "Army", "Agent", "Marine", "MIB" }
+    OK.addTickJob("armedPeopleFight", 0.5, function()
+        if not state.armedByMod or CFG.ARMED_PEOPLE_FIGHT == false then return end
+        local now = os.clock()
+        local tree = nil
+        for k, e in pairs(state.armedByMod) do
+            local n = e.n
+            if not valid(n) or (state.deadChar and state.deadChar(n)) then state.armedByMod[k] = nil
+            elseif now >= (e.at or 0) then
+                e.at = now + (CFG.ARMED_REAIM or 4)
+                tree = tree or StaticFindObject(ATTACK_BT)
+                if not valid(tree) then if not state.armedBtLogged then state.armedBtLogged = true; flog("Guns for people: the soldier attack routine isn't loaded") end return end
+                local me = locOf(n)
+                local target, best = nil, (CFG.ARMED_REACH or 3500) ^ 2
+                local guard = state.guards and state.guards[k] ~= nil
+                if e.why == "spawned" and not guard then
+                    for _, pc in ipairs(controllers()) do
+                        local pw = getPawn(pc)
+                        local l = valid(pw) and locOf(pw)
+                        if l and me and dist2(l, me) < best then target, best = pw, dist2(l, me) end
+                    end
+                else
+                    for _, m in ipairs(wx().npcList and wx().npcList() or {}) do
+                        local l = valid(m) and OK.keyOf(m) ~= k and locOf(m)
+                        if l and me and not (state.deadChar and state.deadChar(m)) then
+                            local ok2 = true
+                            if guard then
+                                ok2 = false
+                                local cn = OK.shortName(m:GetClass()) or ""
+                                for _, w in ipairs(ENEMYISH) do if cn:find(w, 1, true) then ok2 = true break end end
+                                if state.guards[OK.keyOf(m)] then ok2 = false end
+                            end
+                            if ok2 and dist2(l, me) < best then target, best = m, dist2(l, me) end
+                        end
+                    end
+                end
+                if target then
+                    local c = nil
+                    pcall(function() c = n:GetController() end)
+                    if valid(c) then
+                        local okR = pcall(function() c:RunBehaviorTree(tree) end)
+                        pcall(function()
+                            local bb = c:GetBlackboardComponent()
+                            bb:SetValueAsObject(FName("AttackTarget"), target)
+                            bb:SetValueAsVector(FName("AttackTargetLocation"), target:K2_GetActorLocation())
+                            bb:SetValueAsObject(FName("SelfActor"), n)
+                        end)
+                        pcall(function() n:SetCurrentTarget(target) end)
+                        if not e.logged then e.logged = true; flog("Guns for people: %s (%s) fights %s (%s)", OK.shortName(n:GetClass()) or "?", e.why, OK.shortName(target:GetClass()) or "?", okR and "routine running" or "routine wouldn't start") end
+                    end
+                end
+            end
+        end
+    end)
     -- spawner: people made by the trainer carry a gun (bosses never)
     local spawnGun = "None (as made)"
     add({ key = "s_spawngun", page = P_FUN, label = "Spawned people carry (not bosses)", options = { "None (as made)", table.unpack(NAMES) },
