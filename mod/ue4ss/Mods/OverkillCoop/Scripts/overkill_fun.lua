@@ -3267,6 +3267,66 @@ end)()
 -- The AI's own path-finding move first; if he doesn't budge, he's walked there directly.
 ------------------------------------------------------------------------------------------
 ;(function()
+    -- SPAWNED BOSSES' WHOLE FIGHT: a spawned boss isn't in its mission, so nothing moved it
+    -- through its phases (Robo-Prez's laser and later attacks come with them) or ran its fight.
+    -- Here its phases move on as it's hurt (and with time, as a spawned one is hard to hurt),
+    -- and Robo-Prez runs his own boss routine at the nearest player, on foot or in the saucer.
+    local fight = "On (phases by damage and time)"
+    add({ key = "s_bossfight", page = P_SPAWN, label = "Spawned bosses use all their attacks", options = { "On (phases by damage and time)", "Phases by damage only", "Off" },
+        get = function() return fight end, set = function(v) fight = v; flog("Spawned bosses' whole fight: %s", v) end })
+    local ROBO_BT = "/Game/Blueprints/Behaviour/BehaviorTrees/Enemy/Boss/Roboprez/BT_Boss_Roboprez.BT_Boss_Roboprez"
+    if state.bankAdd then pcall(state.bankAdd, ROBO_BT) end
+    local function bossFight(b, t, target, now, robo)
+        if fight == "Off" then return false end
+        -- its phases: how many the game's bar shows (the list holds one more)
+        local n = 0
+        pcall(function() n = b.m_pBossDataAsset.m_aPhases:GetArrayNum() end)
+        local shown = math.max(1, (n or 0) - 1)
+        local cur = 0
+        pcall(function() cur = b.m_iCurrentPhase end)
+        if shown > 1 then
+            local hr = (OK.healthRatio and OK.healthRatio(b)) or 1
+            local byHp = math.min(shown - 1, math.floor((1 - hr) * shown))
+            t.phaseAt = t.phaseAt or (now + (CFG.BOSS_PHASE_EVERY or 45))
+            local want = math.max(cur or 0, byHp)
+            if fight == "On (phases by damage and time)" and now >= t.phaseAt then
+                t.phaseAt = now + (CFG.BOSS_PHASE_EVERY or 45)
+                want = ((cur or 0) + 1) % shown
+            end
+            if want ~= cur then
+                pcall(function() b.m_iCurrentPhase = want end)
+                local okR = pcall(function() b:RetriggerChangePhase() end)
+                pcall(function() b:OnPhaseChanged(want) end)
+                flog("Spawned boss %s: phase %d of %d (%s)", OK.shortName(b:GetClass()) or "?", want + 1, shown, okR and "its phase change played" or "set")
+            end
+        end
+        -- Robo-Prez's own fight, at the nearest player (the saucer too)
+        if robo and valid(target) and now >= (t.btAt or 0) then
+            t.btAt = now + 4
+            local ctl = nil
+            pcall(function() ctl = b:GetController() end)
+            if valid(ctl) then
+                if not t.btRun then
+                    local tree = StaticFindObject(ROBO_BT)
+                    local okB = valid(tree) and pcall(function() ctl:RunBehaviorTree(tree) end)
+                    t.btRun = okB or "tried"
+                    flog("Spawned Robo-Prez: his own boss fight %s", okB and "running" or "not loaded yet")
+                end
+                local bbs = {}
+                pcall(function() bbs[#bbs + 1] = ctl:GetBlackboardComponent() end)
+                pcall(function() bbs[#bbs + 1] = b.m_BlackBoardComponent end)
+                for _, bb in ipairs(bbs) do
+                    for _, key in ipairs({ "TargetActor", "AttackTarget", "Target", "EnemyActor", "PlayerActor", "Player" }) do
+                        pcall(function() bb:SetValueAsObject(FName(key), target) end)
+                    end
+                    pcall(function() bb:SetValueAsVector(FName("AttackTargetLocation"), target:K2_GetActorLocation()) end)
+                end
+                pcall(function() b:SetCurrentTarget(target) end)
+            end
+            return t.btRun == true
+        end
+        return robo and t.btRun == true
+    end
     local mode = "On (chase the nearest player)"
     add({ key = "s_bossroam", page = P_SPAWN, label = "Spawned bosses walk after players", options = { "On (chase the nearest player)", "Off" },
         get = function() return mode end, set = function(v) mode = v; flog("Spawned bosses walk after players: %s", v) end })
@@ -3274,7 +3334,7 @@ end)()
     OK.onWorldChange(function() track = {} end)
     local logged = {}
     OK.addTickJob("bossRoam", 0.1, function()
-        if mode == "Off" or not state.modSpawned or not state.isBossActor then return end
+        if (mode == "Off" and fight == "Off") or not state.modSpawned or not state.isBossActor then return end
         local now = os.clock()
         for k in pairs(state.modSpawned) do
             local b = track[k] and track[k].b
@@ -3301,7 +3361,9 @@ end)()
                 local robo = OK.shortName(b:GetClass()):find("Roboprez", 1, true) ~= nil
                 -- (against a saucer: his own fight, untouched - walked and kept weak he shook)
                 local saucer = target and OK.nameOf(target:GetClass()):find("Saucer", 1, true) ~= nil
-                if saucer then goto nextBoss end
+                -- (his whole fight; when his own routine runs, it moves him - no walking him too)
+                local okF, own = pcall(bossFight, b, t, target, now, robo)
+                local noWalk = saucer or (okF and own) or mode == "Off"
                 local keep = robo and (CFG.BOSS_ROAM_STOP_ROBOPREZ or 4000) or (CFG.BOSS_ROAM_STOP or 1500)
                 -- (Robo-Prez on foot: open to damage, as in his weak moments of the fight; a
                 -- spawned one never got there and only the saucer could hurt him)
@@ -3311,6 +3373,7 @@ end)()
                     pcall(function() b.bCanBeDamaged = true end)
                     if not t.weakLogged then t.weakLogged = true; flog("Spawned Robo-Prez: open to damage on foot (%s)", okW and "his weak state" or "not available") end
                 end
+                if noWalk then goto nextBoss end
                 if target and best and best > keep ^ 2 then
                     -- the AI's own walk, asked again every 2 s
                     if now >= (t.at or 0) then

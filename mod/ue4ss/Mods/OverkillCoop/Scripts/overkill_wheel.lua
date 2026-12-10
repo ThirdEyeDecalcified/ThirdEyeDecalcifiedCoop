@@ -7206,13 +7206,15 @@ end)()
     -- tap L3 + R3: call the saucer (or back on foot); hold them 2 s: unstuck
     local callHeld, callDone = {}, {}
     OK.addTickJob("callSaucerPad", 0.05, function()
-        if CFG.CALL_SAUCER_PAD ~= true then return end   -- (off: its unstuck got you stuck underground)
+        if CFG.CALL_SAUCER_PAD == false then return end
         for i, pc in ipairs(controllers()) do
             local both = kbDown(pc, "Gamepad_LeftThumbstick") and kbDown(pc, "Gamepad_RightThumbstick") and not kbDown(pc, "Gamepad_Special_Left")
             local pawn = getPawn(pc)
             if both then
                 callHeld[i] = callHeld[i] or os.clock()
-                if not callDone[i] and os.clock() - callHeld[i] >= (CFG.UNSTUCK_HOLD or 2.0) and valid(pawn) and state.unstuck then
+                -- (holding them no longer moves you to a landing pad - it got you stuck underground;
+                -- CFG.UNSTUCK_PAD = true brings it back)
+                if CFG.UNSTUCK_PAD == true and not callDone[i] and os.clock() - callHeld[i] >= (CFG.UNSTUCK_HOLD or 2.0) and valid(pawn) and state.unstuck then
                     callDone[i] = true
                     pcall(state.unstuck, i, pc, pawn)
                 end
