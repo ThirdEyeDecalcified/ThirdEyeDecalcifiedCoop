@@ -1180,8 +1180,13 @@ local function applyFogColour()
             if valid(c) then
                 local k = OK.keyOf(c)
                 if not fogOrig[k] then pcall(function() local o = c.FogInscatteringColor; fogOrig[k] = { R = o.R, G = o.G, B = o.B, A = o.A } end) end
+                if not fogOrig[k .. "d"] then pcall(function() local o = c.DirectionalInscatteringColor; fogOrig[k .. "d"] = { R = o.R, G = o.G, B = o.B, A = o.A } end) end
                 local col = (fogPick == "Normal") and fogOrig[k] or lin(COLOURS[fogPick])
                 if col then pcall(function() c:SetFogInscatteringColor(col) end); n = n + 1 end
+                -- (the fog toward the sun has its own colour, and it's what tints the far hills
+                -- on a sunny map: coloured too)
+                local dcol = (fogPick == "Normal") and fogOrig[k .. "d"] or lin(COLOURS[fogPick])
+                if dcol then pcall(function() c:SetDirectionalInscatteringColor(dcol) end) end
             end
         end
     end)
@@ -1544,18 +1549,23 @@ log("Update 3 trainer options loaded (Combat & Powers, Fun, World, Players)")
                     -- (not frozen any more: a person at time 0 under the crowd system may be what hung it)
                     if CFG.MATRIX_FREEZE == true then pcall(function() n.CustomTimeDilation = 0.0 end) end
                     flog("Matrix mode: step 2 - making %s", OK.nameOf(cls))
-                    local okS, a = pcall(function()   -- (the job runs on the game thread)
-                        local st = OK.getStatics()
-                        local d = st:BeginDeferredActorSpawnFromClass(OK.getWorld(), cls, xf, 1, nil)
-                        return st:FinishSpawningActor(d, xf)
-                    end)
-                    flog("Matrix mode: step 3 - made: %s", tostring(okS and valid(a)))
-                    if okS and valid(a) then
-                        pcall(function() a:SpawnDefaultController() end)
-                        flog("Matrix mode: step 4 - its brain on")
-                        mx.n = mx.n + 1
-                        if state.wheelPlayFx then pcall(state.wheelPlayFx, "cowBlast", l) end
+                    -- (made from the game-thread queue, like the trainer's spawner: made inside this
+                    -- job, the game hung)
+                    local function make()
+                        local okS, a = pcall(function()
+                            local st = OK.getStatics()
+                            local d = st:BeginDeferredActorSpawnFromClass(OK.getWorld(), cls, xf, 1, nil)
+                            return st:FinishSpawningActor(d, xf)
+                        end)
+                        flog("Matrix mode: step 3 - made: %s", tostring(okS and valid(a)))
+                        if okS and valid(a) then
+                            pcall(function() a:SpawnDefaultController() end)
+                            flog("Matrix mode: step 4 - its brain on")
+                            mx.n = mx.n + 1
+                            if state.wheelPlayFx then pcall(state.wheelPlayFx, "cowBlast", l) end
+                        end
                     end
+                    if CFG.SPAWN_IN_QUEUE ~= false and type(ExecuteInGameThread) == "function" then ExecuteInGameThread(function() pcall(make) end) else make() end
                     return   -- (one a moment)
                 end
             end
@@ -2250,16 +2260,17 @@ end)()
                         if g or CFG.FAR_RESPONSE_NO_NAV_OK == true then
                             local kinds = KINDS[lv]
                             local label = kinds[math.random(#kinds)]
-                            local npc = state.spawnNpcAt(label, g or spot, math.deg(a) + 180)
-                            if valid(npc) then
-                                made = made + 1
+                            -- (made from the game-thread queue: made inside the job, a spawn hung the game)
+                            made = made + 1
+                            state.spawnNpcAtQueued(label, g or spot, math.deg(a) + 180, function(npc)
+                                if not valid(npc) then return end
                                 R.sent[OK.keyOf(npc)] = { a = npc }
                                 -- told to head for the player (their own senses take it from there)
                                 pcall(function()
                                     local c = npc:GetController()
                                     c:MoveToLocation(l, 600, true, true, false, true, nil, true)
                                 end)
-                            end
+                            end)
                         end
                     end
                     if made > 0 and now >= R.logAt then
@@ -2310,19 +2321,27 @@ end)()
             local d = near + math.random() * (far - near)
             local spot = navSpot({ X = pl.l.X + math.cos(a) * d, Y = pl.l.Y + math.sin(a) * d, Z = pl.l.Z + 300 })
             if spot then
-                local npc = state.spawnNpcAt(label, spot, math.deg(a) + 180)
-                if valid(npc) then
-                    H.sent[OK.keyOf(npc)] = { a = npc, kind = kind }
-                    pcall(function() npc:GetController():MoveToLocation(pl.l, 600, true, true, false, true, nil, true) end)
-                    return npc
-                end
-                if not H.missLogged[label] then H.missLogged[label] = true; flog("Wanted level extras: %s can't be made here yet (not loaded this session)", label) end
-                return nil
+                -- (made from the game-thread queue: made right here, inside the job, the game hung)
+                H.waiting = (H.waiting or 0) + 1
+                local target = pl.l
+                state.spawnNpcAtQueued(label, spot, math.deg(a) + 180, function(npc)
+                    H.waiting = math.max(0, (H.waiting or 1) - 1)
+                    if valid(npc) then
+                        H.sent[OK.keyOf(npc)] = { a = npc, kind = kind }
+                        if kind == "boss" then H.boss = npc end
+                        pcall(function() npc:GetController():MoveToLocation(target, 600, true, true, false, true, nil, true) end)
+                        flog("Wanted level extras: %s sent", label)
+                    else
+                        if kind == "boss" then H.bossAt = os.clock() + 10 end
+                        if not H.missLogged[label] then H.missLogged[label] = true; flog("Wanted level extras: %s can't be made here yet (not loaded this session)", label) end
+                    end
+                end)
+                return true
             end
         end
         return nil
     end
-    OK.onWorldChange(function() H.sent, H.boss, H.calmSince = {}, nil, nil end)
+    OK.onWorldChange(function() H.sent, H.boss, H.calmSince, H.bossAt, H.waiting = {}, nil, nil, 0, 0 end)
     OK.addTickJob("alertExtras", 2.0, function()
         if H.rockets ~= "On" and H.robots ~= "On" and H.bosses ~= "On" then return end
         if not state.inLiveMap or not state.spawnNpcAt then return end
@@ -2350,7 +2369,7 @@ end)()
                 count[e.kind] = (count[e.kind] or 0) + 1
             end
         end
-        if lv < 3 or now < H.nextAt then return end
+        if lv < 3 or now < H.nextAt or (H.waiting or 0) > 0 then return end
         H.nextAt = now + (CFG.ALERT_EXTRA_EVERY or 6)
         local pcs = controllers()
         local i = math.random(#locs)
@@ -2367,7 +2386,7 @@ end)()
             local label = BOSSES[(H.bossN % #BOSSES) + 1]
             local b = sendOne(label, pl, pc, 2500, 4000, "boss")
             if b then
-                H.boss = b
+                H.bossAt = now + 9999   -- (the next only once this one is made and then beaten)
                 H.bossN = H.bossN + 1
                 made[#made + 1] = label:gsub("BP_Character_Enemy_", "")
             else
@@ -2378,7 +2397,7 @@ end)()
         end
         if #made > 0 and now >= H.logAt then
             H.logAt = now + 10
-            flog("Wanted level %d extras: %s sent (out now: %d rocket, %d robot, boss %s)", lv, table.concat(made, ", "), count.rocket, count.robot, valid(H.boss) and "yes" or "no")
+            flog("Wanted level %d extras: %s asked for (out now: %d rocket, %d robot, boss %s)", lv, table.concat(made, ", "), count.rocket, count.robot, valid(H.boss) and "yes" or "no")
         end
     end)
 end)()

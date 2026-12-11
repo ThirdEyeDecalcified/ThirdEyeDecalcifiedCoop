@@ -9805,6 +9805,18 @@ log("Keys: Ctrl+Y add Player 2 | Ctrl+I remove Player 2 | Ctrl+T bring P2 to P1 
         end
         return nil
     end
+    -- the same, made from the game-thread queue like the trainer's own spawner: made inside a
+    -- per-frame job, a kind had to be loaded from disk on the spot and the game hung (Matrix
+    -- mode, and the wanted level 3 rocket soldiers in build 225). cb(actor or nil) afterwards.
+    state.spawnNpcAtQueued = function(label, pos, yaw, cb)
+        log("Trainer: making %s ...", label)   -- (if the game freezes, this is the last line)
+        local function run()
+            local ok, a = pcall(state.spawnNpcAt, label, pos, yaw)
+            if not ok then log("Trainer: making %s failed: %s", label, tostring(a)); a = nil end
+            if cb then local okC, err = pcall(cb, a); if not okC then log("Trainer: after making %s: %s", label, tostring(err)) end end
+        end
+        if CFG.SPAWN_IN_QUEUE ~= false and type(ExecuteInGameThread) == "function" then ExecuteInGameThread(run) else run() end
+    end
     local function despawnAll(label)
         if label ~= "Remove the ones I spawned" then return end
         local n = 0
