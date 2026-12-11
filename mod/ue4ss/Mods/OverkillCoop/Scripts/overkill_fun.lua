@@ -2296,7 +2296,18 @@ end)()
 -- they can be made safely (met this session, as the boss spawner).
 ------------------------------------------------------------------------------------------
 ;(function()
-    local H = { rockets = "Off", robots = "Off", bosses = "Off", sent = {}, nextAt = 0, boss = nil, bossN = 0, bossAt = 0, calmSince = nil, logAt = 0, missLogged = {} }
+    local H = { rockets = "Off", robots = "Off", bosses = "Off", more = "Normal", sent = {}, nextAt = 0, boss = nil, bossN = 0, bossAt = 0, calmSince = nil, logAt = 0, missLogged = {}, seenSoldier = {} }
+    -- more of everyone the wanted level sends: the mod tops up the enemies near the players to
+    -- this many times what the game has out (the same kinds, as the level would)
+    local MORE = { ["Normal"] = 1, ["x1.5"] = 1.5, ["x2"] = 2, ["x3"] = 3 }
+    local KINDS = {
+        [1] = { "BP_Character_Enemy_Cop_Base" },
+        [2] = { "BP_Character_Enemy_Cop_Base", "BP_Character_Enemy_Cop_Sheriff" },
+        [3] = { "BP_Character_Enemy_Soldier_Base", "BP_Character_Enemy_Soldier_Sergeant" },
+        [4] = { "BP_Character_Enemy_Majestic_Base", "BP_Character_Enemy_Majestic_Tommy", "BP_Character_Enemy_Majestic_AlienTechRifle" },
+    }
+    add({ key = "c_alertmore", page = P_COMBAT, label = "Wanted level: how many enemies come (the mod tops up what the game sends)", options = { "Normal", "x1.5", "x2", "x3" },
+        get = function() return H.more end, set = function(v) H.more = v; flog("Wanted level enemies: %s", v) end })
     add({ key = "c_alert3rockets", page = P_COMBAT, label = "Wanted level 3 also sends rocket soldiers", options = { "Off", "On" },
         get = function() return H.rockets end, set = function(v) H.rockets = v; flog("Wanted level 3 rocket soldiers: %s", v) end })
     add({ key = "c_alert4robots", page = P_COMBAT, label = "Wanted level 4 also sends robots (power suits)", options = { "Off", "On" },
@@ -2312,14 +2323,21 @@ end)()
         if ok and r and type(out.X) == "number" then return { X = out.X, Y = out.Y, Z = out.Z + 100 } end
         return nil
     end
-    -- one made behind a player's camera, sent toward them
-    local function sendOne(label, pl, pc, near, far, kind)
+    -- one made behind a player's camera (or next to the game's own soldiers who just got out
+    -- of their truck), sent toward them
+    local function sendOne(label, pl, pc, near, far, kind, beside)
         local yaw = 0
         pcall(function() yaw = pc.PlayerCameraManager:GetCameraRotation().Yaw end)
         for _ = 1, 3 do
             local a = math.rad(yaw + 180 + (math.random() - 0.5) * 140)
             local d = near + math.random() * (far - near)
-            local spot = navSpot({ X = pl.l.X + math.cos(a) * d, Y = pl.l.Y + math.sin(a) * d, Z = pl.l.Z + 300 })
+            local spot
+            if beside then
+                local ba = math.random() * math.pi * 2
+                spot = navSpot({ X = beside.X + math.cos(ba) * 250, Y = beside.Y + math.sin(ba) * 250, Z = beside.Z + 200 })
+                a = math.atan(pl.l.Y - beside.Y, pl.l.X - beside.X) + math.pi
+            end
+            spot = spot or navSpot({ X = pl.l.X + math.cos(a) * d, Y = pl.l.Y + math.sin(a) * d, Z = pl.l.Z + 300 })
             if spot then
                 -- (made from the game-thread queue: made right here, inside the job, the game hung)
                 H.waiting = (H.waiting or 0) + 1
@@ -2341,9 +2359,9 @@ end)()
         end
         return nil
     end
-    OK.onWorldChange(function() H.sent, H.boss, H.calmSince, H.bossAt, H.waiting = {}, nil, nil, 0, 0 end)
+    OK.onWorldChange(function() H.sent, H.boss, H.calmSince, H.bossAt, H.waiting, H.seenSoldier = {}, nil, nil, 0, 0, {} end)
     OK.addTickJob("alertExtras", 2.0, function()
-        if H.rockets ~= "On" and H.robots ~= "On" and H.bosses ~= "On" then return end
+        if H.rockets ~= "On" and H.robots ~= "On" and H.bosses ~= "On" and H.more == "Normal" then return end
         if not state.inLiveMap or not state.spawnNpcAt then return end
         local now = os.clock()
         local lv = 0
@@ -2354,7 +2372,7 @@ end)()
         -- tidy up: the dead and the far-off are let go; when the wanted level has been gone
         -- 30 s, the ones nobody is near are removed
         if lv == 0 then H.calmSince = H.calmSince or now else H.calmSince = nil end
-        local count = { rocket = 0, robot = 0, boss = 0 }
+        local count = { rocket = 0, robot = 0, boss = 0, more = 0 }
         for k, e in pairs(H.sent) do
             local l = valid(e.a) and locOf(e.a)
             local dead = not valid(e.a) or (state.deadChar and state.deadChar(e.a))
@@ -2367,9 +2385,32 @@ end)()
                 H.sent[k] = nil
             else
                 count[e.kind] = (count[e.kind] or 0) + 1
+                -- (still heading for the players: ones made far off stood still at times)
+                if now >= (e.pushAt or 0) and nearest > 2500 ^ 2 then
+                    e.pushAt = now + 6
+                    local best = nil
+                    for _, pl in ipairs(locs) do if not best or dist2(l, pl.l) < dist2(l, best) then best = pl.l end end
+                    if best then pcall(function() e.a:GetController():MoveToLocation(best, 600, true, true, false, true, nil, true) end) end
+                end
             end
         end
-        if lv < 3 or now < H.nextAt or (H.waiting or 0) > 0 then return end
+        -- the game's own soldiers, when they first show up (out of their truck): rocket
+        -- soldiers are made among them
+        local fresh = nil
+        if H.rockets == "On" and lv >= 3 then
+            for _, n in ipairs(wx().npcList and wx().npcList() or {}) do
+                local k = valid(n) and OK.keyOf(n)
+                if k and not H.sent[k] and not H.seenSoldier[k] and OK.nameOf(n):find("Enemy_Soldier", 1, true) then
+                    H.seenSoldier[k] = now
+                    local nl = locOf(n)
+                    if nl and not fresh then
+                        for _, pl in ipairs(locs) do if dist2(nl, pl.l) < 9000 ^ 2 then fresh = nl end end
+                    end
+                end
+            end
+        end
+        if lv < 1 or now < H.nextAt or (H.waiting or 0) > 0 then return end
+        if lv < 3 and (MORE[H.more] or 1) <= 1 then return end
         H.nextAt = now + (CFG.ALERT_EXTRA_EVERY or 6)
         local pcs = controllers()
         local i = math.random(#locs)
@@ -2377,10 +2418,31 @@ end)()
         if not valid(pc) then pc = pcs[1] end
         local made = {}
         if H.rockets == "On" and lv >= 3 and count.rocket < (CFG.ALERT_ROCKETS_MAX or 3) then
-            if sendOne("BP_Character_Enemy_Soldier_Rocket", pl, pc, 3500, 5500, "rocket") then made[#made + 1] = "rocket soldier" end
+            if sendOne("BP_Character_Enemy_Soldier_Rocket", pl, pc, 3500, 5500, "rocket", fresh) then made[#made + 1] = fresh and "rocket soldier (with the soldiers)" or "rocket soldier" end
         end
         if H.robots == "On" and lv >= 4 and count.robot < (CFG.ALERT_ROBOTS_MAX or 2) then
-            if sendOne("BP_Character_Enemy_PowerSuit_Base", pl, pc, 4000, 6000, "robot") then made[#made + 1] = "robot" end
+            if sendOne("BP_Character_Enemy_PowerSuit_Base", pl, pc, 2500, 3500, "robot") then made[#made + 1] = "robot" end
+        end
+        -- more of everyone: the enemies near the players topped up to the picked multiple
+        local mult = MORE[H.more] or 1
+        if mult > 1 and lv >= 1 then
+            local near = 0
+            for _, n in ipairs(wx().npcList and wx().npcList() or {}) do
+                local k = valid(n) and OK.keyOf(n)
+                if k and not H.sent[k] then
+                    local nm = OK.nameOf(n)
+                    if (nm:find("Enemy_Cop", 1, true) or nm:find("Enemy_Soldier", 1, true) or nm:find("Enemy_Majestic", 1, true))
+                        and not (state.deadChar and state.deadChar(n)) then
+                        local nl = locOf(n)
+                        if nl and dist2(nl, pl.l) < 9000 ^ 2 then near = near + 1 end
+                    end
+                end
+            end
+            local want = math.floor(near * (mult - 1) + 0.5)
+            if count.more < math.min(want, CFG.ALERT_MORE_MAX or 12) then
+                local kinds = KINDS[math.min(4, lv)]
+                if sendOne(kinds[math.random(#kinds)], pl, pc, 3000, 4500, "more", fresh) then made[#made + 1] = string.format("1 more (%d out, %d of the game's near)", count.more + 1, near) end
+            end
         end
         if H.bosses == "On" and lv >= 4 and not valid(H.boss) and now >= H.bossAt then
             local label = BOSSES[(H.bossN % #BOSSES) + 1]
@@ -2398,6 +2460,95 @@ end)()
         if #made > 0 and now >= H.logAt then
             H.logAt = now + 10
             flog("Wanted level %d extras: %s asked for (out now: %d rocket, %d robot, boss %s)", lv, table.concat(made, ", "), count.rocket, count.robot, valid(H.boss) and "yes" or "no")
+        end
+    end)
+end)()
+
+------------------------------------------------------------------------------------------
+-- The wanted meter (Combat page): how fast it fills toward the next level, and the mod's own
+-- mind powers counting like guns (the game didn't know who was hurting people with them).
+-- The meter is the alert system's response value: each rise is scaled, falls are left alone.
+------------------------------------------------------------------------------------------
+;(function()
+    local A = { pace = "Normal", mind = "On", last = nil, lastP = nil, logged = 0, hitAt = {} }
+    local PACE = { ["Normal"] = 1, ["Slower (x0.5)"] = 0.5, ["Much slower (x0.25)"] = 0.25, ["Very slow (x0.1)"] = 0.1, ["Faster (x2)"] = 2 }
+    add({ key = "c_alertpace", page = P_COMBAT, label = "Wanted meter speed (how much it takes to reach the next level)", options = { "Normal", "Slower (x0.5)", "Much slower (x0.25)", "Very slow (x0.1)", "Faster (x2)" },
+        get = function() return A.pace end, set = function(v) A.pace = v; A.last, A.lastP = nil, nil; flog("Wanted meter speed: %s", v) end })
+    add({ key = "c_mindalert", page = P_COMBAT, label = "Mind powers raise the wanted level like guns do", options = { "On", "Off" },
+        get = function() return A.mind end, set = function(v) A.mind = v; flog("Mind powers raise the wanted level: %s", v) end })
+    local function mgr()
+        local m = nil
+        pcall(function() m = FindFirstOf("GameStateBase"):GetAlertSystemManager() end)
+        return valid(m) and m or nil
+    end
+    OK.onWorldChange(function() A.last, A.lastP, A.hitAt = nil, nil, {} end)
+    OK.addTickJob("alertPace", 0.1, function()
+        local f = PACE[A.pace] or 1
+        if f == 1 then A.last, A.lastP = nil, nil; return end
+        local m = mgr()
+        if not m then return end
+        local v, p = nil, nil
+        pcall(function() v = m.m_fResponseValue end)
+        pcall(function() p = m.m_fPotentialResponseValue end)
+        if type(v) == "number" and type(A.last) == "number" and v > A.last then
+            local nv = A.last + (v - A.last) * f
+            pcall(function() m.m_fResponseValue = nv end)
+            v = nv
+        end
+        if type(p) == "number" and type(A.lastP) == "number" and p > A.lastP then
+            local np = A.lastP + (p - A.lastP) * f
+            pcall(function() m.m_fPotentialResponseValue = np end)
+            p = np
+        end
+        A.last, A.lastP = v, p
+    end)
+    -- the mod's powers: a hit or a kill by a player raises the meter as a seen attack would
+    -- (once a second per person; not while the player can't be seen)
+    local function bump(victim, pw, amount)
+        if A.mind ~= "On" or state.trIgnore == "On" or not valid(victim) or not valid(pw) then return end
+        local isPlayer = false
+        for _, pc in ipairs(controllers()) do if valid(pc) and OK.keyOf(getPawn(pc)) == OK.keyOf(pw) then isPlayer = true end end
+        if not isPlayer then return end
+        local person = false
+        pcall(function() person = valid(victim.CharacterMovement) end)
+        if not person or (state.modSpawned and state.modSpawned[OK.keyOf(victim)] and state.guards and state.guards[OK.keyOf(victim)]) then return end
+        local inv = false
+        pcall(function() inv = OK.stat(pw, "m_pIsInvisibleStat"):GetValue() == true end)
+        if inv then return end
+        local k = OK.keyOf(victim)
+        local now = os.clock()
+        local dead = state.deadChar and state.deadChar(victim)
+        if not dead and now - (A.hitAt[k] or -10) < 1 then return end
+        A.hitAt[k] = now
+        local add0 = dead and (CFG.MIND_ALERT_KILL or 12) or (CFG.MIND_ALERT_HIT or 3)
+        local m = mgr()
+        if not m then return end
+        local v0, v1 = nil, nil
+        pcall(function() v0 = m.m_fResponseValue end)
+        if type(v0) ~= "number" then return end
+        add0 = add0 * (PACE[A.pace] or 1)
+        pcall(function() m.m_fResponseValue = v0 + add0 end)
+        pcall(function() local p = m.m_fPotentialResponseValue; if type(p) == "number" then m.m_fPotentialResponseValue = math.max(p, v0 + add0) end end)
+        pcall(function() m:ResetDecay() end)
+        pcall(function() v1 = m.m_fResponseValue end)
+        if type(A.last) == "number" then A.last = v1 end
+        if A.logged < 6 then
+            A.logged = A.logged + 1
+            local lv = nil
+            pcall(function() lv = m:GetCurrentResponseLevelIndex() end)
+            flog("Mind power %s %s: wanted meter %.1f -> %s (level %s)", dead and "kill" or "hit", OK.shortName(victim) or "?", v0, tostring(v1), tostring(lv))
+        end
+    end
+    -- (wraps the mod's own damage: the powers all go through it)
+    OK.later(1.0, "mindAlertHook", function()
+        if state.gameDamage and not state.gameDamageWrapped then
+            local orig = state.gameDamage
+            state.gameDamageWrapped = true
+            state.gameDamage = function(victim, amount, pw, ...)
+                local r = orig(victim, amount, pw, ...)
+                pcall(bump, victim, pw, amount)
+                return r
+            end
         end
     end)
 end)()

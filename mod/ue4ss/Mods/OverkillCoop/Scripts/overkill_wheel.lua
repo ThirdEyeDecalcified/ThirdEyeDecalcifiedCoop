@@ -7163,8 +7163,17 @@ end)()
                             local VO = "/Game/Audio/Cues/VO/v_behav_zapped_" .. kind .. "_cue.v_behav_zapped_" .. kind .. "_cue"
                             local endKind = (kind == "ruralfemale" or kind == "farmerswife") and "female" or kind
                             local VOEND = "/Game/Audio/Cues/VO/v_behav_zappedend_" .. endKind .. "_cue.v_behav_zappedend_" .. endKind .. "_cue"
-                            pcall(playSound, VO, locOf(t), 1.0)
-                            after(math.max(0.5, fsecs - 0.3), function() if valid(t) then pcall(playSound, VOEND, locOf(t), 0.9) end end)
+                            -- (one cry per person: not again for a while if they're hit again, and no
+                            -- second cry when they drop unless asked for)
+                            state.ballCried = state.ballCried or {}
+                            local ck = OK.keyOf(t)
+                            if os.clock() - (state.ballCried[ck] or -100) > (CFG.BALL_LIGHTNING_CRY_GAP or 20) then
+                                state.ballCried[ck] = os.clock()
+                                pcall(playSound, VO, locOf(t), 1.0)
+                                if CFG.BALL_LIGHTNING_END_CRY == true then
+                                    after(math.max(0.5, fsecs - 0.3), function() if valid(t) then pcall(playSound, VOEND, locOf(t), 0.9) end end)
+                                end
+                            end
                         end
                     else
                         hurt(t, CFG.BALL_LIGHTNING_CAR_DAMAGE or 120, pawn)

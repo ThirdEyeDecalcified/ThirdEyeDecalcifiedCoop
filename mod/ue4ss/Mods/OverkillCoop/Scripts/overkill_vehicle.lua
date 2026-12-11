@@ -775,8 +775,18 @@ OK.addTickJob("vehiclePilot", 0.0, function()
             pressed[i] = combo
             local d = driving[i]
             if d then
-                if not valid(d.car.v) or isDead(d.car.v) then leave(i)
+                -- (the game took the vehicle back under you: an army tank was put away at the
+                -- world's middle, out at sea, with Crypto still in it)
+                local cl0 = valid(d.car.v) and locOf(d.car.v)
+                local jumped = cl0 and d.lastGood and (math.abs(cl0.X) + math.abs(cl0.Y) < 50 or d2(cl0, d.lastGood) > (CFG.CAR_JUMP_LOST or 4000) ^ 2)
+                if jumped then
+                    vlog("P%d the game moved %s away (to %.0f %.0f %.0f): out of it, back where it was", i, short(d.car.v:GetClass()), cl0.X, cl0.Y, cl0.Z)
+                    local back, pw = d.lastGood, d.pawn
+                    leave(i)
+                    if valid(pw) then pcall(function() pw:K2_SetActorLocation({ X = back.X, Y = back.Y, Z = back.Z + 200 }, false, {}, true) end) end
+                elseif not valid(d.car.v) or isDead(d.car.v) then leave(i)
                 else
+                    if cl0 then d.lastGood = cl0 end
                     local steer = axis(pc, "Gamepad_LeftX")
                     local gas = axis(pc, "Gamepad_RightTriggerAxis")
                     local brake = axis(pc, "Gamepad_LeftTriggerAxis")

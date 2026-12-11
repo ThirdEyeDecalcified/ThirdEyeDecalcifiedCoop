@@ -424,7 +424,17 @@ local function stop(i, why)
             pcall(function() pawn:K2_SetActorLocation({ X = l.X - math.sin(y) * side, Y = l.Y + math.cos(y) * side, Z = l.Z + 40 }, false, {}, true) end)
         end
         pcall(function() pawn:SetActorHiddenInGame(false) end)
-        for _, w in ipairs(pp.hiddenGuns or {}) do if valid(w) then pcall(function() w:SetActorHiddenInGame(false) end) end end
+        -- (only the gun in his hand comes back: the game keeps the others hidden while they're
+        -- put away, and showing them all left Crypto holding every gun at once)
+        local cur = nil
+        pcall(function() cur = equipOf(pawn):GetCurrentWeapon() end)
+        if not valid(cur) then pcall(function() cur = OK.arrayToList(equipOf(pawn):GetCurrentWeapons())[1] end) end
+        for _, w in ipairs(pp.hiddenGuns or {}) do
+            if valid(w) then
+                local mine = valid(cur) and OK.keyOf(w) == OK.keyOf(cur)
+                pcall(function() w:SetActorHiddenInGame(not mine) end)
+            end
+        end
         pcall(function() pawn:SetActorEnableCollision(true) end)
         pcall(function() pawn.CharacterMovement:SetMovementMode(1, 0) end)
         -- (out of any aiming: his body stayed turned one way after)
@@ -768,6 +778,9 @@ CAST.puppet = function(i, p, pc, pawn, pressed)
 end
 
 local last = os.clock()
+state.trainerExtras = state.trainerExtras or {}
+state.trainerExtras[#state.trainerExtras + 1] = { key = "c_puppetgod", page = 10, label = "Puppet god mode (the body you take over stays at full health)", options = { "Off", "On" },
+    get = function() return state.puppetGod or "Off" end, set = function(v) state.puppetGod = v; plog("puppet god mode %s", v) end }
 OK.addTickJob("puppet", 0.0, function()
     local now = os.clock()
     local dt = math.min(0.1, now - last)
@@ -786,6 +799,11 @@ OK.addTickJob("puppet", 0.0, function()
             end
             if edge("Gamepad_FaceButton_Right") then stop(i, "B")
             else
+                -- (puppet god mode: the body you're in stays at full health)
+                if state.puppetGod == "On" and now >= (pp.godAt or 0) then
+                    pp.godAt = now + 0.1
+                    pcall(function() OK.setRatio(OK.stat(n, "m_pHealthStat"), 1.0) end)
+                end
                 HUD.update(i, pp, now)
                 -- (their mind stays off; Crypto's own buttons stay off: the wheel turns them back on)
                 if now >= pp.stopAt then
