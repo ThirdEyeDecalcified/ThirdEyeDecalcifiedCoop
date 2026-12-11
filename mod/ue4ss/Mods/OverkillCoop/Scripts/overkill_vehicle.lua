@@ -328,9 +328,23 @@ local LAMPS = { "BP_light_podium_streetlight_C", "BP_light_street02_C", "BP_ligh
 local lampSet = {}      -- [light part key] = { c, vis, int } as they were before
 local function lampsNight(on)
     local n, firstLog = 0, nil
+    -- (only the lamps near a player, at most 60 lit, with no shadows: 173 shadow-casting lights
+    -- switched on at once is the likeliest cause of the two crashes with night on)
+    local near = {}
+    for _, pc in ipairs({ OK.player1Controller(), state.p2 }) do
+        local pw = valid(pc) and OK.getPawn(pc)
+        local l = valid(pw) and locOf(pw)
+        if l then near[#near + 1] = l end
+    end
+    local R = (CFG.STREET_LIGHT_RANGE or 9000) ^ 2
+    local lit = 0
+    for _ in pairs(lampSet) do lit = lit + 1 end
     for _, cn in ipairs(LAMPS) do
-        for _, a in ipairs(FindAllOf(cn) or {}) do
-            if valid(a) then
+        for _, a in ipairs(on and FindAllOf(cn) or {}) do
+            local al = valid(a) and locOf(a)
+            local close = false
+            if al then for _, l in ipairs(near) do if d2(al, l) < R then close = true end end end
+            if close and lit < (CFG.STREET_LIGHT_MAX or 60) then
                 -- (the lamp's own light parts by name: asking for its parts came back empty and
                 -- the search of every light in the world took 0.65 s each time)
                 local parts = {}
@@ -344,7 +358,9 @@ local function lampsNight(on)
                         pcall(function() e.vis = c:IsVisible() end)
                         pcall(function() e.int = tonumber(c.Intensity) end)
                         lampSet[k] = e
+                        lit = lit + 1
                         firstLog = firstLog or string.format("%s: visible %s, brightness %s", cn, tostring(e.vis), tostring(e.int))
+                        pcall(function() c:SetCastShadows(false) end)
                         pcall(function() c:SetVisibility(true, false) end)
                         if (tonumber(e.int) or 0) <= 0 then pcall(function() c:SetIntensity(CFG.STREET_LIGHT_BRIGHTNESS or 5000) end) end
                         n = n + 1

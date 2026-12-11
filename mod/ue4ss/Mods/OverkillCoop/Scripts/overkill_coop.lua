@@ -11406,6 +11406,60 @@ log("Keys: Ctrl+Y add Player 2 | Ctrl+I remove Player 2 | Ctrl+T bring P2 to P1 
         end)
         return m
     end)()
+    -- ROW ORDER: each page's rows in the order you put them (hold Select, or Shift on the
+    -- keyboard, and press up / down to move the picked row). Kept in trainer_order.txt as
+    -- "page|key,key,...". Rows not listed keep their place; new rows show where they're made.
+    local ORDER_FILE = "ue4ss/Mods/OverkillCoop/trainer_order.txt"
+    state.trOrder = state.trOrder or (function()
+        local o = {
+            -- (the sky and light rows together, where Time of day is)
+            ["World"] = { "time", "set", "foreign", "v_sun", "w_suncol", "v_shafts", "v_fog", "w_fogcol", "v_bloom" },
+        }
+        pcall(function()
+            local f = io.open(ORDER_FILE, "r")
+            if not f then return end
+            for line in f:lines() do
+                local pg, list = line:match("^([^|#]+)|(.*)$")
+                if pg and list then
+                    local keys = {}
+                    for k in list:gmatch("[^,]+") do keys[#keys + 1] = k end
+                    if #keys > 0 then o[pg] = keys end
+                end
+            end
+            f:close()
+        end)
+        return o
+    end)()
+    state.trSaveOrder = function()
+        pcall(function()
+            local f = io.open(ORDER_FILE, "w")
+            if not f then return end
+            f:write("# page|row keys in order (written by the trainer: hold Select + up / down on a row)\n")
+            for pg, keys in pairs(state.trOrder) do f:write(pg .. "|" .. table.concat(keys, ",") .. "\n") end
+            f:close()
+        end)
+    end
+    -- rows put in the page's order: the listed ones together, in their order, where the first
+    -- of them would have been
+    state.trSortRows = function(pending, pageName)
+        local L = state.trOrder[pageName]
+        if not L or #L == 0 then return pending end
+        local pos, byKey = {}, {}
+        for i, k in ipairs(L) do pos[k] = i end
+        for _, e in ipairs(pending) do byKey[e[1]] = e end
+        local out, placed = {}, false
+        for _, e in ipairs(pending) do
+            if pos[e[1]] then
+                if not placed then
+                    placed = true
+                    for _, k in ipairs(L) do if byKey[k] then out[#out + 1] = byKey[k] end end
+                end
+            else
+                out[#out + 1] = e
+            end
+        end
+        return out
+    end
     local function saveMarks()
         pcall(function()
             local f = io.open(MARKS_FILE, "w")
@@ -11736,7 +11790,8 @@ log("Keys: Ctrl+Y add Player 2 | Ctrl+I remove Player 2 | Ctrl+T bring P2 to P1 
                 sl:SetPadding({ Left = 0, Top = 0, Right = 0, Bottom = 12 })
             end)
         end
-        menu = { widget = w, combos = {}, last = {}, actions = {}, order = {}, labels = {}, titles = {}, opts = {}, cursor = 1, pad = padMode, page = page }
+        menu = { widget = w, combos = {}, last = {}, actions = {}, order = {}, labels = {}, titles = {}, opts = {}, cursor = 1, pad = padMode, page = page,
+            pending = (CFG.TRAINER_ROW_ORDER ~= false and not collect) and {} or nil }
         local function row(key, label, options, current, action)
             state.trApply = state.trApply or {}
             state.trOpts = state.trOpts or {}
@@ -11755,6 +11810,11 @@ log("Keys: Ctrl+Y add Player 2 | Ctrl+I remove Player 2 | Ctrl+T bring P2 to P1 
             end
             if collect then return end
             if key ~= "page" and PAGE_OF[key] and PAGE_OF[key] ~= page then return end
+            -- (held back and made at the end, in the page's row order)
+            if menu.pending and not menu.flushing and key ~= "page" then
+                menu.pending[#menu.pending + 1] = { key, label, options, current, action }
+                return
+            end
             local bar = U("Border", tree, "DAH2P_TrainerBar_" .. key)
             pcall(function() bar:SetBrushColor({ R = 0, G = 0, B = 0, A = 0 }) end)
             pcall(function() bar:SetPadding({ Left = 10, Top = 4, Right = 10, Bottom = 4 }) end)
@@ -11956,6 +12016,14 @@ log("Keys: Ctrl+Y add Player 2 | Ctrl+I remove Player 2 | Ctrl+T bring P2 to P1 
             end
         end
         if collect then menu = nil; return end   -- only wanted the list of options (to load saved settings)
+        -- the page's rows, made now in its order
+        if menu.pending then
+            local list = menu.pending
+            menu.flushing = true
+            local okS, sorted = pcall(state.trSortRows, list, tostring(PAGES[page]))
+            for _, e in ipairs(okS and sorted or list) do row(e[1], e[2], e[3], e[4], e[5]) end
+            menu.flushing, menu.pending = false, nil
+        end
         pcall(function() tree.RootWidget = border end)
         pcall(function() border:SetVisibility(0) end)
         pcall(function() w:SetVisibility(0) end)          -- the borrowed widget hides itself by default
@@ -11976,6 +12044,11 @@ log("Keys: Ctrl+Y add Player 2 | Ctrl+I remove Player 2 | Ctrl+T bring P2 to P1 
         -- back on the row you were on last time on this page
         local sc0 = state.trCursorOf and state.trCursorOf[page]
         if type(sc0) == "number" and sc0 >= 1 and sc0 <= #menu.order then menu.cursor = sc0 end
+        -- (after moving a row: on that row again)
+        if state.trCursorKey then
+            for i, k in ipairs(menu.order) do if k == state.trCursorKey then menu.cursor = i end end
+            state.trCursorKey = nil
+        end
         highlight()
         state.trainerOpen = true
         -- (the world holds still while the trainer is open: things kept happening behind it)
@@ -12292,6 +12365,32 @@ log("Keys: Ctrl+Y add Player 2 | Ctrl+I remove Player 2 | Ctrl+T bring P2 to P1 
         end
         local goDown = pressRepeat("Gamepad_DPad_Down")
         local goUp = pressRepeat("Gamepad_DPad_Up")
+        -- Select (or Shift) held: up / down moves the picked row instead, and it's kept
+        local moving = CFG.TRAINER_ROW_ORDER ~= false and (padDown(pc, "Gamepad_Special_Left") or padDown(pc, "LeftShift") or padDown(pc, "RightShift"))
+        if moving and (goDown or goUp) and n > 1 then
+            local i = menu.cursor
+            local j = goDown and i + 1 or i - 1
+            if j >= 1 and j <= n then
+                local list = {}
+                for _, k in ipairs(menu.order) do if k ~= "page" then list[#list + 1] = k end end
+                local ki = menu.order[i]
+                local ii, jj = nil, nil
+                for x, k in ipairs(list) do if k == ki then ii = x end end
+                if ii then
+                    jj = goDown and ii + 1 or ii - 1
+                    if jj >= 1 and jj <= #list then
+                        list[ii], list[jj] = list[jj], list[ii]
+                        state.trOrder[tostring(PAGES[menu.page])] = list
+                        state.trSaveOrder()
+                        state.trCursorKey = ki
+                        log("Trainer: row %s moved %s on %s", ki, goDown and "down" or "up", tostring(PAGES[menu.page]))
+                        switchPage(menu.pad, menu.page)
+                        return
+                    end
+                end
+            end
+            goDown, goUp = false, false
+        end
         local goRight = pressRepeat("Gamepad_DPad_Right")
         local goLeft = pressRepeat("Gamepad_DPad_Left")
         if goDown then menu.cursor = menu.cursor % n + 1; highlight() end

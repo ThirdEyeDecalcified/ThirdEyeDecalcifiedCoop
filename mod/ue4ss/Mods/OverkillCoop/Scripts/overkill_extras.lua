@@ -1452,6 +1452,20 @@ end)()
 ;(function()
     local HP = { mode = "Off", saved = {}, schemes = {}, lvl0 = nil, logged = false }
     local function abilities() return FindAllOf("BP_MentalAbility_Holobob_C") or {} end
+    -- the game's own "can't be seen" on a player (what "NPCs ignore you" uses): build 224 showed
+    -- the alert system marking you seen (state 2) again straight after being told you weren't,
+    -- so while disguised nobody gets to see you at all
+    HP.unseen = {}
+    local function setUnseen(pawn, on)
+        local inv = OK.stat and OK.stat(pawn, "m_pIsInvisibleStat")
+        if inv then
+            pcall(function() inv:SetValue(on, true, true, false) end)
+            pcall(function() inv:SetValue(on) end)
+            pcall(function() inv.m_bValue = on end)
+        end
+        local ai = subObj(pawn, "m_pAITargetComponent")
+        if ai then if on then pcall(function() ai:Deactivate() end) else pcall(function() ai:Activate(true) end) end end
+    end
     local function setSchemes(on)
         local n = 0
         for _, ip in ipairs(FindAllOf("BFGInputPack") or {}) do
@@ -1472,10 +1486,14 @@ end)()
         get = function() return HP.mode end,
         set = function(v)
             HP.mode = v
+            if v == "Off" then
+                for _, pw in pairs(HP.unseen) do if valid(pw) and state.trIgnore ~= "On" then pcall(setUnseen, pw, false) end end
+                HP.unseen = {}
+            end
             local n = setSchemes(v == "On, with Crypto's own buttons")
             log("Trainer: PK in disguise %s (%d button set(s) changed)", v, n)
         end })
-    OK.onWorldChange(function() HP.saved, HP.schemes, HP.lvl0 = {}, {}, nil end)
+    OK.onWorldChange(function() HP.saved, HP.schemes, HP.lvl0, HP.unseen = {}, {}, nil, {} end)
     OK.addTickJob("c_holopk", 0.1, function()
         if HP.mode == "Off" then return end
         local any = false
@@ -1483,6 +1501,15 @@ end)()
             if valid(a) then
                 local on = false
                 pcall(function() on = a.bActiveAbility == true end)
+                -- (whose disguise: the player whose body holds it)
+                for _, pc in ipairs({ OK.player1Controller(), state.p2 }) do
+                    local pw = valid(pc) and getPawn(pc)
+                    if valid(pw) and OK.nameOf(a):find(OK.shortName(pw) .. ".", 1, true) then
+                        local pk = OK.keyOf(pw)
+                        if on and not HP.unseen[pk] then HP.unseen[pk] = pw; pcall(setUnseen, pw, true); log("Trainer: PK in disguise - %s unseen while disguised", OK.shortName(pw) or "?") end
+                        if not on and HP.unseen[pk] then HP.unseen[pk] = nil; if state.trIgnore ~= "On" then pcall(setUnseen, pw, false) end end
+                    end
+                end
                 if on then
                     any = true
                     local k = OK.keyOf(a)
