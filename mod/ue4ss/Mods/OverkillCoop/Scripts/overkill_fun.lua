@@ -2476,6 +2476,113 @@ end)()
 end)()
 
 ------------------------------------------------------------------------------------------
+-- Heavier wanted levels (Combat page): at wanted level 3 rocket soldiers come too, at level 4
+-- robots (power suits); and at level 4 the bosses one after another - Armquist, then
+-- Robo-Prez, then Silhouette, looping - the next one a little after the last is beaten.
+-- They're made out of sight behind a player and sent toward them; the ones left over are
+-- removed out of view once the wanted level has been gone a while. Bosses only come when
+-- they can be made safely (met this session, as the boss spawner).
+------------------------------------------------------------------------------------------
+;(function()
+    local H = { rockets = "Off", robots = "Off", bosses = "Off", sent = {}, nextAt = 0, boss = nil, bossN = 0, bossAt = 0, calmSince = nil, logAt = 0, missLogged = {} }
+    add({ key = "c_alert3rockets", page = P_COMBAT, label = "Wanted level 3 also sends rocket soldiers", options = { "Off", "On" },
+        get = function() return H.rockets end, set = function(v) H.rockets = v; flog("Wanted level 3 rocket soldiers: %s", v) end })
+    add({ key = "c_alert4robots", page = P_COMBAT, label = "Wanted level 4 also sends robots (power suits)", options = { "Off", "On" },
+        get = function() return H.robots end, set = function(v) H.robots = v; flog("Wanted level 4 robots: %s", v) end })
+    add({ key = "c_alert4bosses", page = P_COMBAT, label = "Wanted level 4: bosses one after another (Armquist, Robo-Prez, Silhouette, looping)", options = { "Off", "On" },
+        get = function() return H.bosses end, set = function(v) H.bosses = v; flog("Wanted level 4 bosses: %s", v) end })
+    local BOSSES = { "BP_Character_Enemy_Boss_Armquist", "BP_Character_Enemy_Boss_Roboprez", "BP_Character_Enemy_BossSilhouette" }
+    local function navSpot(p)
+        local nav = StaticFindObject("/Script/NavigationSystem.Default__NavigationSystemV1")
+        if not valid(nav) then return nil end
+        local out = {}
+        local ok, r = pcall(function() return nav:K2_ProjectPointToNavigation(OK.getWorld(), p, out, nil, nil, { X = 800, Y = 800, Z = 4000 }) end)
+        if ok and r and type(out.X) == "number" then return { X = out.X, Y = out.Y, Z = out.Z + 100 } end
+        return nil
+    end
+    -- one made behind a player's camera, sent toward them
+    local function sendOne(label, pl, pc, near, far, kind)
+        local yaw = 0
+        pcall(function() yaw = pc.PlayerCameraManager:GetCameraRotation().Yaw end)
+        for _ = 1, 3 do
+            local a = math.rad(yaw + 180 + (math.random() - 0.5) * 140)
+            local d = near + math.random() * (far - near)
+            local spot = navSpot({ X = pl.l.X + math.cos(a) * d, Y = pl.l.Y + math.sin(a) * d, Z = pl.l.Z + 300 })
+            if spot then
+                local npc = state.spawnNpcAt(label, spot, math.deg(a) + 180)
+                if valid(npc) then
+                    H.sent[OK.keyOf(npc)] = { a = npc, kind = kind }
+                    pcall(function() npc:GetController():MoveToLocation(pl.l, 600, true, true, false, true, nil, true) end)
+                    return npc
+                end
+                if not H.missLogged[label] then H.missLogged[label] = true; flog("Wanted level extras: %s can't be made here yet (not loaded this session)", label) end
+                return nil
+            end
+        end
+        return nil
+    end
+    OK.onWorldChange(function() H.sent, H.boss, H.calmSince = {}, nil, nil end)
+    OK.addTickJob("alertExtras", 2.0, function()
+        if H.rockets ~= "On" and H.robots ~= "On" and H.bosses ~= "On" then return end
+        if not state.inLiveMap or not state.spawnNpcAt then return end
+        local now = os.clock()
+        local lv = 0
+        pcall(function() lv = FindFirstOf("GameStateBase"):GetAlertSystemManager():GetCurrentResponseLevelIndex() end)
+        lv = lv or 0
+        local locs = playerLocs()
+        if #locs == 0 then return end
+        -- tidy up: the dead and the far-off are let go; when the wanted level has been gone
+        -- 30 s, the ones nobody is near are removed
+        if lv == 0 then H.calmSince = H.calmSince or now else H.calmSince = nil end
+        local count = { rocket = 0, robot = 0, boss = 0 }
+        for k, e in pairs(H.sent) do
+            local l = valid(e.a) and locOf(e.a)
+            local dead = not valid(e.a) or (state.deadChar and state.deadChar(e.a))
+            local nearest = math.huge
+            if l then for _, pl in ipairs(locs) do nearest = math.min(nearest, dist2(l, pl.l)) end end
+            local calmGone = H.calmSince and now - H.calmSince > 30 and nearest > 5000 ^ 2 and e.kind ~= "boss"
+            if dead or not l or nearest > 20000 ^ 2 or calmGone then
+                if valid(e.a) and not dead and (calmGone or nearest > 20000 ^ 2) then pcall(function() e.a:K2_DestroyActor() end) end
+                if e.kind == "boss" and H.boss == e.a then H.boss = nil; H.bossAt = now + (CFG.ALERT_BOSS_GAP or 12); flog("Wanted level 4 boss %s is gone: the next in %d s", OK.shortName(e.a) or "?", CFG.ALERT_BOSS_GAP or 12) end
+                H.sent[k] = nil
+            else
+                count[e.kind] = (count[e.kind] or 0) + 1
+            end
+        end
+        if lv < 3 or now < H.nextAt then return end
+        H.nextAt = now + (CFG.ALERT_EXTRA_EVERY or 6)
+        local pcs = controllers()
+        local i = math.random(#locs)
+        local pl, pc = locs[i], pcs[i]
+        if not valid(pc) then pc = pcs[1] end
+        local made = {}
+        if H.rockets == "On" and lv >= 3 and count.rocket < (CFG.ALERT_ROCKETS_MAX or 3) then
+            if sendOne("BP_Character_Enemy_Soldier_Rocket", pl, pc, 3500, 5500, "rocket") then made[#made + 1] = "rocket soldier" end
+        end
+        if H.robots == "On" and lv >= 4 and count.robot < (CFG.ALERT_ROBOTS_MAX or 2) then
+            if sendOne("BP_Character_Enemy_PowerSuit_Base", pl, pc, 4000, 6000, "robot") then made[#made + 1] = "robot" end
+        end
+        if H.bosses == "On" and lv >= 4 and not valid(H.boss) and now >= H.bossAt then
+            local label = BOSSES[(H.bossN % #BOSSES) + 1]
+            local b = sendOne(label, pl, pc, 2500, 4000, "boss")
+            if b then
+                H.boss = b
+                H.bossN = H.bossN + 1
+                made[#made + 1] = label:gsub("BP_Character_Enemy_", "")
+            else
+                -- (can't be made here: the next one in the loop is tried later)
+                H.bossN = H.bossN + 1
+                H.bossAt = now + 10
+            end
+        end
+        if #made > 0 and now >= H.logAt then
+            H.logAt = now + 10
+            flog("Wanted level %d extras: %s sent (out now: %d rocket, %d robot, boss %s)", lv, table.concat(made, ", "), count.rocket, count.robot, valid(H.boss) and "yes" or "no")
+        end
+    end)
+end)()
+
+------------------------------------------------------------------------------------------
 -- Prompts over things ("X  EXPLODE" on a barrel, and the like) are drawn on one player's
 -- screen only; it showed on Player 1's screen for a barrel hundreds of metres away, near the
 -- other player. Each prompt is handed to the nearest player within reach, so it shows on the
