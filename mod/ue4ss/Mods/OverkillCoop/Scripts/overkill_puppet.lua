@@ -449,6 +449,7 @@ local function stop(i, why)
     HUD.close(i)
     if valid(n) then
         if pp.walk0 then pcall(function() n.CharacterMovement.MaxWalkSpeed = pp.walk0 end) end
+        if pp.mode0 == 2 then pcall(function() n.CharacterMovement:SetMovementMode(2, 0) end) end
         if pp.faction0 ~= nil then pcall(function() n.m_faction = pp.faction0 end) end
         if pp.ctrlYaw0 ~= nil then pcall(function() n.bUseControllerRotationYaw = pp.ctrlYaw0 end) end
         if pp.orient ~= nil then pcall(function() n.CharacterMovement.bOrientRotationToMovement = pp.orient end) end
@@ -647,6 +648,19 @@ local function start(i, p, pc, pawn, n)
         local ai = n.Mesh:GetAnimInstance()
         plog("P%d puppet body: moves by mode %s, top speed %.0f, animation %s", i, tostring(cm.MovementMode), cm.MaxWalkSpeed or -1, short(ai:GetClass()))
     end)
+    -- (people move on the navigation mesh's own walking, which can't jump and snaps them along
+    -- the paths: walking as a player does instead, and allowed to jump)
+    local mode0 = nil
+    if CFG.PUPPET_WALKING ~= false then
+        pcall(function()
+            local cm = n.CharacterMovement
+            mode0 = cm.MovementMode
+            if mode0 == 2 then cm:SetMovementMode(1, 0) end
+            pcall(function() local np = cm.NavAgentProps; np.bCanJump = true; cm.NavAgentProps = np end)
+            pcall(function() n.JumpMaxCount = 1 end)
+            pcall(function() if (tonumber(cm.MaxStepHeight) or 0) < 45 then cm.MaxStepHeight = 45 end end)
+        end)
+    end
     local cam
     local okC, a = pcall(function() return OK.getWorld():SpawnActor(StaticFindObject("/Script/Engine.CameraActor"), locOf(n), { Pitch = 0, Yaw = 0, Roll = 0 }) end)
     if okC and valid(a) then cam = a else plog("couldn't make the camera") return false end
@@ -654,7 +668,7 @@ local function start(i, p, pc, pawn, n)
     local yaw = 0
     pcall(function() yaw = pc.PlayerCameraManager:GetCameraRotation().Yaw end)
     local pp = { n = n, pawn = pawn, pc = pc, cam = cam, h = h, r = r, yaw = yaw, pitch = -12,
-        guns = gunsOf(n), gi = 1, fake = {}, was = {}, stopAt = 0, hp = nil }
+        guns = gunsOf(n), gi = 1, fake = {}, was = {}, stopAt = 0, hp = nil, mode0 = mode0 }
     -- their mind off, Crypto inside them; and their gun out (calm cops keep it holstered).
     -- They're on Crypto's side now (enemies go for them), and their AI's focus is cleared
     -- (alert, it kept turning them toward their old target)
@@ -992,6 +1006,23 @@ OK.addTickJob("puppet", 0.0, function()
                             n:Jump()
                         end)
                         if okJ then OK.later(0.25, "puppetJumpStop" .. i, function() if valid(n) then pcall(function() n:StopJumping() end) end end) end
+                        -- (did they leave the ground? people on the paths' own walking couldn't
+                        -- jump at all: then a gentle hop, no harder than a jump)
+                        if okJ and not isBoss(n) then
+                            local nn = n
+                            OK.later(0.12, "puppetJumpCheck" .. i, function()
+                                if not valid(nn) then return end
+                                local up = 0
+                                pcall(function() up = nn.CharacterMovement.Velocity.Z or 0 end)
+                                if up < 50 then
+                                    pcall(function() nn.CharacterMovement:SetMovementMode(1, 0) end)
+                                    local v = { X = 0, Y = 0, Z = 0 }
+                                    pcall(function() v = nn.CharacterMovement.Velocity end)
+                                    pcall(function() nn:LaunchCharacter({ X = v.X or 0, Y = v.Y or 0, Z = CFG.PUPPET_HOP or 480 }, false, true) end)
+                                    if not state.puppetHopLogged then state.puppetHopLogged = true; plog("puppet jump: the body's own jump didn't lift them; a hop instead") end
+                                end
+                            end)
+                        end
                     end
                     if not okJ and not isBoss(n) then
                         local v = { X = 0, Y = 0, Z = 0 }
@@ -1171,6 +1202,15 @@ OK.addTickJob("puppet", 0.0, function()
                         pcall(function() g.actor:OnStartedFire() end)
                         local okW = pcall(function() g.actor:OnWeaponFire(FName(CFG.PUPPET_MUZZLE or "Muzzle")) end)
                         if not pp.fireLogged then pp.fireLogged = true; plog("P%d: the gun's own fire event %s", i, okW and "called" or "not there") end
+                        -- (the psi mutant's Mutant Pulse Field fired its look and hurt nobody: its
+                        -- burst goes off where you aim, hurting who's there)
+                        if g.name:find("Pulse", 1, true) and state.wheelBlast and state.aimHit then
+                            local at = state.aimHit(pc, n, CFG.PUPPET_PULSE_RANGE or 4000)
+                            if at then
+                                local okB = pcall(state.wheelBlast, at, pawn, CFG.PUPPET_PULSE_RADIUS or 450, OK.keyOf(n))
+                                if not pp.pulseLogged then pp.pulseLogged = true; plog("P%d: Mutant Pulse Field bursts at the aim point (%s)", i, okB and "hurt who's there" or "failed") end
+                            end
+                        end
                     end
                 end
                 -- firing: they turn to where you aim (otherwise they face the way they walk)

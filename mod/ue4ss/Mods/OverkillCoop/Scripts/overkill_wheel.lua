@@ -4145,8 +4145,9 @@ CAST.cloak = function(i, p, pc, pawn, pressed, held, dt)
                 end
                 -- a dome you can see: a see-through blue sphere around Crypto (only when the
                 -- game's shield bubble couldn't be had)
-                -- (always now: the game's bubble alone came out unseen in build 227)
-                if CFG.DEFLECT_SPHERE ~= false and (CFG.DEFLECT_SPHERE_ALWAYS ~= false or not (dome.ff and valid(dome.ff))) then
+                -- (the blue dome only if the game's own rippling bubble couldn't be had: the ripple
+                -- is the look wanted, the blue dome isn't)
+                if CFG.DEFLECT_SPHERE ~= false and (CFG.DEFLECT_SPHERE_ALWAYS == true or not (dome.ff and valid(dome.ff))) then
                     -- (a soft, steady see-through dome while the shield is up: faint, not a flash)
                     -- (the kinetic ball's look, in clear blue, around Crypto)
                     local sph = spawnSphere(locOf(pawn), CFG.DEFLECT_SPHERE_SIZE or 2.6,

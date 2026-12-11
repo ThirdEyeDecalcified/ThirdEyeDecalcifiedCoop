@@ -2369,6 +2369,7 @@ end)()
         return nil
     end
     OK.onWorldChange(function() H.sent, H.boss, H.calmSince, H.bossAt, H.waiting, H.seenSoldier = {}, nil, nil, 0, 0, {} end)
+    state.alertExtrasOut = function() local c = 0; for _ in pairs(H.sent) do c = c + 1 end; return c end
     OK.addTickJob("alertExtras", 2.0, function()
         if H.rockets ~= "On" and H.robots ~= "On" and H.bosses ~= "On" and H.more == "Normal" then return end
         if not state.inLiveMap or not state.spawnNpcAt then return end
@@ -2476,6 +2477,55 @@ end)()
         if #made > 0 and now >= H.logAt then
             H.logAt = now + 10
             flog("Wanted level %d extras: %s asked for (out now: %d rocket, %d robot, boss %s)", lv, table.concat(made, ", "), count.rocket, count.robot, valid(H.boss) and "yes" or "no")
+        end
+    end)
+end)()
+
+------------------------------------------------------------------------------------------
+-- The game's own head count for the wanted level (Combat page). The alert system keeps a
+-- count of what it has sent out per kind, each with a most; once that's reached it sends no
+-- more (trucks and tanks included). The mod's extra people may count in it too, so room is
+-- made for them, and the most can be raised so the game itself sends more of everything.
+------------------------------------------------------------------------------------------
+;(function()
+    local L = { pick = "Normal", base = {}, logged = false }
+    local LIM = { ["Normal"] = 1, ["x1.5"] = 1.5, ["x2"] = 2, ["x3"] = 3, ["x5"] = 5 }
+    add({ key = "c_alertlimit", page = P_COMBAT, label = "Wanted level: the game's own limit on how many it sends (cars, tanks and people)", options = { "Normal", "x1.5", "x2", "x3", "x5" },
+        get = function() return L.pick end, set = function(v) L.pick = v; flog("Wanted level game limit: %s", v) end })
+    OK.onWorldChange(function() L.base, L.logged = {}, false end)
+    OK.addTickJob("alertLimit", 2.0, function()
+        if not state.inLiveMap then return end
+        local m = nil
+        pcall(function() m = FindFirstOf("GameStateBase"):GetAlertSystemManager() end)
+        if not valid(m) then return end
+        local lv = 0
+        pcall(function() lv = m:GetCurrentResponseLevelIndex() end)
+        local f = LIM[L.pick] or 1
+        local extra = state.alertExtrasOut and state.alertExtrasOut() or 0
+        if f == 1 and extra == 0 and (L.logged or (lv or 0) < 1) and next(L.base) == nil then return end
+        local lines = {}
+        pcall(function()
+            m.m_aPopulationCountByTags:ForEach(function(idx, e)
+                local v = e:get()
+                local count, mx = nil, nil
+                pcall(function() count = v.Count end)
+                pcall(function() mx = v.CountMax end)
+                local tag = "?"
+                pcall(function() tag = v.GameplayTags.GameplayTags[1].TagName:ToString() end)
+                if tag == "?" then pcall(function() tag = tostring(v.Actortype) end) end
+                if type(mx) == "number" then
+                    if L.base[idx] == nil then L.base[idx] = mx end
+                    local want = math.floor(L.base[idx] * f + 0.5) + ((f > 1 or extra > 0) and extra or 0)
+                    if want ~= mx then pcall(function() v.CountMax = want end) end
+                    local now2 = nil
+                    pcall(function() now2 = v.CountMax end)
+                    lines[#lines + 1] = string.format("%s %s/%s%s", tag, tostring(count), tostring(now2), now2 ~= want and (" (wanted " .. want .. ")") or "")
+                end
+            end)
+        end)
+        if not L.logged and (lv or 0) >= 1 and #lines > 0 then
+            L.logged = true
+            flog("Wanted level head count (sent / most): %s", table.concat(lines, ", "))
         end
     end)
 end)()
