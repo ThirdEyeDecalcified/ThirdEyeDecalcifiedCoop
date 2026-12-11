@@ -9353,6 +9353,13 @@ log("Keys: Ctrl+Y add Player 2 | Ctrl+I remove Player 2 | Ctrl+T bring P2 to P1 
             pcall(function() sky:RecaptureSky() end)
             log("Trainer: time of day %s (sun turned: %s, brightness: %s)", label, tostring(okR), tostring(okI))
         end
+        -- (night: headlights and street lamps on, as the game has them on its night maps)
+        if state.nightLights then
+            local lw = label:lower()
+            if not t[2] then pcall(state.nightLights, nil)
+            else pcall(state.nightLights, (lw:find("night") or lw:find("midnight")) and true or false) end
+        end
+        if state.sunColourApply then pcall(state.sunColourApply) end
     end
 
     local FOGS = { { "Game default", nil }, { "Off", 0 }, { "Light", 0.5 }, { "Heavy", 4 }, { "Very heavy", 12 }, { "Pea soup", 40 } }
@@ -9469,6 +9476,7 @@ log("Keys: Ctrl+Y add Player 2 | Ctrl+I remove Player 2 | Ctrl+T bring P2 to P1 
             end
         end
         saved = nil -- the sky actor changes with the set
+        if state.nightLights then pcall(state.nightLights, tod == "night" and true or (tod ~= "evening" and false or nil)) end
         log("Trainer: lighting set %s loaded (crowds: %s)", label, #switched > 0 and table.concat(switched, ", ") or "unchanged")
     end
     -- Another map's lighting set loaded into this map (experimental, can look strange).
@@ -9508,9 +9516,33 @@ log("Keys: Ctrl+Y add Player 2 | Ctrl+I remove Player 2 | Ctrl+T bring P2 to P1 
         end
     end
     local foreignLoaded = nil
-    onWorldChange(function() foreignLoaded = nil end)
+    onWorldChange(function() foreignLoaded = nil; state.foreignLabel = nil; state.foreignFix = nil end)
+    -- once the other map's sky has streamed in, its sun and sky light are made movable and the
+    -- sky light captured again: their lighting was baked for their own map and left half the
+    -- sky dark (picking a time of day did the same and fixed it)
+    addTickJob("foreignSkyFix", 1.0, function()
+        local fx = state.foreignFix
+        if not fx then return end
+        local vis = false
+        pcall(function() vis = fx.lvl:IsLevelVisible() end)
+        if not vis and os.clock() - fx.t0 < 25 then return end
+        state.foreignFix = nil
+        local n = 0
+        for _, cn in ipairs({ "DirectionalLightComponent", "SkyLightComponent" }) do
+            for _, c in ipairs(FindAllOf(cn) or {}) do
+                if valid(c) then
+                    pcall(function() c:SetMobility(2) end)
+                    if cn == "SkyLightComponent" then pcall(function() c:RecaptureSky() end) end
+                    n = n + 1
+                end
+            end
+        end
+        log("Trainer: %s sky streamed in (%s): %d sun / sky light(s) made movable and captured again", tostring(fx.label), vis and "visible" or "still not visible after 25 s", n)
+        if state.sunColourApply then pcall(state.sunColourApply) end
+    end)
     local function applyForeignSky(label)
         if label == "None" then
+            state.foreignLabel, state.foreignFix = nil, nil
             if foreignLoaded then
                 pcall(function() foreignLoaded:SetShouldBeVisible(false) end)
                 pcall(function() foreignLoaded:SetShouldBeLoaded(false) end)
@@ -9531,6 +9563,8 @@ log("Keys: Ctrl+Y add Player 2 | Ctrl+I remove Player 2 | Ctrl+T bring P2 to P1 
         end)
         if okL and valid(lvl) then
             foreignLoaded = lvl
+            state.foreignLabel = label
+            if CFG.FOREIGN_SKY_FIX ~= false then state.foreignFix = { lvl = lvl, t0 = os.clock(), label = label } end
             saved = nil
             log("Trainer: loaded %s into this map (its sky and lights appear once it streams in)", label)
         else
@@ -11755,6 +11789,30 @@ log("Keys: Ctrl+Y add Player 2 | Ctrl+I remove Player 2 | Ctrl+T bring P2 to P1 
         row("save", "Remember trainer settings (own file, never your game save)", { "On", "Off" },
             state.trSaveOn == false and "Off" or "On", function() end)
         row("time", "Time of day", names(TIMES), state.trTime, applyTime)
+        -- the sun's colour on its own (every sun in the map: another map's sky brings its own)
+        state.sunColourApply = state.sunColourApply or function()
+            local SUNCOL = { ["Black"] = { 0, 0, 0 }, ["Red"] = { 1, 0.1, 0.05 }, ["Purple"] = { 0.6, 0.15, 1 }, ["Green"] = { 0.2, 1, 0.3 },
+                ["Blue"] = { 0.2, 0.4, 1 }, ["White"] = { 1, 1, 1 } }
+            local c = SUNCOL[state.trSunCol or ""]
+            if not c then return end
+            local n = 0
+            for _, sun in ipairs(FindAllOf("DirectionalLightComponent") or {}) do
+                if valid(sun) then pcall(function() sun:SetLightColor({ R = c[1], G = c[2], B = c[3], A = 1 }, true) end); n = n + 1 end
+            end
+            for _, sd in ipairs(FindAllOf("BP_Tool_Skydome_C") or {}) do pcall(function() subObj(sd, "SkyLight"):RecaptureSky() end) end
+            log("Trainer: sun colour %s on %d sun(s)", tostring(state.trSunCol), n)
+        end
+        row("suncol", "Sun colour", { "As the time of day", "Black", "Red", "Purple", "Green", "Blue", "White" }, state.trSunCol or "As the time of day", function(v)
+            state.trSunCol = v ~= "As the time of day" and v or nil
+            if state.trSunCol then pcall(state.sunColourApply)
+            else
+                local sd = skydome()
+                local sun = valid(sd) and subObj(sd, "DirectionalLight")
+                if sun and saved and saved.sunColor then pcall(function() sun:SetLightColor(saved.sunColor, true) end) end
+                if state.trTime and state.trTime ~= "Game default" then pcall(applyTime, state.trTime) end
+                log("Trainer: sun colour back to the time of day's")
+            end
+        end)
         local setNames = { "Game default" }
         for _, e in ipairs(lightingSets()) do setNames[#setNames + 1] = e.pkg:match("[^/]+$") or e.pkg end
         if #setNames > 1 then
@@ -11769,14 +11827,16 @@ log("Keys: Ctrl+Y add Player 2 | Ctrl+I remove Player 2 | Ctrl+T bring P2 to P1 
             if cur and not state.trSetDefault[wn] then state.trSetDefault[wn] = cur end
             if cur == state.trSetDefault[wn] then cur = "Game default" end
             row("set", "This map's day / night lighting", setNames, cur, function(v)
-                if v == "Game default" then v = state.trSetDefault and state.trSetDefault[nameOf(getWorld())] end
+                local def = v == "Game default"
+                if def then v = state.trSetDefault and state.trSetDefault[nameOf(getWorld())] end
                 if v then applyLightingSet(v) end
+                if def and state.nightLights then pcall(state.nightLights, nil) end
             end)
         end
         rememberSkies()
         local foreign = { "None" }
         for _, f in ipairs(FOREIGN) do foreign[#foreign + 1] = f:match("[^/]+$") end
-        row("foreign", "Load another map's sky here (experimental)", foreign, foreignLoaded and nil or "None", applyForeignSky)
+        row("foreign", "Load another map's sky here (experimental)", foreign, (foreignLoaded and state.foreignLabel) or "None", applyForeignSky)
         if CFG.TRAINER_FOG == true then row("fog", "Fog / weather", names(FOGS), state.trFog, applyFog) end   -- (off: removed from the menu)
         row("speed", "Game speed", names(SPEEDS), state.trSpeed, applySpeed)
         row("gravity", "Gravity", names(GRAVITY), state.trGravity, applyGravity)

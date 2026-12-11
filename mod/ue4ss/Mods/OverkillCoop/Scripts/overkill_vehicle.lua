@@ -269,12 +269,130 @@ spinWheels = function(car, dt)
             okR and now and string.format("%.0f/%.0f/%.0f", now.Pitch, now.Yaw, now.Roll) or "?", ax)
     end
 end
+-- THE DOORS: the parts they turn on (the car's own list), and how they sat closed
+local function readDoors(v)
+    local out = {}
+    pcall(function()
+        for _, c in ipairs(OK.arrayToList(v.Doors) or {}) do
+            if valid(c) then
+                local r = nil
+                pcall(function() r = c.RelativeRotation end)
+                if r and type(r.Yaw) == "number" then out[#out + 1] = { c = c, r = { Pitch = r.Pitch, Yaw = r.Yaw, Roll = r.Roll } } end
+            end
+        end
+    end)
+    return out
+end
+local function closeDoors(d)
+    local n = 0
+    for _, e in ipairs(d.doors or {}) do
+        if valid(e.c) and pcall(function() e.c:K2_SetRelativeRotation(e.r, false, {}, true) end) then n = n + 1 end
+    end
+    return n
+end
+-- THE LIGHTS: a car's headlights (its two spot lights and its bulbs), and the street lamps
+local carLit = {}       -- [car key] = on / off the mod set (and what it was)
+local function carLights(v, on)
+    local k = OK.keyOf(v)
+    local first = carLit[k] == nil
+    if first then
+        local was = {}
+        pcall(function() was.flag = v.m_bCarLightsOn end)
+        pcall(function() was.vis = v.FrontLeftSpotLight:IsVisible() end)
+        pcall(function() was.int = v.FrontLeftSpotLight.Intensity end)
+        pcall(function() was.bulbs = v.LightBulbsMesh:IsVisible() end)
+        carLit[k] = { was = was }
+        if not state.carLightsLogged then
+            state.carLightsLogged = true
+            vlog("headlights of %s before: lights-on %s, spot visible %s, brightness %s, bulbs visible %s", short(v:GetClass()),
+                tostring(was.flag), tostring(was.vis), tostring(was.int), tostring(was.bulbs))
+        end
+    end
+    carLit[k].on = on
+    local was = carLit[k].was
+    pcall(function() v.m_bCarLightsOn = on end)
+    for _, f in ipairs({ "FrontLeftSpotLight", "FrontRightSpotLight" }) do
+        pcall(function()
+            local l = v[f]
+            if not valid(l) then return end
+            l:SetVisibility(on, false)
+            if on and (tonumber(l.Intensity) or 0) <= 0 then l:SetIntensity(CFG.CAR_LIGHT_BRIGHTNESS or 8000) end
+            if not on and was.int then l:SetIntensity(was.int) end
+        end)
+    end
+    pcall(function() v.LightBulbsMesh:SetVisibility(on or was.bulbs == true, false) end)
+end
+state.carLights = carLights
+local LAMPS = { "BP_light_podium_streetlight_C", "BP_light_street02_C", "BP_light_street03_C", "BP_light_street03_pointLight_C",
+    "BP_light_electirc_pole_C", "BP_light01_C", "BP_light03_C", "BP_light06_C", "BP_light_funfair_lamp_C" }
+local lampSet = {}      -- [light part key] = { c, vis, int } as they were before
+local function lampsNight(on)
+    local n, firstLog = 0, nil
+    for _, cn in ipairs(LAMPS) do
+        for _, a in ipairs(FindAllOf(cn) or {}) do
+            if valid(a) then
+                for _, c in ipairs(compsOf(a, "/Script/Engine.LightComponent", "LightComponent")) do
+                    local k = OK.keyOf(c)
+                    if on and not lampSet[k] then
+                        local e = { c = c }
+                        pcall(function() e.vis = c:IsVisible() end)
+                        pcall(function() e.int = c.Intensity end)
+                        lampSet[k] = e
+                        firstLog = firstLog or string.format("%s: visible %s, brightness %s", cn, tostring(e.vis), tostring(e.int))
+                        pcall(function() c:SetVisibility(true, false) end)
+                        if (tonumber(e.int) or 0) <= 0 then pcall(function() c:SetIntensity(CFG.STREET_LIGHT_BRIGHTNESS or 5000) end) end
+                        n = n + 1
+                    end
+                end
+            end
+        end
+    end
+    if not on then
+        for k, e in pairs(lampSet) do
+            if valid(e.c) then
+                if e.vis ~= nil then pcall(function() e.c:SetVisibility(e.vis, false) end) end
+                if e.int ~= nil then pcall(function() e.c:SetIntensity(e.int) end) end
+                n = n + 1
+            end
+        end
+        lampSet = {}
+    end
+    return n, firstLog
+end
+-- night on or off from the trainer (its lighting sets and times of day): headlights and street
+-- lamps follow it; nil = the game's own again
+state.nightLights = function(on)
+    state.nightForced = on
+    local n, first = lampsNight(on == true)
+    local cars = 0
+    for _, v in ipairs(FindAllOf("BFGBasicVehicle") or {}) do
+        if valid(v) and not isDead(v) then
+            if on ~= nil then carLights(v, on == true); cars = cars + 1
+            elseif carLit[OK.keyOf(v)] then carLights(v, carLit[OK.keyOf(v)].was.flag == true); cars = cars + 1 end
+        end
+    end
+    if on == nil then carLit = {} end
+    vlog("night lights %s: %d street light(s) changed, %d car(s)%s", on == nil and "back to the game's" or (on and "on" or "off"), n, cars, first and (" (first lamp was " .. first .. ")") or "")
+end
+OK.onWorldChange(function() carLit, lampSet, state.nightForced = {}, {}, nil end)
+-- (cars and lamps that stream in later get the same)
+OK.addTickJob("nightLights", 4.0, function()
+    if state.nightForced == nil then return end
+    for _, v in ipairs(FindAllOf("BFGBasicVehicle") or {}) do
+        if valid(v) then
+            local e = carLit[OK.keyOf(v)]
+            if not (e and e.on == state.nightForced) and not isDead(v) then pcall(carLights, v, state.nightForced) end
+        end
+    end
+    if state.nightForced then pcall(lampsNight, true) end
+end)
 local function newCar(v)
     local l = locOf(v) or { X = 0, Y = 0, Z = 0 }
     local gz = ground(l.X, l.Y, l.Z, v)
     local yaw = 0
     pcall(function() yaw = v:K2_GetActorRotation().Yaw end)
-    local car = { v = v, speed = 0, yaw = yaw, lift = gz and math.max(0, l.Z - gz) or 0, tank = isTank(v) }
+    local car = { v = v, speed = 0, yaw = yaw, lift = gz and math.max(0, l.Z - gz) or 0, tank = isTank(v), scale = 1 }
+    pcall(function() car.scale = v:GetActorScale3D().X end)
     car.wheels = findWheels(v)
     return car
 end
@@ -293,6 +411,9 @@ local function leave(i)
     if not d then return end
     driving[i] = nil
     if valid(d.car.v) then driverOff(d.car.v, false) end
+    for _, c in ipairs(d.mySounds or {}) do if valid(c) then pcall(function() c:SetVolumeMultiplier(1.0) end) end end
+    if valid(d.carAiOff) then pcall(function() d.carAiOff:Activate(true) end) end
+    if state.vehicleHushOff then pcall(state.vehicleHushOff, d) end
     for _, x in ipairs(d.quiet or {}) do if valid(x) then pcall(function() x:SetActorTickEnabled(true) end) end end
     for _, c in ipairs(d.bodies or {}) do if valid(c) then pcall(function() c:SetVisibility(true, true) end) end end
     if state.texMarkerHide then pcall(state.texMarkerHide, "tankAim" .. i) end
@@ -332,6 +453,7 @@ local function enter(i, pc, pawn)
             return
         end
     end
+    local doors = readDoors(v)
     driverOff(v, true)
     -- (the car's own logic off while driven: some cars were put back where they stood every
     -- frame - speed 2400 and not a metre moved - by their own traffic logic)
@@ -387,7 +509,11 @@ local function enter(i, pc, pawn)
     car.runOver = CFG.RUNOVER ~= false
     car.driver = pawn
     vlog("P%d %s: %d wheel(s) to turn%s", i, short(v:GetClass()), #car.wheels, #car.wheels > 0 and (" (" .. car.wheels[1].name .. "...)") or "")
-    driving[i] = { car = car, cam = valid(cam) and cam or nil, pc = pc, pawn = pawn, yaw = car.yaw, pitch = -12, fireAt = 0, ticks = ticks, quiet = quiet, turret = turret }
+    driving[i] = { car = car, cam = valid(cam) and cam or nil, pc = pc, pawn = pawn, yaw = car.yaw, pitch = -12, fireAt = 0, ticks = ticks, quiet = quiet, turret = turret,
+        doors = doors, doorsAt = os.clock() + (CFG.CAR_DOORS_CLOSE_AFTER or 1.5) }
+    if #doors > 0 then vlog("P%d %d door(s) (closed: %s)", i, #doors, string.format("%.0f/%.0f/%.0f", doors[1].r.Pitch, doors[1].r.Yaw, doors[1].r.Roll)) else vlog("P%d no doors listed on this one", i) end
+    -- (the car isn't something people go after while you're hidden in it)
+    pcall(function() local ai = v.m_pAITargetComponent; if valid(ai) then ai:Deactivate(); driving[i].carAiOff = ai end end)
     if car.tank then vlog("P%d tank: %d of its parts quietened, turret bone %s", i, #quiet, tostring(turret)) end
     -- the driver's view for this vehicle: a little behind its steering wheel at eye height
     -- (each car's own), or from its size if it has no steering-wheel bone
@@ -408,7 +534,10 @@ local function enter(i, pc, pawn)
             local lx = dx * math.cos(-yaw) - dy * math.sin(-yaw)
             local ly = dx * math.sin(-yaw) + dy * math.cos(-yaw)
             local isSeat = how:lower():find("seat") ~= nil
-            driving[i].fpLocal = { X = lx - (isSeat and 0 or (CFG.FP_BEHIND_WHEEL or 40)), Y = ly, Z = found.Z - cl.Z + (isSeat and (CFG.FP_EYE_OVER_SEAT or 75) or (CFG.FP_EYE_OVER_WHEEL or 45)) }
+            -- (the eye's distances grow and shrink with the car: a resized car put the view
+            -- under its dashboard)
+            local sc = car.scale or 1
+            driving[i].fpLocal = { X = lx - (isSeat and 0 or (CFG.FP_BEHIND_WHEEL or 40)) * sc, Y = ly, Z = found.Z - cl.Z + (isSeat and (CFG.FP_EYE_OVER_SEAT or 75) or (CFG.FP_EYE_OVER_WHEEL or 45)) * sc }
         else
             local b = m.SkeletalMesh:GetBounds()
             local o, e = b.Origin, b.BoxExtent
@@ -568,7 +697,7 @@ function VHUD.update(i, d, now)
         end
     end
     local lines = { "RT  Gas          LT  Brake / reverse", "Left stick  Steer     Right stick  Look" }
-    if d.car.tank then lines[#lines + 1] = "RB  Cannon" end
+    if d.car.tank then lines[#lines + 1] = "RB  Cannon" else lines[#lines + 1] = "Y  Headlights     RB  Shut the doors" end
     lines[#lines + 1] = "A  Hop     B  Horn     X  " .. (d.fp and "Outside view" or "Driver's view")
     lines[#lines + 1] = "Select + A  Get out"
     local txt = table.concat(lines, "\n")
@@ -665,6 +794,12 @@ OK.addTickJob("vehiclePilot", 0.0, function()
                             end
                             vlog("P%d Crypto's sound parts: %d", i, #d.mySounds)
                         end) end
+                        -- (and turned right down: the shield's water sound came back again and again
+                            -- with the car under water)
+                        if not d.muted and d.mySounds then
+                            d.muted = true
+                            for _, c in ipairs(d.mySounds) do if valid(c) then pcall(function() c:SetVolumeMultiplier(0.0) end) end end
+                        end
                         pcall(function()
                             local stopped = {}
                             for _, c in ipairs(d.mySounds or {}) do
@@ -690,6 +825,24 @@ OK.addTickJob("vehiclePilot", 0.0, function()
                     if not (okH and up) and now >= (d.hudAt or 0) and state.toast then
                         d.hudAt = now + 0.5
                         pcall(state.toast, hudLine(d), 0.8)
+                    end
+                    -- the car's size changed (the trainer's vehicle size): its height off the road
+                    -- and the driver's eye go with it
+                    pcall(function()
+                        local s = d.car.v:GetActorScale3D().X
+                        if type(s) == "number" and s > 0 and math.abs(s - (d.car.scale or 1)) > 0.001 then
+                            local r = s / (d.car.scale or 1)
+                            d.car.lift = (d.car.lift or 0) * r
+                            if d.fpLocal then d.fpLocal = { X = d.fpLocal.X * r, Y = d.fpLocal.Y * r, Z = d.fpLocal.Z * r } end
+                            vlog("P%d the car's size went from x%.2f to x%.2f while driving", i, d.car.scale or 1, s)
+                            d.car.scale = s
+                        end
+                    end)
+                    -- (the doors the driver opened getting out: shut a moment after)
+                    if d.doorsAt and now >= d.doorsAt then
+                        d.doorsAt = (d.doorsN or 0) < 1 and now + 1.5 or nil
+                        d.doorsN = (d.doorsN or 0) + 1
+                        if CFG.CAR_DOORS_AUTO_CLOSE ~= false then pcall(closeDoors, d) end
                     end
                     local okD, errD = pcall(drive, d.car, dt, steer, gas, brake)
                     if not okD and not d.errLogged then d.errLogged = true; vlog("P%d driving failed: %s", i, tostring(errD)) end
@@ -744,6 +897,24 @@ OK.addTickJob("vehiclePilot", 0.0, function()
                         if d.hornCue and hl then pcall(function() OK.getStatics():PlaySoundAtLocation(OK.getWorld(), d.hornCue, hl, { Pitch = 0, Yaw = 0, Roll = 0 }, 1.0, 1.0, 0, nil, nil, nil) end)
                         elseif not d.hornMiss then d.hornMiss = true; vlog("no horn sound loaded yet") end
                     end
+                    -- Y (or L): the headlights
+                    local kbL = down(pc, "L")
+                    local lEdge = kbL and not d.btn.kbL
+                    d.btn.kbL = kbL
+                    if (tap("Gamepad_FaceButton_Top") or lEdge) and not d.car.tank then
+                        local e = carLit[OK.keyOf(d.car.v)]
+                        local on = not (e and e.on)
+                        pcall(carLights, d.car.v, on)
+                        if state.toast then pcall(state.toast, on and "Headlights on" or "Headlights off", 1.2) end
+                    end
+                    -- RB (or K): shut the doors
+                    local kbK = down(pc, "K")
+                    local kEdge = kbK and not d.btn.kbK
+                    d.btn.kbK = kbK
+                    if (tap("Gamepad_RightShoulder") or kEdge) and not d.car.tank then
+                        local n = closeDoors(d)
+                        if state.toast then pcall(state.toast, n > 0 and "Doors shut" or "No doors to shut on this one", 1.2) end
+                    end
                     -- X: the driver's own view, from behind the wheel
                     if tap("Gamepad_FaceButton_Left") then
                         d.fp = not d.fp
@@ -777,9 +948,12 @@ OK.addTickJob("vehiclePilot", 0.0, function()
                     local c = locOf(d.car.v)
                     if c and d.cam then
                         local yaw = d.car.yaw + d.look
-                        local back = d.car.tank and 1100 or 850
+                        -- (the camera stands back as far as the car is big: a toy car was a dot, a
+                        -- giant one filled the screen)
+                        local sc = math.max(0.35, math.min(12, d.car.scale or 1))
+                        local back = (d.car.tank and 1100 or 850) * sc
                         local ry, rp = math.rad(yaw), math.rad(d.pitch)
-                        local camL = { X = c.X - math.cos(ry) * math.cos(rp) * back, Y = c.Y - math.sin(ry) * math.cos(rp) * back, Z = c.Z + 280 - math.sin(rp) * back }
+                        local camL = { X = c.X - math.cos(ry) * math.cos(rp) * back, Y = c.Y - math.sin(ry) * math.cos(rp) * back, Z = c.Z + 280 * sc - math.sin(rp) * back }
                         if d.fp then
                             local cy = math.rad(d.car.yaw)
                             local fwd, side, up = CFG.FP_FORWARD or (d.car.tank and 60 or -10), CFG.FP_SIDE or (d.car.tank and 0 or -40), CFG.FP_UP or (d.car.tank and 300 or 175)
@@ -882,6 +1056,7 @@ OK.onWorldChange(function() state.tankShells = {} end)
 -- game raise it as normal for a while.
 ------------------------------------------------------------------------------------------
 local stealth = { mode = "Hidden unless you run people over" }
+local VOCLS = nil
 local function setUnseen(pawn, on)
     local inv = OK.stat and OK.stat(pawn, "m_pIsInvisibleStat")
     if inv then
@@ -905,7 +1080,32 @@ OK.addTickJob("vehicleStealth", 0.25, function()
         local hide = stealth.mode ~= "Seen as normal" and not (d.car.tank and CFG.TANK_HIDDEN ~= true)
         local ranRecently = d.car.ranOver and os.clock() - d.car.ranOver < (CFG.RUNOVER_SEEN_FOR or 20)
         if stealth.mode == "Hidden unless you run people over" and ranRecently then hide = false end
-        if hide ~= d.unseen then d.unseen = hide; pcall(setUnseen, d.pawn, hide); vlog("P%d driving %s", i, hide and "unseen" or "seen") end
+        if hide ~= d.unseen then
+            d.unseen = hide; pcall(setUnseen, d.pawn, hide); vlog("P%d driving %s", i, hide and "unseen" or "seen")
+            if not hide and state.vehicleHushOff then pcall(state.vehicleHushOff, d) end
+        end
+        -- (people near the car kept shouting about aliens while you were hidden in it: their
+        -- voice part is quietened while they're near, and given back after)
+        if hide and CFG.CAR_HUSH_PEOPLE ~= false then pcall(function()
+            VOCLS = VOCLS or StaticFindObject("/Script/BFGCore.BFGActorComponent_NPCBehaviorVO")
+            d.hushed = d.hushed or {}
+            local states = {}
+            for _, n in ipairs(d.car.people or {}) do
+                local k = valid(n) and OK.keyOf(n)
+                if k and not d.hushed[k] then
+                    local c = n:GetComponentByClass(VOCLS)
+                    if valid(c) then
+                        local st = nil
+                        pcall(function() st = c.m_currentAIState end)
+                        if st and st ~= 0 then states[#states + 1] = tostring(st) end
+                        pcall(function() c:Deactivate() end)
+                        pcall(function() c:SetComponentTickEnabled(false) end)
+                        d.hushed[k] = c
+                    end
+                end
+            end
+            if #states > 0 and (d.hushLogN or 0) < 3 then d.hushLogN = (d.hushLogN or 0) + 1; vlog("P%d hidden in the car: %d nearby people quietened (their states: %s)", i, #states, table.concat(states, " ")) end
+        end) end
         -- the alert held where it was when they got in (it can still fall)
         local mgr = alertMgr()
         if mgr then
@@ -919,6 +1119,12 @@ OK.addTickJob("vehicleStealth", 0.25, function()
     end
     if not any then stealth.lastAny = false end
 end)
+state.vehicleHushOff = function(d)
+    for _, c in pairs(d.hushed or {}) do
+        if valid(c) then pcall(function() c:Activate(true) end); pcall(function() c:SetComponentTickEnabled(true) end) end
+    end
+    d.hushed = {}
+end
 state.vehicleUnseenOff = function(i, d) if d and d.unseen and valid(d.pawn) and state.trIgnore ~= "On" then pcall(setUnseen, d.pawn, false) end end
 
 ------------------------------------------------------------------------------------------

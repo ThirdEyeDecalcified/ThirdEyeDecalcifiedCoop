@@ -265,8 +265,11 @@ local function applyCarSize()
         for _, v in ipairs(FindAllOf("BFGBasicVehicle") or {}) do
             if valid(v) then
                 local k = OK.keyOf(v)
+                -- (its real size, not what the mod last gave it: the traffic hands its cars
+                -- out again at their own size further down the road)
                 local was = carTouched[k] or 1.0
-                if was ~= carScale then
+                pcall(function() local s0 = v:GetActorScale3D().X; if type(s0) == "number" and s0 > 0 then was = s0 end end)
+                if math.abs(was - carScale) > 0.001 then
                     local b0 = carScale > was and bottomOf(v)
                     pcall(function() v:SetActorScale3D({ X = carScale, Y = carScale, Z = carScale }) end)
                     local b1 = b0 and bottomOf(v)

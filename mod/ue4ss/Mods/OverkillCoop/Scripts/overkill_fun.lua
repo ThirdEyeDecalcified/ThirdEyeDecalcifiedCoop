@@ -1721,8 +1721,9 @@ log("Update 3 trainer options loaded (Combat & Powers, Fun, World, Players)")
                     for _, ap in ipairs(AGENTS) do
                         local c0 = StaticFindObject(ap)
                         local short = ap:match("%.([^%.]+)$") or ""
-                        -- (one already walking this map only: a menu-warmed one still hung the game)
-                        if valid(c0) and (#(FindAllOf(short) or {}) > 0 or (CFG.MATRIX_USE_WARMED ~= false and state.warmed and state.warmed[ap])) then ready[#ready + 1] = c0 end
+                        -- (one already walking this map only: a menu-warmed one hung the game again
+                        -- in build 219, so the warmed ones are only used with MATRIX_USE_WARMED = true)
+                        if valid(c0) and (#(FindAllOf(short) or {}) > 0 or (CFG.MATRIX_USE_WARMED == true and state.warmed and state.warmed[ap])) then ready[#ready + 1] = c0 end
                     end
                     local cls = ready[1] and ready[math.random(#ready)] or nil
                     if not cls then
@@ -1734,17 +1735,23 @@ log("Update 3 trainer options loaded (Combat & Powers, Fun, World, Players)")
                     local xf = { Rotation = { X = 0, Y = 0, Z = math.sin(yaw / 2), W = math.cos(yaw / 2) }, Translation = { X = l.X, Y = l.Y, Z = l.Z + 10 }, Scale3D = { X = 1, Y = 1, Z = 1 } }
                     -- (hidden and switched off, not destroyed: the crowd system still owns them, and
                     -- destroying one under it hung the game)
+                    -- (each step written down first: the log ends at the step that hangs)
+                    flog("Matrix mode: step 1 - the person's brain off, hidden")
                     pcall(function() n:GetController().BrainComponent:StopLogic("Matrix") end)
                     pcall(function() n:SetActorHiddenInGame(true) end)
                     pcall(function() n:SetActorEnableCollision(false) end)
-                    pcall(function() n.CustomTimeDilation = 0.0 end)
+                    -- (not frozen any more: a person at time 0 under the crowd system may be what hung it)
+                    if CFG.MATRIX_FREEZE == true then pcall(function() n.CustomTimeDilation = 0.0 end) end
+                    flog("Matrix mode: step 2 - making %s", OK.nameOf(cls))
                     local okS, a = pcall(function()   -- (the job runs on the game thread)
                         local st = OK.getStatics()
                         local d = st:BeginDeferredActorSpawnFromClass(OK.getWorld(), cls, xf, 1, nil)
                         return st:FinishSpawningActor(d, xf)
                     end)
+                    flog("Matrix mode: step 3 - made: %s", tostring(okS and valid(a)))
                     if okS and valid(a) then
                         pcall(function() a:SpawnDefaultController() end)
+                        flog("Matrix mode: step 4 - its brain on")
                         mx.n = mx.n + 1
                         if state.wheelPlayFx then pcall(state.wheelPlayFx, "cowBlast", l) end
                     end
