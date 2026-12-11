@@ -2299,14 +2299,14 @@ end)()
     local H = { rockets = "Off", robots = "Off", bosses = "Off", more = "Normal", sent = {}, nextAt = 0, boss = nil, bossN = 0, bossAt = 0, calmSince = nil, logAt = 0, missLogged = {}, seenSoldier = {} }
     -- more of everyone the wanted level sends: the mod tops up the enemies near the players to
     -- this many times what the game has out (the same kinds, as the level would)
-    local MORE = { ["Normal"] = 1, ["x1.5"] = 1.5, ["x2"] = 2, ["x3"] = 3 }
+    local MORE = { ["Normal"] = 1, ["x1.5"] = 1.5, ["x2"] = 2, ["x3"] = 3, ["x4"] = 4, ["x5"] = 5, ["x8"] = 8, ["x10 (chaos)"] = 10 }
     local KINDS = {
         [1] = { "BP_Character_Enemy_Cop_Base" },
         [2] = { "BP_Character_Enemy_Cop_Base", "BP_Character_Enemy_Cop_Sheriff" },
         [3] = { "BP_Character_Enemy_Soldier_Base", "BP_Character_Enemy_Soldier_Sergeant" },
         [4] = { "BP_Character_Enemy_Majestic_Base", "BP_Character_Enemy_Majestic_Tommy", "BP_Character_Enemy_Majestic_AlienTechRifle" },
     }
-    add({ key = "c_alertmore", page = P_COMBAT, label = "Wanted level: how many enemies come (the mod tops up what the game sends)", options = { "Normal", "x1.5", "x2", "x3" },
+    add({ key = "c_alertmore", page = P_COMBAT, label = "Wanted level: how many enemies come (the mod tops up what the game sends)", options = { "Normal", "x1.5", "x2", "x3", "x4", "x5", "x8", "x10 (chaos)" },
         get = function() return H.more end, set = function(v) H.more = v; flog("Wanted level enemies: %s", v) end })
     add({ key = "c_alert3rockets", page = P_COMBAT, label = "Wanted level 3 also sends rocket soldiers", options = { "Off", "On" },
         get = function() return H.rockets end, set = function(v) H.rockets = v; flog("Wanted level 3 rocket soldiers: %s", v) end })
@@ -2338,6 +2338,15 @@ end)()
                 a = math.atan(pl.l.Y - beside.Y, pl.l.X - beside.X) + math.pi
             end
             spot = spot or navSpot({ X = pl.l.X + math.cos(a) * d, Y = pl.l.Y + math.sin(a) * d, Z = pl.l.Z + 300 })
+            -- (never right next to a player, and never up on a roof: the walkable ground found
+            -- could be a rooftop, or beside a player who stood by the soldiers)
+            if spot then
+                local ok = math.abs(spot.Z - pl.l.Z) < (CFG.ALERT_SPAWN_MAX_RISE or 450)
+                for _, p2 in ipairs(playerLocs()) do
+                    if dist2(spot, p2.l) < (CFG.ALERT_SPAWN_MIN_DIST or 2200) ^ 2 then ok = false end
+                end
+                if not ok then spot = nil; beside = nil end
+            end
             if spot then
                 -- (made from the game-thread queue: made right here, inside the job, the game hung)
                 H.waiting = (H.waiting or 0) + 1
@@ -2439,9 +2448,16 @@ end)()
                 end
             end
             local want = math.floor(near * (mult - 1) + 0.5)
-            if count.more < math.min(want, CFG.ALERT_MORE_MAX or 12) then
-                local kinds = KINDS[math.min(4, lv)]
-                if sendOne(kinds[math.random(#kinds)], pl, pc, 3000, 4500, "more", fresh) then made[#made + 1] = string.format("1 more (%d out, %d of the game's near)", count.more + 1, near) end
+            local cap = math.min(want, CFG.ALERT_MORE_MAX or math.floor(6 * mult))
+            local per = math.min(4, math.max(1, math.floor(mult / 2)))
+            for _ = 1, per do
+                if count.more < cap then
+                    local kinds = KINDS[math.min(4, lv)]
+                    if sendOne(kinds[math.random(#kinds)], pl, pc, 3000, 4500, "more", fresh) then
+                        count.more = count.more + 1
+                        made[#made + 1] = string.format("1 more (%d out, %d of the game's near)", count.more, near)
+                    end
+                end
             end
         end
         if H.bosses == "On" and lv >= 4 and not valid(H.boss) and now >= H.bossAt then
@@ -2520,7 +2536,7 @@ end)()
         local dead = state.deadChar and state.deadChar(victim)
         if not dead and now - (A.hitAt[k] or -10) < 1 then return end
         A.hitAt[k] = now
-        local add0 = dead and (CFG.MIND_ALERT_KILL or 12) or (CFG.MIND_ALERT_HIT or 3)
+        local add0 = dead and (CFG.MIND_ALERT_KILL or 50) or (CFG.MIND_ALERT_HIT or 10)
         local m = mgr()
         if not m then return end
         local v0, v1 = nil, nil

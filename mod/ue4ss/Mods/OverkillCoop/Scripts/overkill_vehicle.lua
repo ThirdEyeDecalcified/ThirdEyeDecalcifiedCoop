@@ -383,7 +383,13 @@ local function lampsNight(on)
 end
 -- night on or off from the trainer (its lighting sets and times of day): headlights and street
 -- lamps follow it; nil = the game's own again
-state.nightLights = function(on)
+-- the row: street lamps and headlights with the night (the trainer's night sets and times),
+-- always on (day or night), or left to the game
+local nightMode = "With night"
+local nightAsked = nil   -- (what night last asked for: put back when the row goes back to "With night")
+state.nightLights = function(on, fromRow)
+    if not fromRow then nightAsked = on end
+    if nightMode == "Always on" then on = true elseif nightMode == "Off (the game's own)" then on = nil end
     -- (only night is forced: day or "game default" puts back what the mod changed, nothing more)
     if on ~= true then on = nil end
     if state.nightForced == on and on == nil and next(carLit) == nil and next(lampSet) == nil then return end
@@ -399,7 +405,13 @@ state.nightLights = function(on)
     if on == nil then carLit = {} end
     vlog("night lights %s: %d street light(s) changed, %d car(s)%s", on == nil and "back to the game's" or (on and "on" or "off"), n, cars, first and (" (first lamp was " .. first .. ")") or "")
 end
-OK.onWorldChange(function() carLit, lampSet, state.nightForced = {}, {}, nil end)
+OK.onWorldChange(function() carLit, lampSet, state.nightForced, nightAsked = {}, {}, nil, nil
+    if nightMode == "Always on" then OK.later(8, "nightLightsAlways", function() pcall(state.nightLights, true, true) end) end
+end)
+state.trainerExtras = state.trainerExtras or {}
+state.trainerExtras[#state.trainerExtras + 1] = { key = "w_nightlights", page = 4, label = "Street lamps and car headlights", options = { "With night", "Always on", "Off (the game's own)" },
+    get = function() return nightMode end,
+    set = function(v) nightMode = v; pcall(state.nightLights, v == "With night" and nightAsked or nil, true); vlog("street lamps and headlights: %s", v) end }
 -- (cars and lamps that stream in later get the same)
 OK.addTickJob("nightLights", 4.0, function()
     if state.nightForced == nil then return end

@@ -11425,7 +11425,7 @@ log("Keys: Ctrl+Y add Player 2 | Ctrl+I remove Player 2 | Ctrl+T bring P2 to P1 
     state.trOrder = state.trOrder or (function()
         local o = {
             -- (the sky and light rows together, where Time of day is)
-            ["World"] = { "time", "set", "foreign", "v_sun", "w_suncol", "v_shafts", "v_fog", "w_fogcol", "v_bloom" },
+            ["World"] = { "time", "set", "foreign", "w_nightlights", "v_sun", "w_suncol", "v_shafts", "v_fog", "w_fogcol", "v_bloom" },
         }
         pcall(function()
             local f = io.open(ORDER_FILE, "r")
@@ -11563,7 +11563,7 @@ log("Keys: Ctrl+Y add Player 2 | Ctrl+I remove Player 2 | Ctrl+T bring P2 to P1 
     -- the rows that stay on page 3 (Display & camera): the HUD, the free camera, how things look
     local DISPLAY_KEYS = { x_hud = true, x_hudoffall = true, x_freecamlook = true, x_freecamev = true, x_freecamcolour = true,
         x_freecammode = true, x_meter = true, page = true }
-    PAGE_REMAP.x_arrows, PAGE_REMAP.act_dna, PAGE_REMAP.x_turnguard = 2, 9, 10
+    PAGE_REMAP.x_arrows, PAGE_REMAP.act_dna, PAGE_REMAP.x_turnguard = 2, 9, 1   -- (the turning fix with the mod's main switches on Welcome)
     for k, pg in pairs(PAGE_REMAP) do PAGE_OF[k] = pg end   -- (every remapped row: "guards" had no page and showed on all of them)
     for k, pg in pairs(PAGE_OF) do if pg == 3 and not DISPLAY_KEYS[k] then PAGE_OF[k] = 10 end end
     local WELCOME = {

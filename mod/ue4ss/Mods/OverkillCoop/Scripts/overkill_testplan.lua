@@ -141,7 +141,7 @@ end)
 state.trainerExtras = state.trainerExtras or {}
 -- (to compare the 360 spin with and without the mod's turning fix)
 state.trainerExtras[#state.trainerExtras + 1] = { key = "x_turnguard", page = 3,
-    label = "TEST Turning fix (puts 'face where you walk' back after aiming)",
+    label = "Turning fix (puts 'face where you walk' back after aiming)",
     options = { "On", "Off" },
     get = function() return state.turnGuardOff and "Off" or "On" end,
     set = function(v) state.turnGuardOff = (v == "Off"); log("Trainer: turning fix %s", v) end }

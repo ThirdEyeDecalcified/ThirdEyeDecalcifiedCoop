@@ -4145,7 +4145,8 @@ CAST.cloak = function(i, p, pc, pawn, pressed, held, dt)
                 end
                 -- a dome you can see: a see-through blue sphere around Crypto (only when the
                 -- game's shield bubble couldn't be had)
-                if CFG.DEFLECT_SPHERE ~= false and not (dome.ff and valid(dome.ff)) then
+                -- (always now: the game's bubble alone came out unseen in build 227)
+                if CFG.DEFLECT_SPHERE ~= false and (CFG.DEFLECT_SPHERE_ALWAYS ~= false or not (dome.ff and valid(dome.ff))) then
                     -- (a soft, steady see-through dome while the shield is up: faint, not a flash)
                     -- (the kinetic ball's look, in clear blue, around Crypto)
                     local sph = spawnSphere(locOf(pawn), CFG.DEFLECT_SPHERE_SIZE or 2.6,
@@ -4278,6 +4279,8 @@ CAST.cloak = function(i, p, pc, pawn, pressed, held, dt)
                                 local l = owner:K2_GetActorLocation()
                                 local dx, dy, dz = l.X - me.X, l.Y - me.Y, l.Z - me.Z
                                 local cr = CFG.DEFLECT_CATCH_RADIUS or 650
+                                -- (fast missiles crossed the catch zone between checks: a wider one for them)
+                                if OK.nameOf(owner):find("Missile", 1, true) or OK.nameOf(owner):find("Rocket", 1, true) then cr = CFG.DEFLECT_CATCH_RADIUS_MISSILE or 1400 end
                                 if dx * dx + dy * dy + dz * dz < cr * cr then
                                     local v = pm.Velocity
                                     -- only ones heading in (not ours going out)
@@ -4310,6 +4313,15 @@ CAST.cloak = function(i, p, pc, pawn, pressed, held, dt)
                                             after(tt, function() if valid(who) then sliceHurt(who, CFG.DEFLECT_SLICE or 0.35, pawn) end end)
                                         end
                                         pm.Velocity = { X = -v.X, Y = -v.Y, Z = -v.Z }
+                                        -- (a homing missile turned straight back round onto Crypto: it homes on
+                                        -- whoever fired it now, or not at all)
+                                        pcall(function()
+                                            if pm.bIsHomingProjectile then
+                                                local root = valid(shooter) and shooter.RootComponent or nil
+                                                if valid(root) then pm.HomingTargetComponent = root else pm.bIsHomingProjectile = false end
+                                            end
+                                        end)
+                                        if not state.missileBackLogged and OK.nameOf(owner):find("Missile", 1, true) then state.missileBackLogged = true; wlog("Deflector: a missile turned back (%s)", OK.shortName(owner) or "?") end
                                         pcall(function() owner:SetOwner(pawn) end)
                                         pcall(function() owner.Instigator = pawn end)
                                         d.returned = (d.returned or 0) + 1
