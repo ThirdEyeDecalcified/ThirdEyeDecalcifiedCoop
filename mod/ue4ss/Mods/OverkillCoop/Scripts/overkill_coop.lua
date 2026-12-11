@@ -11434,10 +11434,12 @@ log("Keys: Ctrl+Y add Player 2 | Ctrl+I remove Player 2 | Ctrl+T bring P2 to P1 
         end
     end
 
-    local PAGES = { "Welcome", "Controls", "Players", "World", "Spawn", "Active", "Known issues", "Projectiles", "Upgrades",
+    local PAGES = { "Welcome", "Controls", "Display & camera", "World", "Spawn", "Active", "Known issues", "Projectiles", "Upgrades",
         "Combat & Powers", "Fun", "Co-op", "Skins", "Menu look", "Test run", "Music" }
     -- the order the tabs are shown and stepped through (page numbers stay as they are)
-    local TAB_ORDER = { 1, 15, 6, 3, 13, 10, 4, 11, 5, 16, 12, 8, 9, 2, 7, 14 }   -- (Test run: copies of this round's test rows, second)   -- (Spawn & travel's rows went to World and Fun; Menu look last)
+    -- (build 222: the Players page's game rows went to Combat & Powers, its HUD and free-camera
+    -- rows plus Menu look's became Display & camera; page 14 is left empty and out of the tabs)
+    local TAB_ORDER = { 1, 15, 6, 10, 13, 4, 11, 5, 16, 12, 8, 9, 3, 2, 7 }   -- (Test run: copies of this round's test rows, second)   -- (Spawn & travel's rows went to World and Fun; Menu look last)
     local function tabStep(page, dir)
         local at = 1
         for k, pg in ipairs(TAB_ORDER) do if pg == page then at = k end end
@@ -11465,7 +11467,12 @@ log("Keys: Ctrl+Y add Player 2 | Ctrl+I remove Player 2 | Ctrl+T bring P2 to P1 
         -- Co-op
         x_bars = 12, x_leash = 12, x_party = 12,
     }
+    -- the rows that stay on page 3 (Display & camera): the HUD, the free camera, how things look
+    local DISPLAY_KEYS = { x_hud = true, x_hudoffall = true, x_freecamlook = true, x_freecamev = true, x_freecamcolour = true,
+        x_freecammode = true, x_meter = true, page = true }
+    PAGE_REMAP.x_arrows, PAGE_REMAP.act_dna, PAGE_REMAP.x_turnguard = 2, 9, 10
     for k, pg in pairs(PAGE_REMAP) do PAGE_OF[k] = pg end   -- (every remapped row: "guards" had no page and showed on all of them)
+    for k, pg in pairs(PAGE_OF) do if pg == 3 and not DISPLAY_KEYS[k] then PAGE_OF[k] = 10 end end
     local WELCOME = {
         { "THIRD EYE DECALCIFIED CO-OP  (early access beta)", true },
         { "Split-screen co-op, an overhauled PK, a mind & weapons wheel with new mind powers, and a trainer." },
@@ -11482,7 +11489,7 @@ log("Keys: Ctrl+Y add Player 2 | Ctrl+I remove Player 2 | Ctrl+T bring P2 to P1 
     }
     local ISSUES = {
         { "KNOWN ISSUES  (early access: all work in progress, subject to change)", true },
-        { "Players 3 and 4 (Players page) are not ready: radars, some trainer options, saucers and HUD are unfinished. Play with two." },
+        { "Players 3 and 4 are not ready: radars, some trainer options, saucers and HUD are unfinished. Play with two." },
         { "Some mind powers are still being tuned: effects, damage and costs can change (Shockwave, Hysteria, Free Fear, Deflector, Sentry)." },
         { "Player 2's yellow PK arcs may not show and P2's weapon lock-on can sit slightly off (being worked on); P2's PK glow can look flat." },
         { "The '!!' seen card can drop while both players are being chased." },
@@ -11682,7 +11689,7 @@ log("Keys: Ctrl+Y add Player 2 | Ctrl+I remove Player 2 | Ctrl+T bring P2 to P1 
             if padMode then pcall(function() local sl = tabs:AddChildToHorizontalBox(chip("OK_TabLB", "LB")); sl:SetVerticalAlignment(2) end) end
             for _, pi in ipairs(TAB_ORDER) do
                 local TAB_SHORT = { ["Spawn & travel"] = "Travel", ["Known issues"] = "Issues", ["Projectiles"] = "Shots", ["Combat & Powers"] = "Combat",
-                    ["Welcome"] = "Home", ["Controls"] = "Keys", ["Upgrades"] = "Upgr", ["Test run"] = "Test", ["Menu look"] = "Look", ["Players"] = "Players" }
+                    ["Welcome"] = "Home", ["Controls"] = "Keys", ["Upgrades"] = "Upgr", ["Test run"] = "Test", ["Menu look"] = "Look", ["Display & camera"] = "Display" }
                 local pn = TAB_SHORT[PAGES[pi]] or PAGES[pi]
                 local t
                 if pi == page then
@@ -11874,7 +11881,7 @@ log("Keys: Ctrl+Y add Player 2 | Ctrl+I remove Player 2 | Ctrl+T bring P2 to P1 
         pcall(dumpAlertSystem)
         -- rows added by other parts of the mod (state.trainerExtras: key, page, label, options, get, set)
         for _, e in ipairs(state.trainerExtras or {}) do
-            PAGE_OF[e.key] = PAGE_REMAP[e.key] or e.page
+            PAGE_OF[e.key] = PAGE_REMAP[e.key] or (e.page == 14 and 3) or ((e.page == 3 and not DISPLAY_KEYS[e.key]) and 10) or e.page
             if (not e.p2only or valid(state.p2)) and (not e.show or e.show()) then
                 local okG, cur = pcall(e.get)
                 -- (options may be worked out when the menu opens: the skin list)
