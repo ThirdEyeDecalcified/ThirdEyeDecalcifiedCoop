@@ -299,7 +299,7 @@ local function carLights(v, on)
         local was = {}
         pcall(function() was.flag = v.m_bCarLightsOn end)
         pcall(function() was.vis = v.FrontLeftSpotLight:IsVisible() end)
-        pcall(function() was.int = v.FrontLeftSpotLight.Intensity end)
+        pcall(function() was.int = tonumber(v.FrontLeftSpotLight.Intensity) end)
         pcall(function() was.bulbs = v.LightBulbsMesh:IsVisible() end)
         carLit[k] = { was = was }
         if not state.carLightsLogged then
@@ -331,12 +331,18 @@ local function lampsNight(on)
     for _, cn in ipairs(LAMPS) do
         for _, a in ipairs(FindAllOf(cn) or {}) do
             if valid(a) then
-                for _, c in ipairs(compsOf(a, "/Script/Engine.LightComponent", "LightComponent")) do
+                -- (the lamp's own light parts by name: asking for its parts came back empty and
+                -- the search of every light in the world took 0.65 s each time)
+                local parts = {}
+                for _, f in ipairs({ "PointLight", "SpotLight", "PointLight1", "SpotLight1", "PointLight2" }) do
+                    pcall(function() local c = a[f]; if valid(c) then parts[#parts + 1] = c end end)
+                end
+                for _, c in ipairs(parts) do
                     local k = OK.keyOf(c)
                     if on and not lampSet[k] then
                         local e = { c = c }
                         pcall(function() e.vis = c:IsVisible() end)
-                        pcall(function() e.int = c.Intensity end)
+                        pcall(function() e.int = tonumber(c.Intensity) end)
                         lampSet[k] = e
                         firstLog = firstLog or string.format("%s: visible %s, brightness %s", cn, tostring(e.vis), tostring(e.int))
                         pcall(function() c:SetVisibility(true, false) end)
@@ -362,12 +368,15 @@ end
 -- night on or off from the trainer (its lighting sets and times of day): headlights and street
 -- lamps follow it; nil = the game's own again
 state.nightLights = function(on)
+    -- (only night is forced: day or "game default" puts back what the mod changed, nothing more)
+    if on ~= true then on = nil end
+    if state.nightForced == on and on == nil and next(carLit) == nil and next(lampSet) == nil then return end
     state.nightForced = on
     local n, first = lampsNight(on == true)
     local cars = 0
     for _, v in ipairs(FindAllOf("BFGBasicVehicle") or {}) do
         if valid(v) and not isDead(v) then
-            if on ~= nil then carLights(v, on == true); cars = cars + 1
+            if on then carLights(v, true); cars = cars + 1
             elseif carLit[OK.keyOf(v)] then carLights(v, carLit[OK.keyOf(v)].was.flag == true); cars = cars + 1 end
         end
     end
@@ -384,7 +393,7 @@ OK.addTickJob("nightLights", 4.0, function()
             if not (e and e.on == state.nightForced) and not isDead(v) then pcall(carLights, v, state.nightForced) end
         end
     end
-    if state.nightForced then pcall(lampsNight, true) end
+    if state.nightForced and os.clock() >= (state.lampScanAt or 0) then state.lampScanAt = os.clock() + 20; pcall(lampsNight, true) end
 end)
 local function newCar(v)
     local l = locOf(v) or { X = 0, Y = 0, Z = 0 }

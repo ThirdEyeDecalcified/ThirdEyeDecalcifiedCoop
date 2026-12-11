@@ -1201,10 +1201,15 @@ local function applySunColour()
     end)
     return n
 end
-add({ key = "w_fogcol", page = P_WORLD, label = "Fog colour", options = { "Normal", "Green", "Red", "Purple", "Blue", "Gold", "Pink", "Black" },
+add({ key = "w_fogcol", page = P_WORLD, label = "Fog colour", options = { "Normal", "Black", "White", "Green", "Red", "Purple", "Blue", "Cyan", "Gold", "Pink" },
     get = function() return fogPick end, set = function(v) fogPick = v; flog("fog colour %s (%d fog(s))", v, applyFogColour()) end })
-add({ key = "w_suncol", page = P_WORLD, label = "Sun colour", options = { "Normal", "Red", "Green", "Blue", "Purple", "Gold", "Pink", "Pale" },
+add({ key = "w_suncol", page = P_WORLD, label = "Sun colour", options = { "Normal", "Black", "White", "Red", "Green", "Blue", "Purple", "Cyan", "Gold", "Pink", "Pale" },
     get = function() return sunPick end, set = function(v) sunPick = v; flog("sun colour %s (%d light(s))", v, applySunColour()) end })
+-- (put back on at once after the sky changes: a time of day, another map's sky)
+state.sunColourApply = function()
+    if fogPick ~= "Normal" then applyFogColour() end
+    if sunPick ~= "Normal" then applySunColour() end
+end
 OK.addTickJob("funSkyColours", 5.0, function()
     if fogPick ~= "Normal" then applyFogColour() end
     if sunPick ~= "Normal" then applySunColour() end

@@ -1281,12 +1281,12 @@ end)()
 end)()
 
 ------------------------------------------------------------------------------------------
--- THE PICTURE (Display & camera page): fog, its colour, bloom, the sun, light shafts, the
--- mission / landing pad beams, and shots' trails and tracers - each with an Off and a few
+-- THE PICTURE: fog, bloom, the sun and light shafts (World page, next to the time of day and
+-- the sky); the mission / landing pad beams and shots' trails and tracers (Display & camera) - each with an Off and a few
 -- strengths. "Game default" puts back what each part had before the mod touched it.
 ------------------------------------------------------------------------------------------
 ;(function()
-    local LK = { fog = "Game default", fogcol = "Game default", bloom = "Game default", sun = "Game default", shafts = "Game default",
+    local LK = { fog = "Game default", bloom = "Game default", sun = "Game default", shafts = "Game default",
         beams = "Shown", trails = "Normal", tracers = "Normal", base = {}, shotDone = {}, shotLogged = false }
     local function console(cmd)
         pcall(function() StaticFindObject("/Script/Engine.Default__KismetSystemLibrary"):ExecuteConsoleCommand(OK.getWorld(), cmd, nil) end)
@@ -1297,65 +1297,89 @@ end)()
         return LK.base[k] or nil
     end
     local function comps(cn) local out = {}; for _, c in ipairs(FindAllOf(cn) or {}) do if valid(c) then out[#out + 1] = c end end; return out end
-    OK.onWorldChange(function() LK.base, LK.shotDone = {}, {} end)
+    OK.onWorldChange(function() LK.base, LK.shotDone, LK.fogDone, LK.sunDone = {}, {}, {}, {} end)
 
-    -- fog: every height fog in the map, thinner / thicker, or off
+    -- fog: every height fog in the map, thinner / thicker, or off (its colour is the World
+    -- page's Fog colour row). Only what was changed is put back, and only what's new is touched
+    -- again later.
     local FOG = { ["Off"] = 0, ["Light (x0.5)"] = 0.5, ["Thick (x3)"] = 3, ["Very thick (x10)"] = 10, ["Pea soup (x40)"] = 40 }
-    local FOGCOL = { ["Black"] = { 0, 0, 0 }, ["Red"] = { 0.8, 0.1, 0.05 }, ["Green"] = { 0.15, 0.8, 0.2 }, ["Purple"] = { 0.5, 0.15, 0.8 },
-        ["Blue"] = { 0.15, 0.3, 0.9 }, ["White"] = { 1, 1, 1 }, ["Orange"] = { 1, 0.45, 0.1 } }
-    local function applyFog()
+    LK.fogDone = {}
+    local function applyFog(all)
         for _, f in ipairs(comps("ExponentialHeightFogComponent")) do
-            local d0 = baseOf(f, "density", function() return f.FogDensity end)
-            local x = FOG[LK.fog]
-            pcall(function() f:SetVisibility(LK.fog ~= "Off", false) end)
-            if d0 then pcall(function() f:SetFogDensity(d0 * (x or 1)) end) end
-            local c0 = baseOf(f, "colour", function() local c = f.FogInscatteringColor; return { R = c.R, G = c.G, B = c.B, A = c.A } end)
-            local c = FOGCOL[LK.fogcol]
-            if c then pcall(function() f:SetFogInscatteringColor({ R = c[1], G = c[2], B = c[3], A = 1 }) end)
-            elseif c0 then pcall(function() f:SetFogInscatteringColor(c0) end) end
-        end
-        if LK.fog == "Off" then console("showflag.fog 0") end
-    end
-    add({ key = "v_fog", page = 14, label = "Fog", options = { "Game default", "Off", "Light (x0.5)", "Thick (x3)", "Very thick (x10)", "Pea soup (x40)" },
-        get = function() return LK.fog end,
-        set = function(v) local was = LK.fog; LK.fog = v; if was == "Off" and v ~= "Off" then console("showflag.fog 1") end; applyFog(); log("Trainer: fog %s", v) end })
-    add({ key = "v_fogcol", page = 14, label = "Fog colour", options = { "Game default", "Black", "Red", "Orange", "Green", "Blue", "Purple", "White" },
-        get = function() return LK.fogcol end, set = function(v) LK.fogcol = v; applyFog(); log("Trainer: fog colour %s", v) end })
-
-    -- bloom: the glow around bright things (the engine's own quality setting)
-    local BLOOM = { ["Off"] = 0, ["Soft"] = 2, ["Full"] = 5 }
-    add({ key = "v_bloom", page = 14, label = "Bloom (glow around bright things)", options = { "Game default", "Off", "Soft", "Full" },
-        get = function() return LK.bloom end,
-        set = function(v) LK.bloom = v; console("r.BloomQuality " .. tostring(BLOOM[v] or 5)); log("Trainer: bloom %s", v) end })
-
-    -- the sun: off, dimmer or brighter (every sun: another map's sky brings its own)
-    local SUN = { ["Off"] = 0, ["Dim (x0.5)"] = 0.5, ["Bright (x2)"] = 2, ["Blinding (x5)"] = 5 }
-    local SHAFT = { ["Off"] = 0, ["Strong (x3)"] = 3, ["Blinding (x8)"] = 8 }
-    local function applySun()
-        for _, s in ipairs(comps("DirectionalLightComponent")) do
-            local i0 = baseOf(s, "int", function() return s.Intensity end)
-            pcall(function() s:SetVisibility(LK.sun ~= "Off", false) end)
-            if i0 then pcall(function() s:SetIntensity(i0 * (SUN[LK.sun] or 1)) end) end
-            -- light shafts: the rays through gaps and their bloom
-            local b0 = baseOf(s, "bloom", function() return s.BloomScale end)
-            local sh0 = baseOf(s, "shaftb", function() return s.bEnableLightShaftBloom end)
-            local oc0 = baseOf(s, "shafto", function() return s.bEnableLightShaftOcclusion end)
-            local x = SHAFT[LK.shafts]
-            if LK.shafts == "Game default" then
-                pcall(function() s:SetEnableLightShaftBloom(sh0 == true) end)
-                pcall(function() s:SetEnableLightShaftOcclusion(oc0 == true) end)
-                if b0 then pcall(function() s:SetBloomScale(b0) end) end
-            else
-                pcall(function() s:SetEnableLightShaftBloom(x > 0) end)
-                pcall(function() s:SetEnableLightShaftOcclusion(x > 0) end)
-                if x > 0 then pcall(function() s:SetBloomScale((b0 and b0 > 0 and b0 or 0.2) * x) end) end
+            local k = OK.keyOf(f)
+            if all or LK.fogDone[k] ~= LK.fog then
+                local d0 = baseOf(f, "density", function() return tonumber(f.FogDensity) end)
+                local x = FOG[LK.fog]
+                pcall(function() f:SetVisibility(LK.fog ~= "Off", false) end)
+                if d0 then pcall(function() f:SetFogDensity(d0 * (x or 1)) end) end
+                LK.fogDone[k] = LK.fog
             end
         end
     end
-    add({ key = "v_sun", page = 14, label = "Sun", options = { "Game default", "Off", "Dim (x0.5)", "Bright (x2)", "Blinding (x5)" },
-        get = function() return LK.sun end, set = function(v) LK.sun = v; applySun(); log("Trainer: sun %s", v) end })
-    add({ key = "v_shafts", page = 14, label = "Light shafts (sun rays)", options = { "Game default", "Off", "Strong (x3)", "Blinding (x8)" },
-        get = function() return LK.shafts end, set = function(v) LK.shafts = v; applySun(); log("Trainer: light shafts %s", v) end })
+    add({ key = "v_fog", page = 4, label = "Fog", options = { "Game default", "Off", "Light (x0.5)", "Thick (x3)", "Very thick (x10)", "Pea soup (x40)" },
+        get = function() return LK.fog end,
+        set = function(v) LK.fog = v; applyFog(true); log("Trainer: fog %s", v) end })
+
+    -- bloom: the glow around bright things (the engine's own quality setting)
+    local BLOOM = { ["Off"] = 0, ["Soft"] = 2, ["Full"] = 5 }
+    add({ key = "v_bloom", page = 4, label = "Bloom (glow around bright things)", options = { "Game default", "Off", "Soft", "Full" },
+        get = function() return LK.bloom end,
+        set = function(v) LK.bloom = v; console("r.BloomQuality " .. tostring(BLOOM[v] or 5)); log("Trainer: bloom %s", v) end })
+
+    -- the sun: off, dimmer or brighter, and its light shafts. Only suns that are showing are
+    -- touched (another map's sky puts this map's own away), and "Game default" puts back only
+    -- what this row changed (it had been undoing the time of day's brightness)
+    local SUN = { ["Off"] = 0, ["Dim (x0.5)"] = 0.5, ["Bright (x2)"] = 2, ["Blinding (x5)"] = 5 }
+    local SHAFT = { ["Off"] = 0, ["Strong (x3)"] = 3, ["Blinding (x8)"] = 8 }
+    LK.sunDone = {}
+    local function applySun(all)
+        for _, s in ipairs(comps("DirectionalLightComponent")) do
+            local k = OK.keyOf(s)
+            local want = LK.sun .. "|" .. LK.shafts
+            local was = LK.sunDone[k]
+            if all or was ~= want then
+                local owner = nil
+                pcall(function() owner = s:GetOwner() end)
+                local hiddenSky = false
+                pcall(function() hiddenSky = valid(owner) and owner.bHidden == true end)
+                if not hiddenSky then
+                    local i0 = baseOf(s, "int", function() return tonumber(s.Intensity) end)
+                    if LK.sun ~= "Game default" then
+                        pcall(function() s:SetVisibility(LK.sun ~= "Off", false) end)
+                        if i0 then pcall(function() s:SetIntensity(i0 * (SUN[LK.sun] or 1)) end) end
+                    elseif was and not was:find("^Game default|") then
+                        pcall(function() s:SetVisibility(true, false) end)
+                        if i0 then pcall(function() s:SetIntensity(i0) end) end
+                    end
+                    local b0 = baseOf(s, "bloom", function() return tonumber(s.BloomScale) end)
+                    local sh0 = baseOf(s, "shaftb", function() return s.bEnableLightShaftBloom end)
+                    local oc0 = baseOf(s, "shafto", function() return s.bEnableLightShaftOcclusion end)
+                    local x = SHAFT[LK.shafts]
+                    if x then
+                        pcall(function() s:SetEnableLightShaftBloom(x > 0) end)
+                        pcall(function() s:SetEnableLightShaftOcclusion(x > 0) end)
+                        if x > 0 then pcall(function() s:SetBloomScale((b0 and b0 > 0 and b0 or 0.2) * x) end) end
+                    elseif was and not was:find("|Game default$") then
+                        pcall(function() s:SetEnableLightShaftBloom(sh0 == true) end)
+                        pcall(function() s:SetEnableLightShaftOcclusion(oc0 == true) end)
+                        if b0 then pcall(function() s:SetBloomScale(b0) end) end
+                    end
+                    LK.sunDone[k] = want
+                end
+            end
+        end
+    end
+    -- (the time of day sets the sun's brightness itself: the row's own brightness is taken
+    -- from it again after that)
+    state.lookSunAgain = function()
+        for k in pairs(LK.base) do if k:find(":int$") then LK.base[k] = nil end end
+        LK.sunDone = {}
+        if LK.sun ~= "Game default" or LK.shafts ~= "Game default" then pcall(applySun, true) end
+    end
+    add({ key = "v_sun", page = 4, label = "Sun", options = { "Game default", "Off", "Dim (x0.5)", "Bright (x2)", "Blinding (x5)" },
+        get = function() return LK.sun end, set = function(v) LK.sun = v; applySun(true); log("Trainer: sun %s", v) end })
+    add({ key = "v_shafts", page = 4, label = "Light shafts (sun rays)", options = { "Game default", "Off", "Strong (x3)", "Blinding (x8)" },
+        get = function() return LK.shafts end, set = function(v) LK.shafts = v; applySun(true); log("Trainer: light shafts %s", v) end })
 
     -- the tall beams over missions and landing pads
     local function applyBeams()
@@ -1414,8 +1438,8 @@ end)()
     end)
     -- (parts that load in later, or that the sky resets, get the same)
     OK.addTickJob("v_lookKeep", 3.0, function()
-        if LK.fog ~= "Game default" or LK.fogcol ~= "Game default" then pcall(applyFog) end
-        if LK.sun ~= "Game default" or LK.shafts ~= "Game default" then pcall(applySun) end
+        if LK.fog ~= "Game default" then pcall(applyFog, false) end
+        if LK.sun ~= "Game default" or LK.shafts ~= "Game default" then pcall(applySun, false) end
         if LK.beams ~= "Shown" then pcall(applyBeams) end
     end)
 end)()
@@ -1468,15 +1492,38 @@ end)()
                         pcall(function() a.m_fConcentrationDrainPerSecond_Disrupted = a.m_fConcentrationDrainPerSecond end)
                         pcall(function() a.m_fConcentrationPctOffsetSpeedWhileDisrupted = 0 end)
                     end
+                    -- (what gave it away, written down when it changes: "compromised" came back
+                    -- in build 223 with these flags cleared)
+                    local f = {}
+                    pcall(function() f[#f + 1] = a.m_bIsCorrupted and "corrupted" or nil end)
+                    pcall(function() f[#f + 1] = a.bIsAbilityDisturbed and "disturbed" or nil end)
+                    pcall(function() f[#f + 1] = a.bStartDisruptingAbility and "disrupting" or nil end)
+                    pcall(function() f[#f + 1] = a:IsAbilityDisrupted() and "disrupted" or nil end)
+                    local line = table.concat(f, ", ")
+                    if line ~= (HP.lastFlags or "") and (HP.flagLogs or 0) < 12 then
+                        HP.flagLogs = (HP.flagLogs or 0) + 1
+                        log("Trainer: PK in disguise - disguise flags now: %s", line ~= "" and line or "clear")
+                    end
+                    HP.lastFlags = line
                     pcall(function() if a.m_bIsCorrupted then a.m_bIsCorrupted = false end end)
                     pcall(function() if a.bIsAbilityDisturbed then a.bIsAbilityDisturbed = false end end)
                     pcall(function() if a.bStartDisruptingAbility then a.bStartDisruptingAbility = false end end)
+                    if line ~= "" then pcall(function() a:ApplyFX_StopDisruptingAbility() end) end
                 end
             end
         end
         -- the wanted level held where it was when the disguise went on (it can still fall)
         local mgr = nil
         pcall(function() mgr = FindFirstOf("GameStateBase"):GetAlertSystemManager() end)
+        -- (the HUD's "compromised" is the alert system's seen state: told it's undetected again)
+        if any and valid(mgr) then
+            local seen = nil
+            pcall(function() seen = mgr.m_currentSeenState end)
+            if seen and seen ~= 0 then
+                if (HP.seenLogs or 0) < 6 then HP.seenLogs = (HP.seenLogs or 0) + 1; log("Trainer: PK in disguise - seen state %s, set back to undetected", tostring(seen)) end
+                pcall(function() mgr:SetUndetected() end)
+            end
+        end
         if any and valid(mgr) then
             local okC, cur = pcall(function() return mgr:GetCurrentResponseLevelIndex() end)
             if okC and type(cur) == "number" then
