@@ -901,7 +901,8 @@ OK.addTickJob("vehicleStealth", 0.25, function()
     local any = false
     for i, d in pairs(driving) do
         any = true
-        local hide = stealth.mode ~= "Seen as normal"
+        -- (a tank is never hidden: people see and react to you as on foot; CFG.TANK_HIDDEN = true hides it too)
+        local hide = stealth.mode ~= "Seen as normal" and not (d.car.tank and CFG.TANK_HIDDEN ~= true)
         local ranRecently = d.car.ranOver and os.clock() - d.car.ranOver < (CFG.RUNOVER_SEEN_FOR or 20)
         if stealth.mode == "Hidden unless you run people over" and ranRecently then hide = false end
         if hide ~= d.unseen then d.unseen = hide; pcall(setUnseen, d.pawn, hide); vlog("P%d driving %s", i, hide and "unseen" or "seen") end

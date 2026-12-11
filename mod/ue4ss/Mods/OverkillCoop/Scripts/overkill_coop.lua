@@ -11328,6 +11328,32 @@ log("Keys: Ctrl+Y add Player 2 | Ctrl+I remove Player 2 | Ctrl+T bring P2 to P1 
         if valid(pw) and not state.trainerOpen then pcall(function() pw:EnableInput(g.pc) end) end
     end)
 
+    -- TEMPORARY CLEAN-UP MARKS (remove this when the clean-up is done): LT marks the picked
+    -- row for deleting (red), RT for moving to another page (purple); the same button again
+    -- takes the mark off. Kept in trainer_marks.txt, so they're read back after the session.
+    local MARKS_FILE = "ue4ss/Mods/OverkillCoop/trainer_marks.txt"
+    state.trMarks = state.trMarks or (function()
+        local m = {}
+        pcall(function()
+            local f = io.open(MARKS_FILE, "r")
+            if not f then return end
+            for line in f:lines() do
+                local k, kind = line:match("^([^|]+)|([^|]+)|")
+                if k and (kind == "delete" or kind == "move") then m[k] = { kind = kind, line = line } end
+            end
+            f:close()
+        end)
+        return m
+    end)()
+    local function saveMarks()
+        pcall(function()
+            local f = io.open(MARKS_FILE, "w")
+            if not f then return end
+            f:write("# key|mark|page|row  (delete = red, move = purple; written by the trainer's clean-up marks)\n")
+            for _, e in pairs(state.trMarks) do f:write(e.line .. "\n") end
+            f:close()
+        end)
+    end
     local function highlight()
         if not menu then return end
         state.trCursorOf = state.trCursorOf or {}
@@ -11336,13 +11362,20 @@ log("Keys: Ctrl+Y add Player 2 | Ctrl+I remove Player 2 | Ctrl+T bring P2 to P1 
             local t = menu.labels[key]
             local on = (menu.pad or menu.kb) and i == menu.cursor
             local kept = state.trIsSaved and state.trIsSaved(key)
-            pcall(function() t:SetText(FText(menu.titles[key] .. (kept and "   (saved)" or ""))) end)
+            local mk = state.trMarks and state.trMarks[key] and state.trMarks[key].kind
+            pcall(function() t:SetText(FText((mk == "delete" and "[DELETE]  " or mk == "move" and "[MOVE]  " or "") .. menu.titles[key] .. (kept and "   (saved)" or ""))) end)
             local TH = state.trTheme or {}
             local tc = on and { R = 1, G = 1, B = 1, A = 1 } or (kept and { R = 0.45, G = 1, B = 0.45, A = 1 } or (TH.accent or { R = 0.36, G = 0.92, B = 1, A = 1 }))
             pcall(function() t:SetColorAndOpacity({ SpecifiedColor = tc, ColorUseRule = 0 }) end)
             local bar = menu.bars and menu.bars[key]
             local bc
-            if kept then bc = on and { R = 0.15, G = 0.65, B = 0.2, A = 0.65 } or { R = 0.08, G = 0.4, B = 0.1, A = 0.45 }
+            if mk == "delete" then
+                bc = on and { R = 0.85, G = 0.1, B = 0.1, A = 0.75 } or { R = 0.55, G = 0.05, B = 0.05, A = 0.6 }
+                if not on then tc = { R = 1, G = 0.55, B = 0.55, A = 1 }; pcall(function() t:SetColorAndOpacity({ SpecifiedColor = tc, ColorUseRule = 0 }) end) end
+            elseif mk == "move" then
+                bc = on and { R = 0.6, G = 0.15, B = 0.85, A = 0.75 } or { R = 0.35, G = 0.08, B = 0.55, A = 0.6 }
+                if not on then tc = { R = 0.85, G = 0.6, B = 1, A = 1 }; pcall(function() t:SetColorAndOpacity({ SpecifiedColor = tc, ColorUseRule = 0 }) end) end
+            elseif kept then bc = on and { R = 0.15, G = 0.65, B = 0.2, A = 0.65 } or { R = 0.08, G = 0.4, B = 0.1, A = 0.45 }
             else
                 local a0 = TH.accent
                 bc = on and (a0 and { R = a0.R * 0.35, G = a0.G * 0.35, B = a0.B * 0.35, A = 0.55 } or { R = 0.1, G = 0.5, B = 0.58, A = 0.55 }) or { R = 0, G = 0, B = 0, A = 0 }
@@ -12111,6 +12144,7 @@ log("Keys: Ctrl+Y add Player 2 | Ctrl+I remove Player 2 | Ctrl+T bring P2 to P1 
         Gamepad_FaceButton_Bottom = { "Enter", "SpaceBar" }, Gamepad_FaceButton_Right = { "Escape", "BackSpace" },
         Gamepad_FaceButton_Top = { "R", "Delete" }, Gamepad_FaceButton_Left = { "F" },
         Gamepad_LeftShoulder = { "Q", "PageUp" }, Gamepad_RightShoulder = { "E", "PageDown" },
+        Gamepad_LeftTrigger = { "X" }, Gamepad_RightTrigger = { "M" },
     }
     local padDown = kbDown
     -- keys pressed while the menu has the mouse (UI-only input) don't reach the game,
@@ -12127,6 +12161,7 @@ log("Keys: Ctrl+Y add Player 2 | Ctrl+I remove Player 2 | Ctrl+T bring P2 to P1 
             R = "Gamepad_FaceButton_Top", DEL = "Gamepad_FaceButton_Top",
             Q = "Gamepad_LeftShoulder", PAGE_UP = "Gamepad_LeftShoulder",
             E = "Gamepad_RightShoulder", PAGE_DOWN = "Gamepad_RightShoulder",
+            X = "Gamepad_LeftTrigger", M = "Gamepad_RightTrigger",
         }
         for kname, padKey in pairs(BINDS) do
             if Key[kname] then
@@ -12164,7 +12199,7 @@ log("Keys: Ctrl+Y add Player 2 | Ctrl+I remove Player 2 | Ctrl+T bring P2 to P1 
         if not menu then
             for _, k in ipairs({ "Gamepad_DPad_Up", "Gamepad_DPad_Down", "Gamepad_DPad_Left", "Gamepad_DPad_Right",
                                  "Gamepad_FaceButton_Bottom", "Gamepad_FaceButton_Right", "Gamepad_FaceButton_Left", "Gamepad_FaceButton_Top",
-                                 "Gamepad_LeftShoulder", "Gamepad_RightShoulder" }) do held[k] = kbDown(pc, k) end
+                                 "Gamepad_LeftShoulder", "Gamepad_RightShoulder", "Gamepad_LeftTrigger", "Gamepad_RightTrigger" }) do held[k] = kbDown(pc, k) end
             return
         end
         if edge(pc, "Gamepad_RightShoulder") then switchPage(true, tabStep(menu.page, 1)) return end
@@ -12244,6 +12279,22 @@ log("Keys: Ctrl+Y add Player 2 | Ctrl+I remove Player 2 | Ctrl+T bring P2 to P1 
                     pcall(menu.actions[key], cur)
                 end
                 pcall(state.trainerSaveKey, key, cur)
+                highlight()
+            end
+        end
+        -- LT / RT: clean-up marks on the picked row (again: off)
+        for _, mb in ipairs({ { "Gamepad_LeftTrigger", "delete" }, { "Gamepad_RightTrigger", "move" } }) do
+            if edge(pc, mb[1]) and key and CFG.TRAINER_MARKS ~= false then
+                local cur = state.trMarks[key]
+                if cur and cur.kind == mb[2] then
+                    state.trMarks[key] = nil
+                    log("Trainer mark: %s - mark taken off", key)
+                else
+                    local title = (menu.titles[key] or key):gsub("|", "/")
+                    state.trMarks[key] = { kind = mb[2], line = string.format("%s|%s|%s|%s", key, mb[2], tostring(PAGES[menu.page] or menu.page), title) }
+                    log("Trainer mark: %s (%s, page %s) marked to %s", key, title, tostring(PAGES[menu.page] or menu.page), mb[2] == "delete" and "delete" or "move")
+                end
+                saveMarks()
                 highlight()
             end
         end
