@@ -9915,57 +9915,7 @@ log("Keys: Ctrl+Y add Player 2 | Ctrl+I remove Player 2 | Ctrl+T bring P2 to P1 
         end
     end)
 
-    -- Holobob never runs out: its concentration drain is set to zero (both players).
-    local holoSaved = {}
-    onWorldChange(function() holoSaved = {} end)
-    local HOLO_PROPS = { "m_fConcentrationDrainPerSecond", "m_fConcentrationDrainPerSecond_Disrupted",
-        "m_fConcentrationDrainPerSecond_SuppressionAura", "m_fConcentrationPctOffsetSpeedWhileDisrupted" }
-    local function setHolobob(on)
-        local n = 0
-        local list, seenH = {}, {}
-        for _, cn in ipairs({ "BFGMentalAbility_Holobob", "BP_MentalAbility_Holobob_C" }) do
-            for _, a in ipairs(FindAllOf(cn) or {}) do
-                local k = keyOf(a)
-                if k and not seenH[k] then seenH[k] = true; list[#list + 1] = a end
-            end
-        end
-        for _, a in ipairs(list) do
-            if valid(a) then
-                local k = keyOf(a) or "?"
-                if on and not holoSaved[k] then
-                    holoSaved[k] = {}
-                    for _, pn in ipairs(HOLO_PROPS) do pcall(function() holoSaved[k][pn] = a[pn] end) end
-                end
-                for _, pn in ipairs(HOLO_PROPS) do
-                    if on then pcall(function() a[pn] = 0.0 end)
-                    elseif holoSaved[k] and holoSaved[k][pn] then pcall(function() a[pn] = holoSaved[k][pn] end) end
-                end
-                n = n + 1
-            end
-        end
-        if not on then holoSaved = {} end
-        return n
-    end
-    local function applyHolobob(label)
-        state.trHolo = label
-        local n = setHolobob(label == "On")
-        log("Trainer: Holobob never runs out: %s (%d disguise abilities)", label, n)
-    end
-    addTickJob("trainerHolobob", 2.0, function() if state.trHolo == "On" then setHolobob(true) end end)
-    -- ...and never compromised: the disguise's "corrupted" / "disturbed" flags are kept clear.
-    addTickJob("trainerHoloClean", 0.1, function()
-        if state.trHolo ~= "On" then return end
-        for _, cn in ipairs({ "BP_MentalAbility_Holobob_C" }) do
-            for _, a in ipairs(FindAllOf(cn) or {}) do
-                if valid(a) then
-                    pcall(function() if a.m_bIsCorrupted then a.m_bIsCorrupted = false end end)
-                    pcall(function() if a.bIsAbilityDisturbed then a.bIsAbilityDisturbed = false end end)
-                    pcall(function() if a.bStartDisruptingAbility then a.bStartDisruptingAbility = false end end)
-                    pcall(function() a.m_fCorruptionResetDelay = 0.0 end)
-                end
-            end
-        end
-    end)
+    -- (Holobob never runs out: taken out in build 230 - Endless concentration covers it)
 
     -- Research for infinite ammo: where the game keeps each weapon's ammo (dump_ammo.txt).
     local ammoDumped = false
@@ -12131,7 +12081,6 @@ log("Keys: Ctrl+Y add Player 2 | Ctrl+I remove Player 2 | Ctrl+T bring P2 to P1 
         try("p1 saucer", function() applyP1Saucer("On foot") end)
         try("saucer weapons", function() setSaucerWeapons(false) end)
         try("ammo", function() setInfiniteAmmo(false) end)
-        try("holobob", function() setHolobob(false) end)
         try("hypnosis", function() setHypnosis(false) end)
         try("ignore", function() if state.trIgnore == "On" then applyIgnore("Off") end end)
         try("riot", function() if state.trRiot and state.trRiot ~= "Off" then applyRiot("Off") end end)

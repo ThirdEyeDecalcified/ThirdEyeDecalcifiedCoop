@@ -668,6 +668,31 @@ add({ key = "x_conc", page = 3, label = "Endless concentration (mind powers)", o
     get = function() return state.endlessConc and "On" or "Off" end,
     set = function(v) state.endlessConc = v == "On"; log("Trainer: endless concentration %s", v) end,
     reset = function() state.endlessConc = false end })
+-- (and the Holobob disguise never runs out with it: its own drain set to nothing while it's
+-- on, put back after; the separate "Holobob never runs out" row was taken out)
+;(function()
+    local HOLO = { "m_fConcentrationDrainPerSecond", "m_fConcentrationDrainPerSecond_Disrupted", "m_fConcentrationDrainPerSecond_SuppressionAura" }
+    local saved = {}
+    OK.onWorldChange(function() saved = {} end)
+    OK.addTickJob("x_concHolobob", 2.0, function()
+        if not state.endlessConc and next(saved) == nil then return end
+        for _, a in ipairs(FindAllOf("BP_MentalAbility_Holobob_C") or {}) do
+            if valid(a) then
+                local k = OK.keyOf(a)
+                if state.endlessConc then
+                    if not saved[k] then saved[k] = { a = a }; for _, pn in ipairs(HOLO) do pcall(function() saved[k][pn] = a[pn] end) end end
+                    for _, pn in ipairs(HOLO) do pcall(function() a[pn] = 0.0 end) end
+                end
+            end
+        end
+        if not state.endlessConc then
+            for _, e in pairs(saved) do
+                if valid(e.a) then for _, pn in ipairs(HOLO) do if type(e[pn]) == "number" then pcall(function() e.a[pn] = e[pn] end) end end end
+            end
+            saved = {}
+        end
+    end)
+end)()
 
 ------------------------------------------------------------------------------------------
 -- TEST Fragile people: everyone near you goes down from one hit (one-hit kills)
