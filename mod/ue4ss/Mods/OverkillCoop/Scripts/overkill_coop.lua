@@ -12775,7 +12775,7 @@ state.radarReport = function()
         log("  game's primary player: %s (%s)", shortName(pp), who)
     end)
     if state.realScan then pcall(state.realScan) end
-    if state.nasalReport then pcall(state.nasalReport) end
+    -- (Silhouette's probe state and each player's turning are no longer written here: both fixed)
     -- what Crypto's animation is told (P1's left arm stayed raised: which of these is stuck)
     for i, pc in ipairs({ player1Controller(), state.p2 }) do
         pcall(function()
@@ -12784,10 +12784,6 @@ state.radarReport = function()
             log("  P%d animation: mental ability on %s, posture %s, PK button held %s, PK throw/drop %s, aim mode %s, weapon aiming %s, RB down %s",
                 i, b("m_bMentalAbilityIsActive"), b("m_eMentalAbilityPosture"), b("m_bIsPKButtonBeeingHeld"), b("m_bPKWillBeThrowOrDrop"),
                 b("m_bUseAimMode"), b("m_bWeaponAiming"), tostring(kbDown and kbDown(pc, "Gamepad_RightShoulder")))
-            local pw = getPawn(pc)
-            local cm = pw.CharacterMovement
-            log("  P%d turning: body follows camera %s, faces where it moves %s, turns to the controller %s", i,
-                tostring(pw.bUseControllerRotationYaw), tostring(cm.bOrientRotationToMovement), tostring(cm.bUseControllerDesiredRotation))
         end)
     end
     for i, pc in ipairs({ player1Controller(), state.p2 }) do

@@ -1279,3 +1279,214 @@ end)()
         end
     end)
 end)()
+
+------------------------------------------------------------------------------------------
+-- THE PICTURE (Display & camera page): fog, its colour, bloom, the sun, light shafts, the
+-- mission / landing pad beams, and shots' trails and tracers - each with an Off and a few
+-- strengths. "Game default" puts back what each part had before the mod touched it.
+------------------------------------------------------------------------------------------
+;(function()
+    local LK = { fog = "Game default", fogcol = "Game default", bloom = "Game default", sun = "Game default", shafts = "Game default",
+        beams = "Shown", trails = "Normal", tracers = "Normal", base = {}, shotDone = {}, shotLogged = false }
+    local function console(cmd)
+        pcall(function() StaticFindObject("/Script/Engine.Default__KismetSystemLibrary"):ExecuteConsoleCommand(OK.getWorld(), cmd, nil) end)
+    end
+    local function baseOf(c, field, read)
+        local k = OK.keyOf(c) .. ":" .. field
+        if LK.base[k] == nil then local okR, v = pcall(read); LK.base[k] = okR and v or false end
+        return LK.base[k] or nil
+    end
+    local function comps(cn) local out = {}; for _, c in ipairs(FindAllOf(cn) or {}) do if valid(c) then out[#out + 1] = c end end; return out end
+    OK.onWorldChange(function() LK.base, LK.shotDone = {}, {} end)
+
+    -- fog: every height fog in the map, thinner / thicker, or off
+    local FOG = { ["Off"] = 0, ["Light (x0.5)"] = 0.5, ["Thick (x3)"] = 3, ["Very thick (x10)"] = 10, ["Pea soup (x40)"] = 40 }
+    local FOGCOL = { ["Black"] = { 0, 0, 0 }, ["Red"] = { 0.8, 0.1, 0.05 }, ["Green"] = { 0.15, 0.8, 0.2 }, ["Purple"] = { 0.5, 0.15, 0.8 },
+        ["Blue"] = { 0.15, 0.3, 0.9 }, ["White"] = { 1, 1, 1 }, ["Orange"] = { 1, 0.45, 0.1 } }
+    local function applyFog()
+        for _, f in ipairs(comps("ExponentialHeightFogComponent")) do
+            local d0 = baseOf(f, "density", function() return f.FogDensity end)
+            local x = FOG[LK.fog]
+            pcall(function() f:SetVisibility(LK.fog ~= "Off", false) end)
+            if d0 then pcall(function() f:SetFogDensity(d0 * (x or 1)) end) end
+            local c0 = baseOf(f, "colour", function() local c = f.FogInscatteringColor; return { R = c.R, G = c.G, B = c.B, A = c.A } end)
+            local c = FOGCOL[LK.fogcol]
+            if c then pcall(function() f:SetFogInscatteringColor({ R = c[1], G = c[2], B = c[3], A = 1 }) end)
+            elseif c0 then pcall(function() f:SetFogInscatteringColor(c0) end) end
+        end
+        if LK.fog == "Off" then console("showflag.fog 0") end
+    end
+    add({ key = "v_fog", page = 14, label = "Fog", options = { "Game default", "Off", "Light (x0.5)", "Thick (x3)", "Very thick (x10)", "Pea soup (x40)" },
+        get = function() return LK.fog end,
+        set = function(v) local was = LK.fog; LK.fog = v; if was == "Off" and v ~= "Off" then console("showflag.fog 1") end; applyFog(); log("Trainer: fog %s", v) end })
+    add({ key = "v_fogcol", page = 14, label = "Fog colour", options = { "Game default", "Black", "Red", "Orange", "Green", "Blue", "Purple", "White" },
+        get = function() return LK.fogcol end, set = function(v) LK.fogcol = v; applyFog(); log("Trainer: fog colour %s", v) end })
+
+    -- bloom: the glow around bright things (the engine's own quality setting)
+    local BLOOM = { ["Off"] = 0, ["Soft"] = 2, ["Full"] = 5 }
+    add({ key = "v_bloom", page = 14, label = "Bloom (glow around bright things)", options = { "Game default", "Off", "Soft", "Full" },
+        get = function() return LK.bloom end,
+        set = function(v) LK.bloom = v; console("r.BloomQuality " .. tostring(BLOOM[v] or 5)); log("Trainer: bloom %s", v) end })
+
+    -- the sun: off, dimmer or brighter (every sun: another map's sky brings its own)
+    local SUN = { ["Off"] = 0, ["Dim (x0.5)"] = 0.5, ["Bright (x2)"] = 2, ["Blinding (x5)"] = 5 }
+    local SHAFT = { ["Off"] = 0, ["Strong (x3)"] = 3, ["Blinding (x8)"] = 8 }
+    local function applySun()
+        for _, s in ipairs(comps("DirectionalLightComponent")) do
+            local i0 = baseOf(s, "int", function() return s.Intensity end)
+            pcall(function() s:SetVisibility(LK.sun ~= "Off", false) end)
+            if i0 then pcall(function() s:SetIntensity(i0 * (SUN[LK.sun] or 1)) end) end
+            -- light shafts: the rays through gaps and their bloom
+            local b0 = baseOf(s, "bloom", function() return s.BloomScale end)
+            local sh0 = baseOf(s, "shaftb", function() return s.bEnableLightShaftBloom end)
+            local oc0 = baseOf(s, "shafto", function() return s.bEnableLightShaftOcclusion end)
+            local x = SHAFT[LK.shafts]
+            if LK.shafts == "Game default" then
+                pcall(function() s:SetEnableLightShaftBloom(sh0 == true) end)
+                pcall(function() s:SetEnableLightShaftOcclusion(oc0 == true) end)
+                if b0 then pcall(function() s:SetBloomScale(b0) end) end
+            else
+                pcall(function() s:SetEnableLightShaftBloom(x > 0) end)
+                pcall(function() s:SetEnableLightShaftOcclusion(x > 0) end)
+                if x > 0 then pcall(function() s:SetBloomScale((b0 and b0 > 0 and b0 or 0.2) * x) end) end
+            end
+        end
+    end
+    add({ key = "v_sun", page = 14, label = "Sun", options = { "Game default", "Off", "Dim (x0.5)", "Bright (x2)", "Blinding (x5)" },
+        get = function() return LK.sun end, set = function(v) LK.sun = v; applySun(); log("Trainer: sun %s", v) end })
+    add({ key = "v_shafts", page = 14, label = "Light shafts (sun rays)", options = { "Game default", "Off", "Strong (x3)", "Blinding (x8)" },
+        get = function() return LK.shafts end, set = function(v) LK.shafts = v; applySun(); log("Trainer: light shafts %s", v) end })
+
+    -- the tall beams over missions and landing pads
+    local function applyBeams()
+        local n = 0
+        for _, cn in ipairs({ "BP_ObjectiveMarker_Beam_C", "BP_ObjectiveMarker_Beam_F2S_C", "BP_ObjectiveMarker_Beam_F2S_SideQuest_C",
+            "BP_ObjectiveMarker_Beam_F2S_Silhouette_C", "BP_ObjectiveMarker_Beam_F2S_Thin_C", "BP_LandingSite_Beam_C" }) do
+            local pad = cn == "BP_LandingSite_Beam_C"
+            local hide = LK.beams == "Hidden" or (LK.beams == "Landing pad beams hidden" and pad) or (LK.beams == "Mission beams hidden" and not pad)
+            for _, a in ipairs(FindAllOf(cn) or {}) do
+                if valid(a) then pcall(function() a:SetActorHiddenInGame(hide) end); n = n + 1 end
+            end
+        end
+        return n
+    end
+    add({ key = "v_beams", page = 14, label = "Beams over missions and landing pads", options = { "Shown", "Hidden", "Mission beams hidden", "Landing pad beams hidden" },
+        get = function() return LK.beams end, set = function(v) LK.beams = v; log("Trainer: beams %s (%d)", v, applyBeams()) end })
+
+    -- shots: their trail (the streak behind) and their tracer (the glowing shot itself)
+    local SHOT = { ["Off"] = 0, ["Thick (x2)"] = 2, ["Huge (x4)"] = 4, ["Big (x2)"] = 2 }
+    add({ key = "v_trails", page = 14, label = "Shot trails (the streak behind a shot)", options = { "Normal", "Off", "Thick (x2)", "Huge (x4)" },
+        get = function() return LK.trails end, set = function(v) LK.trails = v; log("Trainer: shot trails %s", v) end })
+    add({ key = "v_tracers", page = 14, label = "Shot tracers (the glowing shot itself)", options = { "Normal", "Off", "Big (x2)", "Huge (x4)" },
+        get = function() return LK.tracers end, set = function(v) LK.tracers = v; log("Trainer: shot tracers %s", v) end })
+    local function sized(c, x)
+        if x == 0 then pcall(function() c:SetVisibility(false, true) end); pcall(function() c:Deactivate() end); return end
+        pcall(function() local s = c.RelativeScale3D; c:SetRelativeScale3D({ X = s.X * x, Y = s.Y * x, Z = s.Z * x }) end)
+    end
+    OK.addTickJob("v_shots", 0.05, function()
+        if LK.trails == "Normal" and LK.tracers == "Normal" then return end
+        local list = FindAllOf("BFGProjectile") or {}
+        if #list == 0 then return end
+        local tr, tc = SHOT[LK.trails], SHOT[LK.tracers]
+        local seen = {}
+        for _, p in ipairs(list) do
+            local k = valid(p) and OK.keyOf(p)
+            if k then
+                seen[k] = true
+                if not LK.shotDone[k] then
+                    LK.shotDone[k] = true
+                    local names = {}
+                    for _, cn in ipairs({ "ParticleSystemComponent", "NiagaraComponent", "StaticMeshComponent" }) do
+                        local okC, arr = pcall(function() return p:K2_GetComponentsByClass(StaticFindObject((cn == "NiagaraComponent" and "/Script/Niagara." or "/Script/Engine.") .. cn)) end)
+                        for _, c in ipairs(okC and OK.arrayToList(arr) or {}) do
+                            if valid(c) then
+                                names[#names + 1] = OK.shortName(c) or cn
+                                if cn == "StaticMeshComponent" then if tc then sized(c, tc) end
+                                elseif tr then sized(c, tr) end
+                            end
+                        end
+                    end
+                    if not LK.shotLogged then LK.shotLogged = true; log("Trainer: shot looks - %s's parts: %s", OK.shortName(p) or "?", table.concat(names, ", ")) end
+                end
+            end
+        end
+        for k in pairs(LK.shotDone) do if not seen[k] then LK.shotDone[k] = nil end end
+    end)
+    -- (parts that load in later, or that the sky resets, get the same)
+    OK.addTickJob("v_lookKeep", 3.0, function()
+        if LK.fog ~= "Game default" or LK.fogcol ~= "Game default" then pcall(applyFog) end
+        if LK.sun ~= "Game default" or LK.shafts ~= "Game default" then pcall(applySun) end
+        if LK.beams ~= "Shown" then pcall(applyBeams) end
+    end)
+end)()
+
+------------------------------------------------------------------------------------------
+-- (TEST) PK in a Holobob disguise (Combat & Powers): the disguise isn't broken or drained
+-- by it, the wanted level doesn't climb while you're disguised, and with "Crypto's own
+-- buttons" the disguise uses Crypto's button set (the disguise's own set may leave PK out).
+------------------------------------------------------------------------------------------
+;(function()
+    local HP = { mode = "Off", saved = {}, schemes = {}, lvl0 = nil, logged = false }
+    local function abilities() return FindAllOf("BP_MentalAbility_Holobob_C") or {} end
+    local function setSchemes(on)
+        local n = 0
+        for _, ip in ipairs(FindAllOf("BFGInputPack") or {}) do
+            if valid(ip) then
+                local k = OK.keyOf(ip)
+                if on then
+                    if not HP.schemes[k] then pcall(function() HP.schemes[k] = { ip = ip, holo = ip.m_pHolobobInputScheme } end) end
+                    if pcall(function() ip.m_pHolobobInputScheme = ip.m_pCryptoInputScheme end) then n = n + 1 end
+                elseif HP.schemes[k] and HP.schemes[k].holo then
+                    pcall(function() ip.m_pHolobobInputScheme = HP.schemes[k].holo end); n = n + 1
+                end
+            end
+        end
+        if not on then HP.schemes = {} end
+        return n
+    end
+    add({ key = "c_holopk", page = 10, label = "TEST PK while in a Holobob disguise (disguise kept, nobody notices)", options = { "Off", "On", "On, with Crypto's own buttons" },
+        get = function() return HP.mode end,
+        set = function(v)
+            HP.mode = v
+            local n = setSchemes(v == "On, with Crypto's own buttons")
+            log("Trainer: PK in disguise %s (%d button set(s) changed)", v, n)
+        end })
+    OK.onWorldChange(function() HP.saved, HP.schemes, HP.lvl0 = {}, {}, nil end)
+    OK.addTickJob("c_holopk", 0.1, function()
+        if HP.mode == "Off" then return end
+        local any = false
+        for _, a in ipairs(abilities()) do
+            if valid(a) then
+                local on = false
+                pcall(function() on = a.bActiveAbility == true end)
+                if on then
+                    any = true
+                    local k = OK.keyOf(a)
+                    if not HP.saved[k] then
+                        HP.saved[k] = true
+                        pcall(function() a.m_fMaxDisruptionTime = 9999 end)
+                        pcall(function() a.m_fConcentrationDrainPerSecond_Disrupted = a.m_fConcentrationDrainPerSecond end)
+                        pcall(function() a.m_fConcentrationPctOffsetSpeedWhileDisrupted = 0 end)
+                    end
+                    pcall(function() if a.m_bIsCorrupted then a.m_bIsCorrupted = false end end)
+                    pcall(function() if a.bIsAbilityDisturbed then a.bIsAbilityDisturbed = false end end)
+                    pcall(function() if a.bStartDisruptingAbility then a.bStartDisruptingAbility = false end end)
+                end
+            end
+        end
+        -- the wanted level held where it was when the disguise went on (it can still fall)
+        local mgr = nil
+        pcall(function() mgr = FindFirstOf("GameStateBase"):GetAlertSystemManager() end)
+        if any and valid(mgr) then
+            local okC, cur = pcall(function() return mgr:GetCurrentResponseLevelIndex() end)
+            if okC and type(cur) == "number" then
+                if HP.lvl0 == nil then HP.lvl0 = cur end
+                if cur > HP.lvl0 then
+                    pcall(function() mgr:SetResponseLevelIndex(HP.lvl0, false) end)
+                    if not HP.logged then HP.logged = true; log("Trainer: PK in disguise - the wanted level was held at %d", HP.lvl0) end
+                end
+                if cur < HP.lvl0 then HP.lvl0 = cur end
+            end
+        elseif not any then HP.lvl0 = nil end
+    end)
+end)()
