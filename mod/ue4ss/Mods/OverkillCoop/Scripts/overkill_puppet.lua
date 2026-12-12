@@ -592,6 +592,7 @@ local function armBossWeapon(w, n)
 end
 -- where you aim, as something they can be told to attack: an invisible marker moved to the
 -- crosshair's spot (their own attacks and guns go for a target, not a point)
+local VOCLS = nil
 local function aimMark(pp, at)
     if not at then return nil end
     if not valid(pp.mark) then
@@ -628,6 +629,9 @@ local function ownAttack(i, pp, pc, n, which)
     -- Silhouette's spin: her own spin (the game's start and stop for it), a few seconds
     if mv[2] == "SPIN" then
         local okS = pcall(function() n:StartSpin() end)
+        -- (spinning on the move: faster while it lasts, steered by the stick)
+        pp.spinUntil = os.clock() + (CFG.PUPPET_SPIN_SECONDS or 3.5)
+        pcall(function() n.CharacterMovement.MaxWalkSpeed = (pp.jog or 400) * (CFG.PUPPET_SPIN_SPEED or 1.8) end)
         OK.later(CFG.PUPPET_SPIN_SECONDS or 3.5, "puppetSpinStop" .. i, function() if valid(n) then pcall(function() n:StopSpin() end) end end)
         plog("P%d own attack: Silhouette's spin %s", i, okS and "started" or "not available")
         if state.toast then pcall(state.toast, "Own attack: " .. mv[1] .. (#moves > 1 and ("   (next: " .. moves[pp.mi % #moves + 1][1] .. ")") or ""), 3) end
@@ -649,6 +653,7 @@ local function ownAttack(i, pp, pc, n, which)
     if not valid(target) then
         -- (nobody there: at the spot you aim)
         target = select(1, aimThem(pp, pc, n))
+        pp.aimTracked = true
         if not valid(target) then
             if state.toast then pcall(state.toast, "Own attack: nowhere to aim", 2) end
             return
@@ -666,6 +671,9 @@ local function ownAttack(i, pp, pc, n, which)
         bb:SetValueAsBool(FName("PSS_ShouldGroundstomp"), true)
     end)
     pcall(function() n:SetCurrentTarget(target) end)
+    -- (bosses: their move follows where you aim while it runs - Armquist's charge steered,
+    -- Robo-Prez's attack swept - even when it started on a person)
+    if isBoss(n) and CFG.PUPPET_BOSS_STEER ~= false then pp.aimTracked = true end
     pp.aiUntil = os.clock() + (CFG.PUPPET_ATTACK_TIME or 4)
     pp.aiName = mv[1]
     -- (a move tied to one of their guns: that gun fires for a moment too)
@@ -715,7 +723,12 @@ local function start(i, p, pc, pawn, n)
     if not (pp.meshRel and pp.meshRel.l and type(pp.meshRel.l.X) == "number") then
         pcall(function() pp.meshRel = { l = n.Mesh.RelativeLocation, r = n.Mesh.RelativeRotation } end)
     end
-    pcall(function() pp.faction0 = n.m_faction; n.m_faction = pawn.m_faction end)
+    -- (in a cop, soldier or agent: the others take you for one of their own until you shoot,
+    -- attack or kick - then you're on Crypto's side and they turn on you)
+    local nm0 = OK.nameOf(n)
+    pp.cover = CFG.PUPPET_DISGUISE ~= false and (nm0:find("Enemy_Cop", 1, true) or nm0:find("Enemy_Soldier", 1, true) or nm0:find("Enemy_Majestic", 1, true)) and true or nil
+    pcall(function() pp.faction0 = n.m_faction end)
+    if not pp.cover then pcall(function() n.m_faction = pawn.m_faction end) end
     pcall(function() local c = n:GetController(); c:K2_ClearFocus() end)
     pcall(function() pp.ctrlYaw0 = n.bUseControllerRotationYaw; n.bUseControllerRotationYaw = false end)
     pcall(function() local em = equipOf(n); if em then em:RequestFirstWeaponEquipped(0, false) end end)
@@ -820,7 +833,28 @@ end
 
 CAST.puppet = function(i, p, pc, pawn, pressed)
     if not pressed then return end
-    if active[i] then stop(i, "LT") return end
+    if active[i] then
+        -- BODY HOP: LT at someone else jumps straight into them (the body left wakes up
+        -- confused); LT at nobody lets go as before
+        local pp = active[i]
+        local tgt = CFG.PUPPET_HOP ~= false and state.wheelAimedNPC and state.wheelAimedNPC(pc, pp.n, CFG.PUPPET_HOP_RANGE or 6000) or nil
+        local okBody = valid(tgt) and OK.keyOf(tgt) ~= OK.keyOf(pp.n) and not (state.deadChar and state.deadChar(tgt))
+        if okBody then pcall(function() okBody = valid(tgt.CharacterMovement) end) end
+        for _, other in pairs(active) do if okBody and OK.keyOf(other.n) == OK.keyOf(tgt) then okBody = false end end
+        if okBody then
+            local old, ol, tl = pp.n, locOf(pp.n), locOf(tgt)
+            stop(i, "hop")
+            if state.playFx and ol then pcall(state.playFx, "/Game/VFX/PFX/Gameplay/MentalAbilities/BrainExtract/PFX_BrainExtract_ripple_chargeUp.PFX_BrainExtract_ripple_chargeUp", ol, 1.0) end
+            if state.playFx and tl then pcall(state.playFx, "/Game/VFX/PFX/Gameplay/MentalAbilities/BrainExtract/PFX_BrainExtract_ripple_chargeUp.PFX_BrainExtract_ripple_chargeUp", tl, 1.0) end
+            -- (the one left behind: dazed for a moment)
+            if valid(old) and state.wheelGoLimp and CFG.PUPPET_HOP_DAZE ~= false then pcall(state.wheelGoLimp, old) end
+            start(i, p, pc, pawn, tgt)
+            plog("P%d hopped from %s to %s", i, short(old), short(tgt))
+            return
+        end
+        stop(i, "LT")
+        return
+    end
     local n = pick(pc, pawn)
     if not n then plog("P%d: nobody in front of you", i) return end
     for _, other in pairs(active) do if OK.keyOf(other.n) == OK.keyOf(n) then plog("P%d: someone already drives them", i) return end end
@@ -840,7 +874,23 @@ OK.addTickJob("puppet", 0.0, function()
     for i, pp in pairs(active) do
         local n, pawn, pc = pp.n, pp.pawn, pp.pc
         if not (valid(n) and valid(pawn) and valid(pc)) then stop(i, "gone")
-        elseif state.deadChar and state.deadChar(n) then stop(i, "they died")
+        elseif state.deadChar and state.deadChar(n) then
+            -- RIDE IT TO THE END: Crypto bursts out where the body fell, and takes its brain
+            -- (the game's brain-burst look and the DNA a brain is worth)
+            local dl = locOf(n)
+            local boss = isBoss(n)
+            stop(i, "they died")
+            if dl then
+                pcall(function() pawn:K2_SetActorLocation({ X = dl.X, Y = dl.Y, Z = dl.Z + 120 }, false, {}, true) end)
+                pcall(function() pawn:LaunchCharacter({ X = 0, Y = 0, Z = CFG.PUPPET_DEATH_POP or 700 }, true, true) end)
+                if CFG.PUPPET_DEATH_BRAIN ~= false then
+                    if state.playFx then pcall(state.playFx, "/Game/VFX/PFX/Gameplay/MentalAbilities/BrainExtract/PFX_BrainExtractPSI_Explode.PFX_BrainExtractPSI_Explode", { X = dl.X, Y = dl.Y, Z = dl.Z + 80 }, 1.0) end
+                    local dna = boss and (CFG.PUPPET_BRAIN_DNA_BOSS or 250) or (CFG.PUPPET_BRAIN_DNA or 40)
+                    pcall(function() local ps = pc.PlayerState; ps.m_iDNA = (ps.m_iDNA or 0) + dna end)
+                    if state.toast then pcall(state.toast, string.format("Brain extracted  +%d DNA", dna), 2) end
+                    plog("P%d rode it to the end: brain taken (+%d DNA)", i, dna)
+                end
+            end
         else
             local function edge(key)
                 local d = down(pc, key)
@@ -970,7 +1020,17 @@ OK.addTickJob("puppet", 0.0, function()
                         if edge(k[1]) and moves[mi] then pcall(ownAttack, i, pp, pc, n, mi) end
                     end
                 end
+                -- (the move follows your aim while it runs)
+                if pp.aiUntil and pp.aimTracked and now >= (pp.trackAt or 0) then
+                    pp.trackAt = now + 0.1
+                    pcall(aimThem, pp, pc, n)
+                end
+                if pp.spinUntil and now >= pp.spinUntil then
+                    pp.spinUntil = nil
+                    pcall(function() n.CharacterMovement.MaxWalkSpeed = pp.jog end)
+                end
                 if pp.aiUntil and now >= pp.aiUntil then
+                    pp.aimTracked = nil
                     pp.aiUntil = nil
                     brain(n, false)
                     -- (their focus let go too: Armquist stayed facing his last target and
@@ -1160,6 +1220,7 @@ OK.addTickJob("puppet", 0.0, function()
                 end
                 -- D-pad down: a mech stomps; in the air, a ground slam; on foot, a kick
                 if edge("Gamepad_DPad_Down") and c then
+                    pp.kickedAt = now
                     local falling = false
                     pcall(function() falling = n.CharacterMovement:IsFalling() end)
                     local stomper = pcall(function() return n.OnStompAttackStarted end) and OK.nameOf(n):find("PowerSuit") ~= nil
@@ -1228,7 +1289,26 @@ OK.addTickJob("puppet", 0.0, function()
                 -- X: the next of their guns, then their own attacks (RT uses whichever is picked)
                 local mvList = (CFG.PUPPET_CYCLE_MOVES ~= false) and (movesFor(n) or {}) or {}
                 local total = #pp.guns + #mvList
-                if total > 1 and edge("Gamepad_FaceButton_Left") then
+                -- X held (0.6 s): they say something, in their own voice (a tap is still the
+                -- next gun / attack, on letting go)
+                local xOn = down(pc, "Gamepad_FaceButton_Left")
+                if xOn and not pp.xWas then pp.xAt, pp.xTalked = now, false end
+                if xOn and not pp.xTalked and pp.xAt and now - pp.xAt >= (CFG.PUPPET_TALK_HOLD or 0.6) then
+                    pp.xTalked = true
+                    pcall(function()
+                        VOCLS = VOCLS or StaticFindObject("/Script/BFGCore.BFGActorComponent_NPCBehaviorVO")
+                        local vo = n:GetComponentByClass(VOCLS)
+                        local lines = { "OnPlayerBumped", "OnRanInFireline", "OnEvade", "OnSawPlayerDisguise" }
+                        pp.talkN = (pp.talkN or 0) % #lines + 1
+                        local fn = lines[pp.talkN]
+                        local okT = pcall(function() vo[fn](vo) end)
+                        plog("P%d talks (%s: %s)", i, fn, okT and "said" or "no line")
+                    end)
+                end
+                local xTap = (not xOn) and pp.xWas and not pp.xTalked
+                pp.xWas = xOn
+                pp.was["Gamepad_FaceButton_Left"] = xOn
+                if total > 1 and xTap then
                     pp.sel = ((pp.sel or pp.gi) % total) + 1
                     if pp.sel <= #pp.guns then
                         pp.gi, pp.selMove = pp.sel, nil
@@ -1324,7 +1404,14 @@ OK.addTickJob("puppet", 0.0, function()
                     end)
                 end
                 -- enemies near go for the puppet (it's on Crypto's side now)
-                if CFG.PUPPET_TARGETED ~= false and now >= (pp.taunt or 0) and c then
+                -- (cover blown: firing, their own attack, a kick)
+                if pp.cover and (rtHeld or pp.aiUntil or pp.kickedAt) then
+                    pp.cover = nil
+                    pcall(function() n.m_faction = pawn.m_faction end)
+                    plog("P%d cover blown", i)
+                    if state.toast then pcall(state.toast, "Cover blown - they know it's you", 2) end
+                end
+                if CFG.PUPPET_TARGETED ~= false and not pp.cover and now >= (pp.taunt or 0) and c then
                     pp.taunt = now + 1.5
                     for _, m in ipairs(state.wheelNpcs and state.wheelNpcs() or {}) do
                         local ml = valid(m) and OK.keyOf(m) ~= OK.keyOf(n) and locOf(m)
