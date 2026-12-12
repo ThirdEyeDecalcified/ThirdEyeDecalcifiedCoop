@@ -6701,7 +6701,7 @@ end
         end
         gridAdd(cross, sized(tree, U("SizeBox", tree, nm("UMid")), 30, 30), 1, 1)
         addV(col, cross, 4)
-        addV(col, textBlock(tree, "Let go of LB to switch  -  D-pad up: boost", 11, COL.cyanDim), 2)
+        addV(col, textBlock(tree, "Let go of LB to switch  -  D-pad up: boost (hold: gravity drive)", 11, COL.cyanDim), 2)
         pcall(function() tree.RootWidget = root end)
         pcall(function() w:SetVisibility(4) end)
         pcall(function() w:SetRenderOpacity(1.0) end)

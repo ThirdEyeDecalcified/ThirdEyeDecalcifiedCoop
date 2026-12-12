@@ -433,8 +433,27 @@ state.saucerEMP = function(i, pc, ufo)
     plog("P%d EMP: %d car(s) stalled, %d machine(s) shorted out (the game's own EMP took %d)", i, nCars, nBots, nGame)
 end
 
--- boost: tap D-pad up in the saucer for a burst of speed straight ahead
+-- boost: tap D-pad up in the saucer for a burst of speed straight ahead.
+-- Gravity drive: hold D-pad up and the saucer "falls" wherever the left stick points (aimed
+-- with the camera, so look up to climb) at huge speed, with no drift: it turns on a dime and
+-- stops dead the moment you let go of the stick or the button.
 local boostState = {}
+local function stickAxis(pc, name)
+    local ok, v = pcall(function() return pc:GetInputAnalogKeyState({ KeyName = FName(name) }) end)
+    return (ok and type(v) == "number") and v or 0
+end
+local function speedUp(b, cm)
+    if valid(cm) and not b.saved then
+        b.saved, b.cm = {}, cm
+        for _, f in ipairs({ "MaxFlySpeed", "MaxSpeed", "MaxAcceleration", "Acceleration" }) do
+            pcall(function() local v = cm[f]; if type(v) == "number" then b.saved[f] = v; cm[f] = v * (CFG.SAUCER_BOOST_MULT or 4) end end)
+        end
+    end
+end
+local function speedBack(b)
+    if b.saved and valid(b.cm) then for f, v in pairs(b.saved) do pcall(function() b.cm[f] = v end) end end
+    b.saved = nil
+end
 OK.addTickJob("saucerBoost", 0.0, function()
     if CFG.SAUCER_BOOST == false or not state.wheelInSaucer then return end
     local now = os.clock()
@@ -444,35 +463,49 @@ OK.addTickJob("saucerBoost", 0.0, function()
         if valid(pc) then pcall(function() ufo = pc.Pawn end) end
         local b = boostState[i] or {}
         boostState[i] = b
-        if valid(ufo) and state.wheelInSaucer(ufo) and not state.trainerOpen then
-            local down = OK.kbDown(pc, CFG.SAUCER_BOOST_KEY or "Gamepad_DPad_Up")
-            if down and not b.was and now > (b.readyAt or 0) then
+        local inS = valid(ufo) and state.wheelInSaucer(ufo) and not state.trainerOpen
+        local down = inS and OK.kbDown(pc, CFG.SAUCER_BOOST_KEY or "Gamepad_DPad_Up") or false
+        local cm = nil
+        if inS then pcall(function() cm = ufo:GetMovementComponent() end) end
+        if down and not b.was then b.pressAt = now end
+        local held = down and b.pressAt and now - b.pressAt >= (CFG.SAUCER_DRIVE_HOLD or 0.35)
+        if held and CFG.SAUCER_GRAVITY_DRIVE ~= false then
+            if not b.driving then b.driving = true; speedUp(b, cm); plog("P%d gravity drive on", i) end
+            pcall(function()
+                local cam = pc.PlayerCameraManager
+                local f, r = cam:GetActorForwardVector(), cam:GetActorRightVector()
+                local lx, ly = stickAxis(pc, "Gamepad_LeftX"), stickAxis(pc, "Gamepad_LeftY")
+                local mag = math.min(1, math.sqrt(lx * lx + ly * ly))
+                local sp = (CFG.SAUCER_DRIVE_SPEED or 9000) * (mag > 0.15 and mag or 0)
+                local vx, vy, vz = f.X * ly + r.X * lx, f.Y * ly + r.Y * lx, f.Z * ly + r.Z * lx
+                local l = math.max(0.001, math.sqrt(vx * vx + vy * vy + vz * vz))
+                if valid(cm) then cm.Velocity = { X = vx / l * sp, Y = vy / l * sp, Z = vz / l * sp } end
+            end)
+        else
+            if b.driving then
+                b.driving = false
+                -- (stops dead: no drift)
+                if valid(cm) then pcall(function() cm.Velocity = { X = 0, Y = 0, Z = 0 } end) end
+                speedBack(b)
+                plog("P%d gravity drive off", i)
+            end
+            -- a quick tap: the burst
+            if not down and b.was and b.pressAt and now - b.pressAt < (CFG.SAUCER_DRIVE_HOLD or 0.35) and now > (b.readyAt or 0) and inS then
                 b.untilT, b.readyAt = now + (CFG.SAUCER_BOOST_SECONDS or 1.5), now + (CFG.SAUCER_BOOST_COOLDOWN or 3)
-                local cm = nil
-                pcall(function() cm = ufo:GetMovementComponent() end)
-                b.cm = cm
-                if valid(cm) and not b.saved then
-                    b.saved = {}
-                    for _, f in ipairs({ "MaxFlySpeed", "MaxSpeed", "MaxAcceleration", "Acceleration" }) do
-                        pcall(function() local v = cm[f]; if type(v) == "number" then b.saved[f] = v; cm[f] = v * (CFG.SAUCER_BOOST_MULT or 3) end end)
-                    end
-                end
+                speedUp(b, cm)
                 plog("P%d saucer boost (%s)", i, valid(cm) and OK.shortName(cm:GetClass()) or "no movement found")
             end
-            b.was = down
-            if b.untilT and now < b.untilT then
+            if b.untilT and now < b.untilT and inS then
                 pcall(function()
                     local f = pc.PlayerCameraManager:GetActorForwardVector()
                     local sp = CFG.SAUCER_BOOST_SPEED or 6000
                     if valid(b.cm) then b.cm.Velocity = { X = f.X * sp, Y = f.Y * sp, Z = f.Z * sp } end
                 end)
             end
+            if b.untilT and (now >= b.untilT or not inS) then b.untilT = nil; speedBack(b) end
         end
-        if b.untilT and now >= b.untilT then
-            b.untilT = nil
-            if b.saved and valid(b.cm) then for f, v in pairs(b.saved) do pcall(function() b.cm[f] = v end) end end
-            b.saved = nil
-        end
+        if not down then b.pressAt = nil end
+        b.was = down
     end
 end)
 
