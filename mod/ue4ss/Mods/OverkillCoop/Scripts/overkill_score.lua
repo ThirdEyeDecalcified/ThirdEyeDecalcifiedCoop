@@ -16,15 +16,15 @@ local function locOf(a) local l = nil; pcall(function() l = a:K2_GetActorLocatio
 
 local ICON_DIR = "/Game/UI/Textures/basic/Frames/"
 local KINDS = {
-    { key = "civ",    icon = "Tex2D_Icon_Map_NPC_Civ_png",     pts = 10,  col = { R = 0.85, G = 0.9, B = 0.95, A = 1 } },
-    { key = "enemy",  icon = "Tex2D_Icon_Map_NPC_Hostile_png", pts = 25,  col = { R = 1, G = 0.45, B = 0.35, A = 1 } },
-    { key = "robot",  icon = "Tex2D_Icon_Map_Tesla_png",       pts = 60,  col = { R = 0.5, G = 0.85, B = 1, A = 1 } },
-    { key = "boss",   icon = "Tex2D_Icon_Map_Kill_png",        pts = 500, col = { R = 1, G = 0.85, B = 0.2, A = 1 } },
-    { key = "cow",    icon = "Tex2D_Icon_Map_cow_png",         pts = 5,   col = { R = 0.95, G = 0.95, B = 0.95, A = 1 } },
-    { key = "car",    icon = "Tex2D_Icon_Map_Car_png",         pts = 30,  col = { R = 0.85, G = 0.9, B = 0.95, A = 1 } },
-    { key = "truck",  icon = "Tex2D_Icon_Map_truck_png",       pts = 40,  col = { R = 0.85, G = 0.9, B = 0.95, A = 1 } },
-    { key = "tank",   icon = "Tex2D_Icon_Map_Tank_png",        pts = 150, col = { R = 1, G = 0.6, B = 0.3, A = 1 } },
-    { key = "brain",  icon = "Tex2D_Icon_Map_extract_png",     pts = 50,  col = { R = 1, G = 0.5, B = 0.9, A = 1 } },
+    { key = "civ",    icon = "Tex2D_Icon_Map_NPC_Civ_png",     pts = 1,  col = { R = 0.85, G = 0.9, B = 0.95, A = 1 } },
+    { key = "enemy",  icon = "Tex2D_Icon_Map_NPC_Hostile_png", pts = 1,  col = { R = 1, G = 0.45, B = 0.35, A = 1 } },
+    { key = "robot",  icon = "Tex2D_Icon_Map_Tesla_png",       pts = 1,  col = { R = 0.5, G = 0.85, B = 1, A = 1 } },
+    { key = "boss",   icon = "Tex2D_Icon_Map_Kill_png",        pts = 1, col = { R = 1, G = 0.85, B = 0.2, A = 1 } },
+    { key = "cow",    icon = "Tex2D_Icon_Map_cow_png",         pts = 1,   col = { R = 0.95, G = 0.95, B = 0.95, A = 1 } },
+    { key = "car",    icon = "Tex2D_Icon_Map_Car_png",         pts = 1,  col = { R = 0.85, G = 0.9, B = 0.95, A = 1 } },
+    { key = "truck",  icon = "Tex2D_Icon_Map_truck_png",       pts = 1,  col = { R = 0.85, G = 0.9, B = 0.95, A = 1 } },
+    { key = "tank",   icon = "Tex2D_Icon_Map_Tank_png",        pts = 1, col = { R = 1, G = 0.6, B = 0.3, A = 1 } },
+    { key = "brain",  icon = "Tex2D_Icon_Map_extract_png",     pts = 1,  col = { R = 1, G = 0.5, B = 0.9, A = 1 } },
     { key = "dna",    icon = "Tex2D_Icon_Map_dna_png",         pts = 0,   col = { R = 0.3, G = 1, B = 0.5, A = 1 } },
 }
 for _, k in ipairs(KINDS) do if state.bankAdd then pcall(state.bankAdd, ICON_DIR .. k.icon .. "." .. k.icon) end end
@@ -135,7 +135,8 @@ OK.addTickJob("scoreWatch", 1.0, function()
 end)
 
 ------------------------------------------------------------------------------------------
--- The panel: SCORE and a row of icon + count (only what's been destroyed shows)
+-- The panel: SCORE (one point for everything destroyed: 1, 2, 3...) and a row of icon +
+-- count (only what's been destroyed shows)
 ------------------------------------------------------------------------------------------
 local function total()
     local t = 0
