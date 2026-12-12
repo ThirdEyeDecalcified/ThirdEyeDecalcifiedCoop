@@ -524,6 +524,7 @@ local function leave(i)
     local park = CFG.CAR_PARK_ON_LEAVE ~= false and not d.car.tank
     if valid(d.car.v) and not park then driverOff(d.car.v, false) end
     if state.sirenOff then pcall(state.sirenOff, d) end
+    if valid(d.driveGun) then pcall(function() d.driveGun:SetRequestWeaponFire(false) end) end
     for _, c in ipairs(d.mySounds or {}) do if valid(c) then pcall(function() c:SetVolumeMultiplier(1.0) end) end end
     if valid(d.carAiOff) then pcall(function() d.carAiOff:Activate(true) end) end
     if state.vehicleHushOff then pcall(state.vehicleHushOff, d) end
@@ -857,6 +858,7 @@ function VHUD.update(i, d, now)
     if d.car.tank then lines[#lines + 1] = "RB  Cannon" else lines[#lines + 1] = "Y  Headlights     RB  Shut the doors     LB  Boost" end
     lines[#lines + 1] = "A  Hop (hold: stunt jump)     B  Horn     X  " .. (d.fp and "Outside view" or "Driver's view")
     lines[#lines + 1] = "L3  Eject     D-down (hold)  Self-destruct" .. (isCop(d.car.v) and "     D-left  Siren" or "")
+    if not d.car.tank then lines[#lines + 1] = d.driveBy and "D-up  Drive-by off     RB  Fire" or "D-up  Drive-by (shoot from the car)" end
     lines[#lines + 1] = "Select + A  Get out"
     local txt = table.concat(lines, "\n")
     if h.shown.ctl ~= txt then h.shown.ctl = txt; ui.setText(h.ctl, txt) end
@@ -1091,6 +1093,54 @@ OK.addTickJob("vehiclePilot", 0.0, function()
                         if d.hornCue and hl then pcall(function() OK.getStatics():PlaySoundAtLocation(OK.getWorld(), d.hornCue, hl, { Pitch = 0, Yaw = 0, Roll = 0 }, 1.0, 1.0, 0, nil, nil, nil) end)
                         elseif not d.hornMiss then d.hornMiss = true; vlog("no horn sound loaded yet") end
                     end
+                    -- D-pad up (or G): DRIVE-BY - Crypto's own gun out of the window, RB fires it
+                    -- where the camera looks. Seen by everyone the moment it's on.
+                    local kbG = down(pc, "G")
+                    local gEdge = kbG and not d.btn.kbG
+                    d.btn.kbG = kbG
+                    if (tap("Gamepad_DPad_Up") or gEdge) and not d.car.tank then
+                        d.driveBy = not d.driveBy
+                        pcall(function() d.pawn:SetActorHiddenInGame(not d.driveBy) end)
+                        pcall(function() d.pawn.Mesh:SetComponentTickEnabled(d.driveBy) end)
+                        -- (up through the roof like a sunroof gunner: where he stood when he got in,
+                        -- shots went into the car itself)
+                        pcall(function()
+                            if d.driveBy then
+                                if not d.driveRel0 then local r0 = d.pawn.RootComponent.RelativeLocation; d.driveRel0 = { X = r0.X, Y = r0.Y, Z = r0.Z } end
+                                local o, e = {}, {}
+                                d.car.v:GetActorBounds(true, o, e)
+                                d.pawn:K2_SetActorLocation({ X = o.X, Y = o.Y, Z = o.Z + e.Z + (CFG.DRIVEBY_ABOVE or 60) }, false, {}, true)
+                            elseif d.driveRel0 then
+                                local r = d.driveRel0
+                                d.pawn:K2_SetActorRelativeLocation({ X = r.X, Y = r.Y, Z = r.Z }, false, {}, true)
+                            end
+                        end)
+                        if d.driveBy then
+                            pcall(function()
+                                local eq = d.pawn.m_pEquipmentManagerComponent
+                                local w = eq:GetCurrentWeapon()
+                                if not valid(w) then w = OK.arrayToList(eq:GetCurrentWeapons())[1] end
+                                d.driveGun = valid(w) and w or nil
+                                if d.driveGun then pcall(function() d.driveGun:SetActorHiddenInGame(false) end) end
+                            end)
+                        elseif valid(d.driveGun) then
+                            pcall(function() d.driveGun:SetRequestWeaponFire(false) end)
+                        end
+                        if state.toast then pcall(state.toast, d.driveBy and ("Drive-by: RB fires" .. (d.driveGun and "" or " (no gun in hand)") .. " - everyone can see you") or "Drive-by off", 2) end
+                        vlog("P%d drive-by %s (%s)", i, d.driveBy and "on" or "off", d.driveGun and short(d.driveGun:GetClass()) or "no gun")
+                    end
+                    if d.driveBy and valid(d.driveGun) then
+                        -- (the gun aims where the camera looks)
+                        pcall(function()
+                            local cr = d.cam and d.cam:K2_GetActorRotation()
+                            if cr then pc:SetControlRotation({ Pitch = cr.Pitch + 4, Yaw = cr.Yaw, Roll = 0 }) end
+                        end)
+                        local fire = down(pc, "Gamepad_RightShoulder") or down(pc, "LeftMouseButton")
+                        if fire ~= d.driveFiring then
+                            d.driveFiring = fire
+                            pcall(function() d.driveGun:SetRequestWeaponFire(fire) end)
+                        end
+                    end
                     -- L3 (or E): the ejector seat - Crypto shot up out of it, the car rolls on
                     local kbE = down(pc, "E")
                     local eEdge = kbE and not d.btn.kbE
@@ -1145,7 +1195,7 @@ OK.addTickJob("vehiclePilot", 0.0, function()
                     local kbK = down(pc, "K")
                     local kEdge = kbK and not d.btn.kbK
                     d.btn.kbK = kbK
-                    if (tap("Gamepad_RightShoulder") or kEdge) and not d.car.tank then
+                    if (tap("Gamepad_RightShoulder") or kEdge) and not d.car.tank and not d.driveBy then
                         local n = closeDoors(d)
                         if state.toast then pcall(state.toast, n > 0 and "Doors shut" or "No doors to shut on this one", 1.2) end
                     end
@@ -1318,7 +1368,7 @@ OK.addTickJob("vehicleStealth", 0.25, function()
     for i, d in pairs(driving) do
         any = true
         -- (a tank is never hidden: people see and react to you as on foot; CFG.TANK_HIDDEN = true hides it too)
-        local hide = stealth.mode ~= "Seen as normal" and not (d.car.tank and CFG.TANK_HIDDEN ~= true)
+        local hide = stealth.mode ~= "Seen as normal" and not (d.car.tank and CFG.TANK_HIDDEN ~= true) and not d.driveBy
         local ranRecently = d.car.ranOver and os.clock() - d.car.ranOver < (CFG.RUNOVER_SEEN_FOR or 20)
         if stealth.mode == "Hidden unless you run people over" and ranRecently then hide = false end
         if hide ~= d.unseen then
