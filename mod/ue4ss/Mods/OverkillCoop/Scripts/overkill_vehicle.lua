@@ -870,6 +870,9 @@ local function hudLine(d)
         nm, math.floor(math.abs(d.car.speed) * (mph and 0.0223694 or 0.036) + 0.5), d.car.tank and "   RB cannon" or "")
 end
 state.vehiclePilotAt = function(i) return driving[i] ~= nil end
+state.vehicleDrivenKey = function(k) for _, d in pairs(driving) do if d.car and OK.keyOf(d.car.v) == k then return true end end return false end
+-- (Swap Places on a car puts you in its driver's seat)
+state.vehicleEnter = function(i, pc, pawn) if not driving[i] then enter(i, pc, pawn) end return driving[i] ~= nil end
 do
     local orig = state.puppetBusy
     state.puppetBusy = function(i) return (orig and orig(i)) or driving[i] ~= nil end
