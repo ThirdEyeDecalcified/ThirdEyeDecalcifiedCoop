@@ -589,7 +589,6 @@ local function coastStep(dt)
                 if state.gameDamage then pcall(state.gameDamage, car.v, 1000000, e.by) end
                 pcall(function() OK.setRatio(OK.stat(car.v, "m_pHealthStat"), 0) end)
                 if l and state.wheelBlast then pcall(state.wheelBlast, l, e.by, CFG.CAR_SELF_DESTRUCT_RADIUS or 700, OK.keyOf(car.v)) end
-                if l and state.playFx then pcall(state.playFx, "cowBlast", l) end
                 vlog("self-destruct: boom")
                 table.remove(coasting, k)
             end

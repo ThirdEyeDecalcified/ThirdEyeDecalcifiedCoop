@@ -406,7 +406,7 @@ function HUD.update(i, pp, now)
             if moves[mi] then lines[#lines + 1] = string.format("%-12s %s", k[2], moves[mi][1]) end
         end
     end
-    lines[#lines + 1] = "D-pad down   " .. (stomper and "Stomp" or "Kick  (in the air: slam)")
+    lines[#lines + 1] = "D-pad down   " .. (stomper and "Stomp" or "Shove  (in the air: slam)")
     if canGrenade(n) then lines[#lines + 1] = "D-pad up     Grenade" end
     lines[#lines + 1] = "D-pad right  Stand up"
     lines[#lines + 1] = (isBoss(n) and "A  Leap" or "A  Jump") .. "     Y  Ragdoll (hold: cruise control)     RB  Run     B  Let go"
@@ -1250,7 +1250,22 @@ OK.addTickJob("puppet", 0.0, function()
                         pcall(function() n:LaunchCharacter({ X = 0, Y = 0, Z = -2600 }, true, true) end)
                         pp.slam = true
                     else
-                        plog("P%d kick: %d sent flying", i, shove(CFG.PUPPET_KICK_REACH or 240, 1500, 500, false))
+                        -- (people have no kick or punch of their own in this game, so it showed
+                        -- nothing: their arm-swing - the grenade throw - plays as a shove)
+                        local anim = nil
+                        for _, ap in ipairs(CFG.PUPPET_SHOVE_ANIMS or {
+                            OK.nameOf(n):find("Majestic", 1, true) and "/Game/Animation/Characters/_human_animations/male/majestic_agent/Other/M_majestic_agent_throw_grenade.M_majestic_agent_throw_grenade" or "",
+                            "/Game/Animation/Characters/_human_animations/male/rifle_01/M_rifle_aim_throw_grenade.M_rifle_aim_throw_grenade",
+                            "/Game/Animation/Characters/Army_power_suit/Other/army_power_suit_aim_melee_close_R.army_power_suit_aim_melee_close_R" }) do
+                            if not anim and ap ~= "" then local a2 = StaticFindObject(ap); if valid(a2) then anim = a2 end end
+                        end
+                        local okA = anim and pcall(function() n.Mesh:GetAnimInstance():PlaySlotAnimationAsDynamicMontage(anim, FName("DefaultSlot"), 0.08, 0.15, CFG.PUPPET_SHOVE_RATE or 1.5, 1, -1, 0) end)
+                        local cc = c
+                        OK.later(0.2, "puppetShove" .. i, function()
+                            if not valid(n) then return end
+                            c = locOf(n) or cc
+                            plog("P%d shove (%s): %d sent flying", i, okA and "arm swing" or "no animation loaded", shove(CFG.PUPPET_KICK_REACH or 260, 1500, 500, false))
+                        end)
                     end
                 end
                 if pp.slam then
@@ -1424,7 +1439,7 @@ OK.addTickJob("puppet", 0.0, function()
                 -- the controls, at the top of the screen
                 if i == 1 and state.toast and not HUD[i] and now >= (pp.helpAt or 0) then
                     pp.helpAt = now + 3
-                    pcall(state.toast, "PUPPET  LS walk  RB run  A jump  RT fire  X next gun  Y ragdoll  D-left their own attack  D-right stand up  D-down kick / slam / stomp  D-up grenade  B let go"
+                    pcall(state.toast, "PUPPET  LS walk  RB run  A jump  RT fire  X next gun  Y ragdoll  D-left their own attack  D-right stand up  D-down shove / slam / stomp  D-up grenade  B let go"
                         .. (pp.fake.powerLabel and ("   |   " .. pp.fake.powerLabel) or ""), 3.5)
                 end
                 if p then
@@ -1441,7 +1456,7 @@ end)
 
 -- on the wheel in Body Snatch's place (and with its icon): Puppet does what it did, and more
 local PUPPET = { name = "Puppet", cost = "2", ready = true, beta = true, cast = "puppet",
-    desc = "LT on someone or a boss: drive their body. LS walk, RB run, A hop, RT their guns, X next gun, Y ragdoll, D-pad right stand up, D-pad down kick, D-pad up grenade, B let go." }
+    desc = "LT on someone or a boss: drive their body. LS walk, RB run, A hop, RT their guns, X next gun, Y ragdoll, D-pad right stand up, D-pad down shove, D-pad up grenade, B let go." }
 local replaced = false
 for k, e in ipairs(POWERS) do
     if e.name == "Body Snatch" then POWERS[k] = PUPPET; replaced = true; break end

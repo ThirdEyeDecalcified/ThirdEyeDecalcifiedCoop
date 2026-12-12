@@ -1562,7 +1562,7 @@ log("Update 3 trainer options loaded (Combat & Powers, Fun, World, Players)")
                             pcall(function() a:SpawnDefaultController() end)
                             flog("Matrix mode: step 4 - its brain on")
                             mx.n = mx.n + 1
-                            if state.playFx then pcall(state.playFx, "cowBlast", l) end
+                            if state.playFx then pcall(state.playFx, "/Game/VFX/PFX/Gameplay/MentalAbilities/Holobob/PFX_HolobobSwirl_start.PFX_HolobobSwirl_start", l, 1.0) end   -- (the disguise's swirl as one becomes an agent)
                         end
                     end
                     if CFG.SPAWN_IN_QUEUE ~= false and type(ExecuteInGameThread) == "function" then ExecuteInGameThread(function() pcall(make) end) else make() end
