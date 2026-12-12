@@ -1,9 +1,9 @@
 --[[
-    Third Eye Decalcified Co-op - the co-op scoreboard
-    Trainer > Welcome > "Co-op scoreboard": kills, cars wrecked and brains extracted for each
-    player, and the team's DNA earned, in a small panel at the top of the screen. A kill is
-    credited to the player who was aiming closest at them when they died (the game doesn't
-    say who killed whom), or the nearest player if nobody was. Says so when the lead changes.
+    Third Eye Decalcified Co-op - the scoreboard
+    Trainer > Welcome > "Scoreboard": one score for everyone playing (works solo too), and a
+    row of little pictures of what's been destroyed - civilians, enemies, robots and turrets,
+    bosses, cows, cars, trucks, tanks, brains taken - each with its count, plus the DNA earned.
+    The pictures are the game's own map icons.
 ]]
 
 local OK = OverkillCoop
@@ -14,11 +14,25 @@ local function slog(fmt, ...) log("Score: " .. fmt, ...) end
 local function keyOf(o) local k = nil; pcall(function() k = tostring(o:GetAddress()) end); return k end
 local function locOf(a) local l = nil; pcall(function() l = a:K2_GetActorLocation() end); return l end
 
-local SC = { mode = "Off", p = {}, counted = {}, dna0 = nil, dnaGain = 0, leader = nil, hud = nil, seen = {} }
-local function fresh() return { kills = 0, cars = 0, brains = 0 } end
+local ICON_DIR = "/Game/UI/Textures/basic/Frames/"
+local KINDS = {
+    { key = "civ",    icon = "Tex2D_Icon_Map_NPC_Civ_png",     pts = 10,  col = { R = 0.85, G = 0.9, B = 0.95, A = 1 } },
+    { key = "enemy",  icon = "Tex2D_Icon_Map_NPC_Hostile_png", pts = 25,  col = { R = 1, G = 0.45, B = 0.35, A = 1 } },
+    { key = "robot",  icon = "Tex2D_Icon_Map_Tesla_png",       pts = 60,  col = { R = 0.5, G = 0.85, B = 1, A = 1 } },
+    { key = "boss",   icon = "Tex2D_Icon_Map_Kill_png",        pts = 500, col = { R = 1, G = 0.85, B = 0.2, A = 1 } },
+    { key = "cow",    icon = "Tex2D_Icon_Map_cow_png",         pts = 5,   col = { R = 0.95, G = 0.95, B = 0.95, A = 1 } },
+    { key = "car",    icon = "Tex2D_Icon_Map_Car_png",         pts = 30,  col = { R = 0.85, G = 0.9, B = 0.95, A = 1 } },
+    { key = "truck",  icon = "Tex2D_Icon_Map_truck_png",       pts = 40,  col = { R = 0.85, G = 0.9, B = 0.95, A = 1 } },
+    { key = "tank",   icon = "Tex2D_Icon_Map_Tank_png",        pts = 150, col = { R = 1, G = 0.6, B = 0.3, A = 1 } },
+    { key = "brain",  icon = "Tex2D_Icon_Map_extract_png",     pts = 50,  col = { R = 1, G = 0.5, B = 0.9, A = 1 } },
+    { key = "dna",    icon = "Tex2D_Icon_Map_dna_png",         pts = 0,   col = { R = 0.3, G = 1, B = 0.5, A = 1 } },
+}
+for _, k in ipairs(KINDS) do if state.bankAdd then pcall(state.bankAdd, ICON_DIR .. k.icon .. "." .. k.icon) end end
+
+local SC = { mode = "Off", n = {}, counted = {}, dna0 = nil, hud = nil, seen = {} }
 local function reset()
-    SC.p = { fresh(), fresh(), fresh(), fresh() }
-    SC.counted, SC.dna0, SC.dnaGain, SC.leader, SC.seen = {}, nil, 0, nil, {}
+    SC.n, SC.counted, SC.dna0, SC.seen = {}, {}, nil, {}
+    for _, k in ipairs(KINDS) do SC.n[k.key] = 0 end
 end
 reset()
 
@@ -31,34 +45,6 @@ local function controllers()
     end
     return out
 end
-
--- who gets it: whoever's camera points closest at the spot (within reach), else the nearest
-local function creditFor(at)
-    if not at then return nil end
-    local bestA, bestDot, bestN, bestD = nil, CFG.SCORE_AIM_DOT or 0.9, nil, nil
-    for _, c in ipairs(controllers()) do
-        if valid(c.pc) then
-            pcall(function()
-                local cam = c.pc.PlayerCameraManager
-                local cl, f = cam:GetCameraLocation(), cam:GetActorForwardVector()
-                local dx, dy, dz = at.X - cl.X, at.Y - cl.Y, at.Z - cl.Z
-                local d = math.sqrt(dx * dx + dy * dy + dz * dz)
-                if d > 1 and d < (CFG.SCORE_AIM_REACH or 12000) then
-                    local dot = (dx * f.X + dy * f.Y + dz * f.Z) / d
-                    if dot > bestDot then bestA, bestDot = c.slot, dot end
-                end
-                local pw = c.pc.Pawn
-                local pl = valid(pw) and locOf(pw)
-                if pl then
-                    local dd = (pl.X - at.X) ^ 2 + (pl.Y - at.Y) ^ 2
-                    if not bestD or dd < bestD then bestN, bestD = c.slot, dd end
-                end
-            end)
-        end
-    end
-    return bestA or bestN
-end
-
 local function isPlayerPawn(a)
     for _, c in ipairs(controllers()) do
         local pw = nil
@@ -67,34 +53,48 @@ local function isPlayerPawn(a)
     end
     return false
 end
-
-local function count(kind, at, key, what)
-    if SC.mode == "Off" then return end
+local function has(n, list) for _, w in ipairs(list) do if n:find(w, 1, true) then return true end end return false end
+local function personKind(a)
+    local n = ""
+    pcall(function() n = OK.nameOf(a:GetClass()) or "" end)
+    if has(n, { "Cow" }) then return "cow" end
+    if has(n, { "Armquist", "Roboprez", "Silhouette", "Boss" }) then return "boss" end
+    if has(n, { "Robot", "Turret", "PowerSuit", "Powersuit", "Mech", "Sentry", "Drone", "Tesla" }) then return "robot" end
+    if has(n, { "Enemy", "Cop", "Police", "Soldier", "Military", "Army", "Majestic", "Agent", "Marine", "Guard" }) then return "enemy" end
+    return "civ"
+end
+local function carKind(v)
+    local n = ""
+    pcall(function() n = OK.nameOf(v:GetClass()) or "" end)
+    if has(n, { "Tank" }) then return "tank" end
+    if has(n, { "Truck", "Van", "Bus", "Jeep" }) then return "truck" end
+    return "car"
+end
+local function count(kind, key)
+    if SC.mode == "Off" or not SC.n[kind] then return end
     if key then
         if SC.counted[key] then return end
         SC.counted[key] = true
     end
-    local who = creditFor(at)
-    if not who or not SC.p[who] then return end
-    SC.p[who][kind] = SC.p[who][kind] + 1
-    if CFG.SCORE_LOG_EACH == true then slog("P%d +1 %s (%s)", who, kind, what or "?") end
+    SC.n[kind] = SC.n[kind] + 1
 end
 
--- a death: the game's own death-stat change for people (and a slow check as a back-up)
+-- a death: the game's own death-stat change for people, vehicle deaths, brains taken (and a
+-- slow check as a back-up for people)
 local hooked = false
 local function hook()
     if hooked then return end
     hooked = true
     local okP = pcall(RegisterHook, "/Script/BFGCore.BFGNPCCharacterGameplay:OnDeathStatChanged", function(ctx, actor)
-        local a, at = nil, nil
+        local a = nil
         pcall(function() a = actor:get() end)
         if not valid(a) then pcall(function() a = ctx:get() end) end
-        if valid(a) then at = locOf(a) end
-        local k = valid(a) and keyOf(a) or nil
+        if not valid(a) then return end
+        local k, kind = keyOf(a), personKind(a)
         OK.runGame("scoreDeath", function()
             if valid(a) and state.deadChar and not state.deadChar(a) then return end   -- (a stat change that wasn't a death)
             if valid(a) and isPlayerPawn(a) then return end
-            count("kills", at, k, valid(a) and OK.shortName(a:GetClass()) or nil)
+            count(kind, k)
         end)
     end)
     local okC = false
@@ -102,45 +102,46 @@ local function hook()
         local ok = pcall(RegisterHook, fn, function(ctx)
             local v = nil
             pcall(function() v = ctx:get() end)
-            local at = valid(v) and locOf(v) or nil
-            local k = valid(v) and ("car" .. keyOf(v)) or nil
-            OK.runGame("scoreCar", function() count("cars", at, k, "vehicle") end)
+            if not valid(v) then return end
+            local k, kind = "car" .. (keyOf(v) or ""), carKind(v)
+            OK.runGame("scoreCar", function() count(kind, k) end)
         end)
         okC = okC or ok
     end
-    local okB = pcall(RegisterHook, "/Script/BFGCore.BFGMentalAbility_Holobob:OnBrainExtracted", function(ctx, target)
-        local at = nil
-        pcall(function() local l = target:get():K2_GetActorLocation(); at = { X = l.X, Y = l.Y, Z = l.Z } end)
-        OK.runGame("scoreBrain", function() count("brains", at, nil, "brain") end)
+    local okB = pcall(RegisterHook, "/Script/BFGCore.BFGMentalAbility_Holobob:OnBrainExtracted", function()
+        OK.runGame("scoreBrain", function() count("brain", nil) end)
     end)
     slog("watching deaths %s, wrecks %s, brains %s", okP and "yes" or "no", okC and "yes" or "no", okB and "yes" or "no")
 end
 
--- back-up: people seen alive, then seen dead, count too (if the hook didn't)
 OK.addTickJob("scoreWatch", 1.0, function()
-    if SC.mode == "Off" or not state.wheelNpcs then return end
-    for _, n in ipairs(state.wheelNpcs()) do
+    if SC.mode == "Off" then return end
+    for _, n in ipairs(state.wheelNpcs and state.wheelNpcs() or {}) do
         local k = valid(n) and keyOf(n)
         if k then
             local dead = state.deadChar and state.deadChar(n)
             if not dead then SC.seen[k] = true
-            elseif SC.seen[k] and not SC.counted[k] then count("kills", locOf(n), k, "seen dead") end
+            elseif SC.seen[k] and not SC.counted[k] and not isPlayerPawn(n) then count(personKind(n), k) end
         end
     end
-    -- the team's DNA: what's been gained since the board started
+    -- DNA earned since the board started
     pcall(function()
         local dna = OK.player1Controller().PlayerState.m_iDNA
         if type(dna) == "number" then
-            if SC.dna0 and dna > SC.dna0 then SC.dnaGain = SC.dnaGain + (dna - SC.dna0) end
+            if SC.dna0 and dna > SC.dna0 then SC.n.dna = SC.n.dna + (dna - SC.dna0) end
             SC.dna0 = dna
         end
     end)
 end)
 
 ------------------------------------------------------------------------------------------
--- The panel
+-- The panel: SCORE and a row of icon + count (only what's been destroyed shows)
 ------------------------------------------------------------------------------------------
-local function points(s) return s.kills + s.cars * 3 + s.brains * 5 end
+local function total()
+    local t = 0
+    for _, k in ipairs(KINDS) do t = t + SC.n[k.key] * k.pts end
+    return t
+end
 local function hudOff()
     if SC.hud and valid(SC.hud.w) then pcall(function() SC.hud.w:RemoveFromParent() end) end
     SC.hud = nil
@@ -148,32 +149,48 @@ end
 local function hudBuild()
     local ui = state.wheelUI
     if not ui then return end
-    local pc = OK.player1Controller()
-    local w, tree = ui.newHost(pc)
+    local w, tree = ui.newHost(OK.player1Controller())
     if not w then return end
     local U, nm, COL = ui.U, ui.nm, ui.COL
-    local card = ui.border(tree, { R = 0.0, G = 0.06, B = 0.09, A = 0.62 }, 8)
+    local card = ui.border(tree, { R = 0.0, G = 0.06, B = 0.09, A = 0.6 }, 8)
     local v = U("VerticalBox", tree, nm("ScoreV"))
-    local lines = {}
-    local head = ui.textBlock(tree, "CO-OP SCORE", 13, COL.cyan)
+    local head = ui.textBlock(tree, "SCORE 0", 18, COL.cyan)
     pcall(function() local sl = v:AddChildToVerticalBox(head); sl:SetHorizontalAlignment(2) end)
-    for k = 1, 4 do
-        local t = ui.textBlock(tree, "", 13, COL.white)
-        pcall(function() local sl = v:AddChildToVerticalBox(t); sl:SetHorizontalAlignment(2) end)
-        lines[k] = t
+    local row = U("HorizontalBox", tree, nm("ScoreRow"))
+    local slots, missing = {}, {}
+    local size = CFG.SCORE_ICON or 26
+    for _, k in ipairs(KINDS) do
+        local box = U("HorizontalBox", tree, nm("ScoreK"))
+        local tex = StaticFindObject(ICON_DIR .. k.icon .. "." .. k.icon)
+        local img = nil
+        if valid(tex) then
+            img = U("Image", tree, nm("ScoreI"))
+            pcall(function() img:SetBrushFromTexture(tex, false) end)
+            pcall(function() img:SetColorAndOpacity(k.col) end)
+            pcall(function() local sl = box:AddChildToHorizontalBox(ui.sized(tree, img, size, size)); sl:SetVerticalAlignment(2) end)
+        else
+            missing[#missing + 1] = k.key
+            local t0 = ui.textBlock(tree, k.key, 11, k.col)
+            pcall(function() local sl = box:AddChildToHorizontalBox(t0); sl:SetVerticalAlignment(2) end)
+        end
+        local num = ui.textBlock(tree, "0", 15, COL.white)
+        pcall(function() local sl = box:AddChildToHorizontalBox(num); sl:SetVerticalAlignment(2); sl:SetPadding({ Left = 4, Top = 0, Right = 0, Bottom = 0 }) end)
+        pcall(function() local sl = row:AddChildToHorizontalBox(box); sl:SetVerticalAlignment(2); sl:SetPadding({ Left = 8, Top = 2, Right = 8, Bottom = 2 }) end)
+        pcall(function() box:SetVisibility(1) end)
+        slots[k.key] = { box = box, num = num }
     end
+    pcall(function() local sl = v:AddChildToVerticalBox(row); sl:SetHorizontalAlignment(2) end)
     pcall(function() card:SetContent(v) end)
     pcall(function() tree.RootWidget = card end)
     pcall(function() w:SetVisibility(4) end)
     if not pcall(function() w:AddToViewport(5) end) then return end
     pcall(function() w:SetAlignmentInViewport({ X = 0.5, Y = 0 }) end)
-    SC.hud = { w = w, head = head, lines = lines, shown = {}, placeAt = 0 }
-    slog("scoreboard on screen")
+    SC.hud = { w = w, head = head, slots = slots, shown = {}, placeAt = 0 }
+    slog("scoreboard on screen%s", #missing > 0 and (" (pictures not loaded: " .. table.concat(missing, ", ") .. ")") or "")
 end
-local PCOL = { { R = 0.3, G = 0.95, B = 1, A = 1 }, { R = 1, G = 0.85, B = 0.3, A = 1 }, { R = 0.6, G = 1, B = 0.4, A = 1 }, { R = 1, G = 0.5, B = 0.9, A = 1 } }
 OK.addTickJob("scoreHud", 0.5, function()
     if SC.mode == "Off" then if SC.hud then hudOff() end return end
-    if state.hudAllHidden or state.trainerOpen then if SC.hud then pcall(function() SC.hud.w:SetVisibility(1) end) end return end
+    if state.hudAllHidden or state.trainerOpen then if SC.hud then pcall(function() SC.hud.w:SetVisibility(2) end) end return end
     if not (SC.hud and valid(SC.hud.w)) then pcall(hudBuild) end
     local h = SC.hud
     if not h then return end
@@ -188,35 +205,20 @@ OK.addTickJob("scoreHud", 0.5, function()
         end)
     end
     local ui = state.wheelUI
-    local present, best, bestPts, tie = {}, nil, -1, false
-    for _, c in ipairs(controllers()) do present[c.slot] = true end
-    for k = 1, 4 do
-        local s = SC.p[k]
-        local str = ""
-        if present[k] then
-            str = string.format("P%d   %d kills   %d cars   %d brains   (%d)", k, s.kills, s.cars, s.brains, points(s))
-            local pts = points(s)
-            if pts > bestPts then best, bestPts, tie = k, pts, false elseif pts == bestPts then tie = true end
-        end
-        if h.shown[k] ~= str then
-            h.shown[k] = str
-            pcall(ui.setText, h.lines[k], str)
-            pcall(ui.setColor, h.lines[k], PCOL[k])
-            pcall(function() h.lines[k]:SetVisibility(str == "" and 1 or 4) end)
-        end
-    end
-    local head = string.format("CO-OP SCORE      team DNA +%d", SC.dnaGain)
+    local head = "SCORE " .. tostring(total())
     if h.shown.head ~= head then h.shown.head = head; pcall(ui.setText, h.head, head) end
-    -- the lead changing hands
-    local count2 = 0
-    for _ in pairs(present) do count2 = count2 + 1 end
-    if count2 > 1 and best and not tie and bestPts > 0 and SC.leader ~= best then
-        if SC.leader and state.toast then pcall(state.toast, string.format("Player %d takes the lead!", best), 3) end
-        SC.leader = best
+    for _, k in ipairs(KINDS) do
+        local n = SC.n[k.key]
+        local sl = h.slots[k.key]
+        if sl and h.shown[k.key] ~= n then
+            h.shown[k.key] = n
+            pcall(ui.setText, sl.num, tostring(n))
+            pcall(function() sl.box:SetVisibility(n > 0 and 4 or 1) end)
+        end
     end
 end)
 
-state.trainerExtras[#state.trainerExtras + 1] = { key = "x_scoreboard", page = 1, label = "Co-op scoreboard (kills, cars, brains)",
+state.trainerExtras[#state.trainerExtras + 1] = { key = "x_scoreboard", page = 1, label = "Scoreboard (what you've destroyed)",
     options = { "Off", "On", "On (start over)" },
     get = function() return SC.mode end,
     set = function(v)
