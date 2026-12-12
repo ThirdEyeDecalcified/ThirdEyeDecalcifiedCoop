@@ -67,7 +67,10 @@ local function gunsOf(n)
         local gname = short(w:GetClass())
         if seen[gname] then return end
         seen[gname] = true
-        if guns[gname] and not guns[gname].standIn then out[#out + 1] = { name = gname, actor = w }
+        -- (their real gun first, the way they use it - its own shots, rate and moves - aimed
+        -- where you aim; the mod's stand-in only if nothing comes out of it)
+        if guns[gname] and not guns[gname].standIn and CFG.PUPPET_REAL_FIRE == false then out[#out + 1] = { name = gname, actor = w }
+        elseif guns[gname] and not guns[gname].standIn then out[#out + 1] = { name = gname, actor = w, native = true, standIn = true }
         else
             -- (a gun the mod hasn't recorded, like Robo-Prez's chest beam: it fires itself,
             -- told to by RT)
@@ -450,6 +453,7 @@ local function stop(i, why)
     if valid(n) then
         if pp.walk0 then pcall(function() n.CharacterMovement.MaxWalkSpeed = pp.walk0 end) end
         if pp.mode0 == 2 then pcall(function() n.CharacterMovement:SetMovementMode(2, 0) end) end
+        if valid(pp.mark) then pcall(function() pp.mark:K2_DestroyActor() end) end
         if pp.faction0 ~= nil then pcall(function() n.m_faction = pp.faction0 end) end
         if pp.ctrlYaw0 ~= nil then pcall(function() n.bUseControllerRotationYaw = pp.ctrlYaw0 end) end
         if pp.orient ~= nil then pcall(function() n.CharacterMovement.bOrientRotationToMovement = pp.orient end) end
@@ -586,6 +590,35 @@ local function armBossWeapon(w, n)
     pcall(function() info[#info + 1] = "active pattern " .. (valid(w.m_pActivePattern) and short(w.m_pActivePattern:GetClass()) or "none") end)
     return table.concat(info, "; ")
 end
+-- where you aim, as something they can be told to attack: an invisible marker moved to the
+-- crosshair's spot (their own attacks and guns go for a target, not a point)
+local function aimMark(pp, at)
+    if not at then return nil end
+    if not valid(pp.mark) then
+        local okM, m = pcall(function() return OK.getWorld():SpawnActor(StaticFindObject("/Script/Engine.TargetPoint"), at, { Pitch = 0, Yaw = 0, Roll = 0 }) end)
+        if okM and valid(m) then pp.mark = m; pcall(function() m:SetActorHiddenInGame(true) end) else return nil end
+    end
+    pcall(function() pp.mark:K2_SetActorLocation(at, false, {}, true) end)
+    return pp.mark
+end
+-- tell them what to go for: the person under the crosshair, or the marker where it points
+local function aimThem(pp, pc, n)
+    local tgt = state.wheelAimedNPC and state.wheelAimedNPC(pc, n, 9000) or nil
+    local at = state.aimHit and state.aimHit(pc, n, 20000) or nil
+    if not at and valid(pp.cam) then
+        pcall(function() local cl, f = locOf(pp.cam), pp.cam:GetActorForwardVector(); at = { X = cl.X + f.X * 8000, Y = cl.Y + f.Y * 8000, Z = cl.Z + f.Z * 8000 } end)
+    end
+    if not valid(tgt) then tgt = aimMark(pp, at) end
+    pcall(function()
+        local c = n:GetController()
+        local bb = c:GetBlackboardComponent()
+        if valid(tgt) then bb:SetValueAsObject(FName("AttackTarget"), tgt) end
+        if at then bb:SetValueAsVector(FName("AttackTargetLocation"), at) end
+        if at then c:K2_SetFocalPoint(at) end
+    end)
+    if valid(tgt) then pcall(function() n:SetCurrentTarget(tgt) end) end
+    return tgt, at
+end
 local function ownAttack(i, pp, pc, n, which)
     local moves = movesFor(n)
     if not moves then return end
@@ -614,8 +647,12 @@ local function ownAttack(i, pp, pc, n, which)
         target = best
     end
     if not valid(target) then
-        if state.toast then pcall(state.toast, "Own attack: nobody near the crosshair", 2) end
-        return
+        -- (nobody there: at the spot you aim)
+        target = select(1, aimThem(pp, pc, n))
+        if not valid(target) then
+            if state.toast then pcall(state.toast, "Own attack: nowhere to aim", 2) end
+            return
+        end
     end
     local c = nil
     pcall(function() c = n:GetController() end)
@@ -952,6 +989,14 @@ OK.addTickJob("puppet", 0.0, function()
                     pcall(function() n.CharacterMovement.bOrientRotationToMovement = true end)
                 end
                 -- (and checked every second: a routine can change them mid-walk)
+                -- (not firing, not attacking: nobody to go for - their old wish to find Crypto
+                    -- kept turning them and holding them up)
+                if not pp.aiUntil and not down(pc, "Gamepad_RightTrigger") and now >= (pp.calmAt or 0) then
+                    pp.calmAt = now + 0.5
+                    pcall(function() n:GetController():K2_ClearFocus() end)
+                    pcall(function() n:SetCurrentTarget(nil) end)
+                    pcall(function() n:GetController():GetBlackboardComponent():ClearValue(FName("AttackTarget")) end)
+                end
                 if not pp.aiUntil and now >= (pp.paceAt or 0) then
                     pp.paceAt = now + 1
                     pcall(function()
@@ -959,7 +1004,7 @@ OK.addTickJob("puppet", 0.0, function()
                         if math.abs((n.CharacterMovement.MaxWalkSpeed or want) - want) > 5 then n.CharacterMovement.MaxWalkSpeed = want end
                     end)
                 end
-                if pp.aiUntil then mag = 0 end
+                if pp.aiUntil and CFG.PUPPET_MOVE_IN_ATTACK == false then mag = 0 end
                 if mag > 0.18 then
                     local fx, fy = math.cos(y), math.sin(y)
                     local wx, wy = fx * ly - fy * lx, fy * ly + fx * lx
@@ -1129,11 +1174,24 @@ OK.addTickJob("puppet", 0.0, function()
                     local g2 = gunsOf(n)
                     if #g2 > 0 then pp.guns = g2; pp.gi = math.min(pp.gi, #g2) end
                 end
-                if #pp.guns > 1 and edge("Gamepad_FaceButton_Left") then
-                    pp.gi = pp.gi % #pp.guns + 1
-                    plog("P%d: %s", i, state.gunNice and state.gunNice(pp.guns[pp.gi].name) or pp.guns[pp.gi].name)
+                -- X: the next of their guns, then their own attacks (RT uses whichever is picked)
+                local mvList = (CFG.PUPPET_CYCLE_MOVES ~= false) and (movesFor(n) or {}) or {}
+                local total = #pp.guns + #mvList
+                if total > 1 and edge("Gamepad_FaceButton_Left") then
+                    pp.sel = ((pp.sel or pp.gi) % total) + 1
+                    if pp.sel <= #pp.guns then
+                        pp.gi, pp.selMove = pp.sel, nil
+                        local nm = state.gunNice and state.gunNice(pp.guns[pp.gi].name) or pp.guns[pp.gi].name
+                        plog("P%d: %s", i, nm)
+                        if state.toast then pcall(state.toast, "RT: " .. nm, 1.5) end
+                    else
+                        pp.selMove = pp.sel - #pp.guns
+                        if state.toast then pcall(state.toast, "RT: " .. tostring(mvList[pp.selMove] and mvList[pp.selMove][1] or "their attack"), 1.5) end
+                    end
                 end
+                if pp.selMove and edge("Gamepad_RightTrigger") then pcall(ownAttack, i, pp, pc, n, pp.selMove) end
                 local g = pp.guns[pp.gi]
+                if pp.selMove and not (pp.burstUntil and now < pp.burstUntil) then g = nil end
                 local p = state.wheelP and state.wheelP[i]
                 local rtHeld = down(pc, "Gamepad_RightTrigger") or (pp.burstUntil ~= nil and now < pp.burstUntil)
                 -- Crypto's own guns stay hidden all the while (the game kept showing them again)
@@ -1156,17 +1214,10 @@ OK.addTickJob("puppet", 0.0, function()
                 -- a gun that fires itself: held on while RT is (the gun aims at their target)
                 if g and g.native then
                     local held = rtHeld
+                    -- (aimed where you aim, all the while it fires)
+                    if held then pcall(aimThem, pp, pc, n) end
                     if held ~= pp.nativeHeld then
                         pp.nativeHeld = held
-                        if held and state.aimHit then
-                            pcall(function()
-                                local at = state.aimHit(pc, n, 20000)
-                                local tgt = state.wheelAimedNPC and state.wheelAimedNPC(pc, n, 9000)
-                                local bb = n:GetController():GetBlackboardComponent()
-                                if valid(tgt) then bb:SetValueAsObject(FName("AttackTarget"), tgt); n:SetCurrentTarget(tgt) end
-                                if at then bb:SetValueAsVector(FName("AttackTargetLocation"), at) end
-                            end)
-                        end
                         pcall(function() g.actor:SetAiming(held, 0) end)
                         local arm = nil
                         if held and short(g.actor:GetClass()):find("Boss", 1, true) then arm = armBossWeapon(g.actor, n) end
