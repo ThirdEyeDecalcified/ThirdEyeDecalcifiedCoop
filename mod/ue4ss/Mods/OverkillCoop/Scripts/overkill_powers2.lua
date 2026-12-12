@@ -109,14 +109,14 @@ end)
 state.cryoCars = {}
 local skids = {}
 
-state.cryoCarFreeze = function(v, by)
+state.cryoCarFreeze = function(v, by, secs)
     local k = keyOf(v)
     if not k or state.cryoCars[k] then return end
     -- (not one a player is driving)
     if state.vehicleDrivenKey and state.vehicleDrivenKey(k) then return end
     local vel = { X = 0, Y = 0, Z = 0 }
     pcall(function() vel = v:GetVelocity() end)
-    state.cryoCars[k] = { v = v, untilT = os.clock() + (CFG.CRYO_CAR_SECONDS or 10) + 1.2 }
+    state.cryoCars[k] = { v = v, untilT = os.clock() + (secs or CFG.CRYO_CAR_SECONDS or 10) + 1.2 }
     skids[#skids + 1] = { v = v, k = k, vx = vel.X or 0, vy = vel.Y or 0, t0 = os.clock(), spin = (math.random() < 0.5 and -1 or 1) * (CFG.CRYO_CAR_SPIN or 160) }
     plog("a car iced up (moving at %.0f)", math.sqrt((vel.X or 0) ^ 2 + (vel.Y or 0) ^ 2))
 end
@@ -341,3 +341,162 @@ OK.addTickJob("abductoBeams", 0.0, function()
 end)
 
 OK.onWorldChange(function() beams = {} end)
+
+------------------------------------------------------------------------------------------
+-- Saucer: an EMP beam (X on the saucer wheel) and a boost (D-pad up)
+-- EMP: a beam from the saucer to the crosshair; cars there stall and skid to a stop, turrets
+-- shut down, robots, mechs and bosses are knocked down (or short out) for a few seconds.
+-- People aren't affected. Also tries the game's own (unused) saucer EMP effect on each.
+------------------------------------------------------------------------------------------
+local function controllers()
+    local out = { { slot = 1, pc = OK.player1Controller and OK.player1Controller() or nil } }
+    if valid(state.p2) then out[#out + 1] = { slot = 2, pc = state.p2 } end
+    for s = 3, 4 do
+        local xp = state.extraPlayers and state.extraPlayers[s]
+        if valid(xp) then out[#out + 1] = { slot = s, pc = xp } end
+    end
+    return out
+end
+local MACHINE = { "Turret", "Robot", "PowerSuit", "Powersuit", "Mech", "Sentry", "Drone", "Tank", "Armquist", "Roboprez", "Boss", "Silhouette" }
+local function isMachine(a)
+    local n = ""
+    pcall(function() n = OK.nameOf(a:GetClass()) or "" end)
+    for _, m in ipairs(MACHINE) do if n:find(m, 1, true) then return true end end
+    return false
+end
+local empAt = {}
+
+state.saucerEMP = function(i, pc, ufo)
+    if (empAt[i] or 0) > os.clock() then plog("P%d EMP: still charging", i) return end
+    empAt[i] = os.clock() + (CFG.EMP_COOLDOWN or 3)
+    local at = state.aimHit and state.aimHit(pc, ufo, CFG.EMP_RANGE or 15000)
+    if not at then plog("P%d EMP: nothing under the crosshair", i) return end
+    local R = CFG.EMP_RADIUS or 1200
+    -- the beam: the mind-link's straight line, electric blue, saucer to the spot
+    if state.linkToPoint then
+        local tEnd = os.clock() + 0.9
+        local saved = CFG.TETHER_HAND
+        CFG.TETHER_HAND = false
+        pcall(state.linkToPoint, ufo, function() return at end, { R = 0.3, G = 0.6, B = 1.0 }, function() return os.clock() > tEnd end)
+        CFG.TETHER_HAND = saved
+    end
+    local spark = CFG.EMP_SPARK or "/Game/VFX/PFX/Gameplay/Weapons/PFX_Zap-o-Matic_hit_impact_01.PFX_Zap-o-Matic_hit_impact_01"
+    if state.playFx then
+        pcall(state.playFx, spark, at, 2.5)
+        for k = 1, 6 do
+            local an = k / 6 * math.pi * 2
+            pcall(state.playFx, spark, { X = at.X + math.cos(an) * R * 0.5, Y = at.Y + math.sin(an) * R * 0.5, Z = at.Z + 40 }, 1.2)
+        end
+    end
+    local mental, empCls = nil, StaticFindObject("/Game/Blueprints/MentalAbilities/BP_UFOAbility_EMP.BP_UFOAbility_EMP_C")
+    pcall(function() mental = ufo.MentalAbilityComponent end)
+    if not valid(mental) then pcall(function() mental = OK.subObj(ufo, "m_pMentalAbilityComponent") end) end
+    local function gameEMP(t)
+        if valid(mental) and valid(empCls) then return pcall(function() mental:ActivateAbilityEffectOnTarget(empCls, t) end) end
+        return false
+    end
+    local nCars, nBots, nGame = 0, 0, 0
+    -- cars: stall and skid to a stop, dead for a while
+    for _, v in ipairs(state.wheelCars and state.wheelCars() or {}) do
+        local vl = valid(v) and locOf(v)
+        if vl and dist2(vl, at) < R and math.abs(vl.Z - at.Z) < 800 then
+            nCars = nCars + 1
+            if gameEMP(v) then nGame = nGame + 1 end
+            if state.cryoCarFreeze then pcall(state.cryoCarFreeze, v, ufo, CFG.EMP_CAR_SECONDS or 8) end
+            if state.playFx then pcall(state.playFx, spark, vl, 1.4) end
+        end
+    end
+    -- machines: turrets switch off, robots / mechs / bosses knocked down or shorted out
+    local secs = CFG.EMP_STUN_SECONDS or 4
+    for _, m in ipairs(state.wheelNpcs and state.wheelNpcs() or {}) do
+        local ml = valid(m) and isMachine(m) and locOf(m)
+        if ml and dist2(ml, at) < R and math.abs(ml.Z - at.Z) < 1000 then
+            nBots = nBots + 1
+            if gameEMP(m) then nGame = nGame + 1 end
+            if state.playFx then pcall(state.playFx, spark, ml, 1.6) end
+            local brain = nil
+            pcall(function() brain = m:GetController().BrainComponent end)
+            if valid(brain) then pcall(function() brain:StopLogic("EMP") end) end
+            if state.wheelGoLimp then pcall(state.wheelGoLimp, m) end
+            OK.later(0.3, "empCheck" .. (keyOf(m) or ""), function()
+                if valid(m) and not (state.wIsLimp and state.wIsLimp(m)) then pcall(function() m.CustomTimeDilation = 0.02 end) end
+            end)
+            OK.later(secs, "empWake" .. (keyOf(m) or ""), function()
+                if not valid(m) then return end
+                pcall(function() m.CustomTimeDilation = 1.0 end)
+                local b2 = nil
+                pcall(function() b2 = m:GetController().BrainComponent end)
+                if valid(b2) then pcall(function() b2:RestartLogic() end) end
+            end)
+        end
+    end
+    plog("P%d EMP: %d car(s) stalled, %d machine(s) shorted out (the game's own EMP took %d)", i, nCars, nBots, nGame)
+end
+
+-- boost: tap D-pad up in the saucer for a burst of speed straight ahead
+local boostState = {}
+OK.addTickJob("saucerBoost", 0.0, function()
+    if CFG.SAUCER_BOOST == false or not state.wheelInSaucer then return end
+    local now = os.clock()
+    for _, c in ipairs(controllers()) do
+        local pc, i = c.pc, c.slot
+        local ufo = nil
+        if valid(pc) then pcall(function() ufo = pc.Pawn end) end
+        local b = boostState[i] or {}
+        boostState[i] = b
+        if valid(ufo) and state.wheelInSaucer(ufo) and not state.trainerOpen then
+            local down = OK.kbDown(pc, CFG.SAUCER_BOOST_KEY or "Gamepad_DPad_Up")
+            if down and not b.was and now > (b.readyAt or 0) then
+                b.untilT, b.readyAt = now + (CFG.SAUCER_BOOST_SECONDS or 1.5), now + (CFG.SAUCER_BOOST_COOLDOWN or 3)
+                local cm = nil
+                pcall(function() cm = ufo:GetMovementComponent() end)
+                b.cm = cm
+                if valid(cm) and not b.saved then
+                    b.saved = {}
+                    for _, f in ipairs({ "MaxFlySpeed", "MaxSpeed", "MaxAcceleration", "Acceleration" }) do
+                        pcall(function() local v = cm[f]; if type(v) == "number" then b.saved[f] = v; cm[f] = v * (CFG.SAUCER_BOOST_MULT or 3) end end)
+                    end
+                end
+                plog("P%d saucer boost (%s)", i, valid(cm) and OK.shortName(cm:GetClass()) or "no movement found")
+            end
+            b.was = down
+            if b.untilT and now < b.untilT then
+                pcall(function()
+                    local f = pc.PlayerCameraManager:GetActorForwardVector()
+                    local sp = CFG.SAUCER_BOOST_SPEED or 6000
+                    if valid(b.cm) then b.cm.Velocity = { X = f.X * sp, Y = f.Y * sp, Z = f.Z * sp } end
+                end)
+            end
+        end
+        if b.untilT and now >= b.untilT then
+            b.untilT = nil
+            if b.saved and valid(b.cm) then for f, v in pairs(b.saved) do pcall(function() b.cm[f] = v end) end end
+            b.saved = nil
+        end
+    end
+end)
+
+-- (for the saucer bodyguard idea: does the saucer stay in the world while you're on foot?)
+local probe = { was = nil }
+OK.addTickJob("saucerProbe", 1.0, function()
+    local pc = OK.player1Controller and OK.player1Controller()
+    local pw = nil
+    if valid(pc) then pcall(function() pw = pc.Pawn end) end
+    if not (valid(pw) and state.wheelInSaucer) then return end
+    local inS = state.wheelInSaucer(pw)
+    if probe.was == true and not inS then probe.at = os.clock() + 5 end
+    probe.was = inS
+    if probe.at and os.clock() > probe.at then
+        probe.at = nil
+        local list = {}
+        pcall(function() list = FindAllOf("BP_PlayerUFO_C") or {} end)
+        local parts = {}
+        for _, u in ipairs(list) do
+            local l, hid = locOf(u), nil
+            pcall(function() hid = u.bHidden end)
+            local pl = locOf(pw)
+            parts[#parts + 1] = string.format("%s %s m away, hidden %s", OK.shortName(u) or "?", (l and pl) and string.format("%.0f", dist2(l, pl) / 100) or "?", tostring(hid))
+        end
+        plog("Saucer probe on foot: %d saucer(s) in the world%s", #list, #parts > 0 and (": " .. table.concat(parts, "; ")) or "")
+    end
+end)

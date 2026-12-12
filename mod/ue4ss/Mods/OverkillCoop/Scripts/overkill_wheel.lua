@@ -6599,6 +6599,9 @@ end
           icon = { { "icon", "sonic" }, { "ufo", "sonic" } } },
         { key = "Gamepad_FaceButton_Bottom", btn = "A", label = "Quantum Deconstructor", match = { "Quantum", "Deconstruct", "Decontruct" },
           icon = { { "icon", "quantum" }, { "ufo", "quantum" }, { "decon" } } },
+        -- the mod's EMP beam: fired at the crosshair the moment you let go on it
+        { key = "Gamepad_FaceButton_Left",   btn = "X", label = "EMP Beam", emp = true, match = {},
+          icon = { { "icon", "emp" }, { "ufo", "emp" } } },
         -- not a weapon: out of the saucer, back on foot
         { key = "Gamepad_DPad_Down", btn = "DPad_Down", label = "Get out and walk", exit = true, match = {}, icon = {} },
     }
@@ -6698,7 +6701,7 @@ end
         end
         gridAdd(cross, sized(tree, U("SizeBox", tree, nm("UMid")), 30, 30), 1, 1)
         addV(col, cross, 4)
-        addV(col, textBlock(tree, "Let go of LB to switch", 11, COL.cyanDim), 2)
+        addV(col, textBlock(tree, "Let go of LB to switch  -  D-pad up: boost", 11, COL.cyanDim), 2)
         pcall(function() tree.RootWidget = root end)
         pcall(function() w:SetVisibility(4) end)
         pcall(function() w:SetRenderOpacity(1.0) end)
@@ -6732,7 +6735,7 @@ end
         local at = currentIndex(list, cur)
         for k, e in ipairs(UFO_WEAPONS) do
             local c = o.cards[k]
-            local have = e.exit or ufoFind(list, e) ~= nil
+            local have = e.exit or e.emp or ufoFind(list, e) ~= nil
             local picked = p.ufoPending == k
             local col = not have and COL.grey or (picked and COL.yellow or (k == at and COL.cyan or COL.white))
             setColor(c.label, col)
@@ -6834,6 +6837,13 @@ end
                             local ok, err = false, "not available here"
                             if fn then ok, err = pcall(fn, "On foot") end
                             wlog("P%d saucer wheel: get out and walk (%s)", i, ok and "ok" or tostring(err))
+                        end)
+                    elseif pick and UFO_WEAPONS[pick].emp then
+                        OK.later(0.05, "ufoEmp" .. i, function()
+                            if state.saucerEMP then
+                                local ok, err = pcall(state.saucerEMP, i, pc, pawn)
+                                if not ok then wlog("P%d EMP failed: %s", i, tostring(err)) end
+                            end
                         end)
                     elseif pick then OK.later(0.1, "ufoEquip" .. i, function() ufoEquip(i, pawn, pick) end)
                     elseif short and not wasOpen then ufoCycle(i, pawn) end
