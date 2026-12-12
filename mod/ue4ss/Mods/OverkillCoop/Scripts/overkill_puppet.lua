@@ -409,7 +409,7 @@ function HUD.update(i, pp, now)
     lines[#lines + 1] = "D-pad down   " .. (stomper and "Stomp" or "Kick  (in the air: slam)")
     if canGrenade(n) then lines[#lines + 1] = "D-pad up     Grenade" end
     lines[#lines + 1] = "D-pad right  Stand up"
-    lines[#lines + 1] = (isBoss(n) and "A  Leap" or "A  Jump") .. "     Y  Ragdoll     RB  Run     B  Let go"
+    lines[#lines + 1] = (isBoss(n) and "A  Leap" or "A  Jump") .. "     Y  Ragdoll (hold: cruise control)     RB  Run     B  Let go"
     hudSet(h, "ctl", h.ctl, table.concat(lines, "\n"))
 end
 
@@ -991,13 +991,13 @@ OK.addTickJob("puppet", 0.0, function()
                 -- (and checked every second: a routine can change them mid-walk)
                 -- (not firing, not attacking: nobody to go for - their old wish to find Crypto
                     -- kept turning them and holding them up)
-                if not pp.aiUntil and not down(pc, "Gamepad_RightTrigger") and now >= (pp.calmAt or 0) then
+                if not pp.aiUntil and not pp.cruise and not down(pc, "Gamepad_RightTrigger") and now >= (pp.calmAt or 0) then
                     pp.calmAt = now + 0.5
                     pcall(function() n:GetController():K2_ClearFocus() end)
                     pcall(function() n:SetCurrentTarget(nil) end)
                     pcall(function() n:GetController():GetBlackboardComponent():ClearValue(FName("AttackTarget")) end)
                 end
-                if not pp.aiUntil and now >= (pp.paceAt or 0) then
+                if not pp.aiUntil and not pp.cruise and now >= (pp.paceAt or 0) then
                     pp.paceAt = now + 1
                     pcall(function()
                         local want = pp.running and pp.jog * (CFG.PUPPET_RUN or 2.2) or pp.jog
@@ -1005,6 +1005,7 @@ OK.addTickJob("puppet", 0.0, function()
                     end)
                 end
                 if pp.aiUntil and CFG.PUPPET_MOVE_IN_ATTACK == false then mag = 0 end
+                if pp.cruise then mag = 0 end
                 if mag > 0.18 then
                     local fx, fy = math.cos(y), math.sin(y)
                     local wx, wy = fx * ly - fy * lx, fy * ly + fx * lx
@@ -1089,7 +1090,57 @@ OK.addTickJob("puppet", 0.0, function()
                     else pp.limpSince = nil end
                 end
                 -- Y: ragdoll on purpose; they get back up by themselves
-                if edge("Gamepad_FaceButton_Top") and state.wheelGoLimp then
+                -- Y held (0.6 s): CRUISE CONTROL - they do their own fighting routine against
+                -- your enemies until you hold Y again; a tap of Y is still the ragdoll
+                local yOn = down(pc, "Gamepad_FaceButton_Top")
+                if yOn and not pp.yWas then pp.yAt, pp.yDone = now, false end
+                if yOn and not pp.yDone and pp.yAt and now - pp.yAt >= (CFG.PUPPET_CRUISE_HOLD or 0.6) then
+                    pp.yDone = true
+                    pp.cruise = not pp.cruise
+                    if pp.cruise then
+                        pp.aiUntil = nil
+                        brain(n, true)
+                        pp.cruiseAt = 0
+                    else
+                        brain(n, false)
+                        pcall(function() local c = n:GetController(); c:StopMovement(); c:K2_ClearFocus() end)
+                        pcall(function() n:SetCurrentTarget(nil) end)
+                        pcall(function() n.CharacterMovement.MaxWalkSpeed = pp.jog end)
+                        pcall(function() n.CharacterMovement.bOrientRotationToMovement = true end)
+                    end
+                    plog("P%d cruise control %s", i, pp.cruise and "on" or "off")
+                    if state.toast then pcall(state.toast, pp.cruise and "Cruise control: they fight your enemies on their own (hold Y to take back over)" or "Cruise control off: you're driving again", 2.5) end
+                end
+                local yTap = (not yOn) and pp.yWas and not pp.yDone
+                pp.yWas = yOn
+                -- (cruising: their target is the nearest of your enemies, picked again every 2 s)
+                if pp.cruise and now >= (pp.cruiseAt or 0) then
+                    pp.cruiseAt = now + 2
+                    local me = locOf(n)
+                    local best, bd = nil, (CFG.PUPPET_CRUISE_RANGE or 6000) ^ 2
+                    for _, m in ipairs(me and state.wheelNpcs and state.wheelNpcs() or {}) do
+                        local k = valid(m) and OK.keyOf(m)
+                        if k and k ~= OK.keyOf(n) and not (state.guards and state.guards[k]) and not (state.deadChar and state.deadChar(m)) then
+                            local nm = OK.nameOf(m)
+                            if nm:find("Enemy_", 1, true) or nm:find("Boss", 1, true) then
+                                local ml = locOf(m)
+                                local dd = ml and ((ml.X - me.X) ^ 2 + (ml.Y - me.Y) ^ 2 + (ml.Z - me.Z) ^ 2)
+                                if dd and dd < bd then best, bd = m, dd end
+                            end
+                        end
+                    end
+                    if valid(best) then
+                        pcall(function()
+                            local bb = n:GetController():GetBlackboardComponent()
+                            bb:SetValueAsObject(FName("AttackTarget"), best)
+                            bb:SetValueAsVector(FName("AttackTargetLocation"), best:K2_GetActorLocation())
+                            bb:SetValueAsObject(FName("SelfActor"), n)
+                        end)
+                        pcall(function() n:SetCurrentTarget(best) end)
+                        if pp.cruiseLast ~= OK.keyOf(best) then pp.cruiseLast = OK.keyOf(best); plog("P%d cruising: after %s", i, short(best)) end
+                    end
+                end
+                if yTap and state.wheelGoLimp then
                     pcall(state.wheelGoLimp, n)
                     pp.limpSince = now   -- (time to lie there before getting up)
                     local yy = y
@@ -1193,7 +1244,7 @@ OK.addTickJob("puppet", 0.0, function()
                 local g = pp.guns[pp.gi]
                 if pp.selMove and not (pp.burstUntil and now < pp.burstUntil) then g = nil end
                 local p = state.wheelP and state.wheelP[i]
-                local rtHeld = down(pc, "Gamepad_RightTrigger") or (pp.burstUntil ~= nil and now < pp.burstUntil)
+                local rtHeld = (down(pc, "Gamepad_RightTrigger") or (pp.burstUntil ~= nil and now < pp.burstUntil)) and not pp.cruise
                 -- Crypto's own guns stay hidden all the while (the game kept showing them again)
                 if now >= (pp.rehideAt or 0) then
                     pp.rehideAt = now + 0.2
