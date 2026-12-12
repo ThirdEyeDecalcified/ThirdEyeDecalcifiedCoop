@@ -6599,8 +6599,9 @@ end
           icon = { { "icon", "sonic" }, { "ufo", "sonic" } } },
         { key = "Gamepad_FaceButton_Bottom", btn = "A", label = "Quantum Deconstructor", match = { "Quantum", "Deconstruct", "Decontruct" },
           icon = { { "icon", "quantum" }, { "ufo", "quantum" }, { "decon" } } },
-        -- the mod's EMP beam: fired at the crosshair the moment you let go on it
-        { key = "Gamepad_FaceButton_Left",   btn = "X", label = "EMP Beam", emp = true, match = {},
+        -- the mod's EMP beam: fired at the crosshair the moment you let go on it (on D-pad left:
+        -- X is the saucer's own transmog, and would fire that too)
+        { key = "Gamepad_DPad_Left",         btn = "DPad_Left", label = "EMP Beam", emp = true, match = {},
           icon = { { "icon", "emp" }, { "ufo", "emp" } } },
         -- not a weapon: out of the saucer, back on foot
         { key = "Gamepad_DPad_Down", btn = "DPad_Down", label = "Get out and walk", exit = true, match = {}, icon = {} },
@@ -6671,7 +6672,7 @@ end
         addV(col, textBlock(tree, "L3 + R3: back on foot (hold 2 s: unstuck)", 13, COL.cyanDim), 2)
         local cross = U("UniformGridPanel", tree, nm("UCross"))
         pcall(function() cross:SetSlotPadding({ Left = 4, Top = 4, Right = 4, Bottom = 4 }) end)
-        local spots = { Y = { 0, 1 }, X = { 1, 0 }, B = { 1, 2 }, A = { 2, 1 }, DPad_Down = { 3, 1 } }
+        local spots = { Y = { 0, 1 }, X = { 1, 0 }, DPad_Left = { 1, 0 }, B = { 1, 2 }, A = { 2, 1 }, DPad_Down = { 3, 1 } }
         local cards = {}
         for k, e in ipairs(UFO_WEAPONS) do
             local b = border(tree, { R = 0, G = 0, B = 0, A = 0 }, 4)
