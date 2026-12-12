@@ -126,6 +126,8 @@ local function drive(car, dt, steer, gas, brake)
     if not l then return end
     local top = car.tank and (CFG.TANK_TOP_SPEED or 900) or (CFG.CAR_TOP_SPEED or 2400)
     local accel = car.tank and 500 or 1200
+    -- (boost: LB held - a faster top speed and a hard shove)
+    if car.boost then top = top * (CFG.CAR_BOOST_TOP or 1.7); accel = accel * (CFG.CAR_BOOST_PUSH or 3); if car.speed >= 0 then gas = math.max(gas, 1) end end
     if gas > 0.05 then car.speed = car.speed + gas * accel * dt end
     if brake > 0.05 then
         if car.speed > 50 then car.speed = car.speed - brake * accel * 2 * dt
@@ -135,6 +137,7 @@ local function drive(car, dt, steer, gas, brake)
     car.speed = math.max(-top * 0.35, math.min(top, car.speed))
     -- turning: with the speed (a tank turns on the spot)
     local turn = (CFG.CAR_TURN or 85) * steer * dt
+    if car.air and CFG.CAR_TRICKS ~= false then turn = 0 end   -- (in the air the stick flips and rolls it)
     if car.tank then car.yaw = car.yaw + turn * 1.2
     else car.yaw = car.yaw + turn * math.min(1, math.abs(car.speed) / 400) * (car.speed >= 0 and 1 or -1) end
     local ry = math.rad(car.yaw)
@@ -196,7 +199,30 @@ local function drive(car, dt, steer, gas, brake)
         roll = math.deg(math.atan(-nrm.X * fy + nrm.Y * fx, nrm.Z))
     end
     car.pitch, car.roll = pitch, roll
-    pcall(function() v:K2_SetActorRotation({ Pitch = pitch, Yaw = car.yaw, Roll = roll }, car.tank == true) end)
+    -- STUNTS: in the air the left stick flips it (forward a front flip, back a backflip) and
+    -- rolls it (left / right); landing puts it back on its wheels, and says what you did
+    local fp, fr = 0, 0
+    if CFG.CAR_TRICKS ~= false then
+        if car.air then
+            local rate = CFG.CAR_FLIP_SPEED or 420
+            car.flipP = (car.flipP or 0) - (car.trickY or 0) * rate * dt
+            car.flipR = (car.flipR or 0) + (car.trickX or 0) * rate * dt
+        elseif car.flipP or car.flipR then
+            local p0, r0 = car.flipP or 0, car.flipR or 0
+            local fl = math.floor((math.abs(p0) + 90) / 360)
+            local rl = math.floor((math.abs(r0) + 90) / 360)
+            local words = {}
+            if fl > 0 then words[#words + 1] = (fl > 1 and (fl .. "x ") or "") .. (p0 < 0 and "Front flip" or "Backflip") end
+            if rl > 0 then words[#words + 1] = (rl > 1 and (rl .. "x ") or "") .. "Barrel roll" end
+            if #words > 0 then
+                if state.toast then pcall(state.toast, table.concat(words, " + ") .. "!", 1.5) end
+                vlog("stunt: %s", table.concat(words, " + "))
+            end
+            car.flipP, car.flipR = nil, nil
+        end
+        fp, fr = car.flipP or 0, car.flipR or 0
+    end
+    pcall(function() v:K2_SetActorRotation({ Pitch = pitch + fp, Yaw = car.yaw, Roll = roll + fr }, car.tank == true) end)
     if not car.tank or CFG.TANK_WHEELS == true then pcall(spinWheels, car, dt) end
     -- people in the way are run over: knocked flying and hurt with the speed
     if car.runOver and math.abs(car.speed) > (CFG.RUNOVER_SPEED or 300) and state.wx and state.wx.npcList then
@@ -217,16 +243,21 @@ local function drive(car, dt, steer, gas, brake)
                     -- (thrown well clear of the car, a little off to the side they were on, up
                     -- and over: the way a car sends people flying)
                     local sideSign = (-dx * fy + dy * fx) >= 0 and 1 or -1
-                    local throw = (CFG.RUNOVER_THROW or 1.6)
+                    -- (over the top but with the speed: a slow bump sends them a few metres, flat
+                    -- out - about 60 mph - sends them tumbling a good 40 m)
+                    local throw = (CFG.RUNOVER_THROW or 1.5) * (car.tank and 1.3 or 1)
                     local vx = (fx * dir * 1.0 + -fy * sideSign * 0.35) * sp * throw
                     local vy = (fy * dir * 1.0 + fx * sideSign * 0.35) * sp * throw
+                    local vz = (CFG.RUNOVER_LIFT or 300) + sp * (CFG.RUNOVER_LIFT_PER_SPEED or 0.4)
                     pcall(function() n:OnPKPickUp() end)
                     pcall(function() n:OnPKDrop() end)
-                    pcall(function() n:LaunchCharacter({ X = vx, Y = vy, Z = 400 + sp * 0.45 }, true, true) end)
+                    pcall(function() n:LaunchCharacter({ X = vx, Y = vy, Z = vz }, true, true) end)
                     -- (ragdolled bodies take a push on their physics too)
-                    pcall(function() n.Mesh:AddImpulse({ X = vx * 60, Y = vy * 60, Z = (400 + sp * 0.45) * 60 }, FName("None"), false) end)
+                    pcall(function() n.Mesh:AddImpulse({ X = vx * 60, Y = vy * 60, Z = vz * 60 }, FName("None"), false) end)
+                    -- (you feel it: a jolt in the camera)
+                    car.bumpAt = os.clock()
                     if state.gameDamage then pcall(state.gameDamage, n, sp * (CFG.RUNOVER_DAMAGE or 0.08), car.driver) end
-                    car.speed = car.speed * (car.tank and 0.998 or (CFG.RUNOVER_SLOW or 0.99))
+                    car.speed = car.speed * (car.tank and 0.998 or (CFG.RUNOVER_SLOW or 0.97))
                     car.ranOver = os.clock()
                 end
             end
@@ -443,18 +474,63 @@ local function controllers()
     return state.wx and state.wx.controllers and state.wx.controllers() or { OK.player1Controller() }
 end
 local VHUD = {}   -- (the driving HUD, below)
+-- SIREN (cop cars): the game's own siren sound held on the car while it's switched on
+local function isCop(v)
+    local n = OK.nameOf(v)
+    if n:find("Cop", 1, true) or n:find("Police", 1, true) or n:find("Sheriff", 1, true) then return true end
+    local m = nil
+    pcall(function() m = v.m_pSirenMaterial end)
+    return valid(m)
+end
+local SIREN_CUE = nil
+local function sirenCue()
+    if valid(SIREN_CUE) then return SIREN_CUE end
+    for _, path in ipairs({ "/Game/Audio/Cues/Vehicle/s_vehicle_siren_loop_mid_cue.s_vehicle_siren_loop_mid_cue",
+        "/Game/Audio/Cues/Vehicle/s_vehicle_siren_loop_start_cue.s_vehicle_siren_loop_start_cue" }) do
+        local c = StaticFindObject(path)
+        if valid(c) then SIREN_CUE = c; return c end
+    end
+    pcall(function()
+        for _, c in ipairs(FindAllOf("SoundCue") or {}) do
+            if valid(c) and OK.nameOf(c):find("siren_loop", 1, true) then SIREN_CUE = c; break end
+        end
+    end)
+    return SIREN_CUE
+end
+state.sirenOff = function(d)
+    if valid(d.siren) then pcall(function() d.siren:Stop() end); pcall(function() d.siren:K2_DestroyComponent(d.siren) end) end
+    d.siren = nil
+    if valid(d.car.v) then pcall(function() d.car.v.m_driveInfo.m_bSirenOn = false end); pcall(function() d.car.v.m_driveInfo.m_bSirenLightOn = false end) end
+end
+local function sirenOn(d)
+    local cue = sirenCue()
+    if not cue then return false end
+    local okS, ac = pcall(function()
+        return OK.getStatics():SpawnSoundAttached(cue, d.car.v.RootComponent, FName("None"), { X = 0, Y = 0, Z = 100 }, { Pitch = 0, Yaw = 0, Roll = 0 }, 1, false, 1.0, 1.0, 0, nil, nil, false)
+    end)
+    if okS and valid(ac) then d.siren = ac end
+    pcall(function() d.car.v.m_driveInfo.m_bSirenOn = true end)
+    pcall(function() d.car.v.m_driveInfo.m_bSirenLightOn = true end)
+    return valid(d.siren)
+end
+-- cars left rolling after an ejection (they coast on and stop), and cars set to blow up
+local coasting = {}
 local function leave(i)
     local d = driving[i]
     if not d then return end
     driving[i] = nil
-    if valid(d.car.v) then driverOff(d.car.v, false) end
+    -- (left parked, its own logic still off: handed back to the traffic, a car with nobody in
+    -- it was taken away at once and disappeared)
+    local park = CFG.CAR_PARK_ON_LEAVE ~= false and not d.car.tank
+    if valid(d.car.v) and not park then driverOff(d.car.v, false) end
+    if state.sirenOff then pcall(state.sirenOff, d) end
     for _, c in ipairs(d.mySounds or {}) do if valid(c) then pcall(function() c:SetVolumeMultiplier(1.0) end) end end
     if valid(d.carAiOff) then pcall(function() d.carAiOff:Activate(true) end) end
     if state.vehicleHushOff then pcall(state.vehicleHushOff, d) end
     for _, x in ipairs(d.quiet or {}) do if valid(x) then pcall(function() x:SetActorTickEnabled(true) end) end end
     for _, c in ipairs(d.bodies or {}) do if valid(c) then pcall(function() c:SetVisibility(true, true) end) end end
     if state.texMarkerHide then pcall(state.texMarkerHide, "tankAim" .. i) end
-    if valid(d.car.v) and CFG.VEHICLE_TICK_OFF ~= false then
+    if valid(d.car.v) and CFG.VEHICLE_TICK_OFF ~= false and not park then
         pcall(function() d.car.v:SetActorTickEnabled(true) end)
         for _, c in ipairs(d.ticks or {}) do if valid(c) then pcall(function() c:SetComponentTickEnabled(true) end) end end
     end
@@ -474,6 +550,50 @@ local function leave(i)
     if state.vehicleUnseenOff then pcall(state.vehicleUnseenOff, i, d) end
     if state.setHudHidden then pcall(state.setHudHidden, i, false) end
     vlog("P%d got out of %s", i, valid(d.car.v) and short(d.car.v:GetClass()) or "the vehicle")
+end
+-- EJECT: out and up into the air (jetpack ready), the car rolling on by itself; with boom,
+-- the car blows up a moment later (self-destruct)
+state.vehicleEject = function(i, boom)
+    local d = driving[i]
+    if not d then return end
+    local car, pw = d.car, d.pawn
+    local sp, yaw = car.speed or 0, car.yaw or 0
+    leave(i)
+    if valid(pw) then
+        local ry = math.rad(yaw)
+        pcall(function()
+            local l = locOf(car.v) or locOf(pw)
+            pw:K2_SetActorLocation({ X = l.X, Y = l.Y, Z = l.Z + 250 }, false, {}, true)
+        end)
+        pcall(function() pw:LaunchCharacter({ X = math.cos(ry) * sp * 0.4, Y = math.sin(ry) * sp * 0.4, Z = CFG.CAR_EJECT_UP or 1700 }, true, true) end)
+    end
+    if valid(car.v) then
+        coasting[#coasting + 1] = { car = car, untilT = os.clock() + 5, boomAt = boom and (os.clock() + (CFG.CAR_SELF_DESTRUCT_DELAY or 2.5)) or nil, by = pw }
+    end
+    if state.toast then pcall(state.toast, boom and "Ejected - it's going to blow!" or "Ejected!", 1.5) end
+    vlog("P%d ejected (%s)", i, boom and "self-destruct" or "the car rolls on")
+end
+local function coastStep(dt)
+    for k = #coasting, 1, -1 do
+        local e = coasting[k]
+        local car = e.car
+        local now = os.clock()
+        if not valid(car.v) or (now > e.untilT and not e.boomAt) then table.remove(coasting, k)
+        else
+            if math.abs(car.speed or 0) > 30 or car.air then pcall(drive, car, dt, 0, 0, 0) end
+            if e.boomAt and now >= e.boomAt then
+                local l = locOf(car.v)
+                -- (the game's own car death: its explosion and wreck; the mod's blast for the push)
+                pcall(function() car.v.m_bExplodesOnDeath = true end)
+                if state.gameDamage then pcall(state.gameDamage, car.v, 1000000, e.by) end
+                pcall(function() OK.setRatio(OK.stat(car.v, "m_pHealthStat"), 0) end)
+                if l and state.wheelBlast then pcall(state.wheelBlast, l, e.by, CFG.CAR_SELF_DESTRUCT_RADIUS or 700, OK.keyOf(car.v)) end
+                if l and state.wheelPlayFx then pcall(state.wheelPlayFx, "cowBlast", l) end
+                vlog("self-destruct: boom")
+                table.remove(coasting, k)
+            end
+        end
+    end
 end
 local function enter(i, pc, pawn)
     local me = locOf(pawn)
@@ -734,8 +854,9 @@ function VHUD.update(i, d, now)
         end
     end
     local lines = { "RT  Gas          LT  Brake / reverse", "Left stick  Steer     Right stick  Look" }
-    if d.car.tank then lines[#lines + 1] = "RB  Cannon" else lines[#lines + 1] = "Y  Headlights     RB  Shut the doors" end
-    lines[#lines + 1] = "A  Hop     B  Horn     X  " .. (d.fp and "Outside view" or "Driver's view")
+    if d.car.tank then lines[#lines + 1] = "RB  Cannon" else lines[#lines + 1] = "Y  Headlights     RB  Shut the doors     LB  Boost" end
+    lines[#lines + 1] = "A  Hop (hold: stunt jump)     B  Horn     X  " .. (d.fp and "Outside view" or "Driver's view")
+    lines[#lines + 1] = "L3  Eject     D-down (hold)  Self-destruct" .. (isCop(d.car.v) and "     D-left  Siren" or "")
     lines[#lines + 1] = "Select + A  Get out"
     local txt = table.concat(lines, "\n")
     if h.shown.ctl ~= txt then h.shown.ctl = txt; ui.setText(h.ctl, txt) end
@@ -773,6 +894,7 @@ OK.addTickJob("vehiclePilot", 0.0, function()
     local now = os.clock()
     local dt = math.min(0.1, now - lastT)
     lastT = now
+    if #coasting > 0 then pcall(coastStep, dt) end
     if pilot.mode == "Off" then
         for i in pairs(driving) do leave(i) end
         return
@@ -891,7 +1013,25 @@ OK.addTickJob("vehiclePilot", 0.0, function()
                         d.doorsN = (d.doorsN or 0) + 1
                         if CFG.CAR_DOORS_AUTO_CLOSE ~= false then pcall(closeDoors, d) end
                     end
-                    local okD, errD = pcall(drive, d.car, dt, steer, gas, brake)
+                    -- (something else moving the car - PK, the saucer's beam: let it, and pick
+                    -- the drive up again from where it ends up)
+                    local cnow = locOf(d.car.v)
+                    if cnow and d.lastPut and d2(cnow, d.lastPut) > (CFG.CAR_PUSHED_DIST or 120) ^ 2 then
+                        d.extUntil = now + 0.5
+                        if not d.extLogged then d.extLogged = true; vlog("P%d something else is moving the car (PK or a beam): the driving lets it", i) end
+                    end
+                    d.car.boost = (down(pc, "Gamepad_LeftShoulder") or down(pc, "LeftShift")) and not d.car.tank
+                    d.car.trickX, d.car.trickY = steer, axis(pc, "Gamepad_LeftY")
+                    if d.car.trickY == 0 then d.car.trickY = (down(pc, "W") and 1 or 0) - (down(pc, "S") and 1 or 0) end
+                    local okD, errD = true, nil
+                    if d.extUntil and now < d.extUntil then
+                        d.car.speed = d.car.speed * 0.9
+                        pcall(function() d.car.yaw = d.car.v:K2_GetActorRotation().Yaw end)
+                    else
+                        d.extUntil = nil
+                        okD, errD = pcall(drive, d.car, dt, steer, gas, brake)
+                    end
+                    d.lastPut = locOf(d.car.v)
                     if not okD and not d.errLogged then d.errLogged = true; vlog("P%d driving failed: %s", i, tostring(errD)) end
                     d.reportN = d.reportN or 0
                     if now >= (d.stuckAt or 0) then
@@ -928,11 +1068,18 @@ OK.addTickJob("vehiclePilot", 0.0, function()
                     local function tap(k) local on = down(pc, k); local e2 = on and not d.btn[k]; d.btn[k] = on; return e2 end
                     local sel = down(pc, "Gamepad_Special_Left")
                     -- A: a hop (over what's in the way)
-                    if tap("Gamepad_FaceButton_Bottom") and not sel and not d.car.air and now >= (d.hopAt or 0) then
+                    -- (held a moment and let go: a stunt jump, high enough for flips)
+                    local aOn = down(pc, "Gamepad_FaceButton_Bottom")
+                    if aOn and not d.aWas then d.aAt = now end
+                    if not aOn and d.aWas and d.aAt and not sel and not d.car.air and now >= (d.hopAt or 0) then
+                        local held = now - d.aAt
                         d.hopAt = now + 0.8
                         d.car.air = true
-                        d.car.vz = CFG.CAR_HOP or 750
+                        d.car.vz = held >= (CFG.CAR_STUNT_HOLD or 0.35) and (CFG.CAR_STUNT_JUMP or 1500) or (CFG.CAR_HOP or 750)
+                        if held >= (CFG.CAR_STUNT_HOLD or 0.35) and state.toast then pcall(state.toast, "Stunt jump: the left stick flips and rolls", 1.5) end
                     end
+                    d.aWas = aOn
+                    d.btn["Gamepad_FaceButton_Bottom"] = aOn
                     -- B: the horn
                     if tap("Gamepad_FaceButton_Right") then
                         if not d.hornCue then pcall(function()
@@ -943,6 +1090,46 @@ OK.addTickJob("vehiclePilot", 0.0, function()
                         local hl = locOf(d.car.v)
                         if d.hornCue and hl then pcall(function() OK.getStatics():PlaySoundAtLocation(OK.getWorld(), d.hornCue, hl, { Pitch = 0, Yaw = 0, Roll = 0 }, 1.0, 1.0, 0, nil, nil, nil) end)
                         elseif not d.hornMiss then d.hornMiss = true; vlog("no horn sound loaded yet") end
+                    end
+                    -- L3 (or E): the ejector seat - Crypto shot up out of it, the car rolls on
+                    local kbE = down(pc, "E")
+                    local eEdge = kbE and not d.btn.kbE
+                    d.btn.kbE = kbE
+                    if (tap("Gamepad_LeftThumbstick") or eEdge) and state.vehicleEject then
+                        pcall(state.vehicleEject, i, false)
+                        return
+                    end
+                    -- D-pad down held a second (or hold X on the keyboard... no: hold Delete): self-destruct
+                    local sdOn = down(pc, "Gamepad_DPad_Down") or down(pc, "Delete")
+                    if sdOn then
+                        d.sdAt = d.sdAt or now
+                        if now - d.sdAt >= (CFG.CAR_SELF_DESTRUCT_HOLD or 1.0) and state.vehicleEject then
+                            pcall(state.vehicleEject, i, true)
+                            return
+                        end
+                        if not d.sdWarned and now - d.sdAt > 0.15 then d.sdWarned = true; if state.toast then pcall(state.toast, "Self-destruct: keep holding...", 1.0) end end
+                    else d.sdAt, d.sdWarned = nil, nil end
+                    -- D-pad left (or N): the siren, on cop cars
+                    local kbN = down(pc, "N")
+                    local nEdge = kbN and not d.btn.kbN
+                    d.btn.kbN = kbN
+                    if (tap("Gamepad_DPad_Left") or nEdge) then
+                        if not isCop(d.car.v) then
+                            if state.toast then pcall(state.toast, "No siren on this one", 1.2) end
+                        elseif valid(d.siren) then state.sirenOff(d); if state.toast then pcall(state.toast, "Siren off", 1.0) end
+                        else
+                            local okS = sirenOn(d)
+                            if state.toast then pcall(state.toast, okS and "Siren on" or "Siren on (its sound isn't loaded yet: a cop car has to use its siren once)", 1.5) end
+                        end
+                    end
+                    -- (siren on: people ahead get out of the way)
+                    if valid(d.siren) and state.runAway and now >= (d.sirenScareAt or 0) then
+                        d.sirenScareAt = now + 1.0
+                        local cl = locOf(d.car.v)
+                        for _, n in ipairs(d.car.people or {}) do
+                            local nl = valid(n) and locOf(n)
+                            if nl and cl and d2(nl, cl) < (CFG.SIREN_SCARE or 1500) ^ 2 then pcall(state.runAway, n, cl, 3) end
+                        end
                     end
                     -- Y (or L): the headlights
                     local kbL = down(pc, "L")
@@ -1001,6 +1188,13 @@ OK.addTickJob("vehiclePilot", 0.0, function()
                         local back = (d.car.tank and 1100 or 850) * sc
                         local ry, rp = math.rad(yaw), math.rad(d.pitch)
                         local camL = { X = c.X - math.cos(ry) * math.cos(rp) * back, Y = c.Y - math.sin(ry) * math.cos(rp) * back, Z = c.Z + 280 * sc - math.sin(rp) * back }
+                        -- (a person hit: a short jolt)
+                        local since = now - (d.car.bumpAt or -10)
+                        if since < 0.25 then
+                            local j = (1 - since / 0.25) * (CFG.RUNOVER_JOLT or 22)
+                            camL.Z = camL.Z + math.sin(since * 60) * j
+                            camL.X = camL.X + math.cos(since * 47) * j * 0.5
+                        end
                         if d.fp then
                             local cy = math.rad(d.car.yaw)
                             local fwd, side, up = CFG.FP_FORWARD or (d.car.tank and 60 or -10), CFG.FP_SIDE or (d.car.tank and 0 or -40), CFG.FP_UP or (d.car.tank and 300 or 175)

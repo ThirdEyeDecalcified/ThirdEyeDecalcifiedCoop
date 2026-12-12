@@ -1174,7 +1174,39 @@ local function Tick(pc)
     State.pullWasDown, State.pushWasDown = pullDown, pushDown
     if flying then dir = 0 end
     State.flyingNow = flying
-    if flying and State.releaseSpeed == nil then State.releaseSpeed = State.prevSpeed or 0 end
+    if flying and State.releaseSpeed == nil then
+        State.releaseSpeed = State.prevSpeed or 0
+        -- MORE OOMPH: a throw (not a drop) sent further, by the trainer's PK throw strength; the
+        -- other Crypto further still (a player hardly flew compared with people)
+        pcall(function()
+            local st = OverkillCoop and OverkillCoop.state
+            if not st or (State.releaseSpeed or 0) < Config.Damage.ThrowSpeed or State.dropMode then return end
+            local MULT = { ["Normal"] = 1, ["Strong (x1.6)"] = 1.6, ["Huge (x2.5)"] = 2.5, ["Cannon (x4)"] = 4 }
+            local m = MULT[st.pkThrow or "Strong (x1.6)"] or 1
+            local isPlayer = false
+            for _, pc2 in ipairs({ OverkillCoop.player1Controller and OverkillCoop.player1Controller(), st.p2, st.p3, st.p4 }) do
+                local pw2 = valid(pc2) and pc2.Pawn
+                if valid(pw2) and OverkillCoop.keyOf(pw2) == OverkillCoop.keyOf(target) then isPlayer = true end
+            end
+            if isPlayer then m = m * (Config.PlayerThrowBoost or 2.2) end
+            if m <= 1 then return end
+            local d = vnorm(State.prevVel)
+            if not d then return end
+            local sp = (State.releaseSpeed or 0) * (m - 1)
+            local add = V(d.X * sp, d.Y * sp, d.Z * sp + (isPlayer and 500 or 250) * (m - 1) * 0.5)
+            if isPawn(target) then
+                pcall(function() target:LaunchCharacter(add, false, false) end)
+                pcall(function() target.Mesh:AddImpulse(V(add.X * 60, add.Y * 60, add.Z * 60), FName("None"), false) end)
+            else
+                pcall(function()
+                    local root = target.RootComponent
+                    local v0 = root:GetPhysicsLinearVelocity(FName("None"))
+                    root:SetPhysicsLinearVelocity(V(v0.X + add.X, v0.Y + add.Y, v0.Z + add.Z), false, FName("None"))
+                end)
+            end
+            log(string.format("%s PK throw: %s sent x%.1f%s", State.label, tostring(target:GetFName():ToString()), m, isPlayer and " (a player)" or ""))
+        end)
+    end
     if not flying then State.releaseSpeed = nil end
 
     local camLoc, camRot, camFwd = cameraInfo(pc)

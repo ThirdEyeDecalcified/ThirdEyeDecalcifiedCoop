@@ -668,6 +668,10 @@ add({ key = "x_conc", page = 3, label = "Endless concentration (mind powers)", o
     get = function() return state.endlessConc and "On" or "Off" end,
     set = function(v) state.endlessConc = v == "On"; log("Trainer: endless concentration %s", v) end,
     reset = function() state.endlessConc = false end })
+-- PK throw strength: a throw (not a drop) sent further; the other Crypto further still
+add({ key = "x_pkthrow", page = 10, label = "PK throw strength", options = { "Normal", "Strong (x1.6)", "Huge (x2.5)", "Cannon (x4)" },
+    get = function() return state.pkThrow or "Strong (x1.6)" end,
+    set = function(v) state.pkThrow = v; log("Trainer: PK throw strength %s", v) end })
 -- (and the Holobob disguise never runs out with it: its own drain set to nothing while it's
 -- on, put back after; the separate "Holobob never runs out" row was taken out)
 ;(function()
