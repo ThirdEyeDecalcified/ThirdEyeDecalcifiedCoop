@@ -5050,9 +5050,40 @@ CAST.tether = function(i, p, pc, pawn, pressed, lt)
         pcall(arcTo, pawn, caught, 0.5)
         return
     end
+    -- a car: the rope hooks its roof and follows it, so you're pulled up on top of it
+    local onCar = nil
+    if CFG.TETHER_CAR_ROOF ~= false then
+        for _, v in ipairs(carList()) do
+            local vl = valid(v) and locOf(v)
+            if vl and dist(vl, at) < (CFG.TETHER_CAR_REACH or 500) then onCar = v break end
+        end
+    end
+    local function roofOf(v)
+        local o, e = { X = 0, Y = 0, Z = 0 }, { X = 0, Y = 0, Z = 0 }
+        local ok = pcall(function() v:GetActorBounds(true, o, e) end)
+        if ok and type(o.Z) == "number" and type(e.Z) == "number" and e.Z > 1 then return { X = o.X, Y = o.Y, Z = o.Z + e.Z + (CFG.TETHER_ROOF_LIFT or 70) } end
+        local l = locOf(v)
+        return l and { X = l.X, Y = l.Y, Z = l.Z + 220 } or nil
+    end
+    if onCar then
+        local r = roofOf(onCar)
+        if r then at.X, at.Y, at.Z = r.X, r.Y, r.Z; wlog("P%d Psychic Tether: hooked a car's roof", i) else onCar = nil end
+    end
     local hook = spawnSphere(at, 0.35, { R = 0.3, G = 0.9, B = 1.0, A = 1 })   -- where it caught
     local g = { stop = false }
     p.grapple = g
+    if onCar then
+        -- (the hook rides on the car while the rope holds)
+        addJob("tetherCarRoof", function()
+            if g.stop or p.grapple ~= g or not valid(onCar) then return false end
+            local r = roofOf(onCar)
+            if r then
+                at.X, at.Y, at.Z = r.X, r.Y, r.Z
+                if valid(hook) then pcall(function() hook:K2_SetActorLocation(r, false, {}, true) end) end
+            end
+            return true
+        end)
+    end
     local t0 = os.clock()
     local function hand()
         local l = locOf(pawn)

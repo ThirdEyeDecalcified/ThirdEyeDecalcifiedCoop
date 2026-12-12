@@ -1497,10 +1497,10 @@ end)
 ------------------------------------------------------------------------------------------
 state.trainerExtras = state.trainerExtras or {}
 local function add(e) state.trainerExtras[#state.trainerExtras + 1] = e end
-add({ key = "v_pilot", page = 11, label = "TEST Vehicle pilot (Select + A or Ctrl+Shift+V by a car or tank)", options = { "Off", "On" },
+add({ key = "v_pilot", page = 1, label = "Vehicle pilot (Select + A or Ctrl+Shift+V by a car or tank)", options = { "Off", "On" },
     get = function() return pilot.mode end,
     set = function(v) pilot.mode = v; vlog("pilot %s", v) end })
-add({ key = "v_stealth", page = 11, label = "While driving, people see you", options = { "Hidden unless you run people over", "Hidden always", "Seen as normal" },
+add({ key = "v_stealth", page = 1, label = "While driving, people see you", options = { "Hidden unless you run people over", "Hidden always", "Seen as normal" },
     get = function() return stealth.mode end,
     set = function(v) stealth.mode = v; vlog("while driving: %s", v) end })
 add({ key = "v_traffic", page = 11, label = "TEST Traffic off the rules (near the players)", options = { "Normal", "Drive anywhere (wander)", "Chase the players", "Ram the players" },
