@@ -289,26 +289,84 @@ def mothership_canvas(size=2048):
     return cnv
 
 
-def moon_canvas(size=1024, tint=(1, 1, 1), phase=1.0, seed=9):
+def moon_surface(seed=9, W2=2048):
+    """a moon's surface as a lat/long map: dark seas, a lighter highland, and hundreds of
+    craters with darker floors, bright rims and a few with rays; (albedo, crater relief)"""
+    rng = np.random.default_rng(seed)
+    H2 = W2 // 2
+    lon = (np.arange(W2, dtype=np.float32) + 0.5) / W2 * 2 * np.pi
+    lat = np.pi / 2 - (np.arange(H2, dtype=np.float32) + 0.5) / H2 * np.pi
+    LON, LAT = np.meshgrid(lon, lat)
+    big = cv2.resize(tile_noise(512, 6, 3, 0.55, seed), (W2, H2))
+    mid = cv2.resize(tile_noise(512, 7, 12, 0.55, seed + 1), (W2, H2))
+    seas = smooth(big + (mid - 0.5) * 0.3, 0.46, 0.6)
+    albedo = 0.8 - 0.42 * seas + (mid - 0.5) * 0.14
+    relief = np.zeros((H2, W2), np.float32)
+    rays = np.zeros((H2, W2), np.float32)
+    for k in range(520):
+        r = (rng.pareto(2.0) + 1) * 2.8
+        age = 0.25 + 0.75 * rng.random()          # (old craters worn down, fainter)
+        if r > 70:
+            continue
+        cx, cy = rng.random() * W2, H2 / 2 + (rng.random() - 0.5) * H2 * 0.9
+        sx = 1.0 / max(0.25, math.cos((0.5 - cy / H2) * math.pi))     # (wider near the poles on the map)
+        x0, x1 = int(cx - r * sx * 2.5), int(cx + r * sx * 2.5) + 1
+        y0, y1 = int(max(0, cy - r * 2.5)), min(H2, int(cy + r * 2.5) + 1)
+        xs = np.arange(x0, x1) % W2
+        dx = (np.arange(x0, x1)[None, :] - cx) / (r * sx)
+        dy = (np.arange(y0, y1)[:, None] - cy) / r
+        d = np.sqrt(dx * dx + dy * dy)
+        bowl = -np.clip(1 - d, 0, 1) ** 1.5 * 0.9
+        rim = np.exp(-((d - 1.0) / 0.18) ** 2) * 0.55
+        relief[y0:y1][:, xs] += (bowl + rim) * min(1.0, r / 6) * age * 0.6
+        albedo[y0:y1][:, xs] -= np.clip(1 - d, 0, 1) * 0.04 * age * (1 if r > 8 else 0.4)
+        if r > 18 and age > 0.85:                                # a young crater: a soft bright splash round it
+            rays[y0:y1][:, xs] += np.exp(-np.clip(d - 0.9, 0, None) / 0.9) * (d > 0.9) * 0.12
+    albedo = np.clip(albedo + rays, 0.05, 1.2)
+    return albedo, relief, LON, LAT
+
+
+def moon_canvas(size=2048, tint=(1, 1, 1), phase=1.0, seed=9, light_dir=(-0.45, 0.25), eclipse=False):
+    """a realistic moon disc (RGBA): the surface map wrapped onto a ball, lit from one side
+    (the craters' rims and bowls shaded by that light), a soft clean edge, no halo"""
     S = size
+    albedo, relief, _, _ = moon_surface(seed)
+    H2, W2 = albedo.shape
+    # relief -> slopes for shading
+    gy, gx = np.gradient(cv2.GaussianBlur(relief, (0, 0), 0.8))
     yy, xx = np.mgrid[0:S, 0:S].astype(np.float32)
-    nx, ny = (xx - S / 2) / (S * 0.48), (yy - S / 2) / (S * 0.48)
-    r = np.sqrt(nx * nx + ny * ny)
-    disc = smooth(-r, -1.0, -0.985)
-    n = tile_noise(512, 7, 4, 0.55, seed)
-    tex = cv2.resize(n, (S, S))
-    maria = smooth(tex, 0.45, 0.7) * 0.35
-    craters = (cv2.resize(tile_noise(512, 5, 16, 0.6, seed + 1), (S, S)) ** 3) * 0.25
-    lum = 0.95 - maria - craters
-    nz = np.sqrt(np.clip(1 - nx * nx - ny * ny, 0, 1))
-    light = np.clip(0.25 + 0.75 * (nx * -0.3 + nz * 0.95), 0, 1)
+    nx, ny = (xx - S / 2) / (S * 0.48), -(yy - S / 2) / (S * 0.48)
+    r2 = nx * nx + ny * ny
+    nz = np.sqrt(np.clip(1 - r2, 0, 1))
+    lat = np.arcsin(np.clip(ny, -1, 1))
+    lon = np.arctan2(nx, nz) + np.pi                     # (the near side faces us)
+    mx = (lon / (2 * np.pi) * W2).astype(np.float32)
+    my = ((np.pi / 2 - lat) / np.pi * H2).astype(np.float32)
+    A = cv2.remap(albedo, mx, my, cv2.INTER_CUBIC, borderMode=cv2.BORDER_WRAP)
+    GX = cv2.remap(gx.astype(np.float32), mx, my, cv2.INTER_LINEAR, borderMode=cv2.BORDER_WRAP)
+    GY = cv2.remap(gy.astype(np.float32), mx, my, cv2.INTER_LINEAR, borderMode=cv2.BORDER_WRAP)
+    lx, ly = light_dir
+    lz = math.sqrt(max(0.0, 1 - lx * lx - ly * ly))
+    if phase < 1.0:                                      # (a crescent: the light swings round behind)
+        a = math.pi * (1 - phase)
+        lx, lz = -math.sin(a) * 0.98, math.cos(a)
+        ly = 0.1
+    # surface normal bent by the crater slopes
+    sx, sy, sz = nx - GX * 3.0, ny + GY * 3.0, nz
+    sl = np.sqrt(sx * sx + sy * sy + sz * sz) + 1e-6
+    lam = np.clip((sx * lx + sy * ly + sz * lz) / sl, 0, 1)
+    # the moon's dust scatters back toward the light: flatter than a plain ball
+    lit = lam ** 0.75 * (0.85 + 0.15 * nz)
+    earth = 0.025 * (1 - lam)                            # (faint earthshine on the dark part)
+    lum = A * (lit + earth)
+    if eclipse:                                          # (in the earth's shadow: one edge darker)
+        lum = lum * (0.35 + 0.65 * np.clip(0.55 + 0.7 * (nx * 0.75 + ny * 0.35), 0, 1))
+    disc = smooth(1.0 - np.sqrt(r2), 0.0, 2.5 / S * 2)   # (anti-aliased edge, one or two pixels)
+    rgb = lum[..., None] * np.array(tint, np.float32)
+    # (the unlit part: the sky's own glow is in front of it, so it barely shows)
     if phase < 1.0:
-        light *= smooth(nx * 0.9 + nz * 0.1, -phase, -phase + 0.25)
-    rgb = (lum * light)[..., None] * np.array(tint, np.float32) * disc[..., None]
-    glow = np.exp(-((r - 1.0).clip(0) / 0.12) ** 2) * 0.5 * (r > 0.98)
-    rgb += glow[..., None] * np.array(tint, np.float32) * 0.5
-    alpha = np.clip(disc + glow, 0, 1)
-    return np.concatenate([rgb * 1.3, alpha[..., None]], -1)
+        disc = disc * np.clip(lit * 4.0 + 0.12, 0, 1)
+    return np.dstack([rgb * 1.15, disc])
 
 
 def ringed_planet_canvas(size=2048):
@@ -442,9 +500,9 @@ def sky_sunrise():
 def sky_blood_moon():
     img = sky_gradient([(-5, col(10, 4, 6)), (0, col(60, 18, 20)), (10, col(30, 10, 16)), (90, col(5, 3, 8))])
     img = stars(img, 9000, seed=71, mag=0.9)
-    moon = moon_canvas(1024, (1.0, 0.32, 0.22), 1.0, 72)
+    moon = moon_canvas(2048, (1.0, 0.36, 0.24), 1.0, 72, (-0.2, 0.15), True)
     img = gnomonic_paste(img, moon, 300, 30, 16)
-    halo = np.exp(-(ang_to(300, 30) / 0.35) ** 2) * 0.25
+    halo = np.exp(-(ang_to(300, 30) / 0.2) ** 2) * 0.12
     img = img + halo[..., None] * np.array([0.8, 0.2, 0.15])
     tex = tile_noise(1024, 8, 4, 0.55, 73)
     cl, d = cloud_plane(tex, 700, 1.0)
@@ -463,7 +521,7 @@ def sky_twin_moons():
 def sky_pulp_planet():
     img = sky_gradient([(-5, col(30, 10, 40)), (0, col(255, 120, 90)), (8, col(180, 60, 120)), (30, col(70, 30, 110)), (90, col(15, 10, 40))])
     img = stars(img, 8000, seed=91, mag=0.9)
-    img = gnomonic_paste(img, moon_canvas(1024, (0.9, 0.9, 1.0), 0.4, 92), 60, 50, 7)
+    img = gnomonic_paste(img, moon_canvas(2048, (0.95, 0.93, 0.9), 0.35, 92), 60, 50, 8)
     return below_horizon(img, (0.04, 0.02, 0.04))
 
 

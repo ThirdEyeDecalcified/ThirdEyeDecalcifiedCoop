@@ -90,6 +90,30 @@ local function skyFolder()
     return d
 end
 local skyPaths = {}
+-- skies\_delete.txt: one picture name per line; those files are deleted when the mod starts
+-- (pictures you don't want, without digging through folders)
+local function skyDeletes()
+    local d = skyFolder()
+    if not d then return end
+    local listPath = nil
+    for _, f in pairs(d.__files or {}) do if type(f.__name) == "string" and f.__name:lower() == "_delete.txt" then listPath = f.__absolute_path end end
+    if not listPath then return end
+    local fh = io.open(listPath, "r")
+    if not fh then return end
+    local want = {}
+    for line in fh:lines() do local n = line:gsub("^%s+", ""):gsub("%s+$", ""); if n ~= "" and not n:find("^#") then want[n:lower()] = true end end
+    fh:close()
+    local gone = {}
+    for _, f in pairs(d.__files or {}) do
+        local n = f.__name
+        if type(n) == "string" and want[n:lower()] then
+            local ok = os.remove(f.__absolute_path)
+            gone[#gone + 1] = n .. (ok and "" or " (couldn't)")
+        end
+    end
+    if #gone > 0 then llog("sky pictures deleted (skies\\_delete.txt): %s", table.concat(gone, ", ")) end
+end
+pcall(skyDeletes)
 local function scanSkies()
     local list = { "Game's own" }
     skyPaths = {}

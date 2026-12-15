@@ -9569,6 +9569,54 @@ end)()
 ;(function()
     local FLIES = CFG.PROBE_FLIES_FX or "/Game/VFX/PFX/Environmental/Misc/PFX_flies_01_cowdung.PFX_flies_01_cowdung"
     if state.bankAdd then pcall(state.bankAdd, FLIES) end
+    -- (and they do what the cow does in the first cutscene: the cutscene's own droppings
+    -- effect from their backside, then a cow pat on the ground with its flies)
+    local POO = CFG.PROBE_POO_FX or "/Game/VFX/CutScenes/MM01/PFX_CowPoo.PFX_CowPoo"
+    local PAT = "/Game/Meshes/Environment_objects/Cowdung00%d.Cowdung00%d"
+    if state.bankAdd then
+        pcall(state.bankAdd, POO)
+        for k = 1, 8 do pcall(state.bankAdd, string.format(PAT, k, k)) end
+    end
+    local pats = {}
+    local function poop(t)
+        if CFG.PROBE_POO == false then return end
+        local mesh = nil
+        pcall(function() mesh = t.Mesh end)
+        local at = nil
+        pcall(function() local v = mesh:GetSocketLocation(FName("pelvis")); if v and (v.X ~= 0 or v.Y ~= 0) then at = { X = v.X, Y = v.Y, Z = v.Z } end end)
+        at = at or locOf(t)
+        if not at then return end
+        local tpl = StaticFindObject(POO)
+        local c = valid(tpl) and playFx(tpl, at, CFG.PROBE_POO_SCALE or 0.6) or nil
+        after(CFG.PROBE_POO_PAT_AFTER or 1.2, function()
+            local l = valid(t) and locOf(t) or at
+            if not l then return end
+            local k = math.random(1, 8)
+            local m = StaticFindObject(string.format(PAT, k, k))
+            if not valid(m) then return end
+            local hit = {}
+            local gz = l.Z - 90
+            pcall(function()
+                local ks = StaticFindObject("/Script/Engine.Default__KismetSystemLibrary")
+                if ks:LineTraceSingle(OK.getWorld(), { X = l.X, Y = l.Y, Z = l.Z }, { X = l.X, Y = l.Y, Z = l.Z - 400 }, 0, false, { t }, 0, hit, true, { R = 0, G = 0, B = 0, A = 0 }, { R = 0, G = 0, B = 0, A = 0 }, 0) then
+                    local p = hit.ImpactPoint or hit.Location
+                    if p and type(p.Z) == "number" then gz = p.Z end
+                end
+            end)
+            local a = spawnMeshActor({ X = l.X - 25, Y = l.Y, Z = gz }, m)
+            if a then
+                pcall(function() a.StaticMeshComponent:SetCollisionEnabled(0) end)
+                pcall(function() a:K2_SetActorRotation({ Pitch = 0, Yaw = math.random() * 360, Roll = 0 }, false) end)
+                local fl = StaticFindObject(FLIES)
+                if valid(fl) then playFx(fl, { X = l.X - 25, Y = l.Y, Z = gz + 20 }, 1.0) end
+                pats[#pats + 1] = a
+                -- (only so many lying about: the oldest goes)
+                if #pats > (CFG.PROBE_POO_MAX or 12) then local old = table.remove(pats, 1); if valid(old) then pcall(function() old:K2_DestroyActor() end) end end
+            end
+            wlog("Probe: %s left a cow pat (%s)", OK.shortName(t) or "?", c and "with the droppings effect" or "no droppings effect")
+        end)
+    end
+    OK.onWorldChange(function() pats = {} end)
     local stinky = {}
     OK.onWorldChange(function() stinky = {} end)
     OK.addTickJob("probeFlies", 0.3, function()
@@ -9586,6 +9634,7 @@ end)()
                         pcall(function() mesh = t.Mesh end)
                         local c = playFx(tpl, nil, CFG.PROBE_FLIES_SCALE or 1.5, valid(mesh) and mesh or t:K2_GetRootComponent())
                         wlog("Probe flies on %s: %s", OK.nameOf(t), c and "on" or "failed")
+                        pcall(poop, t)
                     elseif not state.fliesMissLogged then
                         state.fliesMissLogged = true; wlog("Probe flies: effect not loaded (start from the main menu)")
                     end

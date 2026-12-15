@@ -1139,6 +1139,7 @@ local function spiderOff(i)
         pcall(function() s.cm:SetMovementMode(3, 0) end)
     end
     if s.meshRel and valid(s.pawn) then pcall(function() s.pawn.Mesh:K2_SetRelativeLocation(s.meshRel, false, {}, true) end) end
+    if s.capH and valid(s.cap) then pcall(function() s.cap:SetCapsuleHalfHeight(s.capH, true) end) end
     plog("P%d Spider Legs off", i)
 end
 local function spiderOn(i, pawn)
@@ -1154,6 +1155,31 @@ local function spiderOn(i, pawn)
     end
     local hub = piece(SPH, mat)
     if hub then s.hub = hub; s.parts[#s.parts + 1] = hub end
+    -- (every part rides on his capsule between updates: placed 30 times a second while he
+    -- moves every frame, they lagged a frame or two behind him and shook)
+    pcall(function() s.cap = pawn.CapsuleComponent end)
+    if not valid(s.cap) then pcall(function() s.cap = pawn:K2_GetRootComponent() end) end
+    for _, a in ipairs(s.parts) do pcall(function() a:K2_AttachToComponent(s.cap, FName("None"), 1, 1, 1, false) end) end
+    pcall(function() s.capH = s.cap:GetUnscaledCapsuleHalfHeight() end)
+    -- where his jetpack really is (its effect actor rides on his back), kept as a fixed spot
+    -- relative to him, so the legs come out of it without swinging with his walk
+    pcall(function()
+        local B = pawn:K2_GetActorLocation()
+        local yaw = math.rad(pawn:K2_GetActorRotation().Yaw)
+        local fx, fy = math.cos(yaw), math.sin(yaw)
+        for _, jp in ipairs(FindAllOf("BP_Jetpack_FX_C") or {}) do
+            local par = nil
+            pcall(function() par = jp:GetAttachParentActor() end)
+            if valid(par) and OK.keyOf(par) == OK.keyOf(pawn) then
+                local l = jp:K2_GetActorLocation()
+                local dx, dy = l.X - B.X, l.Y - B.Y
+                s.jp = { f = dx * fx + dy * fy, r = dx * -fy + dy * fx, z = l.Z - B.Z }
+                break
+            end
+        end
+    end)
+    plog("P%d Spider Legs: jetpack spot %s, capsule half height %s", i,
+        s.jp and string.format("%.0f back, %.0f side, %.0f up", -s.jp.f, s.jp.r, s.jp.z) or "not found (a guess)", tostring(s.capH))
     if valid(s.cm) then
         pcall(function() s.speed = s.cm.MaxWalkSpeed; s.cm.MaxWalkSpeed = s.speed * (CFG.SPIDER_SPEED or 2.0) end)
     end
@@ -1242,16 +1268,21 @@ OK.addTickJob("spiderLegs", CFG.SPIDER_TICK or 0.03, function()   -- (30 times a
                 end
             end
             -- in the air: the legs fold in (part way off a ledge, all the way up on the jetpack)
-            local gd = s.groundD or 90
+            local gd = (s.groundD or 90) - (s.lift or 0)
             local air = math.max(0, math.min(1, (gd - (CFG.SPIDER_AIR_FROM or 200)) / (CFG.SPIDER_AIR_RANGE or 350)))
             if s.climb then air = 0 end
             -- carried up on the legs: his body lifted off the ground on them while they're down
-            if CFG.SPIDER_BODY_LIFT ~= 0 then
+            -- (his capsule made taller: he stands that much higher, feet off the ground, the
+            -- way the game itself would carry him - moving only his model didn't take)
+            if CFG.SPIDER_BODY_LIFT ~= 0 and s.capH and valid(s.cap) then
                 pcall(function()
-                    if not s.meshRel then local r = pawn.Mesh:GetRelativeLocation(); s.meshRel = { X = r.X, Y = r.Y, Z = r.Z } end
-                    local want = (CFG.SPIDER_BODY_LIFT or 115) * (1 - air) * (s.climb and 0.3 or 1)
-                    s.lift = (s.lift or 0) + (want - (s.lift or 0)) * 0.15
-                    pawn.Mesh:K2_SetRelativeLocation({ X = s.meshRel.X, Y = s.meshRel.Y, Z = s.meshRel.Z + s.lift }, false, {}, true)
+                    local want = (CFG.SPIDER_BODY_LIFT or 110) * (1 - air) * (s.climb and 0.3 or 1)
+                    local was = s.lift or 0
+                    s.lift = was + (want - was) * 0.2
+                    if math.abs(s.lift - was) > 0.5 or not s.liftSet then
+                        s.liftSet = true
+                        s.cap:SetCapsuleHalfHeight(s.capH + s.lift, true)
+                    end
                 end)
             end
             -- (the ground under him, from the trace, eased: it was a fixed distance below him)
@@ -1260,9 +1291,14 @@ OK.addTickJob("spiderLegs", CFG.SPIDER_TICK or 0.03, function()   -- (30 times a
             local feetZ = (s.groundD or 90) < 400 and s.feetZ or (B.Z - (CFG.SPIDER_FEET_DOWN or 90))
             -- (they come out of his jetpack, on his back: placed from his body, not a bone - the
             -- bone swings with every step and the legs shook with it - and eased each tick)
-            local want = { X = B.X - fx * (CFG.SPIDER_BACK or 24), Y = B.Y - fy * (CFG.SPIDER_BACK or 24), Z = B.Z + (CFG.SPIDER_HUB_UP or 40) + (s.lift or 0) }
+            local want
+            if s.jp then
+                want = { X = B.X + fx * s.jp.f + rx * s.jp.r, Y = B.Y + fy * s.jp.f + ry * s.jp.r, Z = B.Z + s.jp.z }
+            else
+                want = { X = B.X - fx * (CFG.SPIDER_BACK or 24), Y = B.Y - fy * (CFG.SPIDER_BACK or 24), Z = B.Z + (CFG.SPIDER_HUB_UP or 40) }
+            end
             if s.hubS then
-                local k = CFG.SPIDER_SMOOTH or 0.45
+                local k = CFG.SPIDER_SMOOTH or 1.0   -- (the parts ride on him now: no easing needed)
                 s.hubS = { X = s.hubS.X + (want.X - s.hubS.X) * k, Y = s.hubS.Y + (want.Y - s.hubS.Y) * k, Z = s.hubS.Z + (want.Z - s.hubS.Z) * k }
                 -- (a big jump - a teleport, the saucer - snaps)
                 if math.abs(want.X - s.hubS.X) + math.abs(want.Y - s.hubS.Y) + math.abs(want.Z - s.hubS.Z) > 400 then s.hubS = want end
@@ -1392,7 +1428,7 @@ end)
     -- (built like the brain-probe drawing: a chrome ball with a big green lens at the front,
     -- a coiled tail of shrinking rings trailing behind it, thin tentacles hanging under it that
     -- reach down and grip a head while it rips)
-    local SZ = function() return CFG.BRAIN_DRONE_SIZE or 0.3 end
+    local SZ = function() return CFG.BRAIN_DRONE_SIZE or 0.38 end
     local function place(d)
         local now = os.clock()
         local bob = math.sin(now * 7 + d.i) * 8
@@ -1418,7 +1454,7 @@ end)
         -- the coiled tail: each ring follows the one ahead, spiralling round the line behind
         d.trail = d.trail or {}
         for k, seg in ipairs(d.tail or {}) do
-            local back = r * (0.9 + k * 0.55)
+            local back = r * (0.85 + k * 0.32)
             local spin = now * 6 + k * 1.3
             local sx, sy = -D.Y, D.X
             local wob = r * 0.25 * (1 - k / 7)
@@ -1426,7 +1462,11 @@ end)
             local cur = d.trail[k] or want
             cur = { X = cur.X + (want.X - cur.X) * 0.5, Y = cur.Y + (want.Y - cur.Y) * 0.5, Z = cur.Z + (want.Z - cur.Z) * 0.5 }
             d.trail[k] = cur
-            put(seg, cur, SZ() * (0.62 - k * 0.07))
+            local w = SZ() * (0.85 - k * 0.11)
+            if valid(seg) then pcall(function()
+                seg:K2_SetActorLocationAndRotation(cur, { Pitch = math.deg(math.asin(math.max(-1, math.min(1, D.Z)))) - 90 + math.sin(spin) * 12, Yaw = math.deg(math.atan(D.Y, D.X)), Roll = math.cos(spin) * 12 }, false, {}, true)
+                seg:SetActorScale3D({ X = w, Y = w, Z = 0.07 })
+            end) end
         end
         -- tentacles: hanging and swaying, or reaching down to the head while it rips
         local head = (d.mode == "rip" and valid(d.target)) and headOf(d.target) or nil
@@ -1462,7 +1502,6 @@ end)
     state.brainDrone = function(i, pc, pawn, p)
         local d = BD.drones[i]
         if d then d.mode = "home"; plog("P%d Brain Drain: called home", i) return true end
-        if (p.pool or 0) >= 0.999 then plog("P%d Brain Drain: concentration already full - it stays in the jetpack", i) return false end
         local at = packAt(pawn)
         if not at then return false end
         d = { i = i, pc = pc, pawn = pawn, p = p, at = at, mode = "out", t0 = os.clock(), count = 0, claimed = {}, idleSince = nil, lastT = os.clock() }
@@ -1475,7 +1514,7 @@ end)
         d.ring = piece(CYL, metal)
         if d.ring then pcall(function() d.ring:SetActorScale3D({ X = SZ() * 0.8, Y = SZ() * 0.8, Z = 0.06 }) end) end
         d.tail, d.tent = {}, {}
-        for k = 1, CFG.BRAIN_DRONE_TAIL or 6 do local a = piece(SPH, metal); if a then d.tail[#d.tail + 1] = a end end
+        for k = 1, CFG.BRAIN_DRONE_TAIL or 7 do local a = piece(CYL, metal); if a then d.tail[#d.tail + 1] = a end end
         for k = 1, CFG.BRAIN_DRONE_TENTACLES or 4 do local a = piece(CYL, metal); if a then d.tent[#d.tent + 1] = a end end
         if not d.body then plog("P%d Brain Drain: the drone couldn't be made", i) return false end
         BD.drones[i] = d
@@ -1493,11 +1532,16 @@ end)
             if not valid(d.pawn) or not valid(d.body) then gone(d)
             else
                 local pack = packAt(d.pawn) or d.at
-                if d.mode ~= "home" and ((d.p.pool or 0) >= 0.999 or now - d.t0 > (CFG.BRAIN_DRONE_SECONDS or 60)) then d.mode = "home" end
+                -- (it stays out with him - full concentration or not - until called home with LT:
+                -- with his concentration full it waits by his shoulder, ready for when he uses it)
+                if CFG.BRAIN_DRONE_SECONDS and d.mode ~= "home" and now - d.t0 > CFG.BRAIN_DRONE_SECONDS then d.mode = "home" end
+                local full = (d.p.pool or 0) >= 0.999
                 if d.mode == "out" then
                     -- (pops up out of the pack first)
                     flyTo(d, { X = pack.X, Y = pack.Y, Z = pack.Z + 160 }, 600, dt)
                     if now - d.t0 > 0.35 then d.mode = "seek" end
+                elseif d.mode == "seek" and full and not d.target then
+                    flyTo(d, { X = pack.X - (pack.X - (locOf(d.pawn) or pack).X) * 0.0, Y = pack.Y, Z = pack.Z + 120 }, 1200, dt)
                 elseif d.mode == "seek" then
                     if not (d.target and valid(d.target)) or (state.deadChar and state.deadChar(d.target)) then
                         d.target = nil
@@ -1525,10 +1569,9 @@ end)
                             end
                         end
                     else
-                        -- nobody near: it waits by his shoulder a while, then goes home
-                        d.idleSince = d.idleSince or now
+                        -- nobody near: it waits by his shoulder
+                        if not d.idleSince then d.idleSince = now; plog("P%d Brain Drain: nobody near - waiting by his shoulder", i) end
                         flyTo(d, { X = pack.X, Y = pack.Y, Z = pack.Z + 120 }, 1200, dt)
-                        if now - d.idleSince > (CFG.BRAIN_DRONE_IDLE or 8) then plog("P%d Brain Drain: nobody left near", i); d.mode = "home" end
                     end
                 elseif d.mode == "rip" then
                     local n = d.target
@@ -1536,7 +1579,8 @@ end)
                     if h then d.at = { X = h.X, Y = h.Y, Z = h.Z + 40 + math.sin((now - d.ripT) * 30) * 6 } end
                     if now - d.ripT > (CFG.BRAIN_DRONE_RIP or 1.1) then
                         -- the game's own brain-extract death; a plain kill if that isn't taken
-                        local dt_ = obj(A.dmg)
+                        -- (the game's brain-extract death made them vanish: a plain kill unless asked)
+                        local dt_ = CFG.BRAIN_DRONE_EXTRACT == true and obj(A.dmg) or nil
                         local before = valid(n) and state.deadChar and state.deadChar(n)
                         if valid(n) and dt_ then pcall(function() OK.getStatics():ApplyDamage(n, 100000, d.pc, d.pawn, dt_) end) end
                         if valid(n) and state.deadChar and not state.deadChar(n) and wx().kill then pcall(wx().kill, n, d.pawn) end
