@@ -15,13 +15,14 @@ import cv2
 # game's sky dome lays the whole picture from straight up down to the horizon, so a normal
 # panorama's horizon landed half way up the sky and its ground filled the rest (seen with the
 # Calibration_Grid picture). Saved mirrored left-right too: the dome is seen from inside.
-W, H = 4096, 4096
+W, H = 8192, 8192
+HH = H // 2          # (only the top half - the sky - is ever worked out: rows 0 .. HH-1)
 RNG = np.random.default_rng(1956)
 
 # ---------------------------------------------------------------- directions of every pixel
 u = (np.arange(W, dtype=np.float32) + 0.5) / W
-v = (np.arange(H, dtype=np.float32) + 0.5) / H
-AZ = (u * 2 * np.pi)[None, :].repeat(H, 0)                 # 0 .. 2pi
+v = (np.arange(HH, dtype=np.float32) + 0.5) / H
+AZ = (u * 2 * np.pi)[None, :].repeat(HH, 0)                 # 0 .. 2pi
 EL = (np.pi / 2 - v * np.pi)[:, None].repeat(W, 1)         # +pi/2 (up) .. -pi/2 (down)
 CE, SE = np.cos(EL), np.sin(EL)
 DX, DY, DZ = CE * np.cos(AZ), CE * np.sin(AZ), SE
@@ -83,6 +84,15 @@ def cloud_plane(tex, scale=900.0, height=1.0, drift=(0, 0), sharp_tex=None):
     x = DX / np.maximum(CE, 1e-4) * d * scale + drift[0]
     y = DY / np.maximum(CE, 1e-4) * d * scale + drift[1]
     s = sample(tex, x, y)
+    # fine detail on top (the base noise alone gave soft, smeared cloud edges up close): a
+    # small-grained noise at 6x the scale, strongest overhead where clouds are seen biggest
+    global _FINE
+    try:
+        _FINE
+    except NameError:
+        _FINE = tile_noise(1024, 6, 16, 0.6, 999)
+    fine = sample(_FINE, x * 6.0, y * 6.0)
+    s = np.clip(s + (fine - 0.5) * 0.22 * (1 - smooth(d, 1.0, 3.0)), 0, 1)
     # far away: ever more blurred noise (no shimmer or stripes toward the horizon), and at the
     # very horizon just its average
     b1 = sample(cv2.GaussianBlur(tex, (0, 0), 4), x, y)
@@ -112,7 +122,7 @@ def stars(img, count=9000, band=None, seed=2, mag=1.0, upper_only=True):
     b = (rng.random(len(xs)) ** 6) * 1.6 * mag + 0.08
     b = b * np.clip((H // 2 - ys) / (H * 0.04), 0.05, 1.0)     # (dimmer in the haze low down)
     tint = rng.random(len(xs))
-    layer = np.zeros((H, W, 3), np.float32)
+    layer = np.zeros((HH, W, 3), np.float32)
     for (x, y, bb, t) in zip(xs, ys, b, tint):
         c = np.array([1.0, 0.95, 0.9]) if t < 0.6 else (np.array([0.75, 0.85, 1.0]) if t < 0.85 else np.array([1.0, 0.8, 0.6]))
         layer[y, x] += c * bb
@@ -141,7 +151,7 @@ def below_horizon(img, ground=(0.03, 0.03, 0.035), haze=None):
     t = smooth(-EL, 0.0, 0.25)[..., None]
     hz = img[H // 2 - 40:H // 2 - 2, :, :].mean(0, keepdims=True)   # the colour just above the horizon
     hz = cv2.GaussianBlur(hz, (0, 0), 40)
-    hz = np.repeat(hz, H, 0)
+    hz = np.repeat(hz, HH, 0)
     base = lerp(hz, g[None, None, :], t)
     mask = (EL < 0)[..., None]
     return np.where(mask, base, img)
@@ -163,7 +173,7 @@ def dither_save(img, path):
 def sky_gradient(stops):
     """stops: [(elevation degrees, rgb 0..1)], from low to high"""
     el = np.degrees(EL)
-    out = np.zeros((H, W, 3), np.float32)
+    out = np.zeros((HH, W, 3), np.float32)
     es = [s[0] for s in stops]
     for c in range(3):
         out[..., c] = np.interp(el, es, [s[1][c] for s in stops])
@@ -357,8 +367,8 @@ def sky_aurora():
     n1 = tile_noise(1024, 6, 3, 0.6, 31)
     n2 = tile_noise(1024, 7, 8, 0.6, 32)
     x = AZ / (2 * np.pi) * 1024
-    total = np.zeros((H, W), np.float32)
-    mixes = np.zeros((H, W), np.float32)
+    total = np.zeros((HH, W), np.float32)
+    mixes = np.zeros((HH, W), np.float32)
     # three folded ribbons at different heights and places round the sky
     for k, (base, amp, freq, strength, centre) in enumerate([(14, 9, 2.0, 1.0, 0.3), (24, 7, 3.0, 0.7, 2.2), (34, 6, 2.5, 0.45, 4.2)]):
         wav = sample(n1, x * freq + k * 170, np.full_like(x, 150 + k * 260)) * amp * 2 - amp + base
@@ -499,7 +509,7 @@ def thunderhead_canvas(seed, cw=2400, ch=1200, light=(-0.7, -0.55), base_col=(0.
     flat anvil blown out to one side at the top), lit from its own bumps so the lumps catch the
     light on one side, rain under its base. RGBA float on a cw x ch canvas, foot at the bottom"""
     rng = np.random.default_rng(seed)
-    S = 4                                          # (the density is built at a quarter size)
+    S = 2                                          # (the density is built at half size)
     w2, h2 = cw // S, ch // S
     yy, xx = np.mgrid[0:h2, 0:w2].astype(np.float32)
     D = np.zeros((h2, w2), np.float32)
@@ -571,7 +581,7 @@ def paste_thunderhead(img, az, height_deg, seed, light=(-0.7, -0.55), anvil_dir=
     hz = img[H // 2 - 30:H // 2 - 2].mean(0, keepdims=True)
     fade = (1 - smooth(np.degrees(EL), 0, height_deg * 0.3))[..., None] * 0.5
     diff = np.abs(out - img).sum(-1, keepdims=True) > 1e-4
-    return np.where(diff, lerp(out, np.repeat(hz, H, 0), fade), out)
+    return np.where(diff, lerp(out, np.repeat(hz, HH, 0), fade), out)
 
 
 def sky_distant_storm_dusk():
@@ -804,6 +814,10 @@ if __name__ == "__main__":
         if exp is not None:
             img = tonemap(img, exp)
         # (the top half only, mirrored: see W, H above)
-        img = np.ascontiguousarray(np.clip(img, 0, 1)[: H // 2, ::-1])
+        img = np.ascontiguousarray(np.clip(img, 0, 1)[:HH, ::-1])
+        # (a little crispness: the noise the clouds are made from is soft at this size)
+        if name != "Calibration_Grid":
+            blur = cv2.GaussianBlur(img, (0, 0), 3.0)
+            img = np.clip(img + (img - blur) * 0.6, 0, 1)
         dither_save(img, os.path.join(out, name + ".png"))
         print("made", name)

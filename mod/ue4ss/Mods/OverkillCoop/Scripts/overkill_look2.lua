@@ -213,6 +213,23 @@ local function skyBack()
 end
 
 local function skyApply()
+    -- (already showing a picture: only the picture is swapped on the same material copies -
+    -- no materials put back and made again, nothing let go mid-frame. Taking the sky apart
+    -- and building it again on every change is what kept going down)
+    if sky.mode ~= "Game's own" and sky.shown and sky.shown ~= "Game's own" and sky.mids and #sky.mids > 0 then
+        local allOk = true
+        for _, m in ipairs(sky.mids) do if not valid(m) then allOk = false end end
+        local pn = skyParams()
+        if allOk and pn.tex then
+            local tex = loadPicture(sky.mode)
+            if not tex then return end
+            for _, m in ipairs(sky.mids) do pcall(function() m:SetTextureParameterValue(FName(pn.tex), tex) end) end
+            sky.shown = sky.mode
+            llog("sky picture %s: swapped in on the same sky", sky.mode)
+            sky.applyAt = os.clock()
+            return
+        end
+    end
     skyBack()
     sky.shown = sky.mode
     if sky.mode == "Game's own" then llog("sky picture: the game's own sky") return end

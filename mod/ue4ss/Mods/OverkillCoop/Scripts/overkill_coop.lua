@@ -4777,7 +4777,8 @@ state.dumpNearby = function(n)
     pcall(function() pawn = player1Controller().Pawn end)
     local at = nil
     pcall(function() local l = pawn:K2_GetActorLocation(); at = { X = l.X, Y = l.Y, Z = l.Z } end)
-    if not at then log("  nearby dump: Player 1 not found") return end
+    -- (no player - the main menu: only the map-wide list below)
+    if not at then at = { X = 0, Y = 0, Z = -1e9 } end
     local R = CFG.SNAPSHOT_NEARBY_RANGE or 2500
     local rows = {}
     local function add(c, kind, assetOf)
@@ -4800,7 +4801,7 @@ state.dumpNearby = function(n)
     for _, c in ipairs(FindAllOf("ParticleSystemComponent") or {}) do add(c, "effect", function(x) return (function(o) return o:GetFullName() end)(x.Template) end) end
     for _, c in ipairs(FindAllOf("NiagaraComponent") or {}) do add(c, "effect", function(x) return (function(o) return o:GetFullName() end)(x:GetAsset()) end) end
     table.sort(rows, function(a, b) return a.d < b.d end)
-    local fh = io.open(string.format("dump_nearby_%d.txt", n), "w")
+    local fh = io.open(string.format("dump_nearby_%s.txt", tostring(n)), "w")
     if not fh then return end
     fh:write(string.format("Snapshot %d: within %.0f m of Player 1, nearest first (%d things)\n", n, R / 100, #rows))
     for _, r in ipairs(rows) do fh:write(r.t, "\n") end
@@ -4822,8 +4823,21 @@ state.dumpNearby = function(n)
     fh:write(string.format("\nAnywhere in the map, models named like ships / cows / droppings (%d):\n", #big))
     for _, nm in ipairs(big) do fh:write(nm, "\n") end
     fh:close()
-    log("  nearby things written to dump_nearby_%d.txt (%d)", n, #rows)
+    log("  nearby things written to dump_nearby_%s.txt (%d)", tostring(n), #rows)
 end
+-- (the main menu shows the mothership: its models are listed once per menu visit, 20 s in,
+-- to dump_nearby_menu.txt)
+addTickJob("menuModelList", 5.0, function()
+    if CFG.MENU_MODEL_LIST == false or state.inLiveMap then state.menuListAt = nil return end
+    local w = nil
+    pcall(function() w = FindFirstOf("World"):GetFullName() end)
+    if not (w and (w:find("MainMenu", 1, true) or w:find("Menu", 1, true))) then return end
+    state.menuListAt = state.menuListAt or (os.clock() + 20)
+    if state.menuListDone or os.clock() < state.menuListAt then return end
+    state.menuListDone = true
+    local ok, err = pcall(state.dumpNearby, "menu")
+    log("Main menu: model list %s", ok and "written to dump_nearby_menu.txt" or ("failed: " .. tostring(err)))
+end)
 state.snapshot = function(why)
     state.snapN = (state.snapN or 0) + 1
     log("===== SNAPSHOT %d (%s): the last 12 seconds, oldest first =====", state.snapN, why or "?")
