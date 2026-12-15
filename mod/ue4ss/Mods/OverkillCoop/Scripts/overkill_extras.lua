@@ -704,6 +704,10 @@ add({ key = "x_conc", page = 3, label = "Endless concentration (mind powers)", o
     set = function(v) state.endlessConc = v == "On"; log("Trainer: endless concentration %s", v) end,
     reset = function() state.endlessConc = false end })
 -- PK throw strength: a throw (not a drop) sent further; the other Crypto further still
+-- Co-op: how far a PK throw sends the other Crypto (on top of the PK throw strength)
+add({ key = "x_pkcoopthrow", page = 12, label = "Co-op: PK throwing the other player - distance", options = { "x1 (same as anything)", "x1.5", "x2.2 (default)", "x3", "x5", "x8 (into orbit)" },
+    get = function() return state.pkCoopThrow or "x2.2 (default)" end,
+    set = function(v) state.pkCoopThrow = v; log("Trainer: co-op PK throw of a player %s", v) end })
 add({ key = "x_pkthrow", page = 10, label = "PK throw strength", options = { "Normal", "Strong (x1.6)", "Huge (x2.5)", "Cannon (x4)" },
     get = function() return state.pkThrow or "Strong (x1.6)" end,
     set = function(v) state.pkThrow = v; log("Trainer: PK throw strength %s", v) end })
@@ -1367,6 +1371,7 @@ end)()
     -- page's Fog colour row). Only what was changed is put back, and only what's new is touched
     -- again later.
     local FOG = { ["Off"] = 0, ["Light (x0.5)"] = 0.5, ["Thick (x3)"] = 3, ["Very thick (x10)"] = 10, ["Pea soup (x40)"] = 40 }
+    for m = 1, 15 do FOG["x" .. m] = m end
     LK.fogDone = {}
     local function applyFog(all)
         for _, f in ipairs(comps("ExponentialHeightFogComponent")) do
@@ -1380,7 +1385,7 @@ end)()
             end
         end
     end
-    add({ key = "v_fog", page = 4, label = "Fog", options = { "Game default", "Off", "Light (x0.5)", "Thick (x3)", "Very thick (x10)", "Pea soup (x40)" },
+    add({ key = "v_fog", page = 4, label = "Fog", options = { "Game default", "Off", "Light (x0.5)", "x1", "x2", "x3", "x4", "x5", "x6", "x7", "x8", "x9", "x10", "x11", "x12", "x13", "x14", "x15", "Pea soup (x40)" },
         get = function() return LK.fog end,
         set = function(v) LK.fog = v; applyFog(true); log("Trainer: fog %s", v) end })
 

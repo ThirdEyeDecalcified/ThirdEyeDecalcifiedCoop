@@ -1,8 +1,8 @@
 """Draw single letters as pictures for the loading screen's words (Mods/OverkillCoop/Glyphs):
-the Dusk Demon font (the IN!/OUT! words' font), each character in two colours - cyan for the
+the Dusk Demon font (the IN!/OUT! words' font), each character in two colours - white (c) for the
 loading lines, pink for the Free Love line - with a dark outline.
 python3 make_glyph_pictures.py <font.otf> <out dir> [height]
-Writes c<code>.png (cyan) and p<code>.png (pink) per character, and glyphs.txt
+Writes c<code>.png (white) and p<code>.png (pink) per character, and glyphs.txt
 (<code> <width> <height> <advance> per line: the next letter starts <advance> pixels on, so
 the slanted letters overlap a little, as the font sets them)."""
 import os, sys
@@ -12,7 +12,7 @@ size = int(sys.argv[3]) if len(sys.argv) > 3 else 30
 CHARS = "".join(chr(c) for c in range(33, 127))
 os.makedirs(out, exist_ok=True)
 font = ImageFont.truetype(font_path, size)
-COLS = {"c": ((150, 245, 255), (40, 190, 230), (5, 30, 45)), "p": ((255, 150, 210), (235, 70, 160), (60, 5, 35))}
+COLS = {"c": ((255, 255, 255), (205, 215, 225), (10, 15, 25)), "p": ((255, 150, 210), (235, 70, 160), (60, 5, 35))}
 asc, desc = font.getmetrics()
 H = asc + desc + 12
 index = []

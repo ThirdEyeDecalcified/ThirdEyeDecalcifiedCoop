@@ -1188,7 +1188,10 @@ local function Tick(pc)
                 local pw2 = valid(pc2) and pc2.Pawn
                 if valid(pw2) and OverkillCoop.keyOf(pw2) == OverkillCoop.keyOf(target) then isPlayer = true end
             end
-            if isPlayer then m = m * (Config.PlayerThrowBoost or 2.2) end
+            if isPlayer then
+                local CO = { ["x1 (same as anything)"] = 1, ["x1.5"] = 1.5, ["x2.2 (default)"] = 2.2, ["x3"] = 3, ["x5"] = 5, ["x8 (into orbit)"] = 8 }
+                m = math.max(m, 1.0001) * (CO[st.pkCoopThrow or ""] or Config.PlayerThrowBoost or 2.2)
+            end
             if m <= 1 then return end
             local d = vnorm(State.prevVel)
             if not d then return end

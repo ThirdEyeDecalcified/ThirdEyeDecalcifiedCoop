@@ -138,6 +138,8 @@ local function loadPicture(file)
     if not valid(krl) then return nil end
     local path = skyPaths[file] or (SKY_DIR .. "\\" .. file)
     local t = nil
+    -- (said before, in case loading it is what crashes the game: two pictures did)
+    llog("sky picture %s: loading...", file)
     local ok, err = pcall(function() t = krl:ImportFileAsTexture2D(OK.getWorld(), path) end)
     local w, h = nil, nil
     if valid(t) then pcall(function() w = t:Blueprint_GetSizeX(); h = t:Blueprint_GetSizeY() end) end

@@ -775,6 +775,23 @@ end
 -- The loading screen's words in the Dusk Demon font (the IN!/OUT! words' font): one picture
 -- per letter (Mods/OverkillCoop/Glyphs, made by tools/make_glyph_pictures.py), cyan for the
 -- loading lines and pink for the Free Love line, set in rows. Without the pictures: plain text.
+-- the menu's own button sounds (its sound groups' volume) off while the loading screen is up
+do
+    local saved = nil
+    state.loadUiMute = function(on)
+        if on and not saved then
+            saved = {}
+            for _, p in ipairs({ "/Game/Audio/Classes/SC_UI.SC_UI", "/Game/Audio/Classes/Internal_UI.Internal_UI", "/Game/Audio/Classes/Internal_UI_MutedInCutscenes.Internal_UI_MutedInCutscenes" }) do
+                local c = StaticFindObject(p)
+                if valid(c) then pcall(function() saved[#saved + 1] = { c = c, v = c.Properties.Volume }; c.Properties.Volume = 0.0 end) end
+            end
+            log("Loading screen: menu sounds muted (%d sound group(s))", #saved)
+        elseif not on and saved then
+            for _, e in ipairs(saved) do if valid(e.c) then pcall(function() e.c.Properties.Volume = e.v end) end end
+            saved = nil
+        end
+    end
+end
 local function glyphDir() return (logoPath():gsub("logo%.png$", "")) .. "Glyphs\\" end
 local function glyphsLoad()
     local G = { size = {}, tex = {}, rows = {} }
@@ -869,7 +886,16 @@ local function buildLoadScreen()
     if not (valid(border) and valid(box) and valid(tb)) then return false end
     pcall(function() border:SetBrushColor({ R = 0, G = 0, B = 0, A = 1 }) end)
     pcall(function() border:SetHorizontalAlignment(2); border:SetVerticalAlignment(2) end)
-    pcall(function() border:SetContent(box) end)
+    -- (an overlay inside: the logo and lines in the middle, the build top left, the time
+    -- left bottom left)
+    local ov = make("Overlay", "OK_LoadOverlay")
+    if valid(ov) then
+        pcall(function() border:SetHorizontalAlignment(0); border:SetVerticalAlignment(0) end)
+        pcall(function() border:SetContent(ov) end)
+        pcall(function() local sl = ov:AddChildToOverlay(box); sl:SetHorizontalAlignment(2); sl:SetVerticalAlignment(2) end)
+    else
+        pcall(function() border:SetContent(box) end)
+    end
     if valid(img) then
         local okT, tex = pcall(function() return StaticFindObject("/Script/Engine.Default__KismetRenderingLibrary"):ImportFileAsTexture2D(OK.getWorld(), logoPath()) end)
         if okT and valid(tex) then
@@ -884,20 +910,32 @@ local function buildLoadScreen()
     local G = (CFG.LOAD_SCREEN_GLYPHS ~= false) and glyphsLoad() or nil
     if G then
         G.tree, G.scale = tree, CFG.LOAD_SCREEN_GLYPH_SCALE or 1.0
-        for r = 1, 7 do
+        -- three lines under the logo (the Free Love line, the one counting line, the song),
+        -- the build top left and the time left bottom left
+        for r = 1, 3 do
             pcall(function()
                 local hb = StaticConstructObject(StaticFindObject("/Script/UMG.HorizontalBox"), tree, FName("OK_LoadRow" .. r))
                 local slot = box:AddChildToVerticalBox(hb)
                 slot:SetHorizontalAlignment(2)
-                slot:SetPadding({ Left = 0, Top = (r == 1) and 24 or 2, Right = 0, Bottom = 0 })
+                slot:SetPadding({ Left = 0, Top = (r == 1) and 24 or 4, Right = 0, Bottom = 0 })
                 G.rows[r] = { hb = hb, imgs = {}, slots = {}, text = nil }
             end)
         end
-        if #G.rows < 7 then G = nil end
+        for _, corner in ipairs({ "tl", "bl" }) do
+            pcall(function()
+                local hb = StaticConstructObject(StaticFindObject("/Script/UMG.HorizontalBox"), tree, FName("OK_LoadRow" .. corner))
+                local sl = ov:AddChildToOverlay(hb)
+                sl:SetHorizontalAlignment(0)
+                sl:SetVerticalAlignment(corner == "tl" and 0 or 3)
+                sl:SetPadding({ Left = 40, Top = 30, Right = 40, Bottom = 30 })
+                G.rows[corner] = { hb = hb, imgs = {}, slots = {}, text = nil }
+            end)
+        end
+        if not (G.rows[3] and G.rows.tl and G.rows.bl) then G = nil end
     end
     state.loadG = G
     pcall(function() local f = tb.Font; f.Size = CFG.LOAD_SCREEN_TEXT_SIZE or 18; tb:SetFont(f) end)
-    pcall(function() tb:SetColorAndOpacity({ SpecifiedColor = { R = 0.35, G = 0.9, B = 1, A = 1 }, ColorUseRule = 0 }) end)
+    pcall(function() tb:SetColorAndOpacity({ SpecifiedColor = { R = 1, G = 1, B = 1, A = 1 }, ColorUseRule = 0 }) end)
     pcall(function() tb:SetJustification(1) end)
     pcall(function() local slot = box:AddChildToVerticalBox(tb); slot:SetHorizontalAlignment(2); slot:SetPadding({ Left = 0, Top = 24, Right = 0, Bottom = 0 }) end)
     if G then pcall(function() tb:SetVisibility(1) end) end
@@ -912,7 +950,7 @@ local function buildLoadScreen()
             local slot = box:AddChildToVerticalBox(x); slot:SetHorizontalAlignment(2)
         end
         lt:SetColorAndOpacity({ SpecifiedColor = { R = 1, G = 0.45, B = 0.75, A = 1 }, ColorUseRule = 0 })
-        t2:SetColorAndOpacity({ SpecifiedColor = { R = 0.35, G = 0.9, B = 1, A = 1 }, ColorUseRule = 0 })
+        t2:SetColorAndOpacity({ SpecifiedColor = { R = 1, G = 1, B = 1, A = 1 }, ColorUseRule = 0 })
         state.loadLoveTb, state.loadTb2 = lt, t2
     end) end
     log("Loading screen: words %s", G and "in the Dusk Demon letters" or "as plain text")
@@ -1096,6 +1134,7 @@ OK.addTickJob("loadScreen", 0.0, function()
         if valid(loadW) then pcall(function() loadW:RemoveFromParent() end) end
         loadW, loadText, state.loadScreenUp = nil, nil, false
         state.loadG, state.loadLoveTb, state.loadTb2 = nil, nil, nil
+        if state.loadUiMute then pcall(state.loadUiMute, false) end
         unlockMenu()
         -- (the loading screen's song plays on until a button is pressed at the start screen -
         -- that's when the game's own menu music would start - or a map starts)
@@ -1183,27 +1222,37 @@ OK.addTickJob("loadScreen", 0.0, function()
     end
     local estTotal = state.loadEst
     local left = math.max(0, math.floor(estTotal - waited + 0.5))
-    local top = "Third Eye Decalcified Co-op  build " .. tostring(state.build or "?") .. "\n"
-        .. (left > 0 and string.format("about %d seconds to go (it usually takes about %d)", left, estTotal) or "almost there...")
+    local buildLine = "build " .. tostring(state.build or "?")
+    local timeLine = (left > 0 and string.format("about %d s to go", left) or "almost there...")
     local loveLine = love and (hearts .. "you've been hit with FREE LOVE " .. hearts) or ""
-    local txt = "loading the mod  " .. (pr and string.format("%d / %d", pr.done, pr.total) or "...")
-        .. (state.bankWarming and (state.warmProgress and string.format("\nwarming up the people and bosses  %d / %d", state.warmProgress.done, state.warmProgress.total) or "\nwarming up the people and bosses...") or "")
-        .. (CFG.LOAD_SCREEN_ETA == true and ("\n" .. etaText()) or "")   -- (the time guess was off: off unless asked for)
-        .. (state.loadSongName and ("\n~ " .. (((function() local okN, n = pcall(state.loadingSong, "name"); return okN and type(n) == "string" and n or nil end)()) or state.loadSongName) .. " ~") or "")
+    -- (one counting line: the mod's files, then - once they're all in - the warm-up in its place)
+    local countLine
+    if pr and pr.done < pr.total then countLine = string.format("loading the mod  %d / %d", pr.done, pr.total)
+    elseif state.bankWarming and state.warmProgress then countLine = string.format("warming up the people and bosses  %d / %d", state.warmProgress.done, state.warmProgress.total)
+    elseif state.bankWarming then countLine = "warming up the people and bosses..."
+    elseif pr then countLine = string.format("loading the mod  %d / %d", pr.done, pr.total)
+    else countLine = "loading the mod..." end
+    local songLine = ""
+    if state.loadSongName then
+        local okN, n = pcall(state.loadingSong, "name")
+        songLine = "~ " .. ((okN and type(n) == "string" and n) or state.loadSongName) .. " ~"
+    end
     local G = state.loadG
     if G then
-        local rows = {}
-        for ln in (top .. "\n"):gmatch("([^\n]*)\n") do rows[#rows + 1] = { ln, "c" } end
-        if loveLine ~= "" then rows[#rows + 1] = { loveLine, "p" } end
-        for ln in (txt .. "\n"):gmatch("([^\n]*)\n") do rows[#rows + 1] = { ln, "c" } end
-        for r = 1, 7 do pcall(glyphRow, G, r, rows[r] and rows[r][1] or "", rows[r] and rows[r][2] or "c") end
+        pcall(glyphRow, G, 1, loveLine, "p")
+        pcall(glyphRow, G, 2, countLine, "c")
+        pcall(glyphRow, G, 3, songLine, "c")
+        pcall(glyphRow, G, "tl", buildLine, "c")
+        pcall(glyphRow, G, "bl", timeLine, "c")
     elseif state.loadLoveTb then
-        pcall(function() loadText:SetText(FText(top)) end)
+        pcall(function() loadText:SetText(FText(buildLine .. "   " .. timeLine)) end)
         pcall(function() state.loadLoveTb:SetText(FText(loveLine)) end)
-        pcall(function() state.loadTb2:SetText(FText(txt)) end)
+        pcall(function() state.loadTb2:SetText(FText(countLine .. (songLine ~= "" and ("\n" .. songLine) or ""))) end)
     else
-        pcall(function() loadText:SetText(FText(top .. "\n" .. (loveLine ~= "" and (loveLine .. "\n") or "") .. txt)) end)
+        pcall(function() loadText:SetText(FText(buildLine .. "\n" .. (loveLine ~= "" and (loveLine .. "\n") or "") .. countLine .. "\n" .. songLine)) end)
     end
+    -- (the menu's button sounds muted while the screen is up: buttons made the menu's click)
+    if state.loadUiMute then pcall(state.loadUiMute, true) end
     -- (the menu may try to take the controls back: the loading screen keeps them till done)
     pcall(function() if not loadW:HasKeyboardFocus() then loadW:SetKeyboardFocus() end end)
 end)

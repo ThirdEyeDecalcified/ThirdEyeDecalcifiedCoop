@@ -506,6 +506,10 @@ local MOVES = {
     { match = "", moves = { { "Attack", bt("Enemy/", "BT_Enemy_Combat_Attack") } } },
 }
 for _, m in ipairs(MOVES) do for _, mv in ipairs(m.moves) do if state.bankAdd and mv[2]:sub(1, 1) == "/" then state.bankAdd(mv[2]) end end end
+if state.bankAdd then
+    state.bankAdd("/Game/Animation/Characters/_human_animations/male/holobob/M_holobob_jump_in_place.M_holobob_jump_in_place")
+    state.bankAdd("/Game/Animation/Characters/_human_animations/male/holobob/M_holobob_run_jump_front.M_holobob_run_jump_front")
+end
 local function movesFor(n)
     local nm = OK.nameOf(n)
     for _, m in ipairs(MOVES) do if m.match == "" or nm:find(m.match, 1, true) then return m.moves end end
@@ -847,8 +851,19 @@ CAST.puppet = function(i, p, pc, pawn, pressed)
         if okBody then
             local old, ol, tl = pp.n, locOf(pp.n), locOf(tgt)
             stop(i, "hop")
-            if state.playFx and ol then pcall(state.playFx, "/Game/VFX/PFX/Gameplay/MentalAbilities/BrainExtract/PFX_BrainExtract_ripple_chargeUp.PFX_BrainExtract_ripple_chargeUp", ol, 1.0) end
-            if state.playFx and tl then pcall(state.playFx, "/Game/VFX/PFX/Gameplay/MentalAbilities/BrainExtract/PFX_BrainExtract_ripple_chargeUp.PFX_BrainExtract_ripple_chargeUp", tl, 1.0) end
+            -- (the charge-up ripple loops for ever: each is switched off after a moment - they were
+            -- left floating as blue orbs, more with every body taken)
+            for _, at0 in ipairs({ ol or false, tl or false }) do
+                if state.playFx and at0 then
+                    local okF, fxc = pcall(state.playFx, "/Game/VFX/PFX/Gameplay/MentalAbilities/BrainExtract/PFX_BrainExtract_ripple_chargeUp.PFX_BrainExtract_ripple_chargeUp", at0, 1.0)
+                    if okF and fxc then
+                        OK.later(CFG.PUPPET_RIPPLE_SECONDS or 1.2, "puppetRipple" .. tostring(fxc), function()
+                            pcall(function() fxc:DeactivateSystem() end)
+                            pcall(function() fxc:K2_DestroyComponent(fxc) end)
+                        end)
+                    end
+                end
+            end
             -- (the one left behind: dazed for a moment)
             if valid(old) and state.wheelGoLimp and CFG.PUPPET_HOP_DAZE ~= false then pcall(state.wheelGoLimp, old) end
             start(i, p, pc, pawn, tgt)
@@ -1122,7 +1137,28 @@ OK.addTickJob("puppet", 0.0, function()
                 elseif leaper and edge("Gamepad_FaceButton_Bottom") then
                     local okL = pcall(function() n.Mesh:GetAnimInstance():G2ABossLeapAction() end)
                     plog("boss leap %s", okL and "asked for" or "not available")
-                elseif edge("Gamepad_FaceButton_Bottom") then
+                elseif not isBoss(n) and CFG.PUPPET_JUMP_MODE ~= "game" and not pp.hop and edge("Gamepad_FaceButton_Bottom") then
+                    -- people: Holobob's own jump animation, and the mod carries them up and down
+                    -- in an arc (flying, not falling: every fall, the game's jump or a hop, ended
+                    -- with the game knocking them over into a ragdoll)
+                    local l0 = locOf(n)
+                    if l0 then
+                        local moving = false
+                        pcall(function() local v = n.CharacterMovement.Velocity; moving = (v.X * v.X + v.Y * v.Y) > 90000 end)
+                        local seqP = moving and "/Game/Animation/Characters/_human_animations/male/holobob/M_holobob_run_jump_front.M_holobob_run_jump_front"
+                            or "/Game/Animation/Characters/_human_animations/male/holobob/M_holobob_jump_in_place.M_holobob_jump_in_place"
+                        local seq = StaticFindObject(seqP)
+                        local played = false
+                        if valid(seq) then
+                            played = pcall(function() n.Mesh:GetAnimInstance():PlaySlotAnimationAsDynamicMontage(seq, FName("DefaultSlot"), 0.1, 0.2, 1.0, 1, -1.0, 0.0) end)
+                        end
+                        pcall(function() pp.hopMode = n.CharacterMovement.MovementMode end)
+                        pcall(function() n.CharacterMovement:SetMovementMode(5, 0) end)
+                        pp.hop = { t0 = now, z0 = l0.Z, H = CFG.PUPPET_HOP_HEIGHT or 120, T = CFG.PUPPET_HOP_TIME or 0.7 }
+                        if not state.puppetHopLogged then state.puppetHopLogged = true; plog("puppet jump: Holobob's jump (%s), carried in an arc", played and "animation on" or (valid(seq) and "animation didn't play" or "animation not loaded")) end
+                    end
+                    pp.jumpAt = now
+                elseif not pp.hop and edge("Gamepad_FaceButton_Bottom") then
                     -- people: a real jump (the character's own, as Holobob's), not a launch:
                     -- launched, a person was knocked over
                     local okJ = false
@@ -1161,6 +1197,20 @@ OK.addTickJob("puppet", 0.0, function()
                         pcall(function() n.CharacterMovement.Velocity = { X = v.X or 0, Y = v.Y or 0, Z = CFG.PUPPET_HOP or 480 } end)
                     end
                     pp.jumpAt = now
+                end
+                -- the jump's arc
+                if pp.hop then
+                    local hp = pp.hop
+                    local t = (now - hp.t0) / hp.T
+                    local l = locOf(n)
+                    if t >= 1 or not l then
+                        pp.hop = nil
+                        pcall(function() n.CharacterMovement:SetMovementMode((pp.hopMode == 2) and 2 or 1, 0) end)
+                    else
+                        local z = hp.z0 + 4 * hp.H * t * (1 - t)
+                        pcall(function() n:K2_SetActorLocation({ X = l.X, Y = l.Y, Z = math.max(z, l.Z - 40) }, true, {}, false) end)
+                        pcall(function() local v = n.CharacterMovement.Velocity; n.CharacterMovement.Velocity = { X = v.X, Y = v.Y, Z = 0 } end)
+                    end
                 end
                 -- a person left lying (a fall, a hit): back up by themselves after a moment
                 if state.wIsLimp and CFG.PUPPET_AUTO_STAND_ON ~= false and not (state.deadChar and state.deadChar(n)) then

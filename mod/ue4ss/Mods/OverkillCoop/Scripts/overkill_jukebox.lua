@@ -209,6 +209,7 @@ state.loadingSong = function(on)
         if #tracks == 0 then return false end
         juke.track = math.random(#tracks)
         juke.loadingPlay = true
+        juke.loadTrack = juke.track
         -- (half volume under the loading screen; the station's own volume comes back after)
         juke.volumeWas = juke.volume
         juke.volume = CFG.LOAD_SCREEN_SONG_VOLUME or 50
@@ -229,6 +230,14 @@ OK.addTickJob("jukebox", 0.5, function()
     if not modStation and juke.written == nil then return end   -- never used: nothing to do
     if #tracks == 0 then return end
     readStatus()
+    -- (the loading screen's song over and the player gone on to the next: the menu's own
+    -- music back instead - the next song kept it quiet)
+    if juke.loadingPlay and juke.loadTrack and juke.track ~= juke.loadTrack and juke.pickAt and os.clock() - juke.pickAt > 5 then
+        jlog("loading song over: the menu's music back")
+        state.loadingSong(false)
+        modStation = juke.station == "Mod music"
+        if not modStation then muteGameMusic(false); writeCommand("stop"); return end
+    end
     local allowed, why = musicAllowed()
     muteGameMusic(modStation)
     local want = "stop"

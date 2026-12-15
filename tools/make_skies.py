@@ -1,0 +1,550 @@
+"""Sky pictures for the mod's "Sky picture" trainer row (Mods/OverkillCoop/skies).
+
+Each is an equirectangular panorama, 4096 x 2048: across = all the way round (azimuth), down =
+straight up (top row) to straight down (bottom row), the horizon on the middle row. Made from
+scratch here (noise, gradients and shapes) - nothing taken from the game - so this script can
+live in the repository; the pictures themselves go only to the user's own install.
+
+python3 make_skies.py <out dir> [name ...]      (no names: all of them)
+"""
+import math, os, sys
+import numpy as np
+import cv2
+
+W, H = 4096, 2048
+RNG = np.random.default_rng(1956)
+
+# ---------------------------------------------------------------- directions of every pixel
+u = (np.arange(W, dtype=np.float32) + 0.5) / W
+v = (np.arange(H, dtype=np.float32) + 0.5) / H
+AZ = (u * 2 * np.pi)[None, :].repeat(H, 0)                 # 0 .. 2pi
+EL = (np.pi / 2 - v * np.pi)[:, None].repeat(W, 1)         # +pi/2 (up) .. -pi/2 (down)
+CE, SE = np.cos(EL), np.sin(EL)
+DX, DY, DZ = CE * np.cos(AZ), CE * np.sin(AZ), SE
+
+
+def direction(az_deg, el_deg):
+    a, e = math.radians(az_deg), math.radians(el_deg)
+    return np.array([math.cos(e) * math.cos(a), math.cos(e) * math.sin(a), math.sin(e)], np.float32)
+
+
+def ang_to(az_deg, el_deg):
+    """angle (radians) of every pixel from a direction"""
+    d = direction(az_deg, el_deg)
+    c = np.clip(DX * d[0] + DY * d[1] + DZ * d[2], -1, 1)
+    return np.arccos(c)
+
+
+def smooth(x, a, b):
+    t = np.clip((x - a) / (b - a), 0, 1)
+    return t * t * (3 - 2 * t)
+
+
+def lerp(a, b, t):
+    return a + (b - a) * t
+
+
+def col(*c):
+    return np.array(c, np.float32) / 255.0
+
+
+# ---------------------------------------------------------------- noise (tiles seamlessly)
+def tile_noise(size=1024, octaves=7, base=4, persistence=0.5, seed=0):
+    rng = np.random.default_rng(seed)
+    out = np.zeros((size, size), np.float32)
+    amp, tot = 1.0, 0.0
+    for k in range(octaves):
+        g = base * (2 ** k)
+        if g > size:
+            break
+        grid = rng.random((g, g)).astype(np.float32)
+        big = cv2.resize(np.tile(grid, (3, 3)), (size * 3, size * 3), interpolation=cv2.INTER_CUBIC)
+        out += big[size:2 * size, size:2 * size] * amp
+        tot += amp
+        amp *= persistence
+    out /= tot
+    out = (out - out.min()) / (out.max() - out.min() + 1e-6)
+    return out
+
+
+def sample(tex, x, y):
+    """sample a tiling texture at float pixel coords (wraps)"""
+    return cv2.remap(tex, x.astype(np.float32), y.astype(np.float32), cv2.INTER_LINEAR, borderMode=cv2.BORDER_WRAP)
+
+
+def cloud_plane(tex, scale=900.0, height=1.0, drift=(0, 0), sharp_tex=None):
+    """clouds on a flat layer above: perspective-correct, thinning into the haze at the horizon"""
+    el = np.maximum(EL, 0.012)
+    d = height / np.tan(el)                       # distance along the ground to the cloud point
+    x = DX / np.maximum(CE, 1e-4) * d * scale + drift[0]
+    y = DY / np.maximum(CE, 1e-4) * d * scale + drift[1]
+    s = sample(tex, x, y)
+    # far away: ever more blurred noise (no shimmer or stripes toward the horizon), and at the
+    # very horizon just its average
+    b1 = sample(cv2.GaussianBlur(tex, (0, 0), 4), x, y)
+    b2 = sample(cv2.GaussianBlur(tex, (0, 0), 14), x, y)
+    out = lerp(s, b1, smooth(d, 1.5, 4.0))
+    out = lerp(out, b2, smooth(d, 4.0, 10.0))
+    out = lerp(out, np.full_like(out, float(tex.mean())), smooth(d, 10.0, 30.0))
+    return out, d
+
+
+def stars(img, count=9000, band=None, seed=2, mag=1.0, upper_only=True):
+    rng = np.random.default_rng(seed)
+    n = count
+    az = rng.random(n) * 2 * np.pi
+    z = rng.random(n) * (1 if upper_only else 2) - (0 if upper_only else 1)
+    el = np.arcsin(z)
+    if band is not None:
+        # more of them in a band across the sky (the Milky Way)
+        extra = int(n * 0.8)
+        a2 = rng.random(extra) * 2 * np.pi
+        e2 = np.clip(np.sin(a2 + band) * 0.55 + rng.normal(0, 0.12, extra), -0.2, 1.45)
+        az, el = np.concatenate([az, a2]), np.concatenate([el, e2])
+    xs = (az / (2 * np.pi) * W).astype(int) % W
+    ys = ((np.pi / 2 - el) / np.pi * H).astype(int)
+    keep = (ys >= 0) & (ys < H // 2 - 4)
+    xs, ys = xs[keep], ys[keep]
+    b = (rng.random(len(xs)) ** 6) * 1.6 * mag + 0.08
+    b = b * np.clip((H // 2 - ys) / (H * 0.04), 0.05, 1.0)     # (dimmer in the haze low down)
+    tint = rng.random(len(xs))
+    layer = np.zeros((H, W, 3), np.float32)
+    for (x, y, bb, t) in zip(xs, ys, b, tint):
+        c = np.array([1.0, 0.95, 0.9]) if t < 0.6 else (np.array([0.75, 0.85, 1.0]) if t < 0.85 else np.array([1.0, 0.8, 0.6]))
+        layer[y, x] += c * bb
+    # a little glow round the bright ones; stretched across near the top (the projection)
+    glow = cv2.GaussianBlur(layer, (0, 0), 1.2)
+    layer = layer * 0.7 + glow * 2.2
+    return img + layer
+
+
+def milky_way(img, tilt=0.6, strength=0.25, seed=5):
+    n = tile_noise(1024, 8, 6, 0.55, seed)
+    band_center = np.sin(AZ + tilt) * 0.55
+    dist = np.abs(EL - band_center)
+    band = np.exp(-(dist / 0.18) ** 2)
+    x = AZ / (2 * np.pi) * 2048
+    y = (EL + 1.6) / 3.2 * 1024
+    detail = sample(n, x, y)
+    neb = band * smooth(detail, 0.35, 0.85) * strength
+    tint = np.stack([0.85 + 0.15 * detail, 0.8 + 0.1 * detail, 1.0 - 0.1 * detail], -1)
+    return img + neb[..., None] * tint * (EL[..., None] > -0.05)
+
+
+def below_horizon(img, ground=(0.03, 0.03, 0.035), haze=None):
+    """under the horizon: a dark ground with the horizon haze carried over a little"""
+    g = np.array(ground, np.float32)
+    t = smooth(-EL, 0.0, 0.25)[..., None]
+    hz = img[H // 2 - 40:H // 2 - 2, :, :].mean(0, keepdims=True)   # the colour just above the horizon
+    hz = cv2.GaussianBlur(hz, (0, 0), 40)
+    hz = np.repeat(hz, H, 0)
+    base = lerp(hz, g[None, None, :], t)
+    mask = (EL < 0)[..., None]
+    return np.where(mask, base, img)
+
+
+def tonemap(img, exposure=1.0, gamma=1.0):
+    x = img * exposure
+    x = x / (1 + 0.15 * x)            # soft roll-off of the brightest parts
+    x = np.clip(x, 0, 1) ** gamma
+    return x
+
+
+def dither_save(img, path):
+    noise = (RNG.random(img.shape[:2]).astype(np.float32)[..., None] - 0.5) / 255.0
+    out = np.clip((img + noise) * 255.0 + 0.5, 0, 255).astype(np.uint8)
+    cv2.imwrite(path, cv2.cvtColor(out, cv2.COLOR_RGB2BGR), [cv2.IMWRITE_PNG_COMPRESSION, 6])
+
+
+def sky_gradient(stops):
+    """stops: [(elevation degrees, rgb 0..1)], from low to high"""
+    el = np.degrees(EL)
+    out = np.zeros((H, W, 3), np.float32)
+    es = [s[0] for s in stops]
+    for c in range(3):
+        out[..., c] = np.interp(el, es, [s[1][c] for s in stops])
+    return out
+
+
+def sun_disc(img, az, el, radius_deg=1.2, color=(1.0, 0.95, 0.8), glow=0.6, glow_w=12.0, core=8.0):
+    a = np.degrees(ang_to(az, el))
+    disc = smooth(-a, -radius_deg, -radius_deg * 0.8) * core
+    g = np.exp(-(a / glow_w) ** 2) * glow + np.exp(-(a / (glow_w * 4)) ** 2) * glow * 0.35
+    return img + (disc + g)[..., None] * np.array(color, np.float32)
+
+
+def gnomonic_paste(img, canvas_rgba, az, el, fov_deg, roll_deg=0.0):
+    """lay a flat picture (RGBA float 0..1) on the sky, centred on a direction, fov_deg wide"""
+    ch, cw = canvas_rgba.shape[:2]
+    c = direction(az, el)
+    up0 = np.array([0, 0, 1], np.float32)
+    right = np.cross(c, up0)
+    right /= np.linalg.norm(right) + 1e-9
+    up = np.cross(right, c)
+    r = math.radians(roll_deg)
+    right, up = right * math.cos(r) + up * math.sin(r), up * math.cos(r) - right * math.sin(r)
+    dot = DX * c[0] + DY * c[1] + DZ * c[2]
+    front = dot > 0.05
+    px = (DX * right[0] + DY * right[1] + DZ * right[2]) / np.maximum(dot, 1e-3)
+    py = (DX * up[0] + DY * up[1] + DZ * up[2]) / np.maximum(dot, 1e-3)
+    half = math.tan(math.radians(fov_deg / 2))
+    mx = (px / half * 0.5 + 0.5) * cw
+    my = (0.5 - py / half * 0.5 * (cw / ch)) * ch
+    m = cv2.remap(canvas_rgba.astype(np.float32), mx.astype(np.float32), my.astype(np.float32), cv2.INTER_LINEAR,
+                  borderMode=cv2.BORDER_CONSTANT, borderValue=(0, 0, 0, 0))
+    a = m[..., 3:4] * front[..., None]
+    return img * (1 - a) + m[..., :3] * a
+
+
+# ---------------------------------------------------------------- pieces
+def lightning_bolt(canvas, x0, y0, length, seed, width=3, depth=0):
+    rng = np.random.default_rng(seed)
+    if length < 20 or depth > 3:
+        return
+    pts = [(x0, y0)]
+    x, y = x0, y0
+    while y < y0 + length:
+        x += rng.normal(0, length * 0.035)
+        y += rng.uniform(length * 0.02, length * 0.06)
+        pts.append((x, y))
+        if rng.random() < 0.08:
+            lightning_bolt(canvas, x, y, (y0 + length - y) * 0.6, seed * 7 + int(y), max(1, width - 1), depth + 1)
+    for (a, b) in zip(pts[:-1], pts[1:]):
+        cv2.line(canvas, (int(a[0] * 4), int(a[1] * 4)), (int(b[0] * 4), int(b[1] * 4)), (1, 1, 1, 1), width * 4, cv2.LINE_AA, 2)
+
+
+def mothership_canvas(size=2048):
+    """the Furon mothership as seen from the ground: a vast saucer hanging overhead - its dark
+    underside in rings of plating, small green lights round its rings, a few big glowing ports,
+    a lit core, and its rim catching the sunset"""
+    S = size
+    cnv = np.zeros((S, S, 4), np.float32)
+    cx, cy = S / 2, S * 0.46
+    rx, ry = S * 0.47, S * 0.15
+    yy, xx = np.mgrid[0:S, 0:S].astype(np.float32)
+    nx, ny = (xx - cx) / rx, (yy - cy) / ry
+    r = np.sqrt(nx * nx + ny * ny)
+    th = np.arctan2(ny, nx)
+    body = smooth(-r, -1.0, -0.99)
+    # the edge seen side-on: a thin band of hull above the underside's ellipse
+    rim_band = smooth(-np.sqrt(nx * nx + ((yy - (cy - ry * 0.18)) / ry) ** 2), -1.0, -0.99) * (yy < cy)
+    body = np.maximum(body, rim_band)
+    # plating: rings and spokes, faint
+    rings = 0.5 + 0.5 * np.cos(r * 2 * np.pi * 7)
+    plates = (np.abs(np.sin(th * 36)) < 0.035) * smooth(r, 0.3, 0.32) * 0.06
+    grooves = (np.abs(np.sin(r * np.pi * 7)) < 0.06) * 0.07
+    shade = 0.06 + 0.05 * rings * smooth(r, 0.25, 1.0) + plates - grooves * 0.6
+    # lit from the low sun on one side, and toward the rim
+    shade = shade + 0.12 * smooth(r, 0.7, 1.0) * (0.5 + 0.5 * np.cos(th - 2.6))
+    metal = np.stack([shade * 1.05, shade * 0.95, shade * 1.15], -1)
+    rimlight = (rim_band * (1 - smooth(-r, -1.0, -0.99)))[..., None] * np.array([1.0, 0.6, 0.45])[None, None, :] * 0.5
+    metal = metal + rimlight
+    # small lights in rings (green, a few amber), and big round ports
+    lights = np.zeros((S, S), np.float32)
+    amber = np.zeros((S, S), np.float32)
+    rng = np.random.default_rng(4)
+    for rr, n, sz in [(0.96, 160, 0.0022), (0.80, 120, 0.0022), (0.64, 90, 0.0024), (0.47, 60, 0.0026)]:
+        for j in range(n):
+            a = j / n * 2 * np.pi
+            lx, ly = cx + math.cos(a) * rx * rr, cy + math.sin(a) * ry * rr
+            tgt = amber if rng.random() < 0.08 else lights
+            cv2.circle(tgt, (int(lx * 4), int(ly * 4)), max(1, int(S * sz * 4)), 1.0, -1, cv2.LINE_AA, 2)
+    for j in range(8):
+        a = j / 8 * 2 * np.pi + 0.2
+        lx, ly = cx + math.cos(a) * rx * 0.72, cy + math.sin(a) * ry * 0.72
+        cv2.ellipse(lights, (int(lx * 4), int(ly * 4)), (int(S * 0.018 * 4), int(S * 0.018 * 4 * ry / rx)), 0, 0, 360, 0.7, -1, cv2.LINE_AA, 2)
+    halo = cv2.GaussianBlur(lights, (0, 0), S * 0.006) + cv2.GaussianBlur(lights, (0, 0), S * 0.02) * 0.6
+    ahalo = cv2.GaussianBlur(amber, (0, 0), S * 0.006)
+    green = np.array([0.35, 1.0, 0.55], np.float32)
+    orange = np.array([1.0, 0.6, 0.2], np.float32)
+    core_r = np.sqrt(nx * nx + ny * ny)
+    core = np.exp(-(core_r / 0.12) ** 2) * 1.4 + np.exp(-(core_r / 0.26) ** 2) * 0.3
+    ring_core = np.exp(-((core_r - 0.2) / 0.02) ** 2) * 0.6
+    corecol = np.array([0.55, 1.0, 0.75], np.float32)
+    rgb = metal * body[..., None]
+    rgb += (lights[..., None] * green * 2.0 + amber[..., None] * orange * 2.0) * body[..., None]
+    rgb += (core + ring_core)[..., None] * corecol * body[..., None]
+    rgb += halo[..., None] * green * 0.9 + ahalo[..., None] * orange * 0.8
+    alpha = np.clip(body + np.clip(halo * 1.2 + ahalo, 0, 1) * 0.7, 0, 1)
+    # a faint beam straight down from the core
+    beam = np.exp(-(((xx - cx) / (S * 0.03)) ** 2)) * (yy > cy) * smooth(-(yy - cy), -S * 0.5, 0) * 0.35
+    rgb += beam[..., None] * corecol * 0.5
+    alpha = np.clip(alpha + beam * 0.5, 0, 1)
+    cnv[..., :3] = rgb
+    cnv[..., 3] = alpha
+    return cnv
+
+
+def moon_canvas(size=1024, tint=(1, 1, 1), phase=1.0, seed=9):
+    S = size
+    yy, xx = np.mgrid[0:S, 0:S].astype(np.float32)
+    nx, ny = (xx - S / 2) / (S * 0.48), (yy - S / 2) / (S * 0.48)
+    r = np.sqrt(nx * nx + ny * ny)
+    disc = smooth(-r, -1.0, -0.985)
+    n = tile_noise(512, 7, 4, 0.55, seed)
+    tex = cv2.resize(n, (S, S))
+    maria = smooth(tex, 0.45, 0.7) * 0.35
+    craters = (cv2.resize(tile_noise(512, 5, 16, 0.6, seed + 1), (S, S)) ** 3) * 0.25
+    lum = 0.95 - maria - craters
+    nz = np.sqrt(np.clip(1 - nx * nx - ny * ny, 0, 1))
+    light = np.clip(0.25 + 0.75 * (nx * -0.3 + nz * 0.95), 0, 1)
+    if phase < 1.0:
+        light *= smooth(nx * 0.9 + nz * 0.1, -phase, -phase + 0.25)
+    rgb = (lum * light)[..., None] * np.array(tint, np.float32) * disc[..., None]
+    glow = np.exp(-((r - 1.0).clip(0) / 0.12) ** 2) * 0.5 * (r > 0.98)
+    rgb += glow[..., None] * np.array(tint, np.float32) * 0.5
+    alpha = np.clip(disc + glow, 0, 1)
+    return np.concatenate([rgb * 1.3, alpha[..., None]], -1)
+
+
+def ringed_planet_canvas(size=2048):
+    S = size
+    yy, xx = np.mgrid[0:S, 0:S].astype(np.float32)
+    cx, cy = S / 2, S / 2
+    pr = S * 0.22
+    nx, ny = (xx - cx) / pr, (yy - cy) / pr
+    r = np.sqrt(nx * nx + ny * ny)
+    disc = smooth(-r, -1.0, -0.99)
+    bands = np.sin(ny * 9 + np.sin(nx * 3) * 0.4) * 0.5 + 0.5
+    nz = np.sqrt(np.clip(1 - nx * nx - ny * ny, 0, 1))
+    light = np.clip(0.15 + 0.85 * (nx * 0.5 + nz * 0.8 - ny * 0.2), 0, 1)
+    pc = lerp(np.array([0.85, 0.55, 0.35]), np.array([0.95, 0.85, 0.6]), bands[..., None]) * light[..., None]
+    # rings: a tilted ellipse
+    ang = math.radians(-18)
+    rx_ = (xx - cx) * math.cos(ang) - (yy - cy) * math.sin(ang)
+    ry_ = (xx - cx) * math.sin(ang) + (yy - cy) * math.cos(ang)
+    rr = np.sqrt((rx_ / (S * 0.46)) ** 2 + (ry_ / (S * 0.1)) ** 2)
+    ring = smooth(rr, 0.55, 0.58) * smooth(-rr, -1.0, -0.97) * (0.6 + 0.4 * np.sin(rr * 90) ** 2)
+    behind = (ry_ < 0) & (r < 1.0)
+    ring_a = ring * (~behind)
+    rc = np.array([0.95, 0.85, 0.7]) * 0.9
+    rgb = pc * disc[..., None]
+    a = disc
+    rgb = rgb * (1 - ring_a[..., None]) + rc * ring_a[..., None]
+    a = np.clip(a + ring_a, 0, 1)
+    return np.concatenate([rgb, a[..., None]], -1)
+
+
+# ---------------------------------------------------------------- the skies
+def sky_mothership():
+    img = sky_gradient([(-5, col(40, 30, 50)), (0, col(255, 140, 90)), (5, col(220, 110, 110)), (15, col(120, 70, 120)),
+                        (35, col(40, 30, 80)), (90, col(8, 10, 30))])
+    img = stars(img, 7000, seed=11, mag=0.8) * 1.0
+    img = milky_way(img, 1.4, 0.12)
+    tex = tile_noise(1024, 8, 4, 0.55, 21)
+    cl, d = cloud_plane(tex, 320, 1.0)
+    clouds = smooth(cl, 0.55, 0.8) * smooth(np.degrees(EL), 0, 3)
+    lit = np.array([1.0, 0.55, 0.45]) * 0.6
+    img = lerp(img, (img * 0.3 + lit * (0.4 + 0.6 * smooth(-np.degrees(EL), -30, 0))[..., None]), clouds[..., None] * 0.85)
+    img = sun_disc(img, 200, 2, 1.0, (1.0, 0.55, 0.3), 0.5, 10, 6)
+    ms = mothership_canvas(2048)
+    sky_under = img.copy()
+    img = gnomonic_paste(img, ms, 20, 38, 95, 0)
+    # (a little of the sky's haze over it: it's far up)
+    img = lerp(img, sky_under, 0.12)
+    return below_horizon(img, (0.04, 0.025, 0.03))
+
+
+def sky_aurora():
+    img = sky_gradient([(-5, col(5, 8, 14)), (0, col(14, 26, 38)), (20, col(6, 12, 24)), (90, col(2, 3, 10))])
+    img = stars(img, 14000, band=0.9, seed=3, mag=1.2)
+    img = milky_way(img, 0.9, 0.28)
+    el = np.degrees(EL)
+    n1 = tile_noise(1024, 6, 3, 0.6, 31)
+    n2 = tile_noise(1024, 7, 8, 0.6, 32)
+    x = AZ / (2 * np.pi) * 1024
+    total = np.zeros((H, W), np.float32)
+    mixes = np.zeros((H, W), np.float32)
+    # three folded ribbons at different heights and places round the sky
+    for k, (base, amp, freq, strength, centre) in enumerate([(14, 9, 2.0, 1.0, 0.3), (24, 7, 3.0, 0.7, 2.2), (34, 6, 2.5, 0.45, 4.2)]):
+        wav = sample(n1, x * freq + k * 170, np.full_like(x, 150 + k * 260)) * amp * 2 - amp + base
+        # bright lower fringe, fading up into the rays
+        below = el - wav
+        lower = np.exp(-np.clip(-below, 0, None) / 0.8) * (below < 0) * 0.0 + smooth(below, -0.5, 1.5)
+        up = np.exp(-np.clip(below, 0, None) / (9 + 4 * k))
+        rays = 0.35 + 1.4 * sample(n2, x * (10 + 4 * k) + k * 50, np.full_like(x, 300 + k * 50)) ** 2.5
+        flicker = 0.6 + 0.8 * sample(n1, x * 0.7 + 400, np.full_like(x, 900 - k * 100))
+        reach = (np.cos(AZ - centre) * 0.5 + 0.5) ** 1.2
+        band = lower * up * rays * flicker * reach * strength
+        total += band
+        mixes += band * smooth(below, 2, 16)
+    mix = (mixes / (total + 1e-3))[..., None]
+    green = np.array([0.18, 1.0, 0.5], np.float32)
+    teal = np.array([0.1, 0.7, 0.85], np.float32)
+    pink = np.array([0.85, 0.3, 0.75], np.float32)
+    colr = lerp(lerp(green, teal, smooth(mix, 0.0, 0.4)), pink, smooth(mix, 0.35, 0.9))
+    img = img + total[..., None] * colr * 0.55
+    # its glow on the sky low down
+    img = img + cv2.GaussianBlur(total, (0, 0), 40)[..., None] * green * 0.12
+    img = below_horizon(img, (0.01, 0.015, 0.02))
+    return img
+
+
+def sky_storm():
+    img = sky_gradient([(-5, col(20, 22, 24)), (0, col(70, 75, 80)), (10, col(50, 55, 62)), (40, col(32, 35, 42)), (90, col(22, 24, 30))])
+    tex = tile_noise(1024, 9, 3, 0.6, 41)
+    cl, d = cloud_plane(tex, 260, 0.6)
+    tex2 = tile_noise(1024, 9, 5, 0.55, 42)
+    cl2, _ = cloud_plane(tex2, 420, 0.9, (300, 100))
+    dens = smooth(cl * 0.6 + cl2 * 0.5, 0.35, 0.8)
+    dark = np.array([0.08, 0.09, 0.1], np.float32)
+    rim = np.array([0.35, 0.38, 0.42], np.float32)
+    shade = lerp(rim, dark, smooth(cl2, 0.4, 0.9)[..., None])
+    img = lerp(img, shade, dens[..., None] * 0.95)
+    # lightning in the clouds: a few bolts and their glow
+    canvas = np.zeros((1024, 1024, 4), np.float32)
+    for k, (x0, y0, L) in enumerate([(380, 120, 760), (680, 240, 560)]):
+        lightning_bolt(canvas, x0, y0, L, 77 + k, 2)
+    glow = cv2.GaussianBlur(canvas, (0, 0), 10) * 2.5 + cv2.GaussianBlur(canvas, (0, 0), 40) * 2.0
+    bolt = np.clip(canvas * 0.8 + glow, 0, 3)
+    bolt[..., :3] *= np.array([0.8, 0.85, 1.0])
+    bolt[..., 3] = np.clip(bolt[..., 3], 0, 1)
+    img = gnomonic_paste(img, bolt, 110, 14, 50)
+    # the flash lighting the cloud undersides around it
+    flash = np.exp(-(ang_to(110, 20) / 0.45) ** 2) * 0.35 * dens
+    img = img + flash[..., None] * np.array([0.7, 0.75, 1.0])
+    return below_horizon(img, (0.03, 0.03, 0.035))
+
+
+def sky_sunset():
+    img = sky_gradient([(-5, col(60, 30, 25)), (0, col(255, 150, 60)), (4, col(250, 120, 70)), (12, col(210, 100, 110)),
+                        (30, col(90, 90, 160)), (90, col(30, 50, 110))])
+    tex = tile_noise(1024, 8, 4, 0.55, 51)
+    cl, d = cloud_plane(tex, 330, 1.0)
+    streak = tile_noise(1024, 6, 2, 0.5, 52)
+    st, _ = cloud_plane(cv2.resize(streak, (1024, 1024)), 300, 1.6)
+    dens = smooth(cl, 0.5, 0.78) * 0.9 + smooth(st, 0.6, 0.85) * 0.5
+    dens = np.clip(dens, 0, 1) * smooth(np.degrees(EL), 0.3, 4)
+    sun_a = ang_to(250, 3)
+    toward = np.exp(-(sun_a / 1.2) ** 2)
+    under = lerp(np.array([0.55, 0.25, 0.35]), np.array([1.0, 0.55, 0.25]), toward[..., None])
+    img = lerp(img, under * (0.6 + 0.6 * toward[..., None]), dens[..., None] * 0.85)
+    img = sun_disc(img, 250, 3, 1.4, (1.0, 0.75, 0.4), 0.9, 9, 10)
+    return below_horizon(img, (0.06, 0.035, 0.03))
+
+
+def sky_sunrise():
+    img = sky_gradient([(-5, col(50, 45, 60)), (0, col(255, 200, 170)), (5, col(255, 180, 190)), (15, col(190, 170, 220)),
+                        (40, col(120, 160, 220)), (90, col(70, 120, 200))])
+    tex = tile_noise(1024, 8, 6, 0.5, 61)
+    cl, d = cloud_plane(tex, 380, 1.2)
+    dens = smooth(cl, 0.6, 0.85) * smooth(np.degrees(EL), 0.5, 5)
+    sun_a = ang_to(90, 4)
+    toward = np.exp(-(sun_a / 1.0) ** 2)
+    cc = lerp(np.array([0.95, 0.8, 0.9]), np.array([1.0, 0.85, 0.6]), toward[..., None])
+    img = lerp(img, cc, dens[..., None] * 0.7)
+    img = sun_disc(img, 90, 4, 1.0, (1.0, 0.9, 0.75), 0.45, 7, 6)
+    return below_horizon(img, (0.06, 0.06, 0.07))
+
+
+def sky_blood_moon():
+    img = sky_gradient([(-5, col(10, 4, 6)), (0, col(60, 18, 20)), (10, col(30, 10, 16)), (90, col(5, 3, 8))])
+    img = stars(img, 9000, seed=71, mag=0.9)
+    moon = moon_canvas(1024, (1.0, 0.32, 0.22), 1.0, 72)
+    img = gnomonic_paste(img, moon, 300, 30, 16)
+    halo = np.exp(-(ang_to(300, 30) / 0.35) ** 2) * 0.25
+    img = img + halo[..., None] * np.array([0.8, 0.2, 0.15])
+    tex = tile_noise(1024, 8, 4, 0.55, 73)
+    cl, d = cloud_plane(tex, 700, 1.0)
+    dens = smooth(cl, 0.62, 0.85) * smooth(np.degrees(EL), 0.3, 4)
+    img = lerp(img, img * 0.3 + np.array([0.12, 0.03, 0.04]), dens[..., None] * 0.8)
+    return below_horizon(img, (0.02, 0.01, 0.012))
+
+
+def sky_twin_moons():
+    img = sky_gradient([(-5, col(10, 20, 20)), (0, col(30, 90, 90)), (15, col(20, 50, 70)), (90, col(5, 8, 25))])
+    img = stars(img, 12000, band=2.2, seed=81, mag=1.1)
+    img = milky_way(img, 2.2, 0.22, 82)
+    img = gnomonic_paste(img, moon_canvas(1024, (0.75, 1.0, 0.85), 1.0, 83), 140, 42, 20)
+    img = gnomonic_paste(img, moon_canvas(1024, (0.85, 0.7, 1.0), 0.55, 84), 175, 24, 9)
+    return below_horizon(img, (0.015, 0.02, 0.02))
+
+
+def sky_pulp_planet():
+    img = sky_gradient([(-5, col(30, 10, 40)), (0, col(255, 120, 90)), (8, col(180, 60, 120)), (30, col(70, 30, 110)), (90, col(15, 10, 40))])
+    img = stars(img, 8000, seed=91, mag=0.9)
+    img = gnomonic_paste(img, ringed_planet_canvas(2048), 330, 30, 60)
+    img = gnomonic_paste(img, moon_canvas(1024, (0.9, 0.9, 1.0), 0.4, 92), 60, 50, 7)
+    return below_horizon(img, (0.04, 0.02, 0.04))
+
+
+def sky_winter():
+    img = sky_gradient([(-5, col(150, 155, 165)), (0, col(205, 210, 220)), (20, col(170, 180, 195)), (90, col(120, 135, 160))])
+    tex = tile_noise(1024, 9, 4, 0.6, 101)
+    cl, d = cloud_plane(tex, 260, 0.8)
+    dens = smooth(cl, 0.3, 0.75)
+    img = lerp(img, np.array([0.62, 0.65, 0.7]), dens[..., None] * 0.6)
+    img = sun_disc(img, 160, 18, 1.5, (1.0, 1.0, 0.95), 0.15, 8, 1.2)
+    return below_horizon(img, (0.55, 0.56, 0.6))
+
+
+def sky_autumn():
+    img = sky_gradient([(-5, col(90, 70, 50)), (0, col(255, 205, 140)), (10, col(235, 190, 140)), (40, col(150, 170, 200)), (90, col(90, 130, 190))])
+    tex = tile_noise(1024, 8, 5, 0.5, 111)
+    cl, d = cloud_plane(tex, 400, 1.3)
+    dens = smooth(cl, 0.58, 0.85) * smooth(np.degrees(EL), 0.5, 5)
+    img = lerp(img, np.array([1.0, 0.92, 0.8]), dens[..., None] * 0.75)
+    img = sun_disc(img, 230, 14, 1.1, (1.0, 0.85, 0.6), 0.35, 7, 6)
+    return below_horizon(img, (0.12, 0.09, 0.06))
+
+
+def sky_furon_nebula():
+    img = sky_gradient([(-5, col(4, 2, 10)), (0, col(30, 10, 50)), (90, col(4, 3, 14))])
+    img = stars(img, 16000, band=1.5, seed=121, mag=1.2)
+    n1 = tile_noise(1024, 8, 3, 0.6, 122)
+    n2 = tile_noise(1024, 8, 5, 0.55, 123)
+    x, y = AZ / (2 * np.pi) * 1024, (EL + 1.6) / 3.2 * 1024
+    a = sample(n1, x, y)
+    b = sample(n2, x * 2, y * 2)
+    neb = smooth(a, 0.45, 0.85) * (0.6 + 0.6 * b) * smooth(np.degrees(EL), -2, 12)
+    c1, c2 = np.array([0.55, 0.15, 0.85]), np.array([0.1, 0.85, 0.55])
+    img = img + neb[..., None] * lerp(c1, c2, smooth(b, 0.3, 0.8)[..., None]) * 0.7
+    dust = smooth(sample(n2, x * 3 + 100, y * 3), 0.6, 0.8) * neb
+    img = img * (1 - dust[..., None] * 0.6)
+    return below_horizon(img, (0.01, 0.005, 0.02))
+
+
+def sky_calibration():
+    """for checking how the sky's own sphere lays a picture: labelled lines every 30 degrees"""
+    img = sky_gradient([(-90, col(60, 20, 20)), (0, col(40, 40, 40)), (90, col(20, 30, 70))])
+    out = (img * 255).astype(np.uint8).copy()
+    for k in range(0, 360, 30):
+        x = int(k / 360 * W)
+        cv2.line(out, (x, 0), (x, H), (255, 255, 0) if k else (255, 0, 0), 6)
+        for e in (-30, 0, 30, 60):
+            y = int((90 - e) / 180 * H)
+            cv2.putText(out, "AZ %d EL %d" % (k, e), (x + 12, y - 12), cv2.FONT_HERSHEY_SIMPLEX, 2.0, (255, 255, 255), 5, cv2.LINE_AA)
+    for e in range(-60, 90, 30):
+        y = int((90 - e) / 180 * H)
+        cv2.line(out, (0, y), (W, y), (0, 255, 0) if e == 0 else (180, 180, 180), 8 if e == 0 else 3)
+    cv2.putText(out, "UP (zenith)", (W // 2 - 300, 90), cv2.FONT_HERSHEY_SIMPLEX, 3, (255, 255, 255), 8, cv2.LINE_AA)
+    cv2.putText(out, "HORIZON", (W // 2 - 200, H // 2 - 30), cv2.FONT_HERSHEY_SIMPLEX, 3, (0, 255, 0), 8, cv2.LINE_AA)
+    return out.astype(np.float32) / 255.0
+
+
+SKIES = {
+    "Mothership_Overhead": (sky_mothership, 1.1),
+    "Aurora_Night": (sky_aurora, 1.2),
+    "Thunderstorm": (sky_storm, 1.0),
+    "Golden_Sunset": (sky_sunset, 1.0),
+    "Pastel_Sunrise": (sky_sunrise, 1.0),
+    "Blood_Moon": (sky_blood_moon, 1.1),
+    "Twin_Moons": (sky_twin_moons, 1.1),
+    "Pulp_Ringed_Planet": (sky_pulp_planet, 1.0),
+    "Winter_Overcast": (sky_winter, 1.0),
+    "Autumn_Afternoon": (sky_autumn, 1.0),
+    "Furon_Nebula": (sky_furon_nebula, 1.1),
+    "Calibration_Grid": (sky_calibration, None),
+}
+
+if __name__ == "__main__":
+    out = sys.argv[1] if len(sys.argv) > 1 else "."
+    os.makedirs(out, exist_ok=True)
+    names = sys.argv[2:] or list(SKIES)
+    for name in names:
+        fn, exp = SKIES[name]
+        img = fn()
+        if exp is not None:
+            img = tonemap(img, exp)
+        dither_save(np.clip(img, 0, 1), os.path.join(out, name + ".png"))
+        print("made", name)

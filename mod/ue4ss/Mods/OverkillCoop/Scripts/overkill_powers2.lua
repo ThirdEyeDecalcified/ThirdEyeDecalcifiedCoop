@@ -296,7 +296,7 @@ OK.addTickJob("abductoBeams", 0.0, function()
                             pcall(function() cm:SetMovementMode(5, 0) end)   -- (flying: drawn up off their feet)
                             local cnt = 0
                             for _ in pairs(b.people) do cnt = cnt + 1 end
-                            b.people[mk] = { n = m, cm = cm, g = g, h = 350 + (cnt % 6) * 170 + math.random(0, 120), ph = math.random() * 6.28 }
+                            b.people[mk] = { n = m, cm = cm, g = g, h = ((CFG.ABDUCTO_LIFT or 900) + (cnt % 6) * 220 + math.random(0, 160)) * (CFG.ABDUCTO_LIFT_MULT or 1), ph = math.random() * 6.28 }
                         end
                     end
                 end
@@ -309,7 +309,7 @@ OK.addTickJob("abductoBeams", 0.0, function()
                             -- pulled it straight back down onto the road)
                             local off = state.vehicleDriverOff and pcall(state.vehicleDriverOff, v, true)
                             pcall(function() v.RootComponent:SetSimulatePhysics(false) end)
-                            b.cars[vk] = { v = v, off = off, h = 250 + math.random(0, 500), ph = math.random() * 6.28 }
+                            b.cars[vk] = { v = v, off = off, h = ((CFG.ABDUCTO_CAR_LIFT or 700) + math.random(0, 600)) * (CFG.ABDUCTO_LIFT_MULT or 1), ph = math.random() * 6.28 }
                         end
                     end
                 end
@@ -322,7 +322,7 @@ OK.addTickJob("abductoBeams", 0.0, function()
                     local an = e.ph + age * 0.8
                     local rr = math.max(60, 180 - age * 30)
                     local tx, ty = b.at.X + math.cos(an) * rr, b.at.Y + math.sin(an) * rr
-                    local tz = b.at.Z + math.min(e.h, age * 260) + math.sin(age * 2 + e.ph) * 40
+                    local tz = b.at.Z + math.min(e.h, age * (CFG.ABDUCTO_RISE or 420)) + math.sin(age * 2 + e.ph) * 40
                     local dx, dy, dz = tx - l.X, ty - l.Y, tz - l.Z
                     local d = math.max(1, math.sqrt(dx * dx + dy * dy + dz * dz))
                     local sp = math.min(CFG.ABDUCTO_PULL_SPEED or 650, d * 3)
@@ -336,10 +336,10 @@ OK.addTickJob("abductoBeams", 0.0, function()
                 elseif dt > 0 then
                     local an = e.ph + age * 0.5
                     local tx, ty = b.at.X + math.cos(an) * 250, b.at.Y + math.sin(an) * 250
-                    local tz = b.at.Z + math.min(e.h, age * 180)
+                    local tz = b.at.Z + math.min(e.h, age * (CFG.ABDUCTO_CAR_RISE or 300))
                     local dx, dy, dz = tx - l.X, ty - l.Y, tz - l.Z
                     local d = math.max(1, math.sqrt(dx * dx + dy * dy + dz * dz))
-                    local st = math.min(d, (CFG.ABDUCTO_CAR_SPEED or 420) * dt)
+                    local st = math.min(d, (CFG.ABDUCTO_CAR_SPEED or 650) * dt)
                     pcall(function() e.v:K2_SetActorLocation({ X = l.X + dx / d * st, Y = l.Y + dy / d * st, Z = l.Z + dz / d * st }, false, {}, true) end)
                     pcall(function()
                         local r = e.v:K2_GetActorRotation()
@@ -552,6 +552,30 @@ local function saucerTintScan(i, ufo)
             end
         end)
     end
+    -- (the list by class came back empty on the saucer: its own mesh parts by name, and
+    -- everything under its root)
+    if #comps == 0 then
+        local seen = {}
+        local function take(c)
+            if valid(c) and not seen[OK.keyOf(c)] then
+                local okM = pcall(function() return c:GetNumMaterials() end)
+                if okM then seen[OK.keyOf(c)] = true; comps[#comps + 1] = c end
+            end
+        end
+        for _, nm in ipairs({ "Mesh", "StaticMesh", "m_pMesh", "m_pMeshComponent", "SkeletalMesh", "UFOMesh", "m_pUFOMesh" }) do
+            pcall(function() take(ufo[nm]) end)
+        end
+        pcall(function()
+            local out = {}
+            ufo:K2_GetRootComponent():GetChildrenComponents(true, out)
+            for _, c in ipairs(out) do
+                local cc = c
+                if type(c) == "userdata" and not valid(c) then pcall(function() cc = c:get() end) end
+                take(cc)
+            end
+        end)
+        pcall(function() take(ufo:K2_GetRootComponent()) end)
+    end
     for _, c in ipairs(comps) do
         local n = 0
         pcall(function() n = c:GetNumMaterials() end)
@@ -718,7 +742,7 @@ local function tune(b, ufo, on, mult)
         for k, what in pairs(TUNE) do
             local v0 = b.saved[k]
             if v0 then
-                local v = (what == "speed") and v0 * mult or ((what == "acc") and math.max(v0, 1) * (CFG.SAUCER_DRIVE_ACCEL or 40) or math.max(v0, 1) * (CFG.SAUCER_DRIVE_FRICTION or 8))
+                local v = (what == "speed") and v0 * mult or ((what == "acc") and math.max(v0, 1) * (CFG.SAUCER_DRIVE_ACCEL or 6) or math.max(v0, 1) * (CFG.SAUCER_DRIVE_FRICTION or 4))
                 pcall(function() mc[k] = v end)
                 any = true
             end
@@ -753,7 +777,18 @@ OK.addTickJob("saucerBoost", 0.0, function()
         local held = down and b.pressAt and now - b.pressAt >= (CFG.SAUCER_DRIVE_HOLD or 0.3)
         if held and CFG.SAUCER_GRAVITY_DRIVE ~= false then
             if not b.driving then b.driving = true; plog("P%d gravity drive on", i) end
-            local tuned = CFG.SAUCER_DRIVE_MODE ~= "shove" and tune(b, ufo, true, CFG.SAUCER_DRIVE_MULT or 6)
+            local tuned = CFG.SAUCER_DRIVE_MODE ~= "shove" and tune(b, ufo, true, CFG.SAUCER_DRIVE_MULT or 3)
+            -- (it held its height: last time it was flung far up out of the map)
+            if tuned and CFG.SAUCER_DRIVE_HOLD_HEIGHT ~= false then pcall(function()
+                local l = ufo:K2_GetActorLocation()
+                b.z0 = b.z0 or l.Z
+                if l.Z > b.z0 + 60 then
+                    ufo:K2_SetActorLocation({ X = l.X, Y = l.Y, Z = b.z0 + 60 }, false, {}, false)
+                    local mc = ufo:GetMovementComponent()
+                    local v = mc.Velocity
+                    if v.Z > 0 then mc.Velocity = { X = v.X, Y = v.Y, Z = 0 } end
+                end
+            end) end
             if not tuned then pcall(function()
                 local cam = pc.PlayerCameraManager
                 local f, r = cam:GetActorForwardVector(), cam:GetActorRightVector()
@@ -780,13 +815,14 @@ OK.addTickJob("saucerBoost", 0.0, function()
             end) end
         else
             if b.driving then b.driving = false; plog("P%d gravity drive off", i) end
+            b.z0 = nil
             if b.saved and not (b.untilT and now < b.untilT) then tune(b, ufo, false) end
             -- a quick tap: the burst
             if not down and b.was and b.pressAt and now - b.pressAt < (CFG.SAUCER_DRIVE_HOLD or 0.3) and now > (b.readyAt or 0) and inS then
                 b.untilT, b.readyAt = now + (CFG.SAUCER_BOOST_SECONDS or 1.2), now + (CFG.SAUCER_BOOST_COOLDOWN or 2.5)
                 plog("P%d saucer boost", i)
             end
-            if b.untilT and now < b.untilT and inS and CFG.SAUCER_DRIVE_MODE ~= "shove" and tune(b, ufo, true, CFG.SAUCER_BOOST_MULT or 4) then
+            if b.untilT and now < b.untilT and inS and CFG.SAUCER_DRIVE_MODE ~= "shove" and tune(b, ufo, true, CFG.SAUCER_BOOST_MULT or 2.5) then
                 -- (the burst: straight ahead, through the game's own flying)
                 pcall(function()
                     local f = pc.PlayerCameraManager:GetActorForwardVector()
@@ -878,13 +914,18 @@ OK.addTickJob("bodyPK", 0.0, function()
         local pkKey = (from == "puppet") and (CFG.BODY_PK_PUPPET_KEY or "Gamepad_RightShoulder") or "Gamepad_RightThumbstick"
         local r3 = valid(pc) and OK.kbDown(pc, pkKey) or false
         local edge = r3 and not boostState["pk" .. i]
+        -- (a puppet's PK works like Crypto's own: hold RB to hold it, let go to throw - a second
+        -- press never came through to throw)
+        local released = (from == "puppet") and CFG.BODY_PK_PUPPET_TAP ~= true and not r3 and boostState["pk" .. i] == true
         -- (not with L3 down too - L3 + R3 calls the saucer - or Select, or the trainer open)
         if edge and valid(pc) and (state.trainerOpen or OK.kbDown(pc, "Gamepad_Special_Left") or (pkKey == "Gamepad_RightThumbstick" and OK.kbDown(pc, "Gamepad_LeftThumbstick"))) then edge = false end
         boostState["pk" .. i] = r3
         if not valid(src) then
             if held[i] then letGo(i, false, pc) end
         else
-            if edge then
+            if released and held[i] then
+                letGo(i, true, pc)
+            elseif edge then
                 if held[i] then
                     letGo(i, true, pc)
                 else
@@ -1025,6 +1066,8 @@ local function legMetal()
             names[#names + 1] = k .. "=" .. nm
             local lo = nm:lower()
             if not pick and valid(mi) and (lo:find("hull") or lo:find("body") or lo:find("metal") or lo:find("base") or lo:find("main")) and not lo:find("light") and not lo:find("glow") then pick = mi end
+            -- (the saucer's own hull: the first pick was its cockpit's, neon lines all over)
+            if valid(mi) and (nm == (CFG.SPIDER_MATERIAL or "Spaceship_01")) then pick = mi; names[#names] = names[#names] .. "*" end
         end
         if CFG.SPIDER_MATERIAL_SLOT then pcall(function() pick = mesh.Materials[CFG.SPIDER_MATERIAL_SLOT].MaterialInterface end) end
         m = pick or mesh.Materials[1].MaterialInterface
@@ -1075,6 +1118,7 @@ local function spiderOff(i)
         if s.speed then pcall(function() s.cm.MaxWalkSpeed = s.speed end) end
         pcall(function() s.cm:SetMovementMode(3, 0) end)
     end
+    if s.meshRel and valid(s.pawn) then pcall(function() s.pawn.Mesh:K2_SetRelativeLocation(s.meshRel, false, {}, true) end) end
     plog("P%d Spider Legs off", i)
 end
 local function spiderOn(i, pawn)
@@ -1099,7 +1143,7 @@ state.spiderToggle = function(i, pawn)
 end
 state.spiderOn = function(i) return spider[i] ~= nil end
 
-OK.addTickJob("spiderLegs", 0.0, function()
+OK.addTickJob("spiderLegs", CFG.SPIDER_TICK or 0.03, function()   -- (30 times a second: every frame cost 70 ms a second)
     local now = os.clock()
     for i, s in pairs(spider) do
         local pawn = s.pawn
@@ -1149,6 +1193,45 @@ OK.addTickJob("spiderLegs", 0.0, function()
                     end
                 end
             end
+            -- the ground under him and a wall in front (10 times a second)
+            if now >= (s.traceAt or 0) then
+                s.traceAt = now + 0.1
+                local ks = StaticFindObject("/Script/Engine.Default__KismetSystemLibrary")
+                pcall(function()
+                    local hit = {}
+                    local ok = ks:LineTraceSingle(OK.getWorld(), B, { X = B.X, Y = B.Y, Z = B.Z - 2000 }, 0, false, { pawn }, 0, hit, true, { R = 0, G = 0, B = 0, A = 0 }, { R = 0, G = 0, B = 0, A = 0 }, 0)
+                    local hp = ok and (hit.ImpactPoint or hit.Location)
+                    s.groundD = (hp and type(hp.Z) == "number") and (B.Z - hp.Z) or 2000
+                end)
+                pcall(function()
+                    local hit = {}
+                    local to = { X = B.X + fx * 110, Y = B.Y + fy * 110, Z = B.Z }
+                    s.wallAhead = ks:LineTraceSingle(OK.getWorld(), B, to, 0, false, { pawn }, 0, hit, true, { R = 0, G = 0, B = 0, A = 0 }, { R = 0, G = 0, B = 0, A = 0 }, 0) == true
+                end)
+            end
+            -- (a wall right in front while pushing into it also starts the climb: on some walls
+            -- he never stopped dead, so it didn't)
+            if s.wallAhead and not s.climb and valid(s.cm) and CFG.SPIDER_CLIMB ~= false then
+                local inp = { X = 0, Y = 0, Z = 0 }
+                pcall(function() inp = pawn:GetLastMovementInputVector() end)
+                if (inp.X or 0) * fx + (inp.Y or 0) * fy > 0.5 then
+                    s.climb = true
+                    pcall(function() s.cm:SetMovementMode(5, 0) end)
+                end
+            end
+            -- in the air: the legs fold in (part way off a ledge, all the way up on the jetpack)
+            local gd = s.groundD or 90
+            local air = math.max(0, math.min(1, (gd - (CFG.SPIDER_AIR_FROM or 200)) / (CFG.SPIDER_AIR_RANGE or 350)))
+            if s.climb then air = 0 end
+            -- carried up on the legs: his body lifted off the ground on them while they're down
+            if CFG.SPIDER_BODY_LIFT ~= 0 then
+                pcall(function()
+                    if not s.meshRel then local r = pawn.Mesh:GetRelativeLocation(); s.meshRel = { X = r.X, Y = r.Y, Z = r.Z } end
+                    local want = (CFG.SPIDER_BODY_LIFT or 70) * (1 - air) * (s.climb and 0.3 or 1)
+                    s.lift = (s.lift or 0) + (want - (s.lift or 0)) * 0.15
+                    pawn.Mesh:K2_SetRelativeLocation({ X = s.meshRel.X, Y = s.meshRel.Y, Z = s.meshRel.Z + s.lift }, false, {}, true)
+                end)
+            end
             local feetZ = B.Z - (CFG.SPIDER_FEET_DOWN or 90)
             -- (they come out of his jetpack, on his back)
             local hubP = nil
@@ -1170,6 +1253,12 @@ OK.addTickJob("spiderLegs", 0.0, function()
                 local ix, iy = fx * f * reach * 0.9 + rx * sd * reach * 0.8, fy * f * reach * 0.9 + ry * sd * reach * 0.8
                 local ideal = { X = B.X + ix + vel.X * 0.18, Y = B.Y + iy + vel.Y * 0.18, Z = feetZ }
                 if s.climb then ideal = { X = B.X + ix * 0.5 + fx * 70, Y = B.Y + iy * 0.5 + fy * 70, Z = B.Z + (f > 0 and 60 or -60) } end
+                if air > 0 then
+                    -- (folded: the feet drawn in under the hub, up close to him at full)
+                    local tuck = { X = hip.X + (ix * 0.25), Y = hip.Y + (iy * 0.25), Z = hip.Z - 40 }
+                    ideal = { X = ideal.X + (tuck.X - ideal.X) * air, Y = ideal.Y + (tuck.Y - ideal.Y) * air, Z = ideal.Z + (tuck.Z - ideal.Z) * air }
+                    if air > 0.3 then leg.stepT = nil; leg.foot = { X = leg.foot.X + (ideal.X - leg.foot.X) * 0.25, Y = leg.foot.Y + (ideal.Y - leg.foot.Y) * 0.25, Z = leg.foot.Z + (ideal.Z - leg.foot.Z) * 0.25 } end
+                end
                 if not leg.foot then leg.foot = { X = ideal.X, Y = ideal.Y, Z = ideal.Z } end
                 -- a step when the foot falls too far behind, and its partner pair isn't stepping
                 local fd = math.sqrt((leg.foot.X - ideal.X) ^ 2 + (leg.foot.Y - ideal.Y) ^ 2 + (leg.foot.Z - ideal.Z) ^ 2)
@@ -1199,8 +1288,8 @@ OK.addTickJob("spiderLegs", 0.0, function()
                 local nx, ny, nz = ox - ux * dot, oy - uy * dot, oz - uz * dot
                 local nl = math.max(0.001, math.sqrt(nx * nx + ny * ny + nz * nz))
                 local knee = { X = hip.X + ux * a + nx / nl * h, Y = hip.Y + uy * a + ny / nl * h, Z = hip.Z + uz * a + nz / nl * h }
-                lay(leg.thigh, hip, knee, CFG.SPIDER_THIGH_W or 0.045)
-                lay(leg.shin, knee, leg.foot, CFG.SPIDER_SHIN_W or 0.03)
+                lay(leg.thigh, hip, knee, CFG.SPIDER_THIGH_W or 0.07)
+                lay(leg.shin, knee, leg.foot, CFG.SPIDER_SHIN_W or 0.05)
                 put(leg.knee, knee, 0.09)
             end
         end

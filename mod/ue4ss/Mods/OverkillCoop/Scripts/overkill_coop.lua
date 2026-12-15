@@ -2607,6 +2607,14 @@ end
                         pcall(function()
                             local ca = subObj(card, "Canvas_Alert")
                             if ca and ca:GetRenderOpacity() < 0.99 then ca:SetRenderOpacity(1.0) end
+                            -- (and put back in its place: held lit while the throw moved it, it
+                            -- stayed out at the screen's edge, tilted - the "thrown card")
+                            if ca and CFG.ALERT_CARD1_UNTHROW ~= false then
+                                local t = ca.RenderTransform
+                                if math.abs(t.Translation.X) + math.abs(t.Translation.Y) > 0.5 or math.abs(t.Angle) > 0.5 or math.abs(t.Scale.X - 1) > 0.01 then
+                                    ca:SetRenderTransform({ Translation = { X = 0, Y = 0 }, Scale = { X = 1, Y = 1 }, Shear = { X = 0, Y = 0 }, Angle = 0 })
+                                end
+                            end
                             if ca and not state.hudAllHidden then
                                 local v = ca:GetVisibility()
                                 if v == 1 or v == 2 then ca:SetVisibility(4) end
@@ -12297,16 +12305,18 @@ log("Keys: Ctrl+Y add Player 2 | Ctrl+I remove Player 2 | Ctrl+T bring P2 to P1 
         local both = kbDown(pc, combo[1]) and kbDown(pc, combo[2])
         if both and not held.combo then
             held.combo = true
+            -- (what's held right now is noted only as it opens - it used to be read every frame
+            -- while the menu was shut, 15 ms a second for nothing)
+            if not menu then
+                for _, k in ipairs({ "Gamepad_DPad_Up", "Gamepad_DPad_Down", "Gamepad_DPad_Left", "Gamepad_DPad_Right",
+                                     "Gamepad_FaceButton_Bottom", "Gamepad_FaceButton_Right", "Gamepad_FaceButton_Left", "Gamepad_FaceButton_Top",
+                                     "Gamepad_LeftShoulder", "Gamepad_RightShoulder", "Gamepad_LeftTrigger", "Gamepad_RightTrigger" }) do held[k] = kbDown(pc, k) end
+            end
             if menu then closeMenu() else openMenu(true) end
             return
         end
         if not both then held.combo = false end
-        if not menu then
-            for _, k in ipairs({ "Gamepad_DPad_Up", "Gamepad_DPad_Down", "Gamepad_DPad_Left", "Gamepad_DPad_Right",
-                                 "Gamepad_FaceButton_Bottom", "Gamepad_FaceButton_Right", "Gamepad_FaceButton_Left", "Gamepad_FaceButton_Top",
-                                 "Gamepad_LeftShoulder", "Gamepad_RightShoulder", "Gamepad_LeftTrigger", "Gamepad_RightTrigger" }) do held[k] = kbDown(pc, k) end
-            return
-        end
+        if not menu then return end
         if edge(pc, "Gamepad_RightShoulder") then switchPage(true, tabStep(menu.page, 1)) return end
         if edge(pc, "Gamepad_LeftShoulder") then switchPage(true, tabStep(menu.page, -1)) return end
         local n = #menu.order

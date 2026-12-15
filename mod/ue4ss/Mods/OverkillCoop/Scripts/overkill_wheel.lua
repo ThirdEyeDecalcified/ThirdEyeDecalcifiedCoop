@@ -524,7 +524,7 @@ local function buildOverlay(i, pc)
     end
     addV(col, textBlock(tree, "MIND  &  WEAPONS", 26, COL.cyan), 6)
     -- (the shortcuts that aren't on the wheel itself)
-    addV(col, textBlock(tree, "L3 + R3: call your saucer (hold 2 s: unstuck)     Select + D-pad: skins and colours", 13, COL.cyanDim), 2)
+    addV(col, textBlock(tree, "LB + L3 + R3: call your saucer     Select + D-pad: skins and colours", 13, COL.cyanDim), 2)
     local stripSlot = U("VerticalBox", tree, nm("StripSlot"))
     addV(col, stripSlot, 4)
 
@@ -636,7 +636,7 @@ local function buildOverlay(i, pc)
     local cells = {}
     for pi, pw in ipairs(POWERS) do
         local b = border(tree, COL.cell, 4)
-        local t = textBlock(tree, pw.name .. (pw.beta and "  BETA" or ""), 9, pw.ready and COL.white or COL.grey)
+        local t = textBlock(tree, pw.name .. ((pw.beta and CFG.SHOW_BETA == true) and "  BETA" or ""), 9, pw.ready and COL.white or COL.grey)
         pcall(function() t:SetAutoWrapText(true) end)
         pcall(function() t:SetJustification(1) end)
         local img = U("Image", tree, nm("PowIcon"))
@@ -771,7 +771,7 @@ local function refreshOverlay(p, pawn)
     end
     local pw = POWERS[sel]
     setText(o.bName, pw.name)
-    setText(o.bCost, "Concentration: " .. pw.cost .. (pw.beta and "     |     BETA" or (pw.ready and "" or "     |     coming soon")))
+    setText(o.bCost, "Concentration: " .. pw.cost .. ((pw.beta and CFG.SHOW_BETA == true) and "     |     BETA" or (pw.ready and "" or "     |     coming soon")))
     setText(o.bDesc, pw.desc)
 end
 
@@ -1578,6 +1578,8 @@ local function loveBurst(i, p, pc, pawn, hit)
             mark(e.n, "Free Love", 10)
             local mesh = subObj(e.n, "Mesh")
             local hearts = mesh and (CFG.FREE_LOVE_HEARTS_SPLIT or not valid(state.p2)) and playFx("loveHearts", nil, 1.0, mesh)
+            -- (up over their head: on the body's own spot they sat at their feet)
+            if hearts then pcall(function() hearts:K2_SetRelativeLocation({ X = 0, Y = 0, Z = CFG.FREE_LOVE_HEARTS_UP or 185 }, false, {}, true) end) end
             if hearts then after(10, function() if valid(hearts) then pcall(function() hearts:DeactivateSystem() end); pcall(function() hearts:K2_DestroyComponent(hearts) end) end end) end
             state.dancers = state.dancers or {}
             state.dancers[OK.keyOf(e.n)] = os.clock()
@@ -1908,6 +1910,25 @@ local function spawnSphere(at, scale, color, show)
         end)
     end
     return a
+end
+-- (the hologram look fades out with distance - "invisible radius" / "fully_visible radius":
+-- the Kinetic ball vanished far down the road while it was still rolling and hitting.
+-- Pushed far out for the spheres that must stay seen. Only when it fades going away: if
+-- it's the near fade (invisible close up), it's left alone)
+state.holoFar = function(a)
+    if not valid(a) then return end
+    local mid = nil
+    pcall(function() mid = a.StaticMeshComponent:GetMaterial(0) end)
+    if not valid(mid) then return end
+    local inv, full = nil, nil
+    pcall(function() inv = mid:K2_GetScalarParameterValue(FName("invisible radius")) end)
+    pcall(function() full = mid:K2_GetScalarParameterValue(FName("fully_visible radius")) end)
+    if not state.holoFarLogged then state.holoFarLogged = true; wlog("Hologram look: invisible radius %s, fully visible radius %s", tostring(inv), tostring(full)) end
+    if type(inv) == "number" and type(full) == "number" and inv > full then
+        local k = CFG.HOLO_FAR_MULT or 50
+        pcall(function() mid:SetScalarParameterValue(FName("fully_visible radius"), full * k) end)
+        pcall(function() mid:SetScalarParameterValue(FName("invisible radius"), inv * k) end)
+    end
 end
 -- a shown sphere's see-through amount (0 clear .. 1 solid), on its hologram material
 state.sphereOpacity = function(a, op)
@@ -2827,6 +2848,7 @@ CAST.kinetic = function(i, p, pc, pawn, pressed, held, dt)
     if valid(ball) then
         pcall(function() local c = ball.StaticMeshComponent; c:SetCullDistance(0); c.bNeverDistanceCull = true end)
         pcall(state.sphereOpacity, ball, CFG.KINETIC_ROLL_OPACITY or 1.0)
+        pcall(state.holoFar, ball)
     end
     -- (the psi mutants' purple charge glow rode on it: left off now the ball is yellow,
     -- CFG.KINETIC_BALL_FX = "mutantCharge" puts it back)
@@ -4174,9 +4196,18 @@ state.cloakDecoy = function(i, p, pc, pawn)
     for k = #D.list, 1, -1 do if not valid(D.list[k]) then table.remove(D.list, k) end end
     if #D.list >= (CFG.CLOAK_DECOY_COUNT or 3) then return end
     local me = locOf(pawn)
-    local at, dir = nil, nil
-    if state.aimHit then at, dir = state.aimHit(pc, pawn, CFG.CLOAK_DECOY_RANGE or 2500) end
-    -- (nothing hit, or only the ground at his feet: a few metres out where he looks)
+    local at, dir, from = nil, nil, nil
+    if state.aimHit then at, dir, from = state.aimHit(pc, pawn, CFG.CLOAK_DECOY_RANGE or 6000) end
+    local raw = at and me and dist(at, me) or -1
+    -- (nothing hit: out along the aim, put down on the ground there - it always fell back to
+    -- 4.5 m in front before)
+    if not at and dir and from then
+        local p0 = { X = from.X + dir.X * 2500, Y = from.Y + dir.Y * 2500, Z = from.Z + dir.Z * 2500 }
+        local g = state.groundBelow and state.groundBelow({ X = p0.X, Y = p0.Y, Z = p0.Z + 300 }, { pawn })
+        at = g or p0
+    end
+    if not state.decoyAimLogged then state.decoyAimLogged = true; wlog("P%d Cloak: decoy aim hit %.0f cm out (%s)", i, raw, at and "placed there" or "nothing") end
+    -- (only the ground at his feet: a few metres out where he looks)
     if me and (not at or dist(at, me) < 250) then
         local yaw = 0
         pcall(function() yaw = math.rad(pc.PlayerCameraManager:GetCameraRotation().Yaw) end)
@@ -4804,7 +4835,7 @@ state.fireProjectile = fireProjectile
 CAST.psibarrage = function(i, p, pc, pawn, pressed)
     if not pressed then return end
     local cls = psiClass("psigrenade")
-    if not cls and (CFG.PSI_BARRAGE_GRENADE == true or CFG.PSI_BARRAGE_SEEN_GRENADE) then wlog("P%d Psi-Barrage: meet a psi mutant first (the mod borrows their grenades)", i) return end
+    if not cls and (CFG.PSI_BARRAGE_GRENADE ~= false or CFG.PSI_BARRAGE_SEEN_GRENADE) then wlog("P%d Psi-Barrage: meet a psi mutant first (the mod borrows their grenades)", i) return end
     local hit = cone(pc, pawn, 2500, 0.6)
     local targets = {}
     for _, e in ipairs(hit) do if isEnemy(e.n) and #targets < 3 then targets[#targets + 1] = e.n end end
@@ -4832,7 +4863,7 @@ CAST.psibarrage = function(i, p, pc, pawn, pressed)
                 -- the grenade lands right on them and does its own thing (its red field and what
                 -- follows); only the grenade itself isn't seen
                 local at = { X = l.X, Y = l.Y, Z = l.Z + 30 }
-                if CFG.PSI_BARRAGE_GRENADE ~= true then
+                if CFG.PSI_BARRAGE_GRENADE == false then
                     -- just the effect, right away: a psi burst on the spot and the knock-back -
                     -- no grenade sitting there and nothing thrown later (CFG.PSI_BARRAGE_GRENADE
                     -- = true brings the hidden grenade back)
@@ -4899,6 +4930,12 @@ CAST.psibarrage = function(i, p, pc, pawn, pressed)
                     end
                     hideBody(); noRing()
                     after(0.05, function() hideBody() end)
+                    -- (set off at once, where it is: before, it sat there for its fuse and went off
+                    -- later - only its going off is wanted)
+                    if CFG.PSI_BARRAGE_INSTANT ~= false then
+                        local okI, errI = pcall(function() pr:OnImpact(at, { X = 0, Y = 0, Z = -1 }, { X = 0, Y = 0, Z = 1 }, nil) end)
+                        if not state.psiInstantLogged then state.psiInstantLogged = true; wlog("Psi-Barrage: grenade set off at once (%s)", okI and "ok" or tostring(errI)) end
+                    end
                     -- every frame while the grenade lives (the ring is made when the fuse starts)
                     -- (it waited up to 6 s for the grenade to disappear, long after it had
                     -- gone off: now when it goes off, hides, or after its fuse at most)
@@ -6878,7 +6915,7 @@ end
             end
         end
         addV(col, textBlock(tree, "SAUCER  WEAPONS", 22, COL.cyan), 4)
-        addV(col, textBlock(tree, "L3 + R3: back on foot (hold 2 s: unstuck)", 13, COL.cyanDim), 2)
+        addV(col, textBlock(tree, "LB + L3 + R3: back on foot", 13, COL.cyanDim), 2)
         local cross = U("UniformGridPanel", tree, nm("UCross"))
         pcall(function() cross:SetSlotPadding({ Left = 4, Top = 4, Right = 4, Bottom = 4 }) end)
         local spots = { Y = { 0, 1 }, X = { 1, 0 }, DPad_Left = { 1, 0 }, B = { 1, 2 }, A = { 2, 1 }, DPad_Down = { 3, 1 }, DPad_Right = { 3, 2 } }
@@ -7374,27 +7411,38 @@ end)()
         local a, b = locOf(pawn), locOf(n)
         if not (a and b) then return end
         if not spend(p, 1) then wlog("P%d: not enough concentration", i) return end
-        arcTo(pawn, n, 0.4)
-        local na, pb = { X = a.X, Y = a.Y, Z = a.Z + 20 }, { X = b.X, Y = b.Y, Z = b.Z + 20 }
-        local function put()
-            pcall(function() n:K2_TeleportTo(na, n:K2_GetActorRotation()) end)
-            pcall(function() n:K2_SetActorLocation(na, false, {}, true) end)
-            pcall(function() pawn:K2_SetActorLocation(pb, false, {}, true) end)
-        end
+        -- (the mind link first - the rings or chain between you - and a moment later you
+        -- swap; before, it was instant)
+        mark(n, "Swap Places", 1.5)
         pcall(function() subObj(n, "CharacterMovement"):StopMovementImmediately() end)
-        put()
-        -- held there for a moment (people on the crowd system were pulled back next to you)
+        local delay = CFG.SWAP_DELAY or 1.0
         local t0 = os.clock()
+        local swapped, na = false, nil
         addJob("swapHold", function()
+            local now = os.clock()
+            if not (valid(n) and valid(pawn)) then return false end
+            if not swapped then
+                pcall(function() subObj(n, "CharacterMovement"):StopMovementImmediately() end)
+                if now - t0 < delay then return true end
+                swapped = true
+                local a2, b2 = locOf(pawn), locOf(n)
+                if not (a2 and b2) then return false end
+                na = { X = a2.X, Y = a2.Y, Z = a2.Z + 20 }
+                local pb = { X = b2.X, Y = b2.Y, Z = b2.Z + 20 }
+                pcall(function() n:K2_TeleportTo(na, n:K2_GetActorRotation()) end)
+                pcall(function() n:K2_SetActorLocation(na, false, {}, true) end)
+                pcall(function() pawn:K2_SetActorLocation(pb, false, {}, true) end)
+                flash(a2); flash(b2)
+                t0 = now
+                return true
+            end
             -- held there a while (the crowd system pulled people back next to you after a third
             -- of a second); only moved back when it drifts, so it isn't dragged every frame
-            if os.clock() - t0 > (CFG.SWAP_HOLD or 1.5) or not valid(n) then return false end
+            if now - t0 > (CFG.SWAP_HOLD or 1.5) then return false end
             local cur = locOf(n)
             if cur and dist(cur, na) > 60 then pcall(function() n:K2_SetActorLocation(na, false, {}, true) end) end
             return true
         end)
-        flash(a); flash(b)
-        mark(n, "Swap Places", 1.5)
         wlog("P%d swapped places with %s", i, OK.nameOf(n))
     end
 
@@ -7826,7 +7874,9 @@ end)()
                             -- second cry when they drop unless asked for)
                             state.ballCried = state.ballCried or {}
                             local ck = OK.keyOf(t)
-                            if os.clock() - (state.ballCried[ck] or -100) > (CFG.BALL_LIGHTNING_CRY_GAP or 20) then
+                            -- (and one cry at a time across everyone: a chain of four made a wall of screams)
+                            if os.clock() - (state.ballCried[ck] or -100) > (CFG.BALL_LIGHTNING_CRY_GAP or 20) and os.clock() - (state.ballCryAny or -100) > (CFG.BALL_LIGHTNING_CRY_EVERY or 4) and CFG.BALL_LIGHTNING_CRY ~= false then
+                                state.ballCryAny = os.clock()
                                 state.ballCried[ck] = os.clock()
                                 pcall(playSound, VO, locOf(t), 1.0)
                                 if CFG.BALL_LIGHTNING_END_CRY == true then
@@ -7876,7 +7926,9 @@ end)()
     OK.addTickJob("callSaucerPad", 0.05, function()
         if CFG.CALL_SAUCER_PAD == false then return end
         for i, pc in ipairs(controllers()) do
+            -- (only with LB held - the wheel up - too: L3 + R3 alone went off while using the sticks)
             local both = kbDown(pc, "Gamepad_LeftThumbstick") and kbDown(pc, "Gamepad_RightThumbstick") and not kbDown(pc, "Gamepad_Special_Left")
+                and (CFG.CALL_SAUCER_NEEDS_LB == false or kbDown(pc, "Gamepad_LeftShoulder") or callHeld[i] ~= nil)
             local pawn = getPawn(pc)
             if both then
                 callHeld[i] = callHeld[i] or os.clock()
@@ -9174,24 +9226,38 @@ end)()
         -- went down round Crypto's feet: the game's shockwave ring mesh instead, which can be
         -- stood up facing along the line, each one growing as it goes)
         local mesh = gameAsset(CFG.MIND_RING_MESH or "/Game/VFX/Meshes/Misc/SM_ShockWave.SM_ShockWave")
-        local smCls = StaticFindObject("/Script/Engine.StaticMeshActor")
-        if not (mesh and valid(smCls)) then return false end
+        if not mesh then return false end
+        col = col or { R = 0.4, G = 0.9, B = 1, A = 1 }
         local N = CFG.MIND_RING_COUNT or 6
         local t0, k = os.clock(), 0
         local nextAt = 0
         local live = {}
+        -- (the chain's TEST rows work on the rings too: thickness = how thin, bend = how much
+        -- they wobble out of round, wave speed = how fast)
+        local thin = CFG.MIND_CHAIN_THIN or 0.4
+        local wob = (CFG.MIND_RING_WOBBLE or 0.18) * math.min(2, (CFG.MIND_CHAIN_BEND or 0.15) / 0.15)
+        local wsp = (CFG.MIND_RING_WOBBLE_SPEED or 9) * ((CFG.MIND_CHAIN_SPEED or 0.35) / 0.35)
         addJob("mindRings", function()
             local now = os.clock()
-            -- each ring grows for a moment, then goes
+            -- each ring grows for a moment, wobbling like a smoke ring, then goes
             for j = #live, 1, -1 do
                 local r = live[j]
                 local age = now - r.t
-                if age > (CFG.MIND_RING_LIFE or 0.4) or not valid(r.a) then
+                if age > (CFG.MIND_RING_LIFE or 0.45) or not valid(r.a) then
                     if valid(r.a) then pcall(function() r.a:K2_DestroyActor() end) end
                     table.remove(live, j)
                 else
                     local g = r.s * (1 + age * (CFG.MIND_RING_GROW or 2.0))
-                    pcall(function() r.a:SetActorScale3D({ X = g, Y = g, Z = g * 0.5 }) end)
+                    local wx = 1 + wob * math.sin(age * wsp + r.ph)
+                    local wy = 1 + wob * math.cos(age * wsp * 1.3 + r.ph)
+                    pcall(function() r.a:SetActorScale3D({ X = g * wx, Y = g * wy, Z = g * thin }) end)
+                    pcall(function()
+                        local d = wob * 25 * math.sin(age * wsp * 0.7 + r.ph)
+                        r.a:K2_SetActorLocation({ X = r.p.X + r.side.X * d, Y = r.p.Y + r.side.Y * d, Z = r.p.Z + d * 0.6 }, false, {}, true)
+                        r.a:K2_SetActorRotation({ Pitch = r.rot.Pitch + wob * 20 * math.sin(age * wsp * 0.9 + r.ph), Yaw = r.rot.Yaw, Roll = r.rot.Roll + wob * 20 * math.cos(age * wsp * 0.8 + r.ph) }, false)
+                    end)
+                    -- (fading as it goes)
+                    if state.sphereOpacity then pcall(state.sphereOpacity, r.a, (CFG.MIND_CHAIN_OPACITY or 0.6) * (1 - age / (CFG.MIND_RING_LIFE or 0.45))) end
                 end
             end
             local ending = not (valid(pawn) and valid(n)) or now - t0 > secs
@@ -9208,30 +9274,24 @@ end)()
             local f = k / N
             local p0 = { X = a.X + (b.X - a.X) * f, Y = a.Y + (b.Y - a.Y) * f, Z = a.Z + (b.Z - a.Z) * f }
             local dx, dy, dz = b.X - a.X, b.Y - a.Y, b.Z - a.Z
+            local hl = math.max(1, math.sqrt(dx * dx + dy * dy))
             -- (its flat face turned to face along the line: its up axis along the line)
-            local rot = { Pitch = math.deg(math.atan(dz, math.sqrt(dx * dx + dy * dy))) - 90, Yaw = math.deg(math.atan(dy, dx)), Roll = 0 }
+            local rot = { Pitch = math.deg(math.atan(dz, hl)) - 90, Yaw = math.deg(math.atan(dy, dx)), Roll = 0 }
             local sc = (CFG.MIND_RING_SMALL or 0.12) + ((CFG.MIND_RING_BIG or 0.45) - (CFG.MIND_RING_SMALL or 0.12)) * f
-            local ra = nil
-            pcall(function() ra = OK.getWorld():SpawnActor(smCls, p0, rot) end)
+            -- (in the power's colour: the hologram look the glowing spheres use, on the ring
+            -- mesh - its own material was the grey grid)
+            local ra = spawnSphere(p0, sc, { R = col.R, G = col.G, B = col.B, A = 1, op = CFG.MIND_CHAIN_OPACITY or 0.6, glow = CFG.MIND_CHAIN_GLOW or 6, lines = 0.3 }, true)
             if valid(ra) then
                 pcall(function()
                     local c = ra.StaticMeshComponent
-                    c:SetMobility(2)
+                    local m0 = c:GetMaterial(0)
                     c:SetStaticMesh(mesh)
-                    c:SetCollisionEnabled(0)
+                    if valid(m0) then c:SetMaterial(0, m0) end
                     c:SetCastShadow(false)
                     ra:K2_SetActorRotation(rot, false)
-                    ra:SetActorScale3D({ X = sc, Y = sc, Z = sc * 0.5 })
+                    ra:SetActorScale3D({ X = sc, Y = sc, Z = sc * thin })
                 end)
-                live[#live + 1] = { a = ra, t = now, s = sc }
-                if not state.ringMatLogged then
-                    state.ringMatLogged = true
-                    local mn = "?"
-                    pcall(function() mn = OK.shortName(ra.StaticMeshComponent:GetMaterial(0)) end)
-                    local ext = "?"
-                    pcall(function() local e = mesh:GetBounds().BoxExtent; ext = string.format("%.0f x %.0f x %.0f", e.X, e.Y, e.Z) end)
-                    wlog("Mind link: ring mesh %s (half-size %s), material %s", OK.shortName(mesh) or "?", ext, mn)
-                end
+                live[#live + 1] = { a = ra, t = now, s = sc, p = p0, rot = rot, ph = math.random() * 6.28, side = { X = -dy / hl, Y = dx / hl } }
             end
             return true
         end, function()
