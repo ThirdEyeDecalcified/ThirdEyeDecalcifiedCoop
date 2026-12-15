@@ -241,36 +241,7 @@ state.abductoBeam = function(i, pc, pawn)
     return true
 end
 
--- a crop circle burnt where the beam stood: rings and a cross of smouldering flames that die
--- down after a while
-local function cropCircle(at, R)
-    if CFG.ABDUCTO_CROP_CIRCLE == false or not state.playFx then return end
-    local FX = CFG.CROP_CIRCLE_FX or "/Game/VFX/PFX/Gameplay/Weapons/Mech/PFX_ArmquistRemainingFlames.PFX_ArmquistRemainingFlames"
-    local pts = {}
-    for _, ring in ipairs({ { 1.0, 18 }, { 0.62, 11 }, { 0.25, 5 } }) do
-        for k = 1, ring[2] do
-            local an = k / ring[2] * math.pi * 2
-            pts[#pts + 1] = { math.cos(an) * R * ring[1], math.sin(an) * R * ring[1] }
-        end
-    end
-    for _, d in ipairs({ { 1, 0 }, { 0, 1 } }) do
-        for t = -2, 2 do if t ~= 0 then pts[#pts + 1] = { d[1] * R * t * 0.42, d[2] * R * t * 0.42 } end end
-    end
-    local flames = {}
-    for _, p in ipairs(pts) do
-        local okF, c = pcall(state.playFx, FX, { X = at.X + p[1], Y = at.Y + p[2], Z = at.Z - 70 }, CFG.CROP_CIRCLE_SCALE or 0.3)
-        if okF and c then flames[#flames + 1] = c end
-    end
-    OK.later(CFG.CROP_CIRCLE_SECONDS or 8, "cropCircle" .. tostring(at.X), function()
-        for _, c in ipairs(flames) do pcall(function() c:DeactivateSystem() end) end
-        OK.later(2.5, "cropCircleGone" .. tostring(at.X), function()
-            for _, c in ipairs(flames) do pcall(function() c:K2_DestroyComponent(c) end) end
-        end)
-    end)
-    plog("Abducto-Beam: crop circle burnt (%d flames)", #flames)
-end
 local function beamEnd(b)
-    pcall(cropCircle, b.at, CFG.CROP_CIRCLE_RADIUS or 420)
     if valid(b.actor) then pcall(function() if b.real then b.actor:StopBeam() end end); pcall(function() b.actor:K2_DestroyActor() end) end
     for _, a in ipairs(b.glow or {}) do if valid(a) then pcall(function() a:K2_DestroyActor() end) end end
     if b.snd then pcall(function() b.snd:Stop() end) end

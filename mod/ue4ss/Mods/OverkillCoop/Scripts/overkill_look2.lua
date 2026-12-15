@@ -208,32 +208,9 @@ local function skyBack()
     sky.mids = {}
 end
 
-local function skyFog(on)
-    -- the map's height fog paints the sky dome's lower half a flat haze (the picture only
-    -- showed overhead): while a picture is up the fog stops short of the dome
-    -- (off unless asked for: the haze seen was the Fog row turned up to x10, not the
-    -- picture; at the game's own fog the picture reaches the horizon)
-    if CFG.SKY_PICTURE_FOG_CUTOFF ~= true then return end
-    sky.fogWas = sky.fogWas or {}
-    for _, f in ipairs(FindAllOf("ExponentialHeightFogComponent") or {}) do
-        if valid(f) then
-            local k = OK.keyOf(f)
-            if on then
-                if sky.fogWas[k] == nil then local okR, v = pcall(function() return f.FogCutoffDistance end); sky.fogWas[k] = okR and v or 0 end
-                pcall(function() f.FogCutoffDistance = CFG.SKY_PICTURE_FOG_CUT or 150000 end)
-                pcall(function() f:MarkRenderStateDirty() end)
-            elseif sky.fogWas[k] ~= nil then
-                pcall(function() f.FogCutoffDistance = sky.fogWas[k] end)
-                pcall(function() f:MarkRenderStateDirty() end)
-            end
-        end
-    end
-    if not on then sky.fogWas = {} end
-end
 local function skyApply()
     skyBack()
     sky.shown = sky.mode
-    pcall(skyFog, sky.mode ~= "Game's own")
     if sky.mode == "Game's own" then llog("sky picture: the game's own sky") return end
     local tex = loadPicture(sky.mode)
     if not tex then return end
@@ -374,8 +351,11 @@ OK.addTickJob("skyPicture", 0.1, function()
 end)
 
 OK.onWorldChange(function()
-    sky.changed, sky.hidden, sky.made, sky.mids, sky.fogWas = {}, {}, nil, {}, {}
+    sky.changed, sky.hidden, sky.made, sky.mids = {}, {}, nil, {}
     sky.tex = {}
     scanSkies()
-    if sky.mode ~= "Game's own" then OK.later(4, "skyPicAgain", function() pcall(skyApply) end) end
+    -- (a picture belongs to the map it was put up in: it came along to the mothership and
+    -- into the next mission. A new map starts with its own sky)
+    if sky.mode ~= "Game's own" then llog("sky picture %s left behind with the old map", sky.mode) end
+    sky.mode, sky.shown, sky.pendingAt = "Game's own", nil, nil
 end)

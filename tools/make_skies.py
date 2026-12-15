@@ -11,7 +11,11 @@ import math, os, sys
 import numpy as np
 import cv2
 
-W, H = 2048, 1024   # (4096 x 2048 loaded slowly and the game went down after a few)
+# Drawn as a whole sphere 4096 x 4096, then only the top half is kept (4096 x 2048): the
+# game's sky dome lays the whole picture from straight up down to the horizon, so a normal
+# panorama's horizon landed half way up the sky and its ground filled the rest (seen with the
+# Calibration_Grid picture). Saved mirrored left-right too: the dome is seen from inside.
+W, H = 4096, 4096
 RNG = np.random.default_rng(1956)
 
 # ---------------------------------------------------------------- directions of every pixel
@@ -391,18 +395,6 @@ def sky_storm():
     rim = np.array([0.35, 0.38, 0.42], np.float32)
     shade = lerp(rim, dark, smooth(cl2, 0.4, 0.9)[..., None])
     img = lerp(img, shade, dens[..., None] * 0.95)
-    # lightning in the clouds: a few bolts and their glow
-    canvas = np.zeros((1024, 1024, 4), np.float32)
-    for k, (x0, y0, L) in enumerate([(380, 120, 760), (680, 240, 560)]):
-        lightning_bolt(canvas, x0, y0, L, 77 + k, 2)
-    glow = cv2.GaussianBlur(canvas, (0, 0), 10) * 2.5 + cv2.GaussianBlur(canvas, (0, 0), 40) * 2.0
-    bolt = np.clip(canvas * 0.8 + glow, 0, 3)
-    bolt[..., :3] *= np.array([0.8, 0.85, 1.0])
-    bolt[..., 3] = np.clip(bolt[..., 3], 0, 1)
-    img = gnomonic_paste(img, bolt, 110, 14, 50)
-    # the flash lighting the cloud undersides around it
-    flash = np.exp(-(ang_to(110, 20) / 0.45) ** 2) * 0.35 * dens
-    img = img + flash[..., None] * np.array([0.7, 0.75, 1.0])
     return below_horizon(img, (0.03, 0.03, 0.035))
 
 
@@ -455,15 +447,12 @@ def sky_twin_moons():
     img = sky_gradient([(-5, col(10, 20, 20)), (0, col(30, 90, 90)), (15, col(20, 50, 70)), (90, col(5, 8, 25))])
     img = stars(img, 12000, band=2.2, seed=81, mag=1.1)
     img = milky_way(img, 2.2, 0.22, 82)
-    img = gnomonic_paste(img, moon_canvas(1024, (0.75, 1.0, 0.85), 1.0, 83), 140, 42, 20)
-    img = gnomonic_paste(img, moon_canvas(1024, (0.85, 0.7, 1.0), 0.55, 84), 175, 24, 9)
     return below_horizon(img, (0.015, 0.02, 0.02))
 
 
 def sky_pulp_planet():
     img = sky_gradient([(-5, col(30, 10, 40)), (0, col(255, 120, 90)), (8, col(180, 60, 120)), (30, col(70, 30, 110)), (90, col(15, 10, 40))])
     img = stars(img, 8000, seed=91, mag=0.9)
-    img = gnomonic_paste(img, ringed_planet_canvas(2048), 330, 30, 60)
     img = gnomonic_paste(img, moon_canvas(1024, (0.9, 0.9, 1.0), 0.4, 92), 60, 50, 7)
     return below_horizon(img, (0.04, 0.02, 0.04))
 
@@ -504,6 +493,140 @@ def sky_furon_nebula():
     return below_horizon(img, (0.01, 0.005, 0.02))
 
 
+def thunderhead_canvas(seed, cw=2400, ch=1200, light=(-0.7, -0.55), base_col=(0.36, 0.3, 0.4),
+                       lit_col=(1.0, 0.66, 0.48), anvil_dir=1):
+    """a cumulonimbus: a density field built from many soft blobs (a broad billowing tower, a
+    flat anvil blown out to one side at the top), lit from its own bumps so the lumps catch the
+    light on one side, rain under its base. RGBA float on a cw x ch canvas, foot at the bottom"""
+    rng = np.random.default_rng(seed)
+    S = 4                                          # (the density is built at a quarter size)
+    w2, h2 = cw // S, ch // S
+    yy, xx = np.mgrid[0:h2, 0:w2].astype(np.float32)
+    D = np.zeros((h2, w2), np.float32)
+    cx0, foot, top = w2 * 0.5, h2 * 0.98, h2 * 0.14
+
+    def blob(x, y, r, sq=1.0, wgt=1.0):
+        x0, x1 = int(max(0, x - 3 * r)), int(min(w2, x + 3 * r))
+        y0, y1 = int(max(0, y - 3 * r * sq)), int(min(h2, y + 3 * r * sq))
+        if x1 <= x0 or y1 <= y0:
+            return
+        dx = (xx[y0:y1, x0:x1] - x) / r
+        dy = (yy[y0:y1, x0:x1] - y) / (r * sq)
+        D[y0:y1, x0:x1] += np.exp(-(dx * dx + dy * dy) * 1.6) * wgt
+
+    for k in range(900):                           # the tower
+        t = rng.random() ** 0.9
+        y = foot - t * (foot - top)
+        half = w2 * (0.2 - 0.08 * t)
+        x = cx0 + rng.normal(0, 0.42) * half + math.sin(t * 4 + seed) * w2 * 0.025
+        r = w2 * (0.04 - 0.018 * t) * (0.5 + rng.random())
+        blob(x, y, r, 1.0, 0.55)
+    for k in range(260):                           # the domed top
+        a = rng.random() * math.pi
+        rr = rng.random() ** 0.5
+        blob(cx0 + math.cos(a) * w2 * 0.13 * rr, top + h2 * 0.03 - math.sin(a) * h2 * 0.07 * rr, w2 * 0.022 * (0.5 + rng.random()), 1.0, 0.6)
+    for k in range(700):                           # the anvil: a thin sheet, longer downwind
+        s_ = rng.random() ** 0.8
+        side = anvil_dir if rng.random() < 0.8 else -anvil_dir
+        reach = 0.44 if side == anvil_dir else 0.16
+        x = cx0 + side * s_ * w2 * reach
+        y = top + rng.normal(0, h2 * 0.018) + s_ * h2 * 0.015
+        blob(x, y, w2 * 0.03 * (1 - 0.55 * s_) * (0.5 + rng.random()), 0.32, 0.5 * (1 - 0.5 * s_))
+    D = cv2.GaussianBlur(D, (0, 0), 0.8)
+    n = cv2.resize(tile_noise(512, 7, 10, 0.55, seed + 3), (w2, h2))
+    D = D * (0.75 + 0.5 * n)
+    alpha = smooth(D, 0.18, 0.55)
+    # light: from the slope of the (blurred) density, as though it were a lumpy surface
+    Db = cv2.GaussianBlur(D, (0, 0), 2.0)
+    gy, gx = np.gradient(Db)
+    lx, ly = light
+    ln = math.hypot(lx, ly) or 1
+    bump = np.clip(0.5 - (gx * lx + gy * ly) / ln * 3.0, 0, 1)
+    height = np.clip((foot - yy) / (foot - top), 0, 1)
+    # the whole cloud brighter toward the light's side and toward the top, the lumps adding
+    # a softer light-and-shade on top of that
+    sidew = np.clip(0.5 + (xx - cx0) / (w2 * 0.35) * (lx / ln) * 0.5, 0, 1)
+    lam = (0.25 + 0.75 * height) * (0.45 + 0.55 * sidew) * (0.55 + 0.6 * bump)
+    base_c, lit_c = np.array(base_col, np.float32), np.array(lit_col, np.float32)
+    rgb = lerp(base_c, lit_c, np.clip(lam, 0, 1)[..., None])
+    rgb = rgb * (0.9 + 0.2 * n)[..., None]
+    # rain hanging under the base, streaked
+    streak = cv2.resize(tile_noise(512, 5, 64, 0.5, seed + 4), (w2, h2))
+    rain = smooth(w2 * 0.15 - np.abs(xx - cx0), 0, w2 * 0.06) * smooth(yy, foot - h2 * 0.14, foot) * (0.35 + 0.45 * streak)
+    rgb = lerp(rgb, base_c * 0.85, (rain * (1 - alpha))[..., None])
+    alpha = np.maximum(alpha, rain * 0.65)
+    rgba = np.dstack([rgb, alpha])
+    return cv2.resize(rgba, (cw, ch), interpolation=cv2.INTER_CUBIC).clip(0, 3)
+
+
+def paste_thunderhead(img, az, height_deg, seed, light=(-0.7, -0.55), anvil_dir=1, **kw):
+    """a thunderhead standing on the horizon at an azimuth, its top height_deg above it"""
+    can = thunderhead_canvas(seed, light=light, anvil_dir=anvil_dir, **kw)
+    ch, cw = can.shape[:2]
+    # the canvas (2:1) centred so its bottom edge sits on the horizon
+    fov = height_deg * 2.0 * 1.04
+    el_c = height_deg / 2.0 * 0.97
+    out = gnomonic_paste(img, can, az, el_c, fov)
+    # haze: the cloud's foot fades into the horizon colour
+    hz = img[H // 2 - 30:H // 2 - 2].mean(0, keepdims=True)
+    fade = (1 - smooth(np.degrees(EL), 0, height_deg * 0.3))[..., None] * 0.5
+    diff = np.abs(out - img).sum(-1, keepdims=True) > 1e-4
+    return np.where(diff, lerp(out, np.repeat(hz, H, 0), fade), out)
+
+
+def sky_distant_storm_dusk():
+    """clear overhead at dusk, thunderstorms standing far off round the horizon"""
+    img = sky_gradient([(-5, col(40, 30, 40)), (0, col(250, 150, 95)), (6, col(220, 120, 110)), (18, col(120, 100, 150)),
+                        (45, col(50, 60, 120)), (90, col(20, 28, 70))])
+    img = stars(img, 3000, seed=121, mag=0.4)
+    img = sun_disc(img, 265, 2, 1.3, (1.0, 0.7, 0.4), 0.7, 9, 8)
+    img = paste_thunderhead(img, 70, 26, 122, light=(-0.8, -0.45), anvil_dir=1)
+    img = paste_thunderhead(img, 150, 16, 123, light=(-0.8, -0.4), anvil_dir=1)
+    img = paste_thunderhead(img, 215, 10, 124, light=(0.8, -0.4), anvil_dir=-1)
+    return below_horizon(img, (0.05, 0.035, 0.04))
+
+
+def sky_storm_front():
+    """a dark shelf of storm cloud rolling in from one side, the other side still clear"""
+    img = sky_gradient([(-5, col(40, 45, 40)), (0, col(190, 200, 190)), (10, col(150, 175, 200)), (40, col(90, 130, 190)), (90, col(60, 100, 170))])
+    tex = tile_noise(1024, 9, 3, 0.6, 131)
+    cl, d = cloud_plane(tex, 300, 0.7)
+    # the storm's half of the sky, its edge ragged
+    edge = sample(tile_noise(1024, 6, 4, 0.5, 133), AZ / (2 * np.pi) * 2048, np.degrees(EL) * 12)
+    front = smooth(np.cos(AZ - math.radians(20)) + (edge - 0.5) * 0.9 + (cl - 0.5) * 0.5, -0.4, 0.5)
+    dens = np.clip(smooth(cl, 0.25, 0.75) * 0.6 + 0.45, 0, 1) * front
+    dark = lerp(np.array([0.1, 0.12, 0.14], np.float32), np.array([0.28, 0.32, 0.34], np.float32), smooth(cl, 0.3, 0.9)[..., None])
+    img = lerp(img, dark, dens[..., None] * 0.95)
+    # the shelf: a lighter lip low down along the storm's leading edge
+    eld = np.degrees(EL)
+    lip = np.exp(-((eld - 7) / 2.5) ** 2) * front * (0.6 + 0.4 * cl)
+    img = lerp(img, np.array([0.55, 0.6, 0.62], np.float32), lip[..., None] * 0.6)
+    # rain under it, greyed toward the horizon
+    rain = smooth(6 - eld, 0, 5) * front * (eld > -0.5)
+    img = lerp(img, np.array([0.3, 0.33, 0.36], np.float32), rain[..., None] * 0.7)
+    # fair-weather clouds on the clear side
+    tex2 = tile_noise(1024, 8, 5, 0.5, 132)
+    cl2, _ = cloud_plane(tex2, 400, 1.2)
+    fair = smooth(cl2, 0.62, 0.8) * (1 - front) * smooth(eld, 1, 6)
+    img = lerp(img, np.array([0.95, 0.96, 0.98], np.float32), fair[..., None] * 0.85)
+    return below_horizon(img, (0.04, 0.05, 0.04))
+
+
+def sky_gathering_storm():
+    """low grey overcast, darker banks of storm cloud and rain curtains far off all round"""
+    img = sky_gradient([(-5, col(30, 32, 34)), (0, col(120, 125, 130)), (15, col(85, 90, 98)), (90, col(55, 60, 70))])
+    tex = tile_noise(1024, 9, 4, 0.6, 141)
+    cl, d = cloud_plane(tex, 350, 0.8)
+    img = lerp(img, lerp(np.array([0.18, 0.19, 0.21], np.float32), np.array([0.42, 0.44, 0.47], np.float32), cl[..., None]), 0.85)
+    eld = np.degrees(EL)
+    n = tile_noise(1024, 6, 8, 0.5, 142)
+    x = np.degrees(AZ) / 360 * 4096
+    curtains = smooth(sample(n, x * 0.5, np.zeros_like(x)), 0.55, 0.75) * smooth(9 - eld, 0, 7) * (eld > -0.5)
+    streak = sample(tile_noise(1024, 5, 48, 0.5, 143), x * 0.3, eld * 2)
+    img = lerp(img, np.array([0.2, 0.22, 0.25], np.float32), (curtains * (0.6 + 0.4 * streak))[..., None] * 0.8)
+    return below_horizon(img, (0.04, 0.04, 0.045))
+
+
 def sky_calibration():
     """for checking how the sky's own sphere lays a picture: labelled lines every 30 degrees"""
     img = sky_gradient([(-90, col(60, 20, 20)), (0, col(40, 40, 40)), (90, col(20, 30, 70))])
@@ -534,6 +657,9 @@ SKIES = {
     "Winter_Overcast": (sky_winter, 1.0),
     "Autumn_Afternoon": (sky_autumn, 1.0),
     "Furon_Nebula": (sky_furon_nebula, 1.1),
+    "Distant_Storm_Dusk": (sky_distant_storm_dusk, 1.05),
+    "Storm_Front": (sky_storm_front, 1.0),
+    "Gathering_Storm": (sky_gathering_storm, 1.0),
     "Calibration_Grid": (sky_calibration, None),
 }
 
@@ -546,5 +672,7 @@ if __name__ == "__main__":
         img = fn()
         if exp is not None:
             img = tonemap(img, exp)
-        dither_save(np.clip(img, 0, 1), os.path.join(out, name + ".png"))
+        # (the top half only, mirrored: see W, H above)
+        img = np.ascontiguousarray(np.clip(img, 0, 1)[: H // 2, ::-1])
+        dither_save(img, os.path.join(out, name + ".png"))
         print("made", name)
