@@ -365,6 +365,41 @@ local function setGravity(actor, on)
     pcall(function() actor.Mesh:SetEnableGravity(on) end)
     pcall(function() actor.CharacterMovement.GravityScale = on and 1.0 or 0.0 end)
 end
+-- TEST: knock players down 10 s after it's picked, to test reviving and the game over screen
+-- (god mode is switched off for it). Their shield is emptied, which the mod's downed system
+-- turns into "down"; anyone it didn't down has their health emptied too.
+do
+    local KILL = { pick = "Off" }
+    local function killPlayer(slot)
+        local pc = (slot == 1) and OK.player1Controller() or (slot == 2 and state.p2) or (state.extraPlayers and state.extraPlayers[slot])
+        local pawn = nil
+        if valid(pc) then pcall(function() pawn = pc.Pawn end) end
+        if not valid(pawn) then return false end
+        pcall(function() OK.setRatio(OK.stat(pawn, "m_pShieldStat"), 0.0) end)
+        OK.later(0.6, "testKill" .. slot, function()
+            if state.dsIsDown and state.dsIsDown(slot) then return end
+            if valid(pawn) then pcall(function() OK.setRatio(OK.stat(pawn, "m_pHealthStat"), 0.0) end) end
+        end)
+        return true
+    end
+    add({ key = "x_testkill", page = 3, label = "TEST  Knock players down 10 s from now (revives, game over)", options = { "Off", "All players", "Player 1", "Player 2", "Player 3", "Player 4" },
+        get = function() return KILL.pick end,
+        set = function(v)
+            KILL.pick = v
+            if v == "Off" then return end
+            if state.trGod and state.trGod ~= "Off" then log("Trainer: test knock-down switches god mode off (was %s)", tostring(state.trGod)); state.trGod = "Off" end
+            if state.toast then pcall(state.toast, "TEST: " .. v .. " go down in 10 s", 3) end
+            log("Trainer: test knock-down of %s in 10 s", v)
+            OK.later(10, "testKillAll", function()
+                local n = 0
+                for slot = 1, 4 do
+                    if v == "All players" or v == ("Player " .. slot) then if killPlayer(slot) then n = n + 1 end end
+                end
+                log("Trainer: test knock-down: %d player(s) knocked down", n)
+                KILL.pick = "Off"
+            end)
+        end })
+end
 add({ key = "x_pkfloat", page = 3, label = "TEST  PK: thrown things float, weightless, for 10 s", options = { "Off", "On" },
     get = function() return state.trPkFloat or "Off" end,
     set = function(v) state.trPkFloat = v; pkFloat = v == "On"; log("Trainer: PK float %s", v) end,

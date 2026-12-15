@@ -1184,8 +1184,11 @@ OK.addTickJob("puppet", 0.0, function()
                     pp.cruise = not pp.cruise
                     if pp.cruise then
                         pp.aiUntil = nil
-                        brain(n, true)
-                        pp.cruiseAt = 0
+                        -- (their own fighting routine just stood there - the people you're after
+                        -- are on their own side: the mod drives them instead. CFG.PUPPET_CRUISE_AI
+                        -- = true: their routine as before)
+                        if CFG.PUPPET_CRUISE_AI == true then brain(n, true) end
+                        pp.cruiseAt, pp.cruiseTarget = 0, nil
                     else
                         brain(n, false)
                         pcall(function() local c = n:GetController(); c:StopMovement(); c:K2_ClearFocus() end)
@@ -1199,8 +1202,9 @@ OK.addTickJob("puppet", 0.0, function()
                 local yTap = (not yOn) and pp.yWas and not pp.yDone
                 pp.yWas = yOn
                 -- (cruising: their target is the nearest of your enemies, picked again every 2 s)
-                if pp.cruise and now >= (pp.cruiseAt or 0) then
+                if pp.cruise and (now >= (pp.cruiseAt or 0) or not valid(pp.cruiseTarget) or (state.deadChar and state.deadChar(pp.cruiseTarget))) then
                     pp.cruiseAt = now + 2
+                    pp.cruiseTarget = nil
                     local me = locOf(n)
                     local best, bd = nil, (CFG.PUPPET_CRUISE_RANGE or 6000) ^ 2
                     for _, m in ipairs(me and state.wheelNpcs and state.wheelNpcs() or {}) do
@@ -1222,7 +1226,33 @@ OK.addTickJob("puppet", 0.0, function()
                             bb:SetValueAsObject(FName("SelfActor"), n)
                         end)
                         pcall(function() n:SetCurrentTarget(best) end)
+                        pp.cruiseTarget = best
                         if pp.cruiseLast ~= OK.keyOf(best) then pp.cruiseLast = OK.keyOf(best); plog("P%d cruising: after %s", i, short(best)) end
+                    end
+                end
+                -- cruising: walk to within range of the target, face it and fire their gun at it
+                if pp.cruise and CFG.PUPPET_CRUISE_AI ~= true and valid(pp.cruiseTarget) then
+                    local t, me = pp.cruiseTarget, locOf(n)
+                    local tl = locOf(t)
+                    if me and tl then
+                        local dx, dy = tl.X - me.X, tl.Y - me.Y
+                        local d = math.max(1, math.sqrt(dx * dx + dy * dy))
+                        local keep = CFG.PUPPET_CRUISE_KEEP or 1100
+                        if d > keep then pcall(function() n:AddMovementInput({ X = dx / d, Y = dy / d, Z = 0 }, 1.0, true) end) end
+                        pcall(function()
+                            local r = n:K2_GetActorRotation()
+                            local want = math.deg(math.atan(dy, dx))
+                            local dyaw = ((want - r.Yaw + 540) % 360) - 180
+                            n:K2_SetActorRotation({ Pitch = 0, Yaw = r.Yaw + dyaw * math.min(1, dt * 8), Roll = 0 }, false)
+                        end)
+                        local g = pp.guns and pp.guns[pp.gi]
+                        if g and state.shootAt and d < (CFG.PUPPET_CRUISE_FIRE_RANGE or 4000) and now >= (pp.cruiseShotAt or 0) then
+                            pp.cruiseShotAt = now + (CFG.PUPPET_CRUISE_GAP or 0.45) + math.random() * 0.4
+                            local from = { X = me.X + dx / d * ((pp.r or 40) + 60), Y = me.Y + dy / d * ((pp.r or 40) + 60), Z = me.Z + 50 }
+                            local okS, fired = pcall(state.shootAt, g.name, from, { X = tl.X, Y = tl.Y, Z = tl.Z + 30 }, isBoss(n) and n or pawn, g.actor, t)
+                            if okS and fired and valid(g.actor) then pcall(function() g.actor:OnWeaponFire(FName(CFG.PUPPET_MUZZLE or "Muzzle")) end) end
+                            if not pp.cruiseShotLogged then pp.cruiseShotLogged = true; plog("P%d cruising: firing %s at them (%s)", i, g.name, okS and (fired and "shot out" or "nothing came out") or tostring(fired)) end
+                        end
                     end
                 end
                 if yTap and state.wheelGoLimp then
