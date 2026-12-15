@@ -1328,3 +1328,197 @@ pcall(function()
         state.spiderToggle(i, pawn)
     end
 end)
+
+------------------------------------------------------------------------------------------
+-- Brain Drain: a little brain-ripping drone, one of the gadgets packed in Crypto's jetpack.
+-- It pops out of his back, hunts down the nearest people, rips their brains out (the game's
+-- own brain-extract death), flies each brain back to him for a burst of concentration and
+-- drops it at his feet as a DNA brain, and keeps going until his concentration is full; then
+-- it tucks itself back into the jetpack. LT again calls it home early.
+------------------------------------------------------------------------------------------
+;(function()
+    local BD = { drones = {} }
+    local A = {
+        dmg = "/Game/Blueprints/MentalAbilities/BP_DamageType_ExtractBrain.BP_DamageType_ExtractBrain_C",
+        dna = "/Game/Blueprints/Items/Pickups_Generic/BP_ItemDNABrain.BP_ItemDNABrain_C",
+        sStart = "/Game/Audio/Cues/Ability/s_ability_ufo_brainextract_start_cue.s_ability_ufo_brainextract_start_cue",
+        sDone = "/Game/Audio/Cues/Ability/s_ability_ufo_brainextract_done_cue.s_ability_ufo_brainextract_done_cue",
+        fxRip = "/Game/VFX/PFX/Gameplay/MentalAbilities/BrainExtract/PFX_BrainExtract_ripple_chargeUp.PFX_BrainExtract_ripple_chargeUp",
+        fxPop = "/Game/VFX/PFX/Gameplay/MentalAbilities/BrainExtract/PFX_BrainExtractPSI_Explode.PFX_BrainExtractPSI_Explode",
+    }
+    if state.bankAdd then for _, p in pairs(A) do pcall(state.bankAdd, p) end end
+    local function wx() return state.wx or {} end
+    local function obj(p) local o = StaticFindObject(p); if not valid(o) then pcall(function() LoadAsset(p) end); o = StaticFindObject(p) end; return valid(o) and o or nil end
+    local function sound(p, at) if state.playSound then pcall(state.playSound, p, at, CFG.BRAIN_DRONE_VOLUME or 0.8) end end
+    local function fx(p, at, s) if state.playFx then local ok, c = pcall(state.playFx, p, at, s or 1); return ok and c or nil end end
+    local function d3(a, b) local x, y, z = a.X - b.X, a.Y - b.Y, a.Z - b.Z; return math.sqrt(x * x + y * y + z * z) end
+    local function headOf(n)
+        local l = nil
+        pcall(function() local v = n.Mesh:GetSocketLocation(FName("head")); if v and (v.X ~= 0 or v.Y ~= 0) then l = { X = v.X, Y = v.Y, Z = v.Z } end end)
+        if not l then local b = locOf(n); if b then l = { X = b.X, Y = b.Y, Z = b.Z + 80 } end end
+        return l
+    end
+    local function person(n)
+        if state.isGunPerson then local ok, r = pcall(state.isGunPerson, n); if ok then return r end end
+        local cn = OK.nameOf(n)
+        return cn:find("Human", 1, true) ~= nil and not cn:find("Animal", 1, true)
+    end
+    -- the jetpack's spot: behind and above his shoulders
+    local function packAt(pawn)
+        local l = locOf(pawn)
+        if not l then return nil end
+        local yaw = 0
+        pcall(function() yaw = math.rad(pawn:K2_GetActorRotation().Yaw) end)
+        return { X = l.X - math.cos(yaw) * 45, Y = l.Y - math.sin(yaw) * 45, Z = l.Z + 70 }
+    end
+    local function flyTo(d, to, speed, dt)
+        local dx, dy, dz = to.X - d.at.X, to.Y - d.at.Y, to.Z - d.at.Z
+        local len = math.sqrt(dx * dx + dy * dy + dz * dz)
+        local step = math.min(len, speed * dt)
+        if len > 0.01 then d.at = { X = d.at.X + dx / len * step, Y = d.at.Y + dy / len * step, Z = d.at.Z + dz / len * step } end
+        return len
+    end
+    local function place(d)
+        local bob = math.sin(os.clock() * 7 + d.i) * 8
+        local p = { X = d.at.X, Y = d.at.Y, Z = d.at.Z + bob }
+        if valid(d.body) then pcall(function() d.body:K2_SetActorLocation(p, false, {}, true) end) end
+        if valid(d.eye) then pcall(function() d.eye:K2_SetActorLocation({ X = p.X, Y = p.Y, Z = p.Z + 4 }, false, {}, true) end) end
+        if valid(d.brain) then pcall(function() d.brain:K2_SetActorLocation({ X = p.X, Y = p.Y, Z = p.Z - 30 }, false, {}, true) end) end
+    end
+    local function scale(a, s) if valid(a) then pcall(function() a:SetActorScale3D({ X = s, Y = s, Z = s }) end) end end
+    local function gone(d)
+        for _, a in ipairs({ d.body, d.eye, d.brain }) do if valid(a) then pcall(function() a:K2_DestroyActor() end) end end
+        BD.drones[d.i] = nil
+        plog("P%d Brain Drain: drone back in the jetpack (%d brain%s)", d.i, d.count, d.count == 1 and "" or "s")
+    end
+    local function sphere(at, s, c)
+        local sp = wx().spawnSphere
+        if not sp then return nil end
+        local ok, a = pcall(sp, at, s, c, true)
+        if ok and valid(a) then pcall(state.holoFar, a); return a end
+        return nil
+    end
+    state.brainDrone = function(i, pc, pawn, p)
+        local d = BD.drones[i]
+        if d then d.mode = "home"; plog("P%d Brain Drain: called home", i) return true end
+        if (p.pool or 0) >= 0.999 then plog("P%d Brain Drain: concentration already full - it stays in the jetpack", i) return false end
+        local at = packAt(pawn)
+        if not at then return false end
+        d = { i = i, pc = pc, pawn = pawn, p = p, at = at, mode = "out", t0 = os.clock(), count = 0, claimed = {}, idleSince = nil, lastT = os.clock() }
+        -- the body: a chrome-green ball with a bright eye (the hologram look)
+        d.body = sphere(at, CFG.BRAIN_DRONE_SIZE or 0.22, { R = 0.7, G = 0.9, B = 0.8, op = 0.9, glow = 6, lines = 0.3 })
+        d.eye = sphere(at, (CFG.BRAIN_DRONE_SIZE or 0.22) * 0.45, { R = 0.2, G = 1.0, B = 0.25, op = 1.0, glow = 60, lines = 0 })
+        if not d.body then plog("P%d Brain Drain: the drone couldn't be made", i) return false end
+        BD.drones[i] = d
+        sound(A.sStart, at)
+        fx(A.fxPop, at, 0.5)
+        plog("P%d Brain Drain: drone out of the jetpack (concentration %.0f%%)", i, (p.pool or 0) * 100)
+        return true
+    end
+    OK.addTickJob("brainDrone", 0.03, function()
+        if not next(BD.drones) then return end
+        local now = os.clock()
+        for i, d in pairs(BD.drones) do
+            local dt = math.min(0.1, now - d.lastT)
+            d.lastT = now
+            if not valid(d.pawn) or not valid(d.body) then gone(d)
+            else
+                local pack = packAt(d.pawn) or d.at
+                if d.mode ~= "home" and ((d.p.pool or 0) >= 0.999 or now - d.t0 > (CFG.BRAIN_DRONE_SECONDS or 60)) then d.mode = "home" end
+                if d.mode == "out" then
+                    -- (pops up out of the pack first)
+                    flyTo(d, { X = pack.X, Y = pack.Y, Z = pack.Z + 160 }, 600, dt)
+                    if now - d.t0 > 0.35 then d.mode = "seek" end
+                elseif d.mode == "seek" then
+                    if not (d.target and valid(d.target)) or (state.deadChar and state.deadChar(d.target)) then
+                        d.target = nil
+                        local me, best, bestD = locOf(d.pawn), nil, (CFG.BRAIN_DRONE_RANGE or 3500)
+                        local keys = wx().playerKeys and wx().playerKeys() or {}
+                        for _, n in ipairs(wx().npcList and wx().npcList() or {}) do
+                            local k = valid(n) and keyOf(n)
+                            if k and not keys[k] and not d.claimed[k] and person(n) and not (state.deadChar and state.deadChar(n)) then
+                                local l = locOf(n)
+                                local dd = l and me and d3(l, me)
+                                if dd and dd < bestD then best, bestD = n, dd end
+                            end
+                        end
+                        d.target = best
+                        if best then d.claimed[keyOf(best)] = true; d.idleSince = nil end
+                    end
+                    if d.target then
+                        local h = headOf(d.target)
+                        if h then
+                            local to = { X = h.X, Y = h.Y, Z = h.Z + 45 }
+                            if flyTo(d, to, CFG.BRAIN_DRONE_SPEED or 1800, dt) < 40 then
+                                d.mode, d.ripT = "rip", now
+                                sound(A.sStart, h)
+                                d.ripFx = fx(A.fxRip, h, 0.6)
+                            end
+                        end
+                    else
+                        -- nobody near: it waits by his shoulder a while, then goes home
+                        d.idleSince = d.idleSince or now
+                        flyTo(d, { X = pack.X, Y = pack.Y, Z = pack.Z + 120 }, 1200, dt)
+                        if now - d.idleSince > (CFG.BRAIN_DRONE_IDLE or 8) then plog("P%d Brain Drain: nobody left near", i); d.mode = "home" end
+                    end
+                elseif d.mode == "rip" then
+                    local n = d.target
+                    local h = valid(n) and headOf(n)
+                    if h then d.at = { X = h.X, Y = h.Y, Z = h.Z + 40 + math.sin((now - d.ripT) * 30) * 6 } end
+                    if now - d.ripT > (CFG.BRAIN_DRONE_RIP or 1.1) then
+                        -- the game's own brain-extract death; a plain kill if that isn't taken
+                        local dt_ = obj(A.dmg)
+                        local before = valid(n) and state.deadChar and state.deadChar(n)
+                        if valid(n) and dt_ then pcall(function() OK.getStatics():ApplyDamage(n, 100000, d.pc, d.pawn, dt_) end) end
+                        if valid(n) and state.deadChar and not state.deadChar(n) and wx().kill then pcall(wx().kill, n, d.pawn) end
+                        if valid(n) and wx().goLimp then pcall(wx().goLimp, n) end
+                        if h then fx(A.fxPop, h, 0.6) end
+                        if not BD.loggedRip then BD.loggedRip = true; plog("Brain Drain: brain ripped (brain-extract damage %s, dead before %s)", dt_ and "found" or "not loaded", tostring(before)) end
+                        if valid(d.ripFx) then pcall(function() d.ripFx:DeactivateSystem() end) end
+                        d.brain = sphere(d.at, CFG.BRAIN_DRONE_BRAIN_SIZE or 0.13, { R = 1.0, G = 0.55, B = 0.65, op = 0.95, glow = 12, lines = 0.2 })
+                        d.mode, d.target = "carry", nil
+                    end
+                elseif d.mode == "carry" then
+                    if flyTo(d, { X = pack.X, Y = pack.Y, Z = pack.Z + 60 }, CFG.BRAIN_DRONE_SPEED or 1800, dt) < 70 then
+                        local gain = CFG.BRAIN_DRONE_GAIN or 0.25
+                        d.p.pool = math.min(1, (d.p.pool or 0) + gain)
+                        d.count = d.count + 1
+                        sound(A.sDone, pack)
+                        fx(A.fxPop, pack, 0.35)
+                        if valid(d.brain) then pcall(function() d.brain:K2_DestroyActor() end) end
+                        d.brain = nil
+                        -- and the brain itself, dropped at his feet as the game's DNA brain
+                        if CFG.BRAIN_DRONE_DNA ~= false then
+                            local cls, l = obj(A.dna), locOf(d.pawn)
+                            if cls and l then pcall(function() OK.getWorld():SpawnActor(cls, { X = l.X + 60, Y = l.Y, Z = l.Z - 40 }, { Pitch = 0, Yaw = 0, Roll = 0 }) end) end
+                        end
+                        plog("P%d Brain Drain: brain %d delivered, concentration %.0f%%", i, d.count, d.p.pool * 100)
+                        d.mode = "seek"
+                    end
+                elseif d.mode == "home" then
+                    if valid(d.ripFx) then pcall(function() d.ripFx:DeactivateSystem() end) end
+                    local left = flyTo(d, pack, 1600, dt)
+                    if left < 50 then
+                        d.shrink = (d.shrink or 1) - dt * 4
+                        scale(d.body, (CFG.BRAIN_DRONE_SIZE or 0.22) * math.max(0.05, d.shrink))
+                        scale(d.eye, (CFG.BRAIN_DRONE_SIZE or 0.22) * 0.45 * math.max(0.05, d.shrink))
+                        if d.shrink <= 0 then gone(d) end
+                    end
+                end
+                if BD.drones[i] then place(d) end
+            end
+        end
+    end)
+    OK.onWorldChange(function() BD.drones = {} end)
+    pcall(function()
+        local POW, CST = state.wheelPOWERS, state.wheelCAST
+        if not (POW and CST) or CFG.BRAIN_DRONE == false then return end
+        POW[#POW + 1] = { name = "Brain Drain", cost = "free", ready = true, beta = true, cast = "braindrain",
+            desc = "LT: a brain-ripping drone pops out of your jetpack, rips out the nearest people's brains and brings them to you (concentration and DNA) until your concentration is full, then tucks itself away. LT again: called home." }
+        CST.braindrain = function(i, p, pc, pawn, pressed)
+            if not pressed then return end
+            local ok, err = pcall(state.brainDrone, i, pc, pawn, p)
+            if not ok then plog("P%d Brain Drain failed: %s", i, tostring(err)) end
+        end
+    end)
+end)()

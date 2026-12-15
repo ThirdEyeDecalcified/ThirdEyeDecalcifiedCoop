@@ -4767,11 +4767,52 @@ end
 -- changes, last 12 s, in memory). A snapshot writes it to the log, so a split-second problem
 -- is still caught a few seconds after it happened. Text only: cheap to read.
 state.recBuf = {}
+-- What's around Player 1, written to its own file with each snapshot (dump_nearby_N.txt next
+-- to the game exe): every model, animated body and effect within 25 m, nearest first, with
+-- the model / effect it shows and what it's attached to. Stands in for a full object dump
+-- when we want the name of something seen on screen (the cow's droppings, say).
+state.dumpNearby = function(n)
+    if CFG.SNAPSHOT_NEARBY == false then return end
+    local pawn = nil
+    pcall(function() pawn = OK.player1Controller().Pawn end)
+    local at = nil
+    pcall(function() local l = pawn:K2_GetActorLocation(); at = { X = l.X, Y = l.Y, Z = l.Z } end)
+    if not at then return end
+    local R = CFG.SNAPSHOT_NEARBY_RANGE or 2500
+    local rows = {}
+    local function add(c, kind, assetOf)
+        if not valid(c) then return end
+        local l = nil
+        pcall(function() local v = c:K2_GetComponentLocation(); l = { X = v.X, Y = v.Y, Z = v.Z } end)
+        if not l then return end
+        local d = math.sqrt((l.X - at.X) ^ 2 + (l.Y - at.Y) ^ 2 + (l.Z - at.Z) ^ 2)
+        if d > R then return end
+        local asset, owner, parent, vis = "?", "?", "-", "?"
+        pcall(function() asset = assetOf(c) end)
+        pcall(function() owner = OK.nameOf(c:GetOwner()) end)
+        pcall(function() parent = OK.shortName(c:GetAttachParent()) or "-" end)
+        pcall(function() vis = tostring(c:IsVisible()) end)
+        rows[#rows + 1] = { d = d, t = string.format("%6.0f cm  %-9s %s | asset %s | owner %s | on %s | visible %s",
+            d, kind, OK.shortName(c) or "?", tostring(asset), owner, parent, vis) }
+    end
+    for _, c in ipairs(FindAllOf("StaticMeshComponent") or {}) do add(c, "model", function(x) return OK.nameOf(x.StaticMesh) end) end
+    for _, c in ipairs(FindAllOf("SkeletalMeshComponent") or {}) do add(c, "body", function(x) return OK.nameOf(x.SkeletalMesh) end) end
+    for _, c in ipairs(FindAllOf("ParticleSystemComponent") or {}) do add(c, "effect", function(x) return OK.nameOf(x.Template) end) end
+    for _, c in ipairs(FindAllOf("NiagaraComponent") or {}) do add(c, "effect", function(x) return OK.nameOf(x:GetAsset()) end) end
+    table.sort(rows, function(a, b) return a.d < b.d end)
+    local fh = io.open(string.format("dump_nearby_%d.txt", n), "w")
+    if not fh then return end
+    fh:write(string.format("Snapshot %d: within %.0f m of Player 1, nearest first (%d things)\n", n, R / 100, #rows))
+    for _, r in ipairs(rows) do fh:write(r.t, "\n") end
+    fh:close()
+    log("  nearby things written to dump_nearby_%d.txt (%d)", n, #rows)
+end
 state.snapshot = function(why)
     state.snapN = (state.snapN or 0) + 1
     log("===== SNAPSHOT %d (%s): the last 12 seconds, oldest first =====", state.snapN, why or "?")
     -- and a screenshot, with the HUD, the game's own way (DH\Saved\Screenshots\WindowsNoEditor)
     if CFG.SNAPSHOT_SCREENSHOT ~= false then pcall(runConsole, CFG.SNAPSHOT_SHOT_CMD or "shot showui") end
+    do local okN, eN = pcall(state.dumpNearby, state.snapN); if not okN then log("  nearby dump failed: %s", tostring(eN)) end end
     local now = os.clock()
     for _, e in ipairs(state.recBuf) do log("  -%4.1fs  %s", now - e.t, e.s) end
     pcall(function()

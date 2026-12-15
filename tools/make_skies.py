@@ -627,6 +627,136 @@ def sky_gathering_storm():
     return below_horizon(img, (0.04, 0.04, 0.045))
 
 
+def jellyship_canvas(size=2048, seed=303):
+    """an original Furon mothership seen from below and a little to the side: a broad saucer
+    with radial ribs and teal light strips, magenta engine pods under its rim, a segmented
+    spine hanging from its middle with curling arms, a pink beam trailing from the tip"""
+    S = size
+    rgb = np.zeros((S, S, 3), np.float32)
+    a = np.zeros((S, S), np.float32)
+    emis = np.zeros((S, S, 3), np.float32)
+    yy, xx = np.mgrid[0:S, 0:S].astype(np.float32)
+    cx, cy = S * 0.5, S * 0.3
+    RX, RY = S * 0.46, S * 0.13                    # the saucer's rim, squashed by the angle
+    hull = np.array([0.42, 0.42, 0.55], np.float32)
+    dark = np.array([0.13, 0.12, 0.2], np.float32)
+    teal = np.array([0.25, 1.0, 0.9], np.float32)
+    pink = np.array([1.0, 0.25, 0.85], np.float32)
+    n = cv2.resize(tile_noise(512, 7, 8, 0.55, seed), (S, S))
+
+    def put(mask, color, alpha=1.0):
+        m = np.clip(mask, 0, 1)[..., None] * alpha
+        rgb[:] = rgb * (1 - m) + np.asarray(color, np.float32) * m
+        a[:] = np.maximum(a, m[..., 0])
+
+    # the upper dome, just showing above the rim (we're below it)
+    e_top = ((xx - cx) / (RX * 0.82)) ** 2 + ((yy - (cy - RY * 0.35)) / (RY * 1.1)) ** 2
+    put(smooth(1 - e_top, 0, 0.02) * (yy < cy), hull * 1.15)
+    # the underside: a darker dish, lighter toward the rim
+    e = ((xx - cx) / RX) ** 2 + ((yy - cy) / RY) ** 2
+    under = smooth(1 - e, 0, 0.01)
+    shade = lerp(dark, hull * 0.9, np.clip(e, 0, 1)[..., None] ** 1.5) * (0.85 + 0.3 * n)[..., None]
+    rgb[:] = rgb * (1 - under[..., None]) + shade * under[..., None]
+    a[:] = np.maximum(a, under)
+    # the rim band: a bright edge all round
+    rim = smooth(1 - np.abs(e - 0.93) / 0.07, 0, 0.3) * (e < 1.0)
+    put(rim, hull * 1.35, 0.8)
+    # radial ribs with teal light strips (12, alternating)
+    ang = np.arctan2((yy - cy) / RY, (xx - cx) / RX)
+    for k in range(12):
+        th = k / 12 * 2 * np.pi
+        dth = np.abs(((ang - th) + np.pi) % (2 * np.pi) - np.pi)
+        rib = smooth(0.035 - dth, 0, 0.01) * (e < 0.92) * (e > 0.12)
+        put(rib, hull * 0.7, 0.9)
+        if k % 2 == 0:
+            strip = smooth(0.009 - dth, 0, 0.004) * (e < 0.88) * (e > 0.18)
+            emis[:] += strip[..., None] * teal * 1.6
+    # panel lines: rings
+    for r0 in (0.3, 0.55, 0.78):
+        ring = smooth(0.012 - np.abs(np.sqrt(e) - r0), 0, 0.006) * (e < 1)
+        put(ring, dark * 0.8, 0.7)
+    # magenta engine pods under the rim (6), glowing
+    for k in range(6):
+        th = k / 6 * 2 * np.pi + 0.3
+        px, py = cx + np.cos(th) * RX * 0.8, cy + np.sin(th) * RY * 0.8
+        pe = ((xx - px) / (S * 0.04)) ** 2 + ((yy - py) / (S * 0.018)) ** 2
+        put(smooth(1 - pe, 0, 0.1), dark * 1.2)
+        emis[:] += (smooth(1 - pe * 2.2, 0, 0.3))[..., None] * pink * 2.0
+    # the hub: rings and a ring of cyan lights
+    he = ((xx - cx) / (RX * 0.2)) ** 2 + ((yy - cy) / (RY * 0.2)) ** 2
+    put(smooth(1 - he, 0, 0.05), hull * 0.55)
+    for k in range(8):
+        th = k / 8 * 2 * np.pi
+        lx_, ly_ = cx + np.cos(th) * RX * 0.15, cy + np.sin(th) * RY * 0.15
+        d = ((xx - lx_) / (S * 0.008)) ** 2 + ((yy - ly_) / (S * 0.005)) ** 2
+        emis[:] += np.exp(-d)[..., None] * teal * 2.5
+    # the spine: segments hanging from the hub, narrowing, a light on each
+    top_y, bot_y = cy + RY * 0.1, S * 0.86
+    segs = 9
+    for i in range(segs):
+        t0, t1 = i / segs, (i + 1) / segs
+        y0, y1 = lerp(top_y, bot_y, t0), lerp(top_y, bot_y, t1)
+        w = S * (0.045 - 0.03 * t0)
+        sway = math.sin(t0 * 2.4) * S * 0.015
+        ym = (y0 + y1) / 2
+        se = ((xx - cx - sway) / w) ** 2 + ((yy - ym) / ((y1 - y0) * 0.62)) ** 2
+        put(smooth(1 - se, 0, 0.08), lerp(hull * 0.85, dark, 0.3 + 0.5 * t0))
+        d = ((xx - cx - sway) / (w * 0.35)) ** 2 + ((yy - ym) / ((y1 - y0) * 0.12)) ** 2
+        emis[:] += np.exp(-d * 1.5)[..., None] * teal * 1.4
+    # curling arms off the upper spine, both sides, drooping then sweeping out
+    rng = np.random.default_rng(seed)
+    for side in (-1, 1):
+        for j, (yb, reach, droop) in enumerate([(0.36, 0.36, 0.12), (0.42, 0.28, 0.2), (0.5, 0.2, 0.26), (0.6, 0.13, 0.2)]):
+            pts = []
+            for t in np.linspace(0, 1, 160):
+                x = cx + side * (S * 0.02 + t * S * reach)
+                y = S * yb + droop * S * math.sin(t * math.pi * 0.8) - t * t * S * 0.05
+                pts.append((x, y, (1 - t) * S * 0.014 + S * 0.003))
+            for (x, y, r) in pts:
+                x0, x1, y0, y1 = int(max(0, x - r - 2)), int(min(S, x + r + 2)), int(max(0, y - r - 2)), int(min(S, y + r + 2))
+                if x1 <= x0 or y1 <= y0:
+                    continue
+                d = ((xx[y0:y1, x0:x1] - x) ** 2 + (yy[y0:y1, x0:x1] - y) ** 2) / (r * r)
+                m = smooth(1 - d, 0, 0.3)[..., None]
+                c = np.asarray(hull * (0.75 + 0.1 * j) * (0.8 + 0.4 * (1 - d.clip(0, 1)))[..., None], np.float32)
+                rgb[y0:y1, x0:x1] = rgb[y0:y1, x0:x1] * (1 - m) + c * m
+                a[y0:y1, x0:x1] = np.maximum(a[y0:y1, x0:x1], m[..., 0])
+            for (x, y, r) in pts[::12]:
+                d = ((xx - x) ** 2 + (yy - y) ** 2) / ((r * 0.3) ** 2)
+                emis[:] += np.exp(-d)[..., None] * teal * 1.0
+    # the beam from the tip: a soft pink streak downward
+    bx = cx + math.sin(2.4) * S * 0.015
+    beam = np.exp(-((xx - bx) / (S * 0.012)) ** 2) * smooth(yy, bot_y - S * 0.02, bot_y + S * 0.01) * (1 - smooth(yy, bot_y, S))
+    emis[:] += beam[..., None] * pink * 1.6
+    # glow round every light
+    glow = cv2.GaussianBlur(emis, (0, 0), S * 0.006) * 1.5 + cv2.GaussianBlur(emis, (0, 0), S * 0.025) * 1.2
+    out = rgb + emis * 0.8
+    aa = np.clip(a + np.clip(glow.max(-1), 0, 1) * 0.9, 0, 1)
+    out = (out * a[..., None] + glow) / np.maximum(aa[..., None], 1e-3)
+    return np.dstack([out, aa])
+
+
+def sky_furon_mothership():
+    """dusk over the town, the mothership hanging high in the sky"""
+    img = sky_gradient([(-5, col(30, 20, 40)), (0, col(240, 140, 120)), (6, col(190, 110, 150)), (20, col(90, 80, 150)),
+                        (50, col(40, 50, 110)), (90, col(18, 22, 60))])
+    img = stars(img, 5000, seed=311, mag=0.6)
+    tex = tile_noise(1024, 8, 4, 0.55, 312)
+    cl, d = cloud_plane(tex, 380, 1.0)
+    dens = smooth(cl, 0.58, 0.82) * smooth(np.degrees(EL), 0.5, 6)
+    toward = np.exp(-(ang_to(250, 3) / 1.2) ** 2)
+    under = lerp(np.array([0.45, 0.3, 0.5]), np.array([1.0, 0.6, 0.5]), toward[..., None])
+    img = lerp(img, under, dens[..., None] * 0.8)
+    img = sun_disc(img, 250, 2, 1.2, (1.0, 0.7, 0.5), 0.6, 9, 6)
+    ship = jellyship_canvas(2048)
+    # (seen through some air: a touch of the sky's colour over it)
+    ship[..., :3] = ship[..., :3] * 0.9 + np.array([0.06, 0.05, 0.1], np.float32)
+    img = gnomonic_paste(img, ship, 40, 48, 62)
+    # the beam's pink lighting the haze below it
+    img = img + (np.exp(-(ang_to(40, 22) / 0.3) ** 2) * 0.12)[..., None] * np.array([1.0, 0.3, 0.8])
+    return below_horizon(img, (0.04, 0.03, 0.05))
+
+
 def sky_calibration():
     """for checking how the sky's own sphere lays a picture: labelled lines every 30 degrees"""
     img = sky_gradient([(-90, col(60, 20, 20)), (0, col(40, 40, 40)), (90, col(20, 30, 70))])
@@ -660,6 +790,7 @@ SKIES = {
     "Distant_Storm_Dusk": (sky_distant_storm_dusk, 1.05),
     "Storm_Front": (sky_storm_front, 1.0),
     "Gathering_Storm": (sky_gathering_storm, 1.0),
+    "Furon_Mothership_Dusk": (sky_furon_mothership, 1.05),
     "Calibration_Grid": (sky_calibration, None),
 }
 
