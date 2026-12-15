@@ -239,7 +239,8 @@ local function drive(car, dt, steer, gas, brake)
     if math.abs(floor - l.Z) > math.max(CFG.CAR_KERB or 9, math.abs(car.speed) * dt * (CFG.CAR_RAMP_SLOPE or 0.45)) then gv = 0 end   -- (a kerb: up or down it at once, no flight from it)
     -- over a crest or off a ramp: when the ground drops away faster than gravity could pull the
     -- car down after it, the car keeps its climb and leaves the ground
-    if not car.air and car.vz > (CFG.CAR_LAUNCH_MIN or 260) and gv < car.vz - G * dt * 2.5 and math.abs(car.speed) > (CFG.CAR_LAUNCH_SPEED or 1100) then
+    -- (only a real crest or ramp: small rises on a country road threw it up every few metres)
+    if not car.air and car.vz > (CFG.CAR_LAUNCH_MIN or 480) and gv < car.vz - G * dt * 4 and math.abs(car.speed) > (CFG.CAR_LAUNCH_SPEED or 1300) then
         car.air = true
         car.airLogged = car.airLogged or false
         if not car.airLogged then car.airLogged = true; vlog("airborne off a crest (climbing %.0f, ground %.0f)", car.vz, gv) end
@@ -248,8 +249,8 @@ local function drive(car, dt, steer, gas, brake)
         nz = floor
         -- (the road's small bumps smoothed out: the ground under the wheels is eased toward, not
         -- snapped to - a big step still is)
-        if CFG.CAR_SMOOTH ~= false and car.zs and math.abs(nz - car.zs) < (CFG.CAR_SMOOTH_STEP or 35) then
-            car.zs = car.zs + (nz - car.zs) * math.min(1, (CFG.CAR_SMOOTH_RATE or 8) * dt)
+        if CFG.CAR_SMOOTH ~= false and car.zs and math.abs(nz - car.zs) < (CFG.CAR_SMOOTH_STEP or 60) then
+            car.zs = car.zs + (nz - car.zs) * math.min(1, (CFG.CAR_SMOOTH_RATE or 6) * dt)
             nz = car.zs
         else
             car.zs = nz
@@ -294,11 +295,22 @@ local function drive(car, dt, steer, gas, brake)
                     local vx = (fx * dir * 1.0 + -fy * sideSign * 0.35) * sp * throw
                     local vy = (fy * dir * 1.0 + fx * sideSign * 0.35) * sp * throw
                     local vz = (CFG.RUNOVER_LIFT or 300) + sp * (CFG.RUNOVER_LIFT_PER_SPEED or 0.4)
-                    pcall(function() n:OnPKPickUp() end)
-                    pcall(function() n:OnPKDrop() end)
-                    pcall(function() n:LaunchCharacter({ X = vx, Y = vy, Z = vz }, true, true) end)
+                    -- (limp first, then thrown: launched as they were, they flew off standing up)
+                    local limp = false
+                    if CFG.RUNOVER_LIMP ~= false and state.wheelGoLimp then limp = pcall(state.wheelGoLimp, n) end
+                    if not limp then
+                        pcall(function() n:OnPKPickUp() end)
+                        pcall(function() n:OnPKDrop() end)
+                        pcall(function() n:LaunchCharacter({ X = vx, Y = vy, Z = vz }, true, true) end)
+                    end
                     -- (ragdolled bodies take a push on their physics too)
                     pcall(function() n.Mesh:AddImpulse({ X = vx * 60, Y = vy * 60, Z = vz * 60 }, FName("None"), false) end)
+                    if limp then
+                        local nn = n
+                        OK.later(0.05, "runoverPush" .. tostring(k), function()
+                            if valid(nn) then pcall(function() nn.Mesh:SetAllPhysicsLinearVelocity({ X = vx, Y = vy, Z = vz }, false) end) end
+                        end)
+                    end
                     if CFG.RUNOVER_JOLT == true then car.bumpAt = os.clock() end
                     if state.gameDamage then pcall(state.gameDamage, n, sp * (CFG.RUNOVER_DAMAGE or 0.08), car.driver) end
                     car.speed = car.speed * (car.tank and 0.998 or (CFG.RUNOVER_SLOW or 0.97))
@@ -311,7 +323,28 @@ local function drive(car, dt, steer, gas, brake)
     -- then down to its height; not a teleport (a teleport each frame left a ghost trail)
     local step = CFG.CAR_STEP or 45
     local tp = car.tank == true   -- (a tank's tracks hang on physics: moved without teleporting they fell off)
-    local okM, moved = pcall(function() return v:K2_SetActorLocation({ X = nx, Y = ny, Z = nz + 2 }, true, {}, tp) end)
+    local sweepHit = {}
+    local okM, moved = pcall(function() return v:K2_SetActorLocation({ X = nx, Y = ny, Z = nz + 2 }, true, sweepHit, tp) end)
+    if okM and moved == false and CFG.CAR_IGNORE_UNSEEN ~= false then
+        -- (stopped by something nobody can see - a hidden car or person kept for traffic, a
+        -- blocking volume - like hitting an invisible wall: it's driven through, and named)
+        pcall(function()
+            local a = sweepHit.Actor
+            if type(a) == "userdata" and not valid(a) then pcall(function() a = a:get() end) end
+            if not valid(a) then return end
+            local hidden = false
+            pcall(function() hidden = a.bHidden == true end)
+            local nm = OK.nameOf(a) or ""
+            local unseen = hidden or nm:find("Volume", 1, true) or nm:find("Blocking", 1, true) or nm:find("Invisible", 1, true) or nm:find("Trigger", 1, true)
+            car.blockSeen = car.blockSeen or {}
+            local sn = OK.shortName(a:GetClass()) or nm
+            if not car.blockSeen[sn] then car.blockSeen[sn] = true; vlog("driving: stopped by %s%s", sn, unseen and " (unseen: driven through from now on)" or "") end
+            if unseen then
+                pcall(function() v.RootComponent:IgnoreActorWhenMoving(a, true) end)
+                okM, moved = pcall(function() return v:K2_SetActorLocation({ X = nx, Y = ny, Z = nz + 2 }, true, {}, tp) end)
+            end
+        end)
+    end
     if okM and moved == false then
         -- (a kerb or a small step: up over it, then down)
         okM, moved = pcall(function() return v:K2_SetActorLocation({ X = nx, Y = ny, Z = math.max(l.Z, nz) + step }, true, {}, tp) end)
@@ -335,7 +368,12 @@ local function drive(car, dt, steer, gas, brake)
             car.bumpAt = os.clock()
         end
     end
-    if car.blocked > 0 and car.blocked < (CFG.CAR_STUCK_FRAMES or 4) then
+    if car.blocked > 0 and car.air then
+        -- (in the air: it carries on up or down where it is, losing some speed - a bounce back
+        -- here stopped a flip dead for a moment)
+        car.speed = car.speed * 0.6
+        pcall(function() v:K2_SetActorLocation({ X = l.X, Y = l.Y, Z = nz }, true, {}, tp) end)
+    elseif car.blocked > 0 and car.blocked < (CFG.CAR_STUCK_FRAMES or 4) then
         -- (a wall: a bump back, some speed lost)
         car.speed = -car.speed * 0.3
         pcall(function() v:K2_SetActorLocation({ X = l.X, Y = l.Y, Z = l.Z }, false, {}, false) end)
@@ -355,7 +393,7 @@ local function drive(car, dt, steer, gas, brake)
     end
     -- (tilt eased too, so a rough road doesn't shake the car)
     if not car.air and CFG.CAR_SMOOTH ~= false then
-        local k = math.min(1, (CFG.CAR_TILT_RATE or 6) * dt)
+        local k = math.min(1, (CFG.CAR_TILT_RATE or 3.5) * dt)
         pitch = (car.pitch or pitch) + (pitch - (car.pitch or pitch)) * k
         roll = (car.roll or roll) + (roll - (car.roll or roll)) * k
     end
@@ -368,10 +406,18 @@ local function drive(car, dt, steer, gas, brake)
     local fp, fr, fy = 0, 0, 0
     if CFG.CAR_TRICKS ~= false then
         if car.air then
-            car.flipP = (car.flipP or 0) - (car.trickY or 0) * (CFG.CAR_FLIP_SPEED or 420) * dt
-            car.flipY = (car.flipY or 0) + (car.trickX or 0) * (CFG.CAR_SPIN_SPEED or 400) * dt
-            car.flipR = (car.flipR or 0) + (car.trickRoll or 0) * (CFG.CAR_ROLL_SPEED or 420) * dt
-        elseif car.flipP or car.flipR or car.flipY then
+            -- (only after a moment in the air, and only a firm push of the stick: a small hop
+            -- with the stick held for steering turned the car round on its own)
+            car.airAt = car.airAt or os.clock()
+            local ready = os.clock() - car.airAt > (CFG.CAR_TRICK_DELAY or 0.25)
+            local function firm(x) x = x or 0; if math.abs(x) < (CFG.CAR_TRICK_DEADZONE or 0.55) then return 0 end return x end
+            if ready then
+                car.flipP = (car.flipP or 0) - firm(car.trickY) * (CFG.CAR_FLIP_SPEED or 420) * dt
+                car.flipY = (car.flipY or 0) + firm(car.trickX) * (CFG.CAR_SPIN_SPEED or 400) * dt
+                car.flipR = (car.flipR or 0) + (car.trickRoll or 0) * (CFG.CAR_ROLL_SPEED or 420) * dt
+            end
+        elseif car.flipP or car.flipR or car.flipY or car.airAt then
+            car.airAt = nil
             local p0, r0, y0 = car.flipP or 0, car.flipR or 0, car.flipY or 0
             local function off(a) local m = a % 360; if m > 180 then m = m - 360 end; return math.abs(m) end
             local tol = CFG.CAR_LAND_TOLERANCE or 30
@@ -639,9 +685,11 @@ local function newCar(v)
     if car.tank and CFG.TANK_TRACK_FIX ~= false then
         car.tracks = {}
         pcall(function()
-            local cls = StaticFindObject("/Script/BFGCore.BFGActorComponent_TankTrack")
-            for _, c in ipairs(OK.arrayToList(v:K2_GetComponentsByClass(cls)) or {}) do
+            -- (by the world list too: its own list came back empty and nothing was fixed -
+            -- the treads still came off)
+            for _, c in ipairs(compsOf(v, "/Script/BFGCore.BFGActorComponent_TankTrack", "BFGActorComponent_TankTrack")) do
                 if valid(c) then
+                    pcall(function() local pm = c.m_pTankPoseableMeshComponent; if valid(pm) then car.poseMesh = pm end end)
                     local mv = nil
                     pcall(function() mv = c.m_fMinVelocity end)
                     pcall(function() c.m_fMinVelocity = -1.0 end)
@@ -718,7 +766,8 @@ local function leave(i)
     if state.sirenOff then pcall(state.sirenOff, d) end
     if valid(d.driveGun) then pcall(function() d.driveGun:SetRequestWeaponFire(false) end) end
     for _, c in ipairs(d.mySounds or {}) do if valid(c) then pcall(function() c:SetVolumeMultiplier(1.0) end) end end
-    if valid(d.carAiOff) then pcall(function() d.carAiOff:Activate(true) end) end
+    -- (left off: given back, soldiers kept fighting the empty - even the wrecked - tank)
+    if valid(d.carAiOff) and CFG.CAR_AI_TARGET_BACK == true then pcall(function() d.carAiOff:Activate(true) end) end
     if state.vehicleHushOff then pcall(state.vehicleHushOff, d) end
     for _, x in ipairs(d.quiet or {}) do if valid(x) then pcall(function() x:SetActorTickEnabled(true) end) end end
     for _, c in ipairs(d.bodies or {}) do if valid(c) then pcall(function() c:SetVisibility(true, true) end) end end
@@ -852,6 +901,9 @@ local function enter(i, pc, pawn)
     pcall(function() pawn:SetActorEnableCollision(false) end)
     pcall(function() pawn.CharacterMovement:DisableMovement() end)
     pcall(function() pawn:K2_AttachToActor(v, FName("None"), 2, 2, 1, false) end)
+    -- (up in the cabin / the turret, not at the vehicle's base under it: soldiers aimed at a
+    -- spot on the ground under the tank and hit each other)
+    pcall(function() pawn:K2_SetActorRelativeLocation({ X = 0, Y = 0, Z = isTank(v) and (CFG.TANK_SEAT_UP or 220) or (CFG.CAR_SEAT_UP or 110) }, false, {}, true) end)
     if okC and valid(cam) then pcall(function() pc:SetViewTargetWithBlend(cam, 0.4, 0, 0, false) end) end
     if state.setHudHidden then pcall(state.setHudHidden, i, true) end
     local car = newCar(v)
@@ -1548,12 +1600,16 @@ OK.addTickJob("vehiclePilot", 0.0, function()
                         d.turYaw = d.turYaw + math.max(-stepT, math.min(stepT, diff))
                         local aimYaw = d.turYaw
                         if d.turret then pcall(function()
+                            -- (the posed model the tracks use, when there is one: the turret didn't
+                            -- turn on the other one)
+                            local mesh = valid(d.car.poseMesh) and d.car.poseMesh or d.car.v.m_pMesh
                             if not d.turretOff then
-                                local b0 = d.car.v.m_pMesh:GetBoneRotationByName(FName(d.turret), 0)
+                                local b0 = mesh:GetBoneRotationByName(FName(d.turret), 0)
                                 d.turretOff = { P = b0.Pitch, Y = b0.Yaw - d.car.yaw, R = b0.Roll }
+                                vlog("P%d tank turret on %s (its yaw %.0f, the tank's %.0f)", i, OK.shortName(mesh) or "?", b0.Yaw, d.car.yaw)
                             end
                             local o = d.turretOff
-                            d.car.v.m_pMesh:SetBoneRotationByName(FName(d.turret), { Pitch = d.car.pitch or 0, Yaw = aimYaw + o.Y, Roll = o.R }, 0)
+                            mesh:SetBoneRotationByName(FName(d.turret), { Pitch = d.car.pitch or 0, Yaw = aimYaw + o.Y, Roll = o.R }, 0)
                         end) end
                         local ay, ap = math.rad(aimYaw), math.rad(d.pitch + (CFG.TANK_AIM_UP or 12))
                         local dir = { X = math.cos(ay) * math.cos(ap), Y = math.sin(ay) * math.cos(ap), Z = math.sin(ap) }
@@ -1705,6 +1761,26 @@ state.vehicleUnseenOff = function(i, d) if d and d.unseen and valid(d.pawn) and 
 local traffic = { mode = "Normal" }
 local wild = {}   -- [key] = car
 OK.onWorldChange(function() wild = {} end)
+-- while anyone drives: the world's far detail kept (things far off swapped their detail back
+-- and forth as the car went along). Put back when nobody drives.
+do
+    local lodOn = false
+    local function cmd(c) pcall(function() StaticFindObject("/Script/Engine.Default__KismetSystemLibrary"):ExecuteConsoleCommand(OK.getWorld(), c, nil) end) end
+    OK.addTickJob("carViewDistance", 0.5, function()
+        if CFG.CAR_VIEW_DISTANCE == false then return end
+        local any = next(driving) ~= nil
+        if any and not lodOn then
+            lodOn = true
+            cmd("r.ViewDistanceScale " .. tostring(CFG.CAR_VIEW_DISTANCE or 3))
+            cmd("r.StaticMeshLODDistanceScale " .. tostring(CFG.CAR_LOD_SCALE or 0.5))
+            cmd("r.LandscapeLODDistributionScale " .. tostring(CFG.CAR_LANDSCAPE_LOD or 2))
+            vlog("driving: far detail kept (view distance x%s)", tostring(CFG.CAR_VIEW_DISTANCE or 3))
+        elseif not any and lodOn then
+            lodOn = false
+            cmd("r.ViewDistanceScale 1"); cmd("r.StaticMeshLODDistanceScale 1"); cmd("r.LandscapeLODDistributionScale 1")
+        end
+    end)
+end
 local function releaseTraffic()
     for k, car in pairs(wild) do if valid(car.v) then driverOff(car.v, false) end wild[k] = nil end
 end

@@ -2492,6 +2492,49 @@ end)()
 end)()
 
 ------------------------------------------------------------------------------------------
+-- Wanted-level arms (Combat page): at wanted 3 some of the soldiers come with Tommy guns, at
+-- wanted 4 the Majestic agents carry only their energy guns (no Tommy guns or revolvers).
+-- Handed over the way Riot Hysteria's guns are, the first time each one is seen.
+------------------------------------------------------------------------------------------
+;(function()
+    local A = { tommy = "Off", energy = "Off", seen = {} }
+    add({ key = "c_alert3tommy", page = P_COMBAT, label = "Wanted level 3: some soldiers carry Tommy guns", options = { "Off", "1 in 4", "1 in 2", "All" },
+        get = function() return A.tommy end, set = function(v) A.tommy = v; flog("Wanted level 3 Tommy guns: %s", v) end })
+    add({ key = "c_alert4energy", page = P_COMBAT, label = "Wanted level 4: Majestic carry only energy guns", options = { "Off", "On" },
+        get = function() return A.energy end, set = function(v) A.energy = v; flog("Wanted level 4 Majestic energy guns: %s", v) end })
+    local SHARE = { ["1 in 4"] = 0.25, ["1 in 2"] = 0.5, ["All"] = 1.0 }
+    OK.onWorldChange(function() A.seen = {} end)
+    OK.addTickJob("alertArms", 1.5, function()
+        if (A.tommy == "Off" and A.energy == "Off") or not state.giveNpcGun or not state.inLiveMap then return end
+        local lv = 0
+        pcall(function() lv = FindFirstOf("GameStateBase"):GetAlertSystemManager():GetCurrentResponseLevelIndex() end)
+        lv = lv or 0
+        if lv < 3 then return end
+        local n0 = 0
+        for _, n in ipairs(wx().npcList and wx().npcList() or {}) do
+            local k = valid(n) and OK.keyOf(n)
+            if k and not A.seen[k] and not (state.deadChar and state.deadChar(n)) then
+                A.seen[k] = true
+                local nm = OK.nameOf(n)
+                local label = nil
+                if A.tommy ~= "Off" and nm:find("Enemy_Soldier", 1, true) and not nm:find("Rocket", 1, true) and math.random() < (SHARE[A.tommy] or 0) then
+                    label = "Tommy gun"
+                elseif A.energy == "On" and lv >= 4 and nm:find("Enemy_Majestic", 1, true) and not nm:find("AlienTech", 1, true) then
+                    label = (math.random() < 0.6) and "Alien-tech rifle" or "Alien-tech pistol"
+                end
+                if label and n0 < 4 then
+                    n0 = n0 + 1
+                    state.gunGiveWhy = "spawned"
+                    local ok = pcall(state.giveNpcGun, n, label)
+                    state.gunGiveWhy = nil
+                    if not A.logged then A.logged = true; flog("Wanted-level arms: %s given a %s (%s)", OK.shortName(n:GetClass()) or "?", label, ok and "ok" or "failed") end
+                end
+            end
+        end
+    end)
+end)()
+
+------------------------------------------------------------------------------------------
 -- The game's own head count for the wanted level (Combat page). The alert system keeps a
 -- count of what it has sent out per kind, each with a most; once that's reached it sends no
 -- more (trucks and tanks included). The mod's extra people may count in it too, so room is

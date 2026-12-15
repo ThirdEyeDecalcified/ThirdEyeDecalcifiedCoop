@@ -1149,7 +1149,14 @@ OK.addTickJob("puppet", 0.0, function()
                             or "/Game/Animation/Characters/_human_animations/male/holobob/M_holobob_jump_in_place.M_holobob_jump_in_place"
                         local seq = StaticFindObject(seqP)
                         local played = false
-                        if valid(seq) then
+                        -- (only on a body with the same skeleton: a male animation on a female body
+                        -- crashed the game before)
+                        local fits = false
+                        pcall(function()
+                            local sk1, sk2 = n.Mesh.SkeletalMesh.Skeleton, seq:GetSkeleton()
+                            fits = valid(sk1) and valid(sk2) and OK.keyOf(sk1) == OK.keyOf(sk2)
+                        end)
+                        if valid(seq) and fits then
                             played = pcall(function() n.Mesh:GetAnimInstance():PlaySlotAnimationAsDynamicMontage(seq, FName("DefaultSlot"), 0.1, 0.2, 1.0, 1, -1.0, 0.0) end)
                         end
                         pcall(function() pp.hopMode = n.CharacterMovement.MovementMode end)

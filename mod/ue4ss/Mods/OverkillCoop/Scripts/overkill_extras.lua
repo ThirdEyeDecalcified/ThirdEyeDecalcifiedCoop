@@ -704,6 +704,18 @@ add({ key = "x_conc", page = 3, label = "Endless concentration (mind powers)", o
     set = function(v) state.endlessConc = v == "On"; log("Trainer: endless concentration %s", v) end,
     reset = function() state.endlessConc = false end })
 -- PK throw strength: a throw (not a drop) sent further; the other Crypto further still
+-- how far the aimed powers reach (Swap, Ball Lightning, Cryo, Pyro... anything picked by aim)
+add({ key = "x_powerreach", page = 10, label = "Powers' reach (anything you aim a power at)", options = { "x1 (as before)", "x1.5", "x2 (default)", "x3", "x4" },
+    get = function() local m = CFG.POWER_RANGE_MULT or 2.0; for _, o in ipairs({ "x1 (as before)", "x1.5", "x2 (default)", "x3", "x4" }) do if tonumber(o:match("x([%d%.]+)")) == m then return o end end return "x2 (default)" end,
+    set = function(v) CFG.POWER_RANGE_MULT = tonumber(v:match("x([%d%.]+)")) or 2.0; log("Trainer: powers' reach %s", v) end })
+-- Co-op: when a player goes down (the downed / revive system)
+add({ key = "x_downat", page = 12, label = "Co-op: a player goes down when...", options = { "Shield gone (as before)", "Health at 25%", "Health at 15%", "Health at 8%" },
+    get = function() return state.downAtLabel or "Shield gone (as before)" end,
+    set = function(v)
+        state.downAtLabel = v
+        state.downAtHealth = ({ ["Health at 25%"] = 0.25, ["Health at 15%"] = 0.15, ["Health at 8%"] = 0.08 })[v]
+        log("Trainer: co-op down at %s", v)
+    end })
 -- Co-op: how far a PK throw sends the other Crypto (on top of the PK throw strength)
 add({ key = "x_pkcoopthrow", page = 12, label = "Co-op: PK throwing the other player - distance", options = { "x1 (same as anything)", "x1.5", "x2.2 (default)", "x3", "x5", "x8 (into orbit)" },
     get = function() return state.pkCoopThrow or "x2.2 (default)" end,
@@ -1387,7 +1399,31 @@ end)()
     end
     add({ key = "v_fog", page = 4, label = "Fog", options = { "Game default", "Off", "Light (x0.5)", "x1", "x2", "x3", "x4", "x5", "x6", "x7", "x8", "x9", "x10", "x11", "x12", "x13", "x14", "x15", "Pea soup (x40)" },
         get = function() return LK.fog end,
-        set = function(v) LK.fog = v; applyFog(true); log("Trainer: fog %s", v) end })
+        set = function(v) LK.fog = v; LK.fogOwn = v; applyFog(true); log("Trainer: fog %s", v) end })
+    -- the weather follows the wanted level: the fog closes in the hotter it gets, and lifts
+    -- back to the Fog row's own pick once it's calm
+    local FOG_BY_LEVEL = { [1] = "x2", [2] = "x3", [3] = "x5", [4] = "x8" }
+    LK.fogWanted = "Off"
+    add({ key = "v_fogwanted", page = 4, label = "Fog thickens with the wanted level", options = { "Off", "On" },
+        get = function() return LK.fogWanted end,
+        set = function(v)
+            LK.fogWanted = v
+            if v == "Off" and LK.fogByLevel then LK.fogByLevel = nil; LK.fog = LK.fogOwn or LK.fog; applyFog(true) end
+            log("Trainer: fog follows the wanted level: %s", v)
+        end })
+    OK.addTickJob("fogWanted", 2.0, function()
+        if LK.fogWanted ~= "On" or not state.inLiveMap then return end
+        local lv = 0
+        pcall(function() lv = FindFirstOf("GameStateBase"):GetAlertSystemManager():GetCurrentResponseLevelIndex() end)
+        local want = FOG_BY_LEVEL[lv or 0]
+        if want ~= LK.fogByLevel then
+            LK.fogOwn = LK.fogOwn or LK.fog
+            LK.fogByLevel = want
+            LK.fog = want or LK.fogOwn
+            applyFog(true)
+            log("Trainer: wanted level %d: fog %s", lv or 0, tostring(LK.fog))
+        end
+    end)
 
     -- bloom: the glow around bright things (the engine's own quality setting)
     local BLOOM = { ["Off"] = 0, ["Soft"] = 2, ["Full"] = 5 }

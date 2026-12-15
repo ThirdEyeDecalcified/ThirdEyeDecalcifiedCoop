@@ -5501,7 +5501,13 @@ local function downedTick()
                 -- Down as soon as the shield is (nearly) gone, before health is touched,
                 -- so the game itself never sees a death.
                 local lostHealth = armed[slot] and hp < armed[slot] - 0.001
-                if sh <= CFG.DOWNED_AT_SHIELD or lostHealth then goDown(slot) end
+                -- (trainer: down at a bit of health left instead, so the shield and most of the
+                -- health bar both count. The game would end it all at 0, so it's never let get
+                -- there: below the line, down at once)
+                local at = state.downAtHealth
+                if at and at > 0 then
+                    if hp <= at then goDown(slot) end
+                elseif sh <= CFG.DOWNED_AT_SHIELD or lostHealth then goDown(slot) end
             end
             if hp and not down[slot] then armed[slot] = hp end   -- health last tick (any loss = down)
         else
@@ -9508,13 +9514,34 @@ log("Keys: Ctrl+Y add Player 2 | Ctrl+I remove Player 2 | Ctrl+T bring P2 to P1 
             local fh = io.open("overkill_coop_skies.txt", "r")
             if fh then
                 for line in fh:lines() do
-                    if line:find("/TimeOfDay/", 1, true) and not known[line] then known[line] = true; FOREIGN[#FOREIGN + 1] = line end
+                    if line:find("^/Game/") and not known[line] then known[line] = true; FOREIGN[#FOREIGN + 1] = line end
                 end
                 fh:close()
             end
         end)
         local added = false
-        for _, e in ipairs(lightingSets()) do
+        local found = lightingSets()
+        -- (Turnipseed Farm and Union Town never showed up: their light isn't in a TimeOfDay
+        -- folder. Their own sky / light sub-levels are taken by name instead, and every
+        -- sub-level name is written to the log once per map so the right ones can be picked)
+        if #found == 0 then
+            local names = {}
+            for _, e in ipairs(streamingLevels()) do
+                local n = (e.pkg:match("[^/]+$") or ""):lower()
+                names[#names + 1] = e.pkg:match("[^/]+$") or e.pkg
+                if not e.pkg:find("/Crowd/", 1, true) and (n:find("light", 1, true) or n:find("sky", 1, true) or n:find("atmos", 1, true) or n:find("tod", 1, true)) then
+                    found[#found + 1] = e
+                end
+            end
+            local mapN = "?"
+            pcall(function() mapN = OK.getWorld():GetFullName():match("[^%.]+$") or "?" end)
+            state.skyNamesLogged = state.skyNamesLogged or {}
+            if not state.skyNamesLogged[mapN] then
+                state.skyNamesLogged[mapN] = true
+                log("Trainer: other map's sky: %s has no TimeOfDay sets; its sub-levels: %s", mapN, table.concat(names, ", "))
+            end
+        end
+        for _, e in ipairs(found) do
             if not known[e.pkg] and e.pkg:find("^/Game/") then known[e.pkg] = true; FOREIGN[#FOREIGN + 1] = e.pkg; added = true end
         end
         if added then

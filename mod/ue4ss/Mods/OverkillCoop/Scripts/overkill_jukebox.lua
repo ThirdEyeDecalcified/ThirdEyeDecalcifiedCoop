@@ -48,10 +48,11 @@ local tracks = {}   -- { name, path }
 local SONG_EXT = { mp3 = true, wav = true, ogg = true }
 -- the folder is listed through UE4SS (no command window: listing it with a "dir" command
 -- flashed a small window open every time the game started)
-state.musicFolderFiles = function()
+state.musicFolderFiles = function(sub)
     local out = {}
     pcall(function()
         local d = IterateGameDirectories().Game.Binaries.Win64.ue4ss.Mods.OverkillCoop.Music
+        if sub then d = d[sub] end
         for _, f in pairs(d.__files or {}) do
             local n = f.__name
             if type(n) == "string" then out[#out + 1] = n end
@@ -60,9 +61,9 @@ state.musicFolderFiles = function()
     table.sort(out)
     return out
 end
-local function folderSongs(dir)
+local function folderSongs(dir, sub)
     local out = {}
-    for _, line in ipairs(state.musicFolderFiles()) do
+    for _, line in ipairs(state.musicFolderFiles(sub)) do
         local ext = (line:match("%.(%w+)$") or ""):lower()
         if SONG_EXT[ext] then out[#out + 1] = line end
     end
@@ -107,6 +108,48 @@ local function loadPlaylist()
     jlog("%d song(s): %d from playlist.txt, %d more found in the folder", #tracks, #tracks - extra, extra)
 end
 loadPlaylist()
+local modTracks = tracks
+-- The stations: "Modded" is the Music folder (above). "2005 soundtrack" and "Custom" are the
+-- Music\2005 and Music\Custom folders, for songs you drop in yourself (nothing is shipped
+-- in them). 2005 rule: a song whose file name has a map's name in it (santamodesta,
+-- rockwell, area42, uniontown, capitolcity, turnipseed, mothership, menu) plays only on that
+-- map; songs without one play anywhere.
+local MAP_WORDS = { "santamodesta", "rockwell", "area42", "uniontown", "capitolcity", "turnipseed", "mothership", "menu" }
+local function subTracks(sub)
+    local dir = findMusicDir()
+    if not dir then return {} end
+    local out = {}
+    for _, file in ipairs(folderSongs(dir, sub)) do
+        out[#out + 1] = { name = file:gsub("%.[^.]+$", ""):gsub("_", " "), path = dir .. sub .. "\\" .. file, file = file:lower() }
+    end
+    return out
+end
+local function mapWord()
+    local wn = ""
+    pcall(function() wn = OK.nameOf(OK.getWorld()):lower() end)
+    if wn:find("mainmenu") then return "menu" end
+    for _, w in ipairs(MAP_WORDS) do if wn:find(w, 1, true) then return w end end
+    return nil
+end
+local function stationTracks(st)
+    if st == "2005 soundtrack" then
+        local all = subTracks("2005")
+        local here, anywhere = {}, {}
+        local mw = mapWord()
+        for _, t in ipairs(all) do
+            local tagged = nil
+            local flat = t.file:gsub("[%s_%-]", "")
+            for _, w in ipairs(MAP_WORDS) do if flat:find(w, 1, true) then tagged = w end end
+            if not tagged then anywhere[#anywhere + 1] = t elseif tagged == mw then here[#here + 1] = t end
+        end
+        local pick = #here > 0 and here or anywhere
+        jlog("2005 soundtrack: %d song(s) for this map (%s), %d for anywhere, %d in all", #here, tostring(mw), #anywhere, #all)
+        return #pick > 0 and pick or all
+    elseif st == "Custom" then
+        return subTracks("Custom")
+    end
+    return modTracks
+end
 
 ------------------------------------------------------------------------------------------
 -- The game's own music: muted while the mod station is on (its sound class volume)
@@ -280,7 +323,46 @@ add({ key = "j_track", page = 16, label = "Mod song (A: play / stop)", options =
         bump()
     end,
     reset = function() end })
-add({ key = "j_volume", page = 16, label = "Mod music volume", options = { "25%", "50%", "75%", "100%" },
+local STATIONS = { "Vanilla (the game's own music)", "Modded (Music folder)", "2005 soundtrack (Music\\2005)", "Custom (Music\\Custom)" }
+local STATION_OF = { [STATIONS[2]] = "Modded", [STATIONS[3]] = "2005 soundtrack", [STATIONS[4]] = "Custom" }
+juke.stationPick = STATIONS[1]
+local function useStation(v)
+    juke.stationPick = v
+    local st = STATION_OF[v]
+    if not st then
+        juke.playing = false
+        juke.station = "Game music"
+        tracks = modTracks
+        jlog("station: Vanilla (the game's own music)")
+    else
+        tracks = stationTracks(st)
+        -- (the song row shows this station's songs)
+        for i = #trackNames, 1, -1 do trackNames[i] = nil end
+        for _, t in ipairs(tracks) do trackNames[#trackNames + 1] = t.name end
+        if #trackNames == 0 then trackNames[1] = "(no songs)" end
+        if #tracks == 0 then
+            jlog("station %s: no songs in its folder (see Music\\README.txt)", st)
+            juke.station, juke.playing = "Game music", false
+        else
+            juke.track = math.random(#tracks)
+            if state.stopGameSong then pcall(state.stopGameSong) end
+            -- (only a press in the open trainer starts it playing; a remembered pick waits)
+            juke.station, juke.playing = "Mod music", state.trainerOpen == true or juke.playing
+            jlog("station: %s (%d songs)", st, #tracks)
+        end
+    end
+    bump()
+end
+add({ key = "j_station", page = 16, label = "Radio station", options = STATIONS,
+    get = function() return juke.stationPick end,
+    set = function(v) useStation(v) end,
+    reset = function() useStation(STATIONS[1]) end })
+-- (the 2005 station's songs follow the map)
+OK.onWorldChange(function()
+    if STATION_OF[juke.stationPick] == "2005 soundtrack" then OK.later(2.0, "juke2005", function() useStation(juke.stationPick) end) end
+end)
+add({ key = "j_volume", page = 16,
+ label = "Mod music volume", options = { "25%", "50%", "75%", "100%" },
     get = function() return juke.volume .. "%" end,
     set = function(v) juke.volume = tonumber(v:match("%d+")) or 75; bump() end,
     reset = function() end })

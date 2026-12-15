@@ -1985,7 +1985,8 @@ end
 
 -- the person nearest the middle of the screen, in front of you
 local function aimedNPC(pc, pawn, range)
-    local hit = cone(pc, pawn, range or 1600, 0.94)
+    -- (the powers' reach, all of them at once: they had to be close to work - trainer row)
+    local hit = cone(pc, pawn, (range or 1600) * (CFG.POWER_RANGE_MULT or 2.0), 0.94)
     if #hit == 0 then return nil end
     local fx0, fy0 = camDir(pc)
     table.sort(hit, function(a, b) return a.fx * fx0 + a.fy * fy0 > b.fx * fx0 + b.fy * fy0 end)
@@ -5010,6 +5011,7 @@ local function aimedCar(pc, pawn, range)
     if not me then return nil end
     local fx0, fy0 = camDir(pc)
     local best, bestDot = nil, 0.94
+    range = (range or 1600) * (CFG.POWER_RANGE_MULT or 2.0)
     for _, v in ipairs(carList()) do
         local l = valid(v) and locOf(v)
         if l then
@@ -7395,7 +7397,8 @@ end)()
             -- a car: straight into its driver's seat
             local at = aimHit(pc, pawn, CFG.SWAP_RANGE or 3000)
             local car = nil
-            if at then for _, v in ipairs(carList()) do local vl = valid(v) and locOf(v); if vl and dist(vl, at) < 500 then car = v break end end end
+            -- (a tank is big: aimed at its side, the middle is further off - it was missed)
+            if at then for _, v in ipairs(carList()) do local vl = valid(v) and locOf(v); if vl and dist(vl, at) < (OK.nameOf(v):find("Tank", 1, true) and 800 or 500) then car = v break end end end
             local cl, me = car and locOf(car), locOf(pawn)
             if cl and me and spend(p, 1) then
                 flash(me)
