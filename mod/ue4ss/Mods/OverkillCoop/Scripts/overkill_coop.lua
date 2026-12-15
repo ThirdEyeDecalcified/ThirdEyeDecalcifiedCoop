@@ -8973,10 +8973,33 @@ end)
         state.warmProgress = { done = last, total = #list }
         later(heavy and (CFG.WARM_SECONDS or 4) or (CFG.WARM_SECONDS_LIGHT or 2.0), "warmKeep", function()
             ExecuteInGameThread(function()
+                -- (crash memory: the deep look through everything a boss links to went down
+                -- inside UE4SS once on Robo-Prez. The kind being looked through is written to a
+                -- file first; if the game goes down there, next start that kind gets only the
+                -- light look - its body, animation and materials)
+                if state.warmShallow == nil then
+                    state.warmShallow = {}
+                    pcall(function()
+                        local fh = io.open("overkill_warm_crash.txt", "r")
+                        if fh then
+                            for line in fh:lines() do
+                                local p = line:gsub("%s+$", "")
+                                if p ~= "" then state.warmShallow[p] = true; log("Warm-up: the game went down last time while looking through %s: it gets the light look now", p:match("%.([^%.]+)$") or p) end
+                            end
+                            fh:close()
+                        end
+                    end)
+                end
                 for _, m in ipairs(made) do
                   log("Warm-up: keeping what %s uses ...", m.path:match("%.([^%.]+)$") or m.path)   -- (the last line if it goes down)
                   state.warmMark(m.path)
-                  local deep = heavy or CFG.WARM_DEEP_ALL == true
+                  local deep = (heavy or CFG.WARM_DEEP_ALL == true) and not state.warmShallow[m.path]
+                  if deep then
+                      pcall(function()
+                          local fh = io.open("overkill_warm_crash.txt", "w")
+                          if fh then for p in pairs(state.warmShallow) do fh:write(p, "\n") end; fh:write(m.path, "\n"); fh:close() end
+                      end)
+                  end
                   if valid(m.a) and not deep then
                     -- (ordinary people: the deep look through everything they link to took the
                     -- game down once on an army sergeant; their body's own parts are enough)
@@ -9030,6 +9053,11 @@ end)
                     for _, o in ipairs(out) do if keep(o) then kept = kept + 1 end end
                     state.warmed[m.path] = true
                     log("Warm-up: %s ready (%d of its assets kept)", m.path:match("%.([^%.]+)$") or m.path, kept)
+                    -- (got through: off the crash-memory file again)
+                    pcall(function()
+                        local fh = io.open("overkill_warm_crash.txt", "w")
+                        if fh then for p in pairs(state.warmShallow or {}) do fh:write(p, "\n") end; fh:close() end
+                    end)
                     -- left hidden and frozen in the menu (the menu is cleared with everything in
                     -- it when a game loads): removing a boss by hand is a crash risk
                     pcall(function() m.a.CustomTimeDilation = 0.0 end)
