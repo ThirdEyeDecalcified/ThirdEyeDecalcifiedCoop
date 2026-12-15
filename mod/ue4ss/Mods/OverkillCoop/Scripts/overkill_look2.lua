@@ -145,9 +145,13 @@ local function loadPicture(file)
     if valid(t) then pcall(function() w = t:Blueprint_GetSizeX(); h = t:Blueprint_GetSizeY() end) end
     llog("sky picture %s: %s", file, valid(t) and string.format("loaded (%s x %s)", tostring(w), tostring(h)) or ("not loaded: " .. tostring(err)))
     sky.lastLoadAt = os.clock()
-    -- (only the picture showing is kept: the others are let go, so the pictures looked at
-    -- don't pile up in memory)
-    if valid(t) then sky.tex = { [file] = t } end
+    -- (the game didn't know the mod still wanted the picture: it threw it away while it was
+    -- still on the sky, and the next sky change went down. Each picture is put on the game's
+    -- keep-alive list now and loaded only once; going back to one reuses it)
+    if valid(t) then
+        sky.tex[file] = t
+        if state.keepObj then local okK = pcall(state.keepObj, t); if not okK then llog("sky picture %s: couldn't be kept alive", file) end end
+    end
     return valid(t) and t or nil
 end
 
@@ -280,6 +284,7 @@ local function skyApply()
             llog("sky picture: no copy of the sky material could be made (%s / %s; base %s)", tostring(err1 or "nothing back"), tostring(err2 or "nothing back"), valid(base) and "found" or "not loaded")
         end
         if valid(mid) then
+            if state.keepObj then pcall(state.keepObj, mid) end
             if pn.tex then pcall(function() mid:SetTextureParameterValue(FName(pn.tex), tex) end) end
             if pn.scalar then pcall(function() mid:SetScalarParameterValue(FName(pn.scalar), BRIGHT[sky.bright] or 1) end) end
             sky.mids[#sky.mids + 1] = mid
@@ -352,7 +357,6 @@ end)
 
 OK.onWorldChange(function()
     sky.changed, sky.hidden, sky.made, sky.mids = {}, {}, nil, {}
-    sky.tex = {}
     scanSkies()
     -- (a picture belongs to the map it was put up in: it came along to the mothership and
     -- into the next mission. A new map starts with its own sky)

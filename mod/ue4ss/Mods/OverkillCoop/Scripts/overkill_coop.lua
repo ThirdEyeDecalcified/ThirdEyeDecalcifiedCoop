@@ -4774,10 +4774,10 @@ state.recBuf = {}
 state.dumpNearby = function(n)
     if CFG.SNAPSHOT_NEARBY == false then return end
     local pawn = nil
-    pcall(function() pawn = OK.player1Controller().Pawn end)
+    pcall(function() pawn = player1Controller().Pawn end)
     local at = nil
     pcall(function() local l = pawn:K2_GetActorLocation(); at = { X = l.X, Y = l.Y, Z = l.Z } end)
-    if not at then return end
+    if not at then log("  nearby dump: Player 1 not found") return end
     local R = CFG.SNAPSHOT_NEARBY_RANGE or 2500
     local rows = {}
     local function add(c, kind, assetOf)
@@ -4789,21 +4789,38 @@ state.dumpNearby = function(n)
         if d > R then return end
         local asset, owner, parent, vis = "?", "?", "-", "?"
         pcall(function() asset = assetOf(c) end)
-        pcall(function() owner = OK.nameOf(c:GetOwner()) end)
-        pcall(function() parent = OK.shortName(c:GetAttachParent()) or "-" end)
+        pcall(function() owner = (function(o) return o:GetFullName() end)(c:GetOwner()) end)
+        pcall(function() parent = shortName(c:GetAttachParent()) or "-" end)
         pcall(function() vis = tostring(c:IsVisible()) end)
         rows[#rows + 1] = { d = d, t = string.format("%6.0f cm  %-9s %s | asset %s | owner %s | on %s | visible %s",
-            d, kind, OK.shortName(c) or "?", tostring(asset), owner, parent, vis) }
+            d, kind, shortName(c) or "?", tostring(asset), owner, parent, vis) }
     end
-    for _, c in ipairs(FindAllOf("StaticMeshComponent") or {}) do add(c, "model", function(x) return OK.nameOf(x.StaticMesh) end) end
-    for _, c in ipairs(FindAllOf("SkeletalMeshComponent") or {}) do add(c, "body", function(x) return OK.nameOf(x.SkeletalMesh) end) end
-    for _, c in ipairs(FindAllOf("ParticleSystemComponent") or {}) do add(c, "effect", function(x) return OK.nameOf(x.Template) end) end
-    for _, c in ipairs(FindAllOf("NiagaraComponent") or {}) do add(c, "effect", function(x) return OK.nameOf(x:GetAsset()) end) end
+    for _, c in ipairs(FindAllOf("StaticMeshComponent") or {}) do add(c, "model", function(x) return (function(o) return o:GetFullName() end)(x.StaticMesh) end) end
+    for _, c in ipairs(FindAllOf("SkeletalMeshComponent") or {}) do add(c, "body", function(x) return (function(o) return o:GetFullName() end)(x.SkeletalMesh) end) end
+    for _, c in ipairs(FindAllOf("ParticleSystemComponent") or {}) do add(c, "effect", function(x) return (function(o) return o:GetFullName() end)(x.Template) end) end
+    for _, c in ipairs(FindAllOf("NiagaraComponent") or {}) do add(c, "effect", function(x) return (function(o) return o:GetFullName() end)(x:GetAsset()) end) end
     table.sort(rows, function(a, b) return a.d < b.d end)
     local fh = io.open(string.format("dump_nearby_%d.txt", n), "w")
     if not fh then return end
     fh:write(string.format("Snapshot %d: within %.0f m of Player 1, nearest first (%d things)\n", n, R / 100, #rows))
     for _, r in ipairs(rows) do fh:write(r.t, "\n") end
+    -- and anywhere in the map: big ships and the like (for putting the real mothership in
+    -- the sky later)
+    local seenM, big = {}, {}
+    for _, c in ipairs(FindAllOf("StaticMeshComponent") or {}) do
+        local nm = nil
+        pcall(function() nm = c.StaticMesh:GetFullName() end)
+        if nm and not seenM[nm] then
+            seenM[nm] = true
+            local lo = nm:lower()
+            for _, w in ipairs({ "mother", "ship", "ufo", "saucer", "furon", "orthopox", "cow", "poo", "dung", "manure", "droppings" }) do
+                if lo:find(w, 1, true) then big[#big + 1] = nm break end
+            end
+        end
+    end
+    table.sort(big)
+    fh:write(string.format("\nAnywhere in the map, models named like ships / cows / droppings (%d):\n", #big))
+    for _, nm in ipairs(big) do fh:write(nm, "\n") end
     fh:close()
     log("  nearby things written to dump_nearby_%d.txt (%d)", n, #rows)
 end

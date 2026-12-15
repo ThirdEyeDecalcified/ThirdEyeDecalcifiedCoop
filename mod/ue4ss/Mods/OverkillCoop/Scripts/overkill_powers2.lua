@@ -1146,8 +1146,10 @@ local function spiderOn(i, pawn)
     local s = { pawn = pawn, parts = {}, legs = {} }
     pcall(function() s.cm = pawn.CharacterMovement end)
     for k = 1, 4 do
-        local leg = { thigh = piece(CYL, mat), shin = piece(CYL, mat), knee = piece(SPH, mat), foot = nil, stepT = nil }
-        for _, a in ipairs({ leg.thigh, leg.shin, leg.knee }) do if a then s.parts[#s.parts + 1] = a end end
+        -- (shaped like the saucer's own landing legs: a thick strut out from the pack, a big
+        -- knee joint, a shin that narrows to a piston, a flat foot pad)
+        local leg = { thigh = piece(CYL, mat), shin = piece(CYL, mat), shin2 = piece(CYL, mat), knee = piece(SPH, mat), pad = piece(SPH, mat), foot = nil, stepT = nil }
+        for _, a in ipairs({ leg.thigh, leg.shin, leg.shin2, leg.knee, leg.pad }) do if a then s.parts[#s.parts + 1] = a end end
         s.legs[k] = leg
     end
     local hub = piece(SPH, mat)
@@ -1247,23 +1249,25 @@ OK.addTickJob("spiderLegs", CFG.SPIDER_TICK or 0.03, function()   -- (30 times a
             if CFG.SPIDER_BODY_LIFT ~= 0 then
                 pcall(function()
                     if not s.meshRel then local r = pawn.Mesh:GetRelativeLocation(); s.meshRel = { X = r.X, Y = r.Y, Z = r.Z } end
-                    local want = (CFG.SPIDER_BODY_LIFT or 70) * (1 - air) * (s.climb and 0.3 or 1)
+                    local want = (CFG.SPIDER_BODY_LIFT or 115) * (1 - air) * (s.climb and 0.3 or 1)
                     s.lift = (s.lift or 0) + (want - (s.lift or 0)) * 0.15
                     pawn.Mesh:K2_SetRelativeLocation({ X = s.meshRel.X, Y = s.meshRel.Y, Z = s.meshRel.Z + s.lift }, false, {}, true)
                 end)
             end
-            local feetZ = B.Z - (CFG.SPIDER_FEET_DOWN or 90)
-            -- (they come out of his jetpack, on his back)
-            local hubP = nil
-            pcall(function()
-                for _, bn in ipairs({ CFG.SPIDER_BONE or "spine_03", "spine_02", "Spine2" }) do
-                    local q = pawn.Mesh:GetSocketLocation(FName(bn))
-                    -- (a bone the body doesn't have gives the mesh's own spot - at his feet, where
-                    -- the legs came out of last time: only a point up his body counts)
-                    if q and type(q.X) == "number" and (q.X ~= 0 or q.Y ~= 0) and q.Z > B.Z - 10 then hubP = { X = q.X - fx * (CFG.SPIDER_BACK or 28), Y = q.Y - fy * (CFG.SPIDER_BACK or 28), Z = q.Z + (CFG.SPIDER_UP or 20) } break end
-                end
-            end)
-            hubP = hubP or { X = B.X - fx * 25, Y = B.Y - fy * 25, Z = B.Z + (CFG.SPIDER_HUB_UP or 30) }
+            -- (the ground under him, from the trace, eased: it was a fixed distance below him)
+            local gz = B.Z - math.min(s.groundD or 90, 400)
+            s.feetZ = s.feetZ and (s.feetZ + (gz - s.feetZ) * 0.3) or gz
+            local feetZ = (s.groundD or 90) < 400 and s.feetZ or (B.Z - (CFG.SPIDER_FEET_DOWN or 90))
+            -- (they come out of his jetpack, on his back: placed from his body, not a bone - the
+            -- bone swings with every step and the legs shook with it - and eased each tick)
+            local want = { X = B.X - fx * (CFG.SPIDER_BACK or 24), Y = B.Y - fy * (CFG.SPIDER_BACK or 24), Z = B.Z + (CFG.SPIDER_HUB_UP or 40) + (s.lift or 0) }
+            if s.hubS then
+                local k = CFG.SPIDER_SMOOTH or 0.45
+                s.hubS = { X = s.hubS.X + (want.X - s.hubS.X) * k, Y = s.hubS.Y + (want.Y - s.hubS.Y) * k, Z = s.hubS.Z + (want.Z - s.hubS.Z) * k }
+                -- (a big jump - a teleport, the saucer - snaps)
+                if math.abs(want.X - s.hubS.X) + math.abs(want.Y - s.hubS.Y) + math.abs(want.Z - s.hubS.Z) > 400 then s.hubS = want end
+            else s.hubS = want end
+            local hubP = s.hubS
             put(s.hub, hubP, 0.16)
             -- (as the drawing: knees high over his head, long legs reaching far out to the ground)
             local reach = CFG.SPIDER_REACH or 170
@@ -1296,21 +1300,28 @@ OK.addTickJob("spiderLegs", CFG.SPIDER_TICK or 0.03, function()   -- (30 times a
                     if t >= 1 then leg.stepT = nil end
                 end
                 -- the knee: high above, spider-like (two segments of fixed length)
-                local L1, L2 = CFG.SPIDER_THIGH or 130, CFG.SPIDER_SHIN or 200
+                local L1, L2 = CFG.SPIDER_THIGH or 120, CFG.SPIDER_SHIN or 190
                 local dx, dy, dz = leg.foot.X - hip.X, leg.foot.Y - hip.Y, leg.foot.Z - hip.Z
                 local d = math.max(1, math.min(L1 + L2 - 1, math.sqrt(dx * dx + dy * dy + dz * dz)))
                 local ux, uy, uz = dx / d, dy / d, dz / d
                 local a = (L1 * L1 - L2 * L2 + d * d) / (2 * d)
                 local h = math.sqrt(math.max(0, L1 * L1 - a * a))
-                -- (bent up and outward)
-                local ox, oy, oz = (rx * sd * 0.12), (ry * sd * 0.12), 1
+                -- (bent outward and a little up, like the saucer's legs: knees out to the side at
+                -- about his shoulder height, not high over his head)
+                local ox, oy, oz = (rx * sd * 1.0 + fx * f * 0.3), (ry * sd * 1.0 + fy * f * 0.3), CFG.SPIDER_KNEE_UP or 0.45
                 local dot = ox * ux + oy * uy + oz * uz
                 local nx, ny, nz = ox - ux * dot, oy - uy * dot, oz - uz * dot
                 local nl = math.max(0.001, math.sqrt(nx * nx + ny * ny + nz * nz))
                 local knee = { X = hip.X + ux * a + nx / nl * h, Y = hip.Y + uy * a + ny / nl * h, Z = hip.Z + uz * a + nz / nl * h }
-                lay(leg.thigh, hip, knee, CFG.SPIDER_THIGH_W or 0.07)
-                lay(leg.shin, knee, leg.foot, CFG.SPIDER_SHIN_W or 0.05)
-                put(leg.knee, knee, 0.09)
+                lay(leg.thigh, hip, knee, CFG.SPIDER_THIGH_W or 0.12)
+                local mid = { X = knee.X + (leg.foot.X - knee.X) * 0.62, Y = knee.Y + (leg.foot.Y - knee.Y) * 0.62, Z = knee.Z + (leg.foot.Z - knee.Z) * 0.62 }
+                lay(leg.shin, knee, mid, CFG.SPIDER_SHIN_W or 0.095)
+                lay(leg.shin2, mid, leg.foot, CFG.SPIDER_PISTON_W or 0.055)
+                put(leg.knee, knee, CFG.SPIDER_KNEE_SIZE or 0.15)
+                if valid(leg.pad) then pcall(function()
+                    leg.pad:K2_SetActorLocation({ X = leg.foot.X, Y = leg.foot.Y, Z = leg.foot.Z + 3 }, false, {}, true)
+                    leg.pad:SetActorScale3D({ X = 0.24, Y = 0.24, Z = 0.07 })
+                end) end
             end
         end
     end
@@ -1378,16 +1389,66 @@ end)
         if len > 0.01 then d.at = { X = d.at.X + dx / len * step, Y = d.at.Y + dy / len * step, Z = d.at.Z + dz / len * step } end
         return len
     end
+    -- (built like the brain-probe drawing: a chrome ball with a big green lens at the front,
+    -- a coiled tail of shrinking rings trailing behind it, thin tentacles hanging under it that
+    -- reach down and grip a head while it rips)
+    local SZ = function() return CFG.BRAIN_DRONE_SIZE or 0.3 end
     local function place(d)
-        local bob = math.sin(os.clock() * 7 + d.i) * 8
+        local now = os.clock()
+        local bob = math.sin(now * 7 + d.i) * 8
         local p = { X = d.at.X, Y = d.at.Y, Z = d.at.Z + bob }
+        -- which way it's facing: where it's going, eased
+        local mv = { X = p.X - (d.prev and d.prev.X or p.X), Y = p.Y - (d.prev and d.prev.Y or p.Y), Z = p.Z - (d.prev and d.prev.Z or p.Z) }
+        local ml = math.sqrt(mv.X * mv.X + mv.Y * mv.Y + mv.Z * mv.Z)
+        d.dir = d.dir or { X = 1, Y = 0, Z = 0 }
+        if ml > 0.5 then
+            d.dir = { X = d.dir.X * 0.8 + mv.X / ml * 0.2, Y = d.dir.Y * 0.8 + mv.Y / ml * 0.2, Z = (d.dir.Z * 0.8 + mv.Z / ml * 0.2) * 0.6 }
+            local l = math.sqrt(d.dir.X ^ 2 + d.dir.Y ^ 2 + d.dir.Z ^ 2); d.dir = { X = d.dir.X / l, Y = d.dir.Y / l, Z = d.dir.Z / l }
+        end
+        if d.mode == "rip" then d.dir = { X = d.dir.X * 0.5, Y = d.dir.Y * 0.5, Z = -0.85 }; local l = math.sqrt(d.dir.X ^ 2 + d.dir.Y ^ 2 + d.dir.Z ^ 2); d.dir = { X = d.dir.X / l, Y = d.dir.Y / l, Z = d.dir.Z / l } end
+        d.prev = p
+        local r = 50 * SZ()                       -- (the ball's radius in cm)
+        local D = d.dir
         if valid(d.body) then pcall(function() d.body:K2_SetActorLocation(p, false, {}, true) end) end
-        if valid(d.eye) then pcall(function() d.eye:K2_SetActorLocation({ X = p.X, Y = p.Y, Z = p.Z + 4 }, false, {}, true) end) end
-        if valid(d.brain) then pcall(function() d.brain:K2_SetActorLocation({ X = p.X, Y = p.Y, Z = p.Z - 30 }, false, {}, true) end) end
+        if valid(d.eye) then pcall(function() d.eye:K2_SetActorLocation({ X = p.X + D.X * r * 0.8, Y = p.Y + D.Y * r * 0.8, Z = p.Z + D.Z * r * 0.8 }, false, {}, true) end) end
+        if valid(d.ring) then pcall(function()
+            d.ring:K2_SetActorLocationAndRotation({ X = p.X + D.X * r * 0.55, Y = p.Y + D.Y * r * 0.55, Z = p.Z + D.Z * r * 0.55 },
+                { Pitch = math.deg(math.asin(math.max(-1, math.min(1, D.Z)))) - 90, Yaw = math.deg(math.atan(D.Y, D.X)), Roll = 0 }, false, {}, true)
+        end) end
+        -- the coiled tail: each ring follows the one ahead, spiralling round the line behind
+        d.trail = d.trail or {}
+        for k, seg in ipairs(d.tail or {}) do
+            local back = r * (0.9 + k * 0.55)
+            local spin = now * 6 + k * 1.3
+            local sx, sy = -D.Y, D.X
+            local wob = r * 0.25 * (1 - k / 7)
+            local want = { X = p.X - D.X * back + sx * math.cos(spin) * wob, Y = p.Y - D.Y * back + sy * math.cos(spin) * wob, Z = p.Z - D.Z * back + math.sin(spin) * wob }
+            local cur = d.trail[k] or want
+            cur = { X = cur.X + (want.X - cur.X) * 0.5, Y = cur.Y + (want.Y - cur.Y) * 0.5, Z = cur.Z + (want.Z - cur.Z) * 0.5 }
+            d.trail[k] = cur
+            put(seg, cur, SZ() * (0.62 - k * 0.07))
+        end
+        -- tentacles: hanging and swaying, or reaching down to the head while it rips
+        local head = (d.mode == "rip" and valid(d.target)) and headOf(d.target) or nil
+        for k, t in ipairs(d.tent or {}) do
+            local a = k / #d.tent * math.pi * 2 + now * 0.7
+            local root = { X = p.X + math.cos(a) * r * 0.5 - D.X * r * 0.3, Y = p.Y + math.sin(a) * r * 0.5 - D.Y * r * 0.3, Z = p.Z - r * 0.6 }
+            local tip
+            if head then
+                tip = { X = head.X + math.cos(a) * 12, Y = head.Y + math.sin(a) * 12, Z = head.Z + 4 }
+            else
+                local sw = math.sin(now * 4 + k * 1.7) * 14
+                tip = { X = root.X + math.cos(a) * 18 - D.X * 30 + sw, Y = root.Y + math.sin(a) * 18 - D.Y * 30, Z = root.Z - (CFG.BRAIN_DRONE_TENTACLE or 70) }
+            end
+            lay(t, root, tip, CFG.BRAIN_DRONE_TENTACLE_W or 0.022)
+        end
+        if valid(d.brain) then pcall(function() d.brain:K2_SetActorLocation({ X = p.X, Y = p.Y, Z = p.Z - r - 22 }, false, {}, true) end) end
     end
     local function scale(a, s) if valid(a) then pcall(function() a:SetActorScale3D({ X = s, Y = s, Z = s }) end) end end
     local function gone(d)
-        for _, a in ipairs({ d.body, d.eye, d.brain }) do if valid(a) then pcall(function() a:K2_DestroyActor() end) end end
+        for _, a in ipairs({ d.body, d.eye, d.ring, d.brain }) do if valid(a) then pcall(function() a:K2_DestroyActor() end) end end
+        for _, a in ipairs(d.tail or {}) do if valid(a) then pcall(function() a:K2_DestroyActor() end) end end
+        for _, a in ipairs(d.tent or {}) do if valid(a) then pcall(function() a:K2_DestroyActor() end) end end
         BD.drones[d.i] = nil
         plog("P%d Brain Drain: drone back in the jetpack (%d brain%s)", d.i, d.count, d.count == 1 and "" or "s")
     end
@@ -1405,9 +1466,17 @@ end)
         local at = packAt(pawn)
         if not at then return false end
         d = { i = i, pc = pc, pawn = pawn, p = p, at = at, mode = "out", t0 = os.clock(), count = 0, claimed = {}, idleSince = nil, lastT = os.clock() }
-        -- the body: a chrome-green ball with a bright eye (the hologram look)
-        d.body = sphere(at, CFG.BRAIN_DRONE_SIZE or 0.22, { R = 0.7, G = 0.9, B = 0.8, op = 0.9, glow = 6, lines = 0.3 })
-        d.eye = sphere(at, (CFG.BRAIN_DRONE_SIZE or 0.22) * 0.45, { R = 0.2, G = 1.0, B = 0.25, op = 1.0, glow = 60, lines = 0 })
+        -- the body: a ball of the saucer's metal, a glowing green lens in a metal collar, a
+        -- coiled tail, four tentacles
+        local metal = legMetal()
+        d.body = piece(SPH, metal)
+        if d.body then put(d.body, at, SZ()) else d.body = sphere(at, SZ(), { R = 0.8, G = 0.85, B = 0.9, op = 0.9, glow = 3, lines = 0.2 }) end
+        d.eye = sphere(at, SZ() * 0.5, { R = 0.2, G = 1.0, B = 0.25, op = 1.0, glow = 80, lines = 0 })
+        d.ring = piece(CYL, metal)
+        if d.ring then pcall(function() d.ring:SetActorScale3D({ X = SZ() * 0.8, Y = SZ() * 0.8, Z = 0.06 }) end) end
+        d.tail, d.tent = {}, {}
+        for k = 1, CFG.BRAIN_DRONE_TAIL or 6 do local a = piece(SPH, metal); if a then d.tail[#d.tail + 1] = a end end
+        for k = 1, CFG.BRAIN_DRONE_TENTACLES or 4 do local a = piece(CYL, metal); if a then d.tent[#d.tent + 1] = a end end
         if not d.body then plog("P%d Brain Drain: the drone couldn't be made", i) return false end
         BD.drones[i] = d
         sound(A.sStart, at)
@@ -1500,8 +1569,11 @@ end)
                     local left = flyTo(d, pack, 1600, dt)
                     if left < 50 then
                         d.shrink = (d.shrink or 1) - dt * 4
-                        scale(d.body, (CFG.BRAIN_DRONE_SIZE or 0.22) * math.max(0.05, d.shrink))
-                        scale(d.eye, (CFG.BRAIN_DRONE_SIZE or 0.22) * 0.45 * math.max(0.05, d.shrink))
+                        scale(d.body, SZ() * math.max(0.05, d.shrink))
+                        scale(d.eye, SZ() * 0.5 * math.max(0.05, d.shrink))
+                        for _, a in ipairs(d.tail or {}) do if valid(a) then pcall(function() a:SetActorHiddenInGame(true) end) end end
+                        for _, a in ipairs(d.tent or {}) do if valid(a) then pcall(function() a:SetActorHiddenInGame(true) end) end end
+                        if valid(d.ring) then pcall(function() d.ring:SetActorHiddenInGame(true) end) end
                         if d.shrink <= 0 then gone(d) end
                     end
                 end
