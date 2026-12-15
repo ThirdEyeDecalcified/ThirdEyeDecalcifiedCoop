@@ -2769,7 +2769,8 @@ CAST.kinetic = function(i, p, pc, pawn, pressed, held, dt)
                 k.ball = spawnSphere(at, size, CFG.KINETIC_COLOR or PURPLE, true)
                 if valid(k.ball) then pcall(function() local c = k.ball.StaticMeshComponent; c:SetCullDistance(0); c.bNeverDistanceCull = true end) end
                 -- charging: the brain-extract charge-up ripple around the ball
-                if valid(k.ball) then k.ballFx = playFx(CFG.KINETIC_CHARGE_FX or "/Game/VFX/PFX/Gameplay/MentalAbilities/BrainExtract/PFX_BrainExtract_ripple_chargeUp.PFX_BrainExtract_ripple_chargeUp", nil, 1, k.ball:K2_GetRootComponent()) end
+                -- (the blue orb around the ball: off - only the yellow ball; CFG.KINETIC_CHARGE_FX puts it back)
+                if valid(k.ball) and CFG.KINETIC_CHARGE_FX then k.ballFx = playFx(CFG.KINETIC_CHARGE_FX, nil, 1, k.ball:K2_GetRootComponent()) end
             end
             moveTo(k.ball, at); scaleTo(k.ball, size)
             -- see-through while it grows, solid once it's full size (ready to roll)
@@ -2819,6 +2820,12 @@ CAST.kinetic = function(i, p, pc, pawn, pressed, held, dt)
     local size = k.size or 1
     local pos = { X = me.X + fx0 * (120 + 50 * size), Y = me.Y + fy0 * (120 + 50 * size), Z = me.Z - 40 + 50 * size }
     local ball = valid(k.ball) and k.ball or spawnSphere(pos, size, CFG.KINETIC_COLOR or PURPLE, true)
+    -- (the ball itself stays, fully solid and never culled, for as long as it rolls and hits)
+    if k.ballFx and valid(k.ballFx) then pcall(function() k.ballFx:DeactivateSystem() end) end
+    if valid(ball) then
+        pcall(function() local c = ball.StaticMeshComponent; c:SetCullDistance(0); c.bNeverDistanceCull = true end)
+        pcall(state.sphereOpacity, ball, CFG.KINETIC_ROLL_OPACITY or 1.0)
+    end
     -- (the psi mutants' purple charge glow rode on it: left off now the ball is yellow,
     -- CFG.KINETIC_BALL_FX = "mutantCharge" puts it back)
     if valid(ball) and CFG.KINETIC_BALL_FX then pcall(playFx, CFG.KINETIC_BALL_FX or "mutantCharge", nil, size * (CFG.KINETIC_FX_SCALE or 1.2), ball:K2_GetRootComponent()) end
@@ -4254,6 +4261,51 @@ CAST.cloak = function(i, p, pc, pawn, pressed, held, dt)
                         end)
                     end
                     dome.ffShow = show
+                    -- (1) the bubble faintly visible the whole time: its own material's resting
+                    -- see-through level and rim glow raised. (2) a ripple where each shot hits it,
+                    -- with its own impact numbers (three at once, each spreading out then gone)
+                    pcall(function()
+                        local mat = show[1]:GetMaterial(0)
+                        if not (valid(mat) and mat.SetScalarParameterValue) then return end
+                        dome.ffMat = mat
+                        local function sp(n, v) pcall(function() mat:SetScalarParameterValue(FName(n), v) end) end
+                        sp("gracePeriod_opacity", CFG.DEFLECT_BUBBLE_OPACITY or 0.35)
+                        sp("Emissive_Fresnel_Fraction", CFG.DEFLECT_BUBBLE_RIM or 0.35)
+                        -- (its impact point's name: a colour/vector number of the material)
+                        local vecs = {}
+                        local base = mat:GetBaseMaterial()
+                        local path = OK.nameOf(base):gsub("^%S+%s+", "")
+                        for k = 0, 12 do
+                            local e = StaticFindObject(path .. ":MaterialExpressionVectorParameter_" .. k)
+                            if valid(e) then pcall(function() vecs[#vecs + 1] = e.ParameterName:ToString() end) end
+                        end
+                        dome.ffVecs = vecs
+                        if not state.ffVecLogged then state.ffVecLogged = true; wlog("Deflector: bubble's vector numbers: %s", table.concat(vecs, ", ")) end
+                    end)
+                    dome.ripple = function(at)
+                        local mat = dome.ffMat
+                        if not valid(mat) then return end
+                        dome.rk = (dome.rk or 0) % 3 + 1
+                        local k = dome.rk
+                        local function sp(n, v) pcall(function() mat:SetScalarParameterValue(FName(n), v) end) end
+                        for _, vn in ipairs(dome.ffVecs or {}) do
+                            if vn:find("Impact_" .. k, 1, true) or (k == 1 and vn:lower():find("impact", 1, true) and not vn:find("_2", 1, true) and not vn:find("_3", 1, true)) then
+                                pcall(function() mat:SetVectorParameterValue(FName(vn), { R = at.X, G = at.Y, B = at.Z, A = 1 }) end)
+                            end
+                        end
+                        sp("Impact_" .. k .. "_isActive", 1.0)
+                        sp("Impact_" .. k .. "_Radius", CFG.DEFLECT_RIPPLE_RADIUS or 140)
+                        local t0 = os.clock()
+                        local d1 = dome
+                        addJob("deflectRipple" .. k, function()
+                            local t = (os.clock() - t0) / (CFG.DEFLECT_RIPPLE_SECONDS or 0.6)
+                            if t >= 1 or p.dome ~= d1 then sp("Impact_" .. k .. "_isActive", 0.0); sp("Impact_" .. k .. "_RipplePos", 0.0) return false end
+                            sp("Impact_" .. k .. "_RipplePos", t)
+                            return true
+                        end)
+                        -- (and a small spark where it struck, always seen)
+                        if CFG.DEFLECT_HIT_SPARK ~= false then pcall(playFx, "/Game/VFX/PFX/Gameplay/Weapons/PFX_Zap-o-Matic_hit_impact_01.PFX_Zap-o-Matic_hit_impact_01", at, 0.7) end
+                    end
                     local d0 = dome
                     -- held showing: its own animation hides it again after a hit
                     addJob("deflectFF", function()
@@ -4388,6 +4440,13 @@ CAST.cloak = function(i, p, pc, pawn, pressed, held, dt)
                     end
                 end
                 if foe then
+                    if d.ripple then pcall(function()
+                        local fl = locOf(foe)
+                        local dx, dy, dz = fl.X - me0.X, fl.Y - me0.Y, fl.Z - me0.Z
+                        local dl = math.max(1, math.sqrt(dx * dx + dy * dy + dz * dz))
+                        local R = CFG.DEFLECT_BUBBLE_R or 130
+                        d.ripple({ X = me0.X + dx / dl * R, Y = me0.Y + dy / dl * R, Z = me0.Z + dz / dl * R })
+                    end) end
                     sliceHurt(foe, CFG.DEFLECT_BULLET_SLICE or 0.2, pawn)
                     d.returned = (d.returned or 0) + 1
                     if not state.bulletBackLogged then state.bulletBackLogged = true; wlog("Deflector: bullets go back to %s", OK.shortName(foe)) end
@@ -4441,6 +4500,11 @@ CAST.cloak = function(i, p, pc, pawn, pressed, held, dt)
                                             after(tt, function() if valid(who) then sliceHurt(who, CFG.DEFLECT_SLICE or 0.35, pawn) end end)
                                         end
                                         pm.Velocity = { X = -v.X, Y = -v.Y, Z = -v.Z }
+                                        if d.ripple then pcall(function()
+                                            local dl = math.max(1, math.sqrt(dx * dx + dy * dy + dz * dz))
+                                            local R = CFG.DEFLECT_BUBBLE_R or 130
+                                            d.ripple({ X = me.X + dx / dl * R, Y = me.Y + dy / dl * R, Z = me.Z + dz / dl * R })
+                                        end) end
                                         -- (a homing missile turned straight back round onto Crypto: it homes on
                                         -- whoever fired it now, or not at all)
                                         pcall(function()
