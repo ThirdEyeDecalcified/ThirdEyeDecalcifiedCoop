@@ -149,6 +149,16 @@ end
 -- the game's sky sphere(s) in this map
 local function skySpheres()
     local out = {}
+    -- the map's sky actor's own dome (its SkyDome part, which wears the game's day / night sky
+    -- pictures): the search of every model part found nothing
+    for _, sd in ipairs(FindAllOf("BP_Tool_Skydome_C") or {}) do
+        if valid(sd) then
+            local c = nil
+            pcall(function() c = sd.SkyDome end)
+            if valid(c) then out[#out + 1] = c end
+        end
+    end
+    if #out > 0 then return out end
     local mesh = StaticFindObject(SKY_MESH)
     pcall(function()
         for _, c in ipairs(FindAllOf("StaticMeshComponent") or {}) do
@@ -186,7 +196,7 @@ local function skyApply()
     local base = StaticFindObject(SKY_MAT)
     sky.mids = {}
     local targets = skySpheres()
-    local how = "the map's own sky sphere"
+    local how = "the map's own sky dome"
     if #targets == 0 then
         -- none in this map: one of our own, very big, around the players, and the dynamic
         -- sky hidden while it's up
@@ -229,7 +239,7 @@ local function skyApply()
         pcall(function() rot = c.RelativeRotation end)
         sky.changed[#sky.changed + 1] = { c = c, mat = old, rot = rot and { Pitch = rot.Pitch, Yaw = rot.Yaw, Roll = rot.Roll } or nil }
         local mid = nil
-        pcall(function() mid = c:CreateDynamicMaterialInstance(0, valid(base) and base or old) end)
+        pcall(function() mid = c:CreateDynamicMaterialInstance(0, valid(old) and old or base) end)
         if valid(mid) then
             if pn.tex then pcall(function() mid:SetTextureParameterValue(FName(pn.tex), tex) end) end
             if pn.scalar then pcall(function() mid:SetScalarParameterValue(FName(pn.scalar), BRIGHT[sky.bright] or 1) end) end
@@ -238,6 +248,7 @@ local function skyApply()
         end
     end
     llog("sky picture %s on %d sphere(s): %s", sky.mode, done, how)
+    sky.applyAt = os.clock()
 end
 
 add({ key = "w_skypic", page = 4, label = "Sky picture (skies folder)", options = sky.options,
@@ -263,6 +274,18 @@ OK.addTickJob("skyPicture", 0.1, function()
             local l = pc.PlayerCameraManager:GetCameraLocation()
             sky.made:K2_SetActorLocation({ X = l.X, Y = l.Y, Z = l.Z }, false, {}, true)
         end)
+    end
+    -- the sky actor swaps its own sky material back with the time of day: put ours back on
+    if os.clock() - (sky.checkAt or 0) > 2 then
+        sky.checkAt = os.clock()
+        for k, ch in ipairs(sky.changed) do
+            local m = sky.mids and sky.mids[k]
+            if valid(ch.c) and valid(m) then
+                local cur = nil
+                pcall(function() cur = ch.c:GetMaterial(0) end)
+                if cur and OK.keyOf(cur) ~= OK.keyOf(m) then pcall(function() ch.c:SetMaterial(0, m) end) end
+            end
+        end
     end
     local sp = SPIN[sky.spin] or 0
     if sp > 0 then

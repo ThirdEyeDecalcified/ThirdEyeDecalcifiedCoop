@@ -2502,8 +2502,43 @@ end)()
         pcall(function() lv = m:GetCurrentResponseLevelIndex() end)
         local f = LIM[L.pick] or 1
         local extra = state.alertExtrasOut and state.alertExtrasOut() or 0
-        if f == 1 and extra == 0 and (L.logged or (lv or 0) < 1) and next(L.base) == nil then return end
+        local fixOn = CFG.ALERT_COUNT_FIX ~= false and (lv or 0) >= 2
+        if f == 1 and extra == 0 and not fixOn and (L.logged or (lv or 0) < 1) and next(L.base) == nil then return end
         local lines = {}
+        -- the head count can leak: people and cars the game sent that die or wreck without it
+        -- hearing (killed by the mod's powers, bosses with no death, cars the mod drives or
+        -- parks) stay counted, until it's full and the game sends nobody more - the wanted
+        -- level then stalls. When a kind is full, it's counted again from what's really alive.
+        local now = os.clock()
+        local live = nil
+        local function liveFor(tag)
+            if not live then
+                live = { people = {}, cars = {} }
+                for _, n in ipairs(state.wheelNpcs and state.wheelNpcs() or {}) do
+                    if valid(n) and not (state.deadChar and state.deadChar(n)) then live.people[#live.people + 1] = OK.nameOf(n:GetClass()) or "" end
+                end
+                for _, v in ipairs(state.wheelCars and state.wheelCars() or {}) do
+                    local hr = valid(v) and (OK.healthRatio and OK.healthRatio(v)) or 1
+                    if valid(v) and (hr or 1) > 0 then live.cars[#live.cars + 1] = OK.nameOf(v:GetClass()) or "" end
+                end
+            end
+            local words, list = nil, live.people
+            if tag:find("Vehicle", 1, true) then
+                list = live.cars
+                if tag:find("Tank", 1, true) then words = { "Tank" }
+                elseif tag:find("Majestic", 1, true) then words = { "Majestic", "Agent" }
+                elseif tag:find("Police", 1, true) then words = { "Police", "Cop" }
+                else words = { (tag:match("([%w]+)$") or "") } end
+            elseif tag:find("Cop", 1, true) then words = { "Cop", "Police" }
+            elseif tag:find("Soldier", 1, true) then words = { "Soldier", "Army", "Military", "Marine" }
+            elseif tag:find("Majestic", 1, true) then words = { "Majestic", "Agent" }
+            elseif tag:find("Farmer", 1, true) then words = { "Farmer" }
+            elseif tag:find("PSI", 1, true) then words = { "PSI", "Psi", "Mutant" }
+            else return nil end
+            local c = 0
+            for _, nm in ipairs(list) do for _, w in ipairs(words) do if nm:find(w, 1, true) then c = c + 1 break end end end
+            return c
+        end
         pcall(function()
             m.m_aPopulationCountByTags:ForEach(function(idx, e)
                 local v = e:get()
@@ -2519,12 +2554,21 @@ end)()
                     if want ~= mx then pcall(function() v.CountMax = want end) end
                     local now2 = nil
                     pcall(function() now2 = v.CountMax end)
+                    if fixOn and type(count) == "number" and type(now2) == "number" and count >= now2 and count > 0 then
+                        local real = liveFor(tag)
+                        if real and real < count then
+                            pcall(function() v.Count = real end)
+                            flog("Wanted level head count: %s was full at %d/%d but only %d are about - set to %d so the game sends more", tag, count, now2, real, real)
+                            count = real
+                        end
+                    end
                     lines[#lines + 1] = string.format("%s %s/%s%s", tag, tostring(count), tostring(now2), now2 ~= want and (" (wanted " .. want .. ")") or "")
                 end
             end)
         end)
-        if not L.logged and (lv or 0) >= 1 and #lines > 0 then
+        if (not L.logged and (lv or 0) >= 1 and #lines > 0) or ((lv or 0) >= 3 and #lines > 0 and now >= (L.logAt or 0)) then
             L.logged = true
+            L.logAt = now + 30
             flog("Wanted level head count (sent / most): %s", table.concat(lines, ", "))
         end
     end)
@@ -3501,7 +3545,30 @@ end)()
                 if not b and not (track[k] and track[k].tries == 99) then track[k] = { b = false, tries = tries + 1, retryAt = now + 3 } end
             end
             local t = track[k]
-            if b and valid(b) and not (state.deadChar and state.deadChar(b)) and not (state.isPuppet and state.isPuppet(b)) then
+            -- a spawned boss that has died: no fight script to play his death out, so he stood
+            -- there (Robo-Prez kept turning to face you) - his mind switched off and his body let
+            -- go to fall as a ragdoll, then cleared away after a while
+            if b and valid(b) and not t.deathDone and CFG.BOSS_DEATH_RAGDOLL ~= false then
+                local hr = OK.healthRatio and OK.healthRatio(b)
+                if (state.deadChar and state.deadChar(b)) or (hr and hr <= 0.001) then
+                    t.deathDone = true
+                    pcall(function() b:GetController().BrainComponent:StopLogic("dead") end)
+                    pcall(function() b:GetController():UnPossess() end)
+                    pcall(function() b.CharacterMovement:DisableMovement() end)
+                    pcall(function() b.CapsuleComponent:SetCollisionEnabled(0) end)
+                    local okR = pcall(function()
+                        local m = b.Mesh
+                        m:SetCollisionProfileName(FName("Ragdoll"), true)
+                        m:SetAllBodiesSimulatePhysics(true)
+                        m:SetSimulatePhysics(true)
+                        m:WakeAllRigidBodies()
+                    end)
+                    flog("Spawned boss %s died: %s", OK.shortName(b:GetClass()) or "?", okR and "falls as a ragdoll" or "stopped (no ragdoll)")
+                    local bb = b
+                    OK.later(CFG.BOSS_BODY_SECONDS or 30, "bossBody" .. k, function() if valid(bb) then pcall(function() bb:K2_DestroyActor() end) end end)
+                end
+            end
+            if b and valid(b) and not (t and t.deathDone) and not (state.deadChar and state.deadChar(b)) and not (state.isPuppet and state.isPuppet(b)) then
                 local bl = locOf(b)
                 local target, best = nil, nil
                 for _, pc in ipairs(controllers()) do
@@ -3528,6 +3595,20 @@ end)()
                         flog("Spawned Robo-Prez: hurtable all the time (%s)", okW and "his weak state on, damage switch held on" or "damage switch held on")
                     end
                     pcall(function() if not b.bCanBeDamaged then b.bCanBeDamaged = true end end)
+                    -- (his shield - the lightning bolts on his bar - soaked every hit until a
+                    -- whole bolt went at once; it's kept empty, and anything he's immune to cleared)
+                    if now >= (t.shieldAt or 0) then
+                        t.shieldAt = now + 0.5
+                        pcall(function() OK.setRatio(OK.stat(b, "m_pShieldStat"), 0) end)
+                        if not t.immuneDone then
+                            t.immuneDone = true
+                            local okI = pcall(function()
+                                local dc = b.m_pDamageComponent or OK.subObj(b, "m_pDamageComponent")
+                                dc.m_aImmuneAgainstDamageTypes:Empty()
+                            end)
+                            flog("Spawned Robo-Prez: shield kept empty, immunities %s", okI and "cleared" or "not found")
+                        end
+                    end
                     local hr = OK.healthRatio and OK.healthRatio(b)
                     if hr and t.hr0 and hr < t.hr0 - 0.001 and not t.hurtLogged then t.hurtLogged = true; flog("Spawned Robo-Prez: took damage (%.0f%% left)", hr * 100) end
                     t.hr0 = t.hr0 or hr

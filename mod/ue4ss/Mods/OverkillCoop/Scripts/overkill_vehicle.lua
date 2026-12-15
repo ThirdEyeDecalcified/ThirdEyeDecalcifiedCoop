@@ -169,6 +169,50 @@ local function drive(car, dt, steer, gas, brake)
         car.air = nz > floor + 2
         if not car.air then nz = floor; car.vz = 0 end
     end
+    -- (before the move: see below)
+    -- people in the way are run over: knocked flying and hurt with the speed
+    if car.runOver and math.abs(car.speed) > (CFG.RUNOVER_SPEED or 300) and state.wx and state.wx.npcList then
+        car.hitAt = car.hitAt or {}
+        local fx, fy = math.cos(ry), math.sin(ry)
+        local dir = car.speed >= 0 and 1 or -1
+        for _, n in ipairs(car.people or {}) do
+            local nl = valid(n) and locOf(n)
+            if nl then
+                local dx, dy = nl.X - nx, nl.Y - ny
+                local along = (dx * fx + dy * fy) * dir
+                local side = math.abs(-dx * fy + dy * fx)
+                local k = OK.keyOf(n)
+                if along > -150 and along < (car.tank and 420 or 330) + math.abs(car.speed) * dt * 3 and side < (car.tank and 230 or 170) and math.abs(nl.Z - nz) < 250
+                    and (not car.hitAt[k] or os.clock() - car.hitAt[k] > 1.5) then
+                    car.hitAt[k] = os.clock()
+                    -- (the car's move this frame passes through them: before, it was checked
+                    -- after the move, whose sweep had already stopped dead on them like a wall)
+                    pcall(function() v.RootComponent:IgnoreActorWhenMoving(n, true) end)
+                    pcall(function() n.CapsuleComponent:IgnoreActorWhenMoving(v, true) end)
+                    local sp = math.abs(car.speed)
+                    -- (thrown well clear of the car, a little off to the side they were on, up
+                    -- and over: the way a car sends people flying)
+                    local sideSign = (-dx * fy + dy * fx) >= 0 and 1 or -1
+                    -- (over the top but with the speed: a slow bump sends them a few metres, flat
+                    -- out - about 60 mph - sends them tumbling a good 40 m)
+                    local throw = (CFG.RUNOVER_THROW or 1.5) * (car.tank and 1.3 or 1)
+                    local vx = (fx * dir * 1.0 + -fy * sideSign * 0.35) * sp * throw
+                    local vy = (fy * dir * 1.0 + fx * sideSign * 0.35) * sp * throw
+                    local vz = (CFG.RUNOVER_LIFT or 300) + sp * (CFG.RUNOVER_LIFT_PER_SPEED or 0.4)
+                    pcall(function() n:OnPKPickUp() end)
+                    pcall(function() n:OnPKDrop() end)
+                    pcall(function() n:LaunchCharacter({ X = vx, Y = vy, Z = vz }, true, true) end)
+                    -- (ragdolled bodies take a push on their physics too)
+                    pcall(function() n.Mesh:AddImpulse({ X = vx * 60, Y = vy * 60, Z = vz * 60 }, FName("None"), false) end)
+                    -- (you feel it: a jolt in the camera)
+                    car.bumpAt = os.clock()
+                    if state.gameDamage then pcall(state.gameDamage, n, sp * (CFG.RUNOVER_DAMAGE or 0.08), car.driver) end
+                    car.speed = car.speed * (car.tank and 0.998 or (CFG.RUNOVER_SLOW or 0.97))
+                    car.ranOver = os.clock()
+                end
+            end
+        end
+    end
     -- the move: swept a kerb's height up (so kerbs and small steps don't stop it, walls do),
     -- then down to its height; not a teleport (a teleport each frame left a ghost trail)
     local step = CFG.CAR_STEP or 45
@@ -224,45 +268,6 @@ local function drive(car, dt, steer, gas, brake)
     end
     pcall(function() v:K2_SetActorRotation({ Pitch = pitch + fp, Yaw = car.yaw, Roll = roll + fr }, car.tank == true) end)
     if not car.tank or CFG.TANK_WHEELS == true then pcall(spinWheels, car, dt) end
-    -- people in the way are run over: knocked flying and hurt with the speed
-    if car.runOver and math.abs(car.speed) > (CFG.RUNOVER_SPEED or 300) and state.wx and state.wx.npcList then
-        car.hitAt = car.hitAt or {}
-        local fx, fy = math.cos(ry), math.sin(ry)
-        local dir = car.speed >= 0 and 1 or -1
-        for _, n in ipairs(car.people or {}) do
-            local nl = valid(n) and locOf(n)
-            if nl then
-                local dx, dy = nl.X - nx, nl.Y - ny
-                local along = (dx * fx + dy * fy) * dir
-                local side = math.abs(-dx * fy + dy * fx)
-                local k = OK.keyOf(n)
-                if along > -150 and along < (car.tank and 420 or 330) and side < (car.tank and 230 or 170) and math.abs(nl.Z - nz) < 250
-                    and (not car.hitAt[k] or os.clock() - car.hitAt[k] > 1.5) then
-                    car.hitAt[k] = os.clock()
-                    local sp = math.abs(car.speed)
-                    -- (thrown well clear of the car, a little off to the side they were on, up
-                    -- and over: the way a car sends people flying)
-                    local sideSign = (-dx * fy + dy * fx) >= 0 and 1 or -1
-                    -- (over the top but with the speed: a slow bump sends them a few metres, flat
-                    -- out - about 60 mph - sends them tumbling a good 40 m)
-                    local throw = (CFG.RUNOVER_THROW or 1.5) * (car.tank and 1.3 or 1)
-                    local vx = (fx * dir * 1.0 + -fy * sideSign * 0.35) * sp * throw
-                    local vy = (fy * dir * 1.0 + fx * sideSign * 0.35) * sp * throw
-                    local vz = (CFG.RUNOVER_LIFT or 300) + sp * (CFG.RUNOVER_LIFT_PER_SPEED or 0.4)
-                    pcall(function() n:OnPKPickUp() end)
-                    pcall(function() n:OnPKDrop() end)
-                    pcall(function() n:LaunchCharacter({ X = vx, Y = vy, Z = vz }, true, true) end)
-                    -- (ragdolled bodies take a push on their physics too)
-                    pcall(function() n.Mesh:AddImpulse({ X = vx * 60, Y = vy * 60, Z = vz * 60 }, FName("None"), false) end)
-                    -- (you feel it: a jolt in the camera)
-                    car.bumpAt = os.clock()
-                    if state.gameDamage then pcall(state.gameDamage, n, sp * (CFG.RUNOVER_DAMAGE or 0.08), car.driver) end
-                    car.speed = car.speed * (car.tank and 0.998 or (CFG.RUNOVER_SLOW or 0.97))
-                    car.ranOver = os.clock()
-                end
-            end
-        end
-    end
 end
 
 -- the wheels: bones named like wheels on the car's own posable model, turned with the speed
@@ -1131,16 +1136,46 @@ OK.addTickJob("vehiclePilot", 0.0, function()
                         if state.toast then pcall(state.toast, d.driveBy and ("Drive-by: RB fires" .. (d.driveGun and "" or " (no gun in hand)") .. " - everyone can see you") or "Drive-by off", 2) end
                         vlog("P%d drive-by %s (%s)", i, d.driveBy and "on" or "off", d.driveGun and short(d.driveGun:GetClass()) or "no gun")
                     end
-                    if d.driveBy and valid(d.driveGun) then
-                        -- (the gun aims where the camera looks)
+                    if d.driveBy then
+                        -- (his own gun is put away in the car, and when held it aimed into the car:
+                        -- the shots are a soldier's gun fired by the mod, from Crypto on the roof
+                        -- straight to where the camera looks, passing through the car and him)
+                        local cam = nil
+                        pcall(function() cam = pc.PlayerCameraManager end)
                         pcall(function()
-                            local cr = d.cam and d.cam:K2_GetActorRotation()
-                            if cr then pc:SetControlRotation({ Pitch = cr.Pitch + 4, Yaw = cr.Yaw, Roll = 0 }) end
+                            local cr = cam:GetCameraRotation()
+                            d.pawn:K2_SetActorRotation({ Pitch = 0, Yaw = cr.Yaw, Roll = 0 }, false)
                         end)
+                        if valid(d.driveGun) then pcall(function() d.driveGun:SetActorHiddenInGame(false) end) end
                         local fire = down(pc, "Gamepad_RightShoulder") or down(pc, "LeftMouseButton")
-                        if fire ~= d.driveFiring then
-                            d.driveFiring = fire
-                            pcall(function() d.driveGun:SetRequestWeaponFire(fire) end)
+                        if fire and now >= (d.dbShotAt or 0) and state.shootAt then
+                            d.dbShotAt = now + (CFG.DRIVEBY_GAP or 0.12)
+                            if not d.dbGun and state.npcGuns then
+                                local pick, any = nil, nil
+                                for name in pairs(state.npcGuns) do
+                                    if not name:find("Boss", 1, true) then
+                                        any = any or name
+                                        for _, w in ipairs({ CFG.DRIVEBY_GUN or "Tommy", "MachineGun", "Machinegun", "SMG", "Rifle" }) do
+                                            if name:find(w, 1, true) then pick = pick or name end
+                                        end
+                                    end
+                                end
+                                d.dbGun = pick or any
+                                vlog("P%d drive-by gun: %s", i, tostring(d.dbGun))
+                            end
+                            pcall(function()
+                                local cl, f = cam:GetCameraLocation(), cam:GetActorForwardVector()
+                                local pl = d.pawn:K2_GetActorLocation()
+                                local from = { X = pl.X + f.X * 60, Y = pl.Y + f.Y * 60, Z = pl.Z + 40 }
+                                local reach = CFG.DRIVEBY_REACH or 9000
+                                local to = { X = cl.X + f.X * reach, Y = cl.Y + f.Y * reach, Z = cl.Z + f.Z * reach }
+                                local hit = state.aimHit and state.aimHit(pc, d.pawn, reach)
+                                -- (only a hit well past the car counts: the camera's line can catch the car's own roof)
+                                if hit and ((hit.X - pl.X) ^ 2 + (hit.Y - pl.Y) ^ 2) > 600 ^ 2 then to = hit end
+                                state.gunSkipSet = { d.car.v, d.pawn }
+                                if d.dbGun then state.shootAt(d.dbGun, from, to, d.pawn, nil, nil) end
+                                state.gunSkipSet = nil
+                            end)
                         end
                     end
                     -- L3 (or E): the ejector seat - Crypto shot up out of it, the car rolls on

@@ -341,8 +341,9 @@ function HUD.update(i, pp, now)
             local size = wbl:GetViewportSize(OK.getWorld())
             local sc = wbl:GetViewportScale(OK.getWorld())
             sc = (type(sc) == "number" and sc > 0) and sc or 1
-            local _, ah = state.wheelUI.areaOf(i, size)
-            local x, y = (CFG.PUPPET_HUD_LEFT or 40) * sc, ah - (CFG.PUPPET_HUD_BOTTOM or 40) * sc
+            local aw, ah = state.wheelUI.areaOf(i, size)
+            -- (beside the radar, where the driving card sits: at the far left it covered the radar)
+            local x, y = aw * (CFG.PUPPET_HUD_X or 0.14), ah - (CFG.PUPPET_HUD_BOTTOM or 30) * sc
             h.w:SetPositionInViewport({ X = x, Y = y }, true)
             if not h.placedLogged then
                 h.placedLogged = true

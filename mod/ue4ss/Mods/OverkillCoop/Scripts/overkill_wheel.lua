@@ -309,7 +309,7 @@ end)
 -- Power icons: PNG files in the mod's Icons folder, loaded with the engine's own image import
 local ICON_FILE = {
     ["Lock-on"] = "lockon", ["Psychic Ragdoll"] = "ragdoll", ["Free Love"] = "freelove", ["Free Fear"] = "freefear",
-    ["Cryokinesis"] = "cryo", ["Zero-G Cone"] = "zerog", ["Mutant Shockwave"] = "shockwave", ["Pyrokinesis"] = "pyro",
+    ["Cryokinesis"] = "cryo", ["Zero-G Cone"] = "zerog", ["Abducto-Beam"] = "zerog", ["Mutant Shockwave"] = "shockwave", ["Pyrokinesis"] = "pyro",
     ["Riot Hysteria"] = "hysteria", ["Body Snatch"] = "bodysnatch", ["Puppet"] = "bodysnatch", ["Overload Mutation"] = "overload",
     ["Cloak & Deflector"] = "cloak", ["Psychic Tether"] = "tether", ["Kinetic Overload"] = "kinetic",
     ["Black Hole PK"] = "blackhole", ["Furon Sentry Probe"] = "sentry",
@@ -2180,7 +2180,7 @@ local POWER_COLOR = {
     ["Riot Hysteria"] = { R = 1.0, G = 0.15, B = 0.1 },  ["Overload Mutation"] = { R = 0.3, G = 1.0, B = 0.2 },
     ["Kinetic Overload"] = { R = 1.0, G = 0.72, B = 0.08 }, ["Cryokinesis"] = { R = 0.3, G = 0.9, B = 1.0 },
     ["Pyrokinesis"] = { R = 1.0, G = 0.5, B = 0.05 },     ["Free Love"] = { R = 1.0, G = 0.4, B = 0.8 },
-    ["Free Fear"] = { R = 1.0, G = 0.9, B = 0.1 },        ["Zero-G Cone"] = { R = 0.9, G = 0.9, B = 1.0 },
+    ["Free Fear"] = { R = 1.0, G = 0.9, B = 0.1 },        ["Zero-G Cone"] = { R = 0.9, G = 0.9, B = 1.0 }, ["Abducto-Beam"] = { R = 0.6, G = 1.0, B = 0.7 },
     ["Psychic Tether"] = { R = 1.0, G = 0.75, B = 0.2 },  ["Body Snatch"] = { R = 0.2, G = 1.0, B = 0.6 },
     ["Smitten"] = { R = 1.0, G = 0.6, B = 0.85 },         ["Mind Flash"] = { R = 1.0, G = 1.0, B = 0.6 }, ["Psychic Shove"] = { R = 0.7, G = 0.6, B = 1.0 }, ["Puppet"] = { R = 1.0, G = 0.45, B = 0.9 },
     ["Super Baller Disc"] = { R = 1.0, G = 0.72, B = 0.08 }, ["Furon Sentry Probe"] = { R = 0.3, G = 0.9, B = 1.0 },
@@ -2582,7 +2582,9 @@ CAST.pyro = function(i, p, pc, pawn, pressed)
             link(pawn, car, 0.8, "Pyrokinesis")
             pcall(function() OK.setRatio(OK.stat(car, "m_pHealthStat"), CFG.PYRO_CAR_HP or 0.12) end)
             local cl = locOf(car)
-            if cl then pcall(playFx, "/Game/VFX/PFX/Gameplay/Weapons/Mech/PFX_ArmquistRemainingFlames.PFX_ArmquistRemainingFlames", nil, 0.8, car.RootComponent or nil) end
+            local carFire = nil
+            if cl then local okF, c = pcall(playFx, "/Game/VFX/PFX/Gameplay/Weapons/Mech/PFX_ArmquistRemainingFlames.PFX_ArmquistRemainingFlames", nil, 0.8, car.RootComponent or nil); if okF then carFire = c end end
+            after((CFG.PYRO_CAR_FUSE or 4) + 3, function() if carFire and valid(carFire) then pcall(function() carFire:DeactivateSystem() end) end end)
             after(CFG.PYRO_CAR_FUSE or 4, function() if valid(car) then pcall(hurt, car, 100000, pawn) end end)
             wlog("P%d Pyrokinesis: a car set burning (blows in %ds)", i, CFG.PYRO_CAR_FUSE or 4)
             return
@@ -6599,9 +6601,9 @@ end
           icon = { { "icon", "sonic" }, { "ufo", "sonic" } } },
         { key = "Gamepad_FaceButton_Bottom", btn = "A", label = "Quantum Deconstructor", match = { "Quantum", "Deconstruct", "Decontruct" },
           icon = { { "icon", "quantum" }, { "ufo", "quantum" }, { "decon" } } },
-        -- the mod's EMP beam: fired at the crosshair the moment you let go on it (on D-pad left:
-        -- X is the saucer's own transmog, and would fire that too)
-        { key = "Gamepad_DPad_Left",         btn = "DPad_Left", label = "EMP Beam", emp = true, match = {},
+        -- the mod's EMP beam: a saucer weapon of its own - picked, the saucer's guns are locked
+        -- and RT fires the EMP (the wheel locks the saucer's own X / Y / B / A while it's open)
+        { key = "Gamepad_FaceButton_Left",   btn = "X", label = "EMP Beam", emp = true, match = {},
           icon = { { "icon", "emp" }, { "ufo", "emp" } } },
         -- not a weapon: out of the saucer, back on foot
         { key = "Gamepad_DPad_Down", btn = "DPad_Down", label = "Get out and walk", exit = true, match = {}, icon = {} },
@@ -6734,6 +6736,9 @@ end
         if not o then return end
         local list, cur = weaponsOf(pawn)
         local at = currentIndex(list, cur)
+        if p.ufoLocked and state.saucerEmpOn and state.saucerEmpOn(p.ufoLocked) then
+            for k, e in ipairs(UFO_WEAPONS) do if e.emp then at = k end end
+        end
         for k, e in ipairs(UFO_WEAPONS) do
             local c = o.cards[k]
             local have = e.exit or e.emp or ufoFind(list, e) ~= nil
@@ -6750,6 +6755,8 @@ end
     local function closeUfo(p)
         if p.ufoOverlay and valid(p.ufoOverlay.widget) then pcall(function() p.ufoOverlay.widget:RemoveFromParent() end) end
         p.ufoOverlay = nil
+        if p.ufoLocked and state.saucerLock then pcall(state.saucerLock, p.ufoLocked, nil, nil, "wheel", nil) end
+        p.ufoLocked = nil
         if p.ufoInputOff then
             local io2 = p.ufoInputOff
             p.ufoInputOff = nil
@@ -6784,6 +6791,13 @@ end
                 pcall(closeGameWheel, pawn)          -- in case the game's own wheel still opens
                 if lb then
                     p.ufoLbAt = p.ufoLbAt or os.clock()
+                    -- (the saucer's own guns and abilities locked through the game's own input
+                    -- locks while LB is down: the face buttons only pick on the wheel. Pausing all
+                    -- its input dropped LB too)
+                    if not p.ufoLocked and state.saucerLock and CFG.UFO_WHEEL_LOCK ~= false then
+                        p.ufoLocked = i
+                        pcall(state.saucerLock, i, pawn, pc, "wheel", { 1, 2 })
+                    end
                     -- the saucer's own buttons pause the moment LB goes down, as on foot: waiting
                     -- till the wheel opened let the game's own saucer wheel open first, and
                     -- shutting that cleared every held button, LB too (it closed after 0.7 s)
@@ -6840,14 +6854,16 @@ end
                             wlog("P%d saucer wheel: get out and walk (%s)", i, ok and "ok" or tostring(err))
                         end)
                     elseif pick and UFO_WEAPONS[pick].emp then
-                        OK.later(0.05, "ufoEmp" .. i, function()
-                            if state.saucerEMP then
-                                local ok, err = pcall(state.saucerEMP, i, pc, pawn)
-                                if not ok then wlog("P%d EMP failed: %s", i, tostring(err)) end
-                            end
+                        OK.later(0.15, "ufoEmp" .. i, function()
+                            if state.saucerEmpMode then pcall(state.saucerEmpMode, i, pc, pawn, true) end
                         end)
-                    elseif pick then OK.later(0.1, "ufoEquip" .. i, function() ufoEquip(i, pawn, pick) end)
-                    elseif short and not wasOpen then ufoCycle(i, pawn) end
+                    elseif pick then
+                        if state.saucerEmpMode then pcall(state.saucerEmpMode, i, pc, pawn, false) end
+                        OK.later(0.1, "ufoEquip" .. i, function() ufoEquip(i, pawn, pick) end)
+                    elseif short and not wasOpen then
+                        if state.saucerEmpMode then pcall(state.saucerEmpMode, i, pc, pawn, false) end
+                        ufoCycle(i, pawn)
+                    end
                 end
             end
         end
@@ -7013,8 +7029,8 @@ end)()
     NEW[#NEW + 1] = { name = "Ball Lightning", cost = "2", ready = true, beta = true, cast = "balllightning",
         desc = "LT: a gold and blue ball of lightning (the Tesla coil's) at who you aim at; it jumps to a few more, people first, then cars." }
     -- back on the wheel (they were taken off earlier; the code was kept)
-    NEW[#NEW + 1] = { name = "Zero-G Cone", cost = "3", ready = true, beta = true, cast = "zerog",
-        desc = "LT: everyone in a cone in front of you floats up and drifts." }
+    NEW[#NEW + 1] = { name = "Abducto-Beam", cost = "3", ready = true, beta = true, cast = "zerog",
+        desc = "LT: a saucer's abducto-beam comes down where you aim for a few seconds, pulling people and cars in and up it - then drops them all." }
     NEW[#NEW + 1] = { name = "Kinetic Overload", cost = "1-2", ready = true, beta = true, cast = "kinetic",
         desc = "Tap LT: the person you aim at can't stop bouncing. Hold LT: a yellow bowling ball grows; let go to roll it." }
     NEW[#NEW + 1] = { name = "Psychic Tether", cost = "1", ready = true, beta = true, cast = "tether",
@@ -7395,10 +7411,22 @@ end)()
             if CFG.MASS_PYRO_RING ~= false then
                 local rr = R * (CFG.MASS_PYRO_RING_AT or 0.55)
                 local cnt = CFG.MASS_PYRO_RING_FLAMES or 10
+                local flames = {}
                 for f = 1, cnt do
                     local an = f / cnt * math.pi * 2
-                    pcall(playFx, "/Game/VFX/PFX/Gameplay/Weapons/Mech/PFX_ArmquistRemainingFlames.PFX_ArmquistRemainingFlames", { X = at.X + math.cos(an) * rr, Y = at.Y + math.sin(an) * rr, Z = at.Z - 60 }, CFG.MASS_PYRO_RING_SCALE or 1.2)
+                    local okF, c = pcall(playFx, "/Game/VFX/PFX/Gameplay/Weapons/Mech/PFX_ArmquistRemainingFlames.PFX_ArmquistRemainingFlames", { X = at.X + math.cos(an) * rr, Y = at.Y + math.sin(an) * rr, Z = at.Z - 60 }, CFG.MASS_PYRO_RING_SCALE or 1.2)
+                    if okF and c then flames[#flames + 1] = c end
                 end
+                -- (those flames loop forever by themselves: put out when the ring's time is up)
+                after((CFG.MASS_PYRO_RING_SECONDS or 6) + 0.2, function()
+                    for _, c in ipairs(flames) do
+                        if valid(c) then
+                            pcall(function() c:DeactivateSystem() end)
+                            local cc = c
+                            after(2.0, function() if valid(cc) then pcall(function() cc:K2_DestroyComponent(cc) end) end end)
+                        end
+                    end
+                end)
                 local tR, nextR = os.clock(), 0
                 addJob("massPyroRing", function()
                     local now = os.clock()
@@ -7518,8 +7546,13 @@ end)()
                     if person then
                         hurt(t, CFG.BALL_LIGHTNING_DAMAGE or 45, pawn)
                         local fsecs = CFG.BALL_FLOAT_SECONDS or 4.5
-                        local floats = CFG.BALL_LIGHTNING_FLOAT ~= false and not OK.nameOf(t):find("Boss", 1, true)
-                        pcall(flashSkeleton, t, { R = 1.0, G = 0.85, B = 0.1 }, floats and fsecs or nil)
+                        -- (robots, power suits, turrets and bosses just take the damage: no skeleton,
+                        -- no floating, no scream)
+                        local cn = OK.nameOf(t:GetClass()) or ""
+                        local machine = false
+                        for _, w in ipairs({ "Boss", "Robot", "PowerSuit", "Powersuit", "Mech", "Turret", "Sentry", "Drone", "Tesla" }) do if cn:find(w, 1, true) then machine = true break end end
+                        local floats = CFG.BALL_LIGHTNING_FLOAT ~= false and not machine
+                        if not machine then pcall(flashSkeleton, t, { R = 1.0, G = 0.85, B = 0.1 }, floats and fsecs or nil) end
                         -- (no gravity for a while: limp, they float up and drift away from
                         -- Crypto, turning over, the electric skeleton on them the whole time,
                         -- sparks crackling on them; then they drop)
