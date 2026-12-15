@@ -144,7 +144,10 @@ local function loadPicture(file)
     local w, h = nil, nil
     if valid(t) then pcall(function() w = t:Blueprint_GetSizeX(); h = t:Blueprint_GetSizeY() end) end
     llog("sky picture %s: %s", file, valid(t) and string.format("loaded (%s x %s)", tostring(w), tostring(h)) or ("not loaded: " .. tostring(err)))
-    if valid(t) then sky.tex[file] = t end
+    sky.lastLoadAt = os.clock()
+    -- (only the picture showing is kept: the others are let go, so the pictures looked at
+    -- don't pile up in memory)
+    if valid(t) then sky.tex = { [file] = t } end
     return valid(t) and t or nil
 end
 
@@ -205,8 +208,30 @@ local function skyBack()
     sky.mids = {}
 end
 
+local function skyFog(on)
+    -- the map's height fog paints the sky dome's lower half a flat haze (the picture only
+    -- showed overhead): while a picture is up the fog stops short of the dome
+    if CFG.SKY_PICTURE_FOG_CUTOFF == false then return end
+    sky.fogWas = sky.fogWas or {}
+    for _, f in ipairs(FindAllOf("ExponentialHeightFogComponent") or {}) do
+        if valid(f) then
+            local k = OK.keyOf(f)
+            if on then
+                if sky.fogWas[k] == nil then local okR, v = pcall(function() return f.FogCutoffDistance end); sky.fogWas[k] = okR and v or 0 end
+                pcall(function() f.FogCutoffDistance = CFG.SKY_PICTURE_FOG_CUT or 150000 end)
+                pcall(function() f:MarkRenderStateDirty() end)
+            elseif sky.fogWas[k] ~= nil then
+                pcall(function() f.FogCutoffDistance = sky.fogWas[k] end)
+                pcall(function() f:MarkRenderStateDirty() end)
+            end
+        end
+    end
+    if not on then sky.fogWas = {} end
+end
 local function skyApply()
     skyBack()
+    sky.shown = sky.mode
+    pcall(skyFog, sky.mode ~= "Game's own")
     if sky.mode == "Game's own" then llog("sky picture: the game's own sky") return end
     local tex = loadPicture(sky.mode)
     if not tex then return end
@@ -288,7 +313,23 @@ end
 
 add({ key = "w_skypic", page = 4, label = "Sky picture (skies folder)", options = sky.options,
     get = function() return sky.mode end,
-    set = function(v) sky.mode = v; local ok, err = pcall(skyApply); if not ok then llog("sky picture failed: %s", tostring(err)) end end })
+    -- (not loaded the moment the row changes: scrolling past five pictures loaded all five,
+    -- one after another, and the game went down on the third or fourth. Only the one you
+    -- stop on is loaded, once the row has been still a moment)
+    set = function(v)
+        sky.mode = v
+        if not state.trainerOpen then local ok, err = pcall(skyApply); if not ok then llog("sky picture failed: %s", tostring(err)) end return end
+        sky.pendingAt = os.clock() + (CFG.SKY_PICTURE_SETTLE or 1.2)
+    end })
+OK.addTickJob("skyPicSettle", 0.25, function()
+    if not sky.pendingAt or os.clock() < sky.pendingAt then return end
+    -- (and never two loads closer than a few seconds apart)
+    if sky.lastLoadAt and os.clock() - sky.lastLoadAt < (CFG.SKY_PICTURE_GAP or 3) then return end
+    sky.pendingAt = nil
+    if sky.mode == sky.shown then return end
+    local ok, err = pcall(skyApply)
+    if not ok then llog("sky picture failed: %s", tostring(err)) end
+end)
 add({ key = "w_skypicbright", page = 4, label = "Sky picture brightness", options = { "Dim (x0.5)", "Normal", "Bright (x2)", "Glowing (x4)" },
     get = function() return sky.bright end,
     set = function(v)
@@ -331,7 +372,7 @@ OK.addTickJob("skyPicture", 0.1, function()
 end)
 
 OK.onWorldChange(function()
-    sky.changed, sky.hidden, sky.made, sky.mids = {}, {}, nil, {}
+    sky.changed, sky.hidden, sky.made, sky.mids, sky.fogWas = {}, {}, nil, {}, {}
     sky.tex = {}
     scanSkies()
     if sky.mode ~= "Game's own" then OK.later(4, "skyPicAgain", function() pcall(skyApply) end) end

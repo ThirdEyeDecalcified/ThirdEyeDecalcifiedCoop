@@ -1,6 +1,6 @@
 """Sky pictures for the mod's "Sky picture" trainer row (Mods/OverkillCoop/skies).
 
-Each is an equirectangular panorama, 4096 x 2048: across = all the way round (azimuth), down =
+Each is an equirectangular panorama, 2048 x 1024: across = all the way round (azimuth), down =
 straight up (top row) to straight down (bottom row), the horizon on the middle row. Made from
 scratch here (noise, gradients and shapes) - nothing taken from the game - so this script can
 live in the repository; the pictures themselves go only to the user's own install.
@@ -11,7 +11,7 @@ import math, os, sys
 import numpy as np
 import cv2
 
-W, H = 4096, 2048
+W, H = 2048, 1024   # (4096 x 2048 loaded slowly and the game went down after a few)
 RNG = np.random.default_rng(1956)
 
 # ---------------------------------------------------------------- directions of every pixel

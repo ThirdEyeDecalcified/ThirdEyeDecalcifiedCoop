@@ -925,8 +925,10 @@ local function buildLoadScreen()
             pcall(function()
                 local hb = StaticConstructObject(StaticFindObject("/Script/UMG.HorizontalBox"), tree, FName("OK_LoadRow" .. corner))
                 local sl = ov:AddChildToOverlay(hb)
-                sl:SetHorizontalAlignment(0)
-                sl:SetVerticalAlignment(corner == "tl" and 0 or 3)
+                -- (1 = left / top; 0 is "fill", which stretched the build number down the
+                -- whole screen)
+                sl:SetHorizontalAlignment(1)
+                sl:SetVerticalAlignment(corner == "tl" and 1 or 3)
                 sl:SetPadding({ Left = 40, Top = 30, Right = 40, Bottom = 30 })
                 G.rows[corner] = { hb = hb, imgs = {}, slots = {}, text = nil }
             end)
