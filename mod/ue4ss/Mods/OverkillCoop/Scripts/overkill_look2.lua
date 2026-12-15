@@ -211,7 +211,9 @@ end
 local function skyFog(on)
     -- the map's height fog paints the sky dome's lower half a flat haze (the picture only
     -- showed overhead): while a picture is up the fog stops short of the dome
-    if CFG.SKY_PICTURE_FOG_CUTOFF == false then return end
+    -- (off unless asked for: the haze seen was the Fog row turned up to x10, not the
+    -- picture; at the game's own fog the picture reaches the horizon)
+    if CFG.SKY_PICTURE_FOG_CUTOFF ~= true then return end
     sky.fogWas = sky.fogWas or {}
     for _, f in ipairs(FindAllOf("ExponentialHeightFogComponent") or {}) do
         if valid(f) then
