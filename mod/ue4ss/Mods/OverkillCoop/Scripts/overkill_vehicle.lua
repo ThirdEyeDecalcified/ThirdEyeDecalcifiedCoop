@@ -119,6 +119,23 @@ local function driverOff(v, off)
 end
 
 local spinWheels   -- (below; drive() needs it)
+-- BUMPER CARS: cars the mod drives hit other cars like bumper cars - the one hit is knocked
+-- away, spinning, sliding to a stop; the one hitting bounces back a little. (The game's cars
+-- never crash into each other, so they only clipped into one another.)
+local carTables = {}   -- [car key] = the drive state of a car the mod drives
+local sliding = {}     -- [car key] = { v, vx, vy, spin }
+local function knock(v2, vx, vy, spin)
+    local k = OK.keyOf(v2)
+    local ct = carTables[k]
+    if ct and ct.driven then
+        ct.knockX, ct.knockY = (ct.knockX or 0) + vx, (ct.knockY or 0) + vy
+        ct.yaw = ct.yaw + spin * 0.15
+        return
+    end
+    local s0 = sliding[k]
+    if s0 then s0.vx, s0.vy, s0.spin = s0.vx + vx, s0.vy + vy, spin
+    else sliding[k] = { v = v2, vx = vx, vy = vy, spin = spin } end
+end
 -- one step of the mod's own driving: speed and heading from the inputs, onto the ground
 local function drive(car, dt, steer, gas, brake)
     local v = car.v
@@ -137,11 +154,54 @@ local function drive(car, dt, steer, gas, brake)
     car.speed = math.max(-top * 0.35, math.min(top, car.speed))
     -- turning: with the speed (a tank turns on the spot)
     local turn = (CFG.CAR_TURN or 85) * steer * dt
-    if car.air and CFG.CAR_TRICKS ~= false then turn = 0 end   -- (in the air the stick flips and rolls it)
+    if (car.air or car.bailUntil) and CFG.CAR_TRICKS ~= false then turn = 0 end   -- (in the air the stick flips and spins it)
     if car.tank then car.yaw = car.yaw + turn * 1.2
     else car.yaw = car.yaw + turn * math.min(1, math.abs(car.speed) / 400) * (car.speed >= 0 and 1 or -1) end
     local ry = math.rad(car.yaw)
     local nx, ny = l.X + math.cos(ry) * car.speed * dt, l.Y + math.sin(ry) * car.speed * dt
+    -- (knocked by another car: slides off, fading)
+    if car.knockX or car.knockY then
+        nx, ny = nx + (car.knockX or 0) * dt, ny + (car.knockY or 0) * dt
+        local f = math.max(0, 1 - 2.5 * dt)
+        car.knockX, car.knockY = (car.knockX or 0) * f, (car.knockY or 0) * f
+        if math.abs(car.knockX) + math.abs(car.knockY) < 20 then car.knockX, car.knockY = nil, nil end
+    end
+    -- bumping other cars
+    if CFG.BUMPER_CARS ~= false and car.carsNear and math.abs(car.speed) > 60 then
+        car.bumpCool = car.bumpCool or {}
+        local me = OK.keyOf(v)
+        local fx, fy = math.cos(ry), math.sin(ry)
+        local R = (CFG.BUMP_RADIUS or 300) * (car.tank and 1.3 or 1) * (car.scale or 1)
+        for _, v2 in ipairs(car.carsNear) do
+            local k2 = valid(v2) and OK.keyOf(v2)
+            local l2 = k2 and k2 ~= me and locOf(v2)
+            if l2 and math.abs(l2.Z - l.Z) < 250 and (not car.bumpCool[k2] or os.clock() - car.bumpCool[k2] > 0.4) then
+                local dx, dy = l2.X - nx, l2.Y - ny
+                local d = math.sqrt(dx * dx + dy * dy)
+                local closing = (dx * fx + dy * fy) * (car.speed >= 0 and 1 or -1)
+                if d < R and d > 1 and closing > 0 then
+                    car.bumpCool[k2] = os.clock()
+                    local sp = math.abs(car.speed)
+                    local ux, uy = dx / d, dy / d
+                    local push = sp * (CFG.BUMP_PUSH or 1.1) * (car.tank and 1.8 or 1)
+                    local side = (dx * -fy + dy * fx) >= 0 and 1 or -1
+                    knock(v2, ux * push + fx * sp * 0.3 * (car.speed >= 0 and 1 or -1), uy * push + fy * sp * 0.3 * (car.speed >= 0 and 1 or -1), side * (CFG.BUMP_SPIN or 220) * math.min(1.5, sp / 900))
+                    -- (and ours bounces back a little, nudged off its line)
+                    if not car.tank then
+                        car.speed = car.speed * -(CFG.BUMP_BOUNCE or 0.3)
+                        car.yaw = car.yaw - side * (CFG.BUMP_TWIST or 10)
+                    else
+                        car.speed = car.speed * 0.85
+                    end
+                    car.bumpAt = os.clock()
+                    if state.gameDamage and sp > (CFG.BUMP_HURT_SPEED or 1400) then pcall(state.gameDamage, v2, sp * 0.02, car.driver) end
+                    nx, ny = l.X, l.Y
+                    if not car.bumpLogged then car.bumpLogged = true; vlog("bumper cars: knocked %s at %.0f", OK.shortName(v2:GetClass()) or "?", sp) end
+                    break
+                end
+            end
+        end
+    end
     local gz, nrm = ground(nx, ny, l.Z, v)
     local floor = gz and (gz + car.lift) or l.Z
     -- height: up a slope or kerb at once; when the ground falls away faster than gravity he
@@ -182,7 +242,7 @@ local function drive(car, dt, steer, gas, brake)
                 local along = (dx * fx + dy * fy) * dir
                 local side = math.abs(-dx * fy + dy * fx)
                 local k = OK.keyOf(n)
-                if along > -150 and along < (car.tank and 420 or 330) + math.abs(car.speed) * dt * 3 and side < (car.tank and 230 or 170) and math.abs(nl.Z - nz) < 250
+                if along > -150 and along < (car.tank and 420 or 330) + math.abs(car.speed) * dt * 3 and side < (car.tank and 230 or (car.doorsOpen and (CFG.CAR_DOOR_REACH or 280) or 170)) and math.abs(nl.Z - nz) < 250
                     and (not car.hitAt[k] or os.clock() - car.hitAt[k] > 1.5) then
                     car.hitAt[k] = os.clock()
                     -- (the car's move this frame passes through them: before, it was checked
@@ -193,6 +253,8 @@ local function drive(car, dt, steer, gas, brake)
                     -- (thrown well clear of the car, a little off to the side they were on, up
                     -- and over: the way a car sends people flying)
                     local sideSign = (-dx * fy + dy * fx) >= 0 and 1 or -1
+                    -- (hit by an open door: knocked off to the side, hard)
+                    if car.doorsOpen and side > 170 then sp = sp * 1.3 end
                     -- (over the top but with the speed: a slow bump sends them a few metres, flat
                     -- out - about 60 mph - sends them tumbling a good 40 m)
                     local throw = (CFG.RUNOVER_THROW or 1.5) * (car.tank and 1.3 or 1)
@@ -243,30 +305,63 @@ local function drive(car, dt, steer, gas, brake)
         roll = math.deg(math.atan(-nrm.X * fy + nrm.Y * fx, nrm.Z))
     end
     car.pitch, car.roll = pitch, roll
-    -- STUNTS: in the air the left stick flips it (forward a front flip, back a backflip) and
-    -- rolls it (left / right); landing puts it back on its wheels, and says what you did
-    local fp, fr = 0, 0
+    -- STUNTS (skate-game style): in the air the left stick up / down flips it, left / right
+    -- spins it (180s, 360s...), LB / RB barrel-roll it. Landing has to be on the wheels: a flip
+    -- or roll not finished, or landing sideways off a spin, is a BAIL (the car bounces, spins
+    -- out and stops). A 180 lands going backwards (fakie). Doors opened and shut in the air
+    -- add a Door Slam.
+    local fp, fr, fy = 0, 0, 0
     if CFG.CAR_TRICKS ~= false then
         if car.air then
-            local rate = CFG.CAR_FLIP_SPEED or 420
-            car.flipP = (car.flipP or 0) - (car.trickY or 0) * rate * dt
-            car.flipR = (car.flipR or 0) + (car.trickX or 0) * rate * dt
-        elseif car.flipP or car.flipR then
-            local p0, r0 = car.flipP or 0, car.flipR or 0
-            local fl = math.floor((math.abs(p0) + 90) / 360)
-            local rl = math.floor((math.abs(r0) + 90) / 360)
+            car.flipP = (car.flipP or 0) - (car.trickY or 0) * (CFG.CAR_FLIP_SPEED or 420) * dt
+            car.flipY = (car.flipY or 0) + (car.trickX or 0) * (CFG.CAR_SPIN_SPEED or 400) * dt
+            car.flipR = (car.flipR or 0) + (car.trickRoll or 0) * (CFG.CAR_ROLL_SPEED or 420) * dt
+        elseif car.flipP or car.flipR or car.flipY then
+            local p0, r0, y0 = car.flipP or 0, car.flipR or 0, car.flipY or 0
+            local function off(a) local m = a % 360; if m > 180 then m = m - 360 end; return math.abs(m) end
+            local tol = CFG.CAR_LAND_TOLERANCE or 30
+            local spinOff = math.abs(((y0 % 180) + 180) % 180)
+            if spinOff > 90 then spinOff = 180 - spinOff end
+            local bail = off(p0) > tol or off(r0) > tol or spinOff > (CFG.CAR_SPIN_TOLERANCE or 35)
             local words = {}
+            local fl = math.floor((math.abs(p0) + tol) / 360)
+            local rl = math.floor((math.abs(r0) + tol) / 360)
+            local sl = math.floor((math.abs(y0) + 35) / 180)
+            if sl > 0 then words[#words + 1] = (y0 < 0 and "Left " or "Right ") .. tostring(sl * 180) end
             if fl > 0 then words[#words + 1] = (fl > 1 and (fl .. "x ") or "") .. (p0 < 0 and "Front flip" or "Backflip") end
             if rl > 0 then words[#words + 1] = (rl > 1 and (rl .. "x ") or "") .. "Barrel roll" end
-            if #words > 0 then
-                if state.toast then pcall(state.toast, table.concat(words, " + ") .. "!", 1.5) end
-                vlog("stunt: %s", table.concat(words, " + "))
+            if car.doorSlam then words[#words + 1] = "Door Slam" end
+            if bail then
+                -- (it lands on its roof or side: bounces, spins out, all its speed gone)
+                car.speed = car.speed * (CFG.CAR_BAIL_KEEP or 0.1)
+                car.vz = CFG.CAR_BAIL_BOUNCE or 280
+                car.air = true
+                car.bailSpin = (math.random() < 0.5 and -1 or 1) * (CFG.CAR_BAIL_SPIN or 260)
+                car.bailUntil = os.clock() + 0.9
+                car.bumpAt = os.clock()
+                if state.toast then pcall(state.toast, "BAIL!" .. (#words > 0 and ("  (" .. table.concat(words, " + ") .. ")") or ""), 1.5) end
+                vlog("stunt bailed: %s (flip %.0f, roll %.0f, spin %.0f off)", table.concat(words, " + "), off(p0), off(r0), spinOff)
+            else
+                -- (a spin keeps the car's new facing: a 180 drives on backwards)
+                if sl > 0 then
+                    car.yaw = car.yaw + sl * 180 * (y0 < 0 and -1 or 1)
+                    if sl % 2 == 1 then car.speed = -car.speed end
+                end
+                if #words > 0 then
+                    if state.toast then pcall(state.toast, table.concat(words, " + ") .. "!", 1.5) end
+                    vlog("stunt: %s", table.concat(words, " + "))
+                end
             end
-            car.flipP, car.flipR = nil, nil
+            car.flipP, car.flipR, car.flipY, car.doorSlam, car.doorsAir = nil, nil, nil, nil, nil
         end
-        fp, fr = car.flipP or 0, car.flipR or 0
+        fp, fr, fy = car.flipP or 0, car.flipR or 0, car.flipY or 0
+        -- (a bail spinning out on the ground)
+        if car.bailUntil and not car.air then
+            if os.clock() < car.bailUntil then car.yaw = car.yaw + (car.bailSpin or 0) * dt; car.speed = car.speed * (1 - math.min(1, 3 * dt))
+            else car.bailUntil = nil end
+        end
     end
-    pcall(function() v:K2_SetActorRotation({ Pitch = pitch + fp, Yaw = car.yaw, Roll = roll + fr }, car.tank == true) end)
+    pcall(function() v:K2_SetActorRotation({ Pitch = pitch + fp, Yaw = car.yaw + fy, Roll = roll + fr }, car.tank == true) end)
     if not car.tank or CFG.TANK_WHEELS == true then pcall(spinWheels, car, dt) end
 end
 
@@ -324,6 +419,19 @@ local function closeDoors(d)
     for _, e in ipairs(d.doors or {}) do
         if valid(e.c) and pcall(function() e.c:K2_SetRelativeRotation(e.r, false, {}, true) end) then n = n + 1 end
     end
+    d.doorsOpen = false
+    return n
+end
+-- open: each swung out on its own side (left-hand doors one way, right-hand the other)
+local function openDoors(d)
+    local n = 0
+    for k, e in ipairs(d.doors or {}) do
+        local side = (k % 2 == 1) and -1 or 1
+        pcall(function() local rl = e.c.RelativeLocation; if type(rl.Y) == "number" and math.abs(rl.Y) > 5 then side = rl.Y < 0 and -1 or 1 end end)
+        local a = (CFG.CAR_DOOR_ANGLE or 70) * side * (CFG.CAR_DOOR_FLIP or 1)
+        if valid(e.c) and pcall(function() e.c:K2_SetRelativeRotation({ Pitch = e.r.Pitch, Yaw = e.r.Yaw + a, Roll = e.r.Roll }, false, {}, true) end) then n = n + 1 end
+    end
+    d.doorsOpen = n > 0
     return n
 end
 -- THE LIGHTS: a car's headlights (its two spot lights and its bulbs), and the street lamps
@@ -464,7 +572,9 @@ local function newCar(v)
     local gz = ground(l.X, l.Y, l.Z, v)
     local yaw = 0
     pcall(function() yaw = v:K2_GetActorRotation().Yaw end)
-    local car = { v = v, speed = 0, yaw = yaw, lift = gz and math.max(0, l.Z - gz) or 0, tank = isTank(v), scale = 1 }
+    local car = { v = v, speed = 0, yaw = yaw, lift = gz and math.max(0, l.Z - gz) or 0, tank = isTank(v), scale = 1, driven = true }
+    carTables[OK.keyOf(v)] = car
+    sliding[OK.keyOf(v)] = nil
     pcall(function() car.scale = v:GetActorScale3D().X end)
     car.wheels = findWheels(v)
     -- a tank's tracks: two track parts lay the chain along a line through its wheel bones, but
@@ -545,6 +655,7 @@ local function leave(i)
     local d = driving[i]
     if not d then return end
     driving[i] = nil
+    if d.car then d.car.driven = false; carTables[OK.keyOf(d.car.v)] = nil end
     -- (left parked, its own logic still off: handed back to the traffic, a car with nobody in
     -- it was taken away at once and disappeared)
     local park = CFG.CAR_PARK_ON_LEAVE ~= false and not d.car.tank
@@ -880,8 +991,9 @@ function VHUD.update(i, d, now)
         end
     end
     local lines = { "RT  Gas          LT  Brake / reverse", "Left stick  Steer     Right stick  Look" }
-    if d.car.tank then lines[#lines + 1] = "RB  Cannon" else lines[#lines + 1] = "Y  Headlights     RB  Shut the doors     LB  Boost" end
+    if d.car.tank then lines[#lines + 1] = "RB  Cannon" else lines[#lines + 1] = "Y  Headlights     RB  Doors open / shut     LB  Boost" end
     lines[#lines + 1] = "A  Hop (hold: stunt jump)     B  Horn     X  " .. (d.fp and "Outside view" or "Driver's view")
+    if not d.car.tank then lines[#lines + 1] = "In the air: stick flips / spins, LB RB roll, D-right doors (Door Slam)" end
     lines[#lines + 1] = "L3  Eject     D-down (hold)  Self-destruct" .. (isCop(d.car.v) and "     D-left  Siren" or "")
     if not d.car.tank then lines[#lines + 1] = d.driveBy and "D-up  Drive-by off     RB  Fire" or "D-up  Drive-by (shoot from the car)" end
     lines[#lines + 1] = "R3  PK: pick up / throw     Select + A  Get out"
@@ -904,7 +1016,31 @@ do
     local orig = state.puppetBusy
     state.puppetBusy = function(i) return (orig and orig(i)) or driving[i] ~= nil end
 end
-OK.onWorldChange(function() for i in pairs(driving) do driving[i] = nil end end)
+OK.onWorldChange(function() for i in pairs(driving) do driving[i] = nil end; carTables = {}; sliding = {} end)
+-- knocked cars sliding off, spinning, to a stop (moved with a sweep: walls stop them)
+OK.addTickJob("carSlides", 0.0, function()
+    if next(sliding) == nil then return end
+    local now = os.clock()
+    for k, sl in pairs(sliding) do
+        local dt = math.min(0.05, now - (sl.at or now))
+        sl.at = now
+        local l = valid(sl.v) and locOf(sl.v)
+        local sp = math.abs(sl.vx) + math.abs(sl.vy)
+        if not l or sp < 25 then
+            sliding[k] = nil
+        elseif dt > 0 then
+            local moved = true
+            pcall(function() moved = sl.v:K2_SetActorLocation({ X = l.X + sl.vx * dt, Y = l.Y + sl.vy * dt, Z = l.Z }, true, {}, false) end)
+            if moved == false then sl.vx, sl.vy = -sl.vx * 0.3, -sl.vy * 0.3 end
+            pcall(function()
+                local r = sl.v:K2_GetActorRotation()
+                sl.v:K2_SetActorRotation({ Pitch = r.Pitch, Yaw = r.Yaw + (sl.spin or 0) * dt, Roll = r.Roll }, false)
+            end)
+            local f = math.max(0, 1 - (CFG.BUMP_FRICTION or 1.6) * dt)
+            sl.vx, sl.vy, sl.spin = sl.vx * f, sl.vy * f, (sl.spin or 0) * f
+        end
+    end
+end)
 
 local pressed = {}
 local function toggle(i, pc, pawn)
@@ -972,6 +1108,13 @@ OK.addTickJob("vehiclePilot", 0.0, function()
                             if nl and cl and d2(nl, cl) < 2500 ^ 2 then list[#list + 1] = n end
                         end
                         d.car.people = list
+                        -- (and the cars about, for bumping)
+                        local cars = {}
+                        for _, v2 in ipairs(state.wx and state.wx.carList and state.wx.carList() or {}) do
+                            local vl = valid(v2) and locOf(v2)
+                            if vl and cl and d2(vl, cl) < 3000 ^ 2 then cars[#cars + 1] = v2 end
+                        end
+                        d.car.carsNear = cars
                         -- (his jetpack's boost sound kept looping in the car: his own sounds off)
                         -- (every sound of his: his own, and those of what he carries - guns, jetpack;
                         -- an on-foot sound kept looping. Read from him, not from every sound in the
@@ -1042,7 +1185,7 @@ OK.addTickJob("vehiclePilot", 0.0, function()
                     if d.doorsAt and now >= d.doorsAt then
                         d.doorsAt = (d.doorsN or 0) < 1 and now + 1.5 or nil
                         d.doorsN = (d.doorsN or 0) + 1
-                        if CFG.CAR_DOORS_AUTO_CLOSE ~= false then pcall(closeDoors, d) end
+                        if CFG.CAR_DOORS_AUTO_CLOSE ~= false and not d.userDoors then pcall(closeDoors, d) end
                     end
                     -- (something else moving the car - PK, the saucer's beam: let it, and pick
                     -- the drive up again from where it ends up)
@@ -1054,6 +1197,9 @@ OK.addTickJob("vehiclePilot", 0.0, function()
                     d.car.boost = (down(pc, "Gamepad_LeftShoulder") or down(pc, "LeftShift")) and not d.car.tank
                     d.car.trickX, d.car.trickY = steer, axis(pc, "Gamepad_LeftY")
                     if d.car.trickY == 0 then d.car.trickY = (down(pc, "W") and 1 or 0) - (down(pc, "S") and 1 or 0) end
+                    -- (barrel rolls in the air on LB / RB, or Q / E... Q and Z on the keyboard)
+                    d.car.trickRoll = ((down(pc, "Gamepad_RightShoulder") or down(pc, "Z")) and 1 or 0) - ((down(pc, "Gamepad_LeftShoulder") or down(pc, "Q")) and 1 or 0)
+                    if d.car.air then d.car.boost = false end
                     local okD, errD = true, nil
                     if d.extUntil and now < d.extUntil then
                         d.car.speed = d.car.speed * 0.9
@@ -1254,9 +1400,21 @@ OK.addTickJob("vehiclePilot", 0.0, function()
                     local kbK = down(pc, "K")
                     local kEdge = kbK and not d.btn.kbK
                     d.btn.kbK = kbK
-                    if (tap("Gamepad_RightShoulder") or kEdge) and not d.car.tank and not d.driveBy then
-                        local n = closeDoors(d)
-                        if state.toast then pcall(state.toast, n > 0 and "Doors shut" or "No doors to shut on this one", 1.2) end
+                    if (tap("Gamepad_RightShoulder") or kEdge) and not d.car.tank and not d.driveBy and not d.car.air then
+                        local n = 0
+                        if d.doorsOpen then n = closeDoors(d) else n = openDoors(d) end
+                        d.car.doorsOpen = d.doorsOpen; d.userDoors = true
+                        if state.toast then pcall(state.toast, n == 0 and "No doors on this one" or (d.doorsOpen and "Doors open" or "Doors shut"), 1.0) end
+                    end
+                    -- (in the air RB is a barrel roll; the doors on Y + RB... kept simple: the doors
+                    -- slam in the air with D-pad right - open, then shut, for the Door Slam)
+                    if d.car.air and tap("Gamepad_DPad_Right") and not d.car.tank then
+                        if d.doorsOpen then closeDoors(d); if d.car.doorsAir then d.car.doorSlam = true end
+                        else openDoors(d); d.car.doorsAir = true end
+                        d.car.doorsOpen = d.doorsOpen; d.userDoors = true
+                    elseif not d.car.air and tap("Gamepad_DPad_Right") and not d.car.tank then
+                        if d.doorsOpen then closeDoors(d) else openDoors(d) end
+                        d.car.doorsOpen = d.doorsOpen; d.userDoors = true
                     end
                     -- X: the driver's own view, from behind the wheel
                     if tap("Gamepad_FaceButton_Left") then
