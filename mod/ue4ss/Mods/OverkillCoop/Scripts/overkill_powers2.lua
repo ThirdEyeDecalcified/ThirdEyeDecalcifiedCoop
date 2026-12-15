@@ -1007,12 +1007,13 @@ OK.addTickJob("spiderLegs", 0.0, function()
             pcall(function()
                 for _, bn in ipairs({ CFG.SPIDER_BONE or "spine_03", "spine_02", "Spine2" }) do
                     local q = pawn.Mesh:GetSocketLocation(FName(bn))
-                    if q and type(q.X) == "number" and (q.X ~= 0 or q.Y ~= 0) then hubP = { X = q.X - fx * (CFG.SPIDER_BACK or 28), Y = q.Y - fy * (CFG.SPIDER_BACK or 28), Z = q.Z + (CFG.SPIDER_UP or 5) } break end
+                    if q and type(q.X) == "number" and (q.X ~= 0 or q.Y ~= 0) then hubP = { X = q.X - fx * (CFG.SPIDER_BACK or 28), Y = q.Y - fy * (CFG.SPIDER_BACK or 28), Z = q.Z + (CFG.SPIDER_UP or 20) } break end
                 end
             end)
             hubP = hubP or { X = B.X - fx * 28, Y = B.Y - fy * 28, Z = B.Z + 45 }
             put(s.hub, hubP, 0.16)
-            local reach = CFG.SPIDER_REACH or 150
+            -- (as the drawing: knees high over his head, long legs reaching far out to the ground)
+            local reach = CFG.SPIDER_REACH or 300
             for k, leg in ipairs(s.legs) do
                 local f, sd = LEGS[k][1], LEGS[k][2]
                 local hip = { X = hubP.X + fx * f * 18 + rx * sd * 14, Y = hubP.Y + fy * f * 18 + ry * sd * 14, Z = hubP.Z }
@@ -1022,35 +1023,35 @@ OK.addTickJob("spiderLegs", 0.0, function()
                 if not leg.foot then leg.foot = { X = ideal.X, Y = ideal.Y, Z = ideal.Z } end
                 -- a step when the foot falls too far behind, and its partner pair isn't stepping
                 local fd = math.sqrt((leg.foot.X - ideal.X) ^ 2 + (leg.foot.Y - ideal.Y) ^ 2 + (leg.foot.Z - ideal.Z) ^ 2)
-                if not leg.stepT and fd > (CFG.SPIDER_STRIDE or 70) + hsp * 0.08 then
+                if not leg.stepT and fd > (CFG.SPIDER_STRIDE or 120) + hsp * 0.1 then
                     local busy = false
                     for k2, l2 in ipairs(s.legs) do if PAIR[k2] ~= PAIR[k] and l2.stepT then busy = true end end
                     if not busy then leg.stepT, leg.from, leg.to = now, { X = leg.foot.X, Y = leg.foot.Y, Z = leg.foot.Z }, ideal end
                 end
                 if leg.stepT then
-                    local dur = math.max(0.08, (CFG.SPIDER_STEP_TIME or 0.16) - hsp * 0.00005)
+                    local dur = math.max(0.1, (CFG.SPIDER_STEP_TIME or 0.22) - hsp * 0.00005)
                     local t = math.min(1, (now - leg.stepT) / dur)
                     leg.to = ideal
-                    local lift = math.sin(t * math.pi) * (CFG.SPIDER_LIFT or 55)
+                    local lift = math.sin(t * math.pi) * (CFG.SPIDER_LIFT or 90)
                     leg.foot = { X = leg.from.X + (leg.to.X - leg.from.X) * t, Y = leg.from.Y + (leg.to.Y - leg.from.Y) * t, Z = leg.from.Z + (leg.to.Z - leg.from.Z) * t + lift }
                     if t >= 1 then leg.stepT = nil end
                 end
                 -- the knee: high above, spider-like (two segments of fixed length)
-                local L1, L2 = CFG.SPIDER_THIGH or 115, CFG.SPIDER_SHIN or 165
+                local L1, L2 = CFG.SPIDER_THIGH or 230, CFG.SPIDER_SHIN or 340
                 local dx, dy, dz = leg.foot.X - hip.X, leg.foot.Y - hip.Y, leg.foot.Z - hip.Z
                 local d = math.max(1, math.min(L1 + L2 - 1, math.sqrt(dx * dx + dy * dy + dz * dz)))
                 local ux, uy, uz = dx / d, dy / d, dz / d
                 local a = (L1 * L1 - L2 * L2 + d * d) / (2 * d)
                 local h = math.sqrt(math.max(0, L1 * L1 - a * a))
                 -- (bent up and outward)
-                local ox, oy, oz = (rx * sd * 0.3), (ry * sd * 0.3), 1
+                local ox, oy, oz = (rx * sd * 0.12), (ry * sd * 0.12), 1
                 local dot = ox * ux + oy * uy + oz * uz
                 local nx, ny, nz = ox - ux * dot, oy - uy * dot, oz - uz * dot
                 local nl = math.max(0.001, math.sqrt(nx * nx + ny * ny + nz * nz))
                 local knee = { X = hip.X + ux * a + nx / nl * h, Y = hip.Y + uy * a + ny / nl * h, Z = hip.Z + uz * a + nz / nl * h }
-                lay(leg.thigh, hip, knee, CFG.SPIDER_THIGH_W or 0.06)
-                lay(leg.shin, knee, leg.foot, CFG.SPIDER_SHIN_W or 0.035)
-                put(leg.knee, knee, 0.08)
+                lay(leg.thigh, hip, knee, CFG.SPIDER_THIGH_W or 0.045)
+                lay(leg.shin, knee, leg.foot, CFG.SPIDER_SHIN_W or 0.03)
+                put(leg.knee, knee, 0.09)
             end
         end
     end

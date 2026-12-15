@@ -9116,6 +9116,40 @@ end)()
         end
         return true
     end
+    -- RIPPLE RINGS (the box art's look): rings of the jetpack dash's shockwave, one after
+    -- another from Crypto's head to the person's, each turned to face along the line and
+    -- growing as it goes, for as long as the link shows
+    local function ringLink(pawn, n, secs, col)
+        local tpl = gameAsset(CFG.MIND_RING_FX or "/Game/VFX/PFX/Gameplay/Jetpack/PFX_Dash_ShockWave_LVL1.PFX_Dash_ShockWave_LVL1")
+        if not tpl then return false end
+        local gs = OK.getStatics()
+        local N = CFG.MIND_RING_COUNT or 6
+        local t0, k = os.clock(), 0
+        local nextAt = 0
+        addJob("mindRings", function()
+            local now = os.clock()
+            if not (valid(pawn) and valid(n)) or now - t0 > secs then return false end
+            if now < nextAt then return true end
+            nextAt = now + (CFG.MIND_RING_GAP or 0.07)
+            local a, b = nil, nil
+            pcall(function() a = pawn.Mesh:GetSocketLocation(FName("head")) end)
+            if not (a and type(a.X) == "number" and (a.X ~= 0 or a.Y ~= 0)) then a = locOf(pawn) end
+            pcall(function() b = n.Mesh:GetSocketLocation(FName("head")) end)
+            if not (b and type(b.X) == "number" and (b.X ~= 0 or b.Y ~= 0)) then b = locOf(n) end
+            if not (a and b) then return false end
+            k = k % N + 1
+            local f = k / N
+            local p0 = { X = a.X + (b.X - a.X) * f, Y = a.Y + (b.Y - a.Y) * f, Z = a.Z + (b.Z - a.Z) * f }
+            local dx, dy, dz = b.X - a.X, b.Y - a.Y, b.Z - a.Z
+            -- (the ring's flat face turned to face along the line)
+            local rot = { Pitch = math.deg(math.atan(dz, math.sqrt(dx * dx + dy * dy))) - 90, Yaw = math.deg(math.atan(dy, dx)), Roll = 0 }
+            local sc = (CFG.MIND_RING_SMALL or 0.25) + ((CFG.MIND_RING_BIG or 0.9) - (CFG.MIND_RING_SMALL or 0.25)) * f
+            pcall(function() gs:SpawnEmitterAtLocation(OK.getWorld(), tpl, p0, rot, { X = sc, Y = sc, Z = sc }, true, 0) end)
+            return true
+        end)
+        if not state.ringLogged then state.ringLogged = true; wlog("Mind link: ripple rings (%d along the line)", N) end
+        return true
+    end
     local function linkLook(ctx, n, power)
         if CFG.MIND_LINK_LOOK == false then return end
         local pawn, pc = ctx.pawn, ctx.pc
@@ -9192,9 +9226,13 @@ end)()
         -- (his hand up, and the game's own chain from it; the plain line only if that can't be made)
         local lsecs = CFG.MIND_LINK_SECONDS or 1.5
         if (ctx.links or 1) <= 1 then pcall(handAnim, pawn, lsecs) end
-        local okReal, madeReal = pcall(realChain, pawn, n, lsecs, col)
-        if okReal and madeReal then realFirst = true end
-        if CFG.MIND_LINK_MESH ~= false and not realFirst then pcall(linkMesh, pawn, n, col, CFG.MIND_LINK_SECONDS or 1.5) end
+        local style = CFG.MIND_LINK_STYLE or "chain"
+        if style == "rings" or style == "both" then pcall(ringLink, pawn, n, lsecs, col) end
+        if style ~= "rings" then
+            local okReal, madeReal = pcall(realChain, pawn, n, lsecs, col)
+            if okReal and madeReal then realFirst = true end
+            if CFG.MIND_LINK_MESH ~= false and not realFirst then pcall(linkMesh, pawn, n, col, CFG.MIND_LINK_SECONDS or 1.5) end
+        end
         -- (the borrowed ability carried over to a new cast, so it's always let go after)
         local oldPose = poses[OK.keyOf(pawn)]
         -- (one press per cast: the first person marked keeps it)

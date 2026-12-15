@@ -26,7 +26,6 @@ local PLAN = {
     { "x_bars", "Game's spot, each player's own (game look)", "shield bars in the vanilla spot" },
     { "x_look_words", "Shown", "words over heads on (DEAD! shows either way)" },
     { "c_tetherpull", "Spider (x2.5)", "the tether you liked" },
-    { "c_linklook", "On", "mind-link chains on the mod's powers" },
     { "x_freecamcolour", "Full colour", "free camera picture in colour" },
     { "w_farresponse", "On", "police / soldiers come for the far player too" },
 }

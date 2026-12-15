@@ -178,9 +178,19 @@ add({ key = "c_poselook", page = P_COMBAT, label = "Mind powers borrow the game'
         get = function() return pick end,
         set = function(v) pick = v; apply(); flog("Tether pull %s (pull %.0f, reel %.0f, top speed %.0f)", v, CFG.TETHER_PULL, CFG.TETHER_MAX_REEL, CFG.TETHER_SPEED) end })
 end)()
-add({ key = "c_linklook", page = P_COMBAT, label = "Mind-link look and Crypto's hand pose on the mod's powers", options = { "On", "Off" },
-    get = function() return CFG.MIND_LINK_LOOK == false and "Off" or "On" end,
-    set = function(v) CFG.MIND_LINK_LOOK = (v ~= "Off") end })
+local LINKS = { ["Chain (Brain Extract's)"] = "chain", ["Ripple rings (the box art's)"] = "rings", ["Both"] = "both" }
+add({ key = "c_linklook", page = P_COMBAT, label = "Mind-link look on the mod's powers (with Crypto's hand pose)", options = { "Chain (Brain Extract's)", "Ripple rings (the box art's)", "Both", "Off" },
+    get = function()
+        if CFG.MIND_LINK_LOOK == false then return "Off" end
+        for k, v in pairs(LINKS) do if v == (CFG.MIND_LINK_STYLE or "chain") then return k end end
+        return "Chain (Brain Extract's)"
+    end,
+    set = function(v)
+        -- (old saved values "On" / "Off" still work)
+        if v == "Off" then CFG.MIND_LINK_LOOK = false return end
+        CFG.MIND_LINK_LOOK = true
+        CFG.MIND_LINK_STYLE = LINKS[v] or "chain"
+    end })
 -- (row removed: "Sentry drone hologram" covers it)
 ;(function(e) end)({ key = "c_droneholo", page = P_COMBAT, label = "Pox's hologram rides the Sentry drone (after a visit to the mothership)", options = { "Off", "On" },
     get = function() return CFG.DRONE_HOLO == true and "On" or "Off" end,
