@@ -151,13 +151,29 @@ local function skySpheres()
     local out = {}
     -- the map's sky actor's own dome (its SkyDome part, which wears the game's day / night sky
     -- pictures): the search of every model part found nothing
+    -- (its parts read through the engine: the property by name came back empty; the biggest
+    -- model part is the dome)
+    local found = {}
     for _, sd in ipairs(FindAllOf("BP_Tool_Skydome_C") or {}) do
         if valid(sd) then
-            local c = nil
-            pcall(function() c = sd.SkyDome end)
-            if valid(c) then out[#out + 1] = c end
+            local best, br = nil, 0
+            pcall(function()
+                local cls = StaticFindObject("/Script/Engine.StaticMeshComponent")
+                for _, c in ipairs(OK.arrayToList(sd:K2_GetComponentsByClass(cls)) or {}) do
+                    if valid(c) then
+                        local r = 0
+                        pcall(function() r = c.Bounds.SphereRadius end)
+                        if not (type(r) == "number" and r > 0) then pcall(function() r = c.StaticMesh:GetBounds().SphereRadius * c:K2_GetComponentScale().X end) end
+                        found[#found + 1] = string.format("%s r=%.0f", OK.shortName(c) or "?", r or 0)
+                        if (r or 0) > br then best, br = c, r end
+                    end
+                end
+            end)
+            if not valid(best) then pcall(function() local c = sd.SkyDome; if valid(c) then best = c end end) end
+            if valid(best) then out[#out + 1] = best end
         end
     end
+    if not state.skyPartsLogged then state.skyPartsLogged = true; llog("sky actor's model parts: %s", #found > 0 and table.concat(found, ", ") or "none found") end
     if #out > 0 then return out end
     local mesh = StaticFindObject(SKY_MESH)
     pcall(function()
@@ -199,8 +215,11 @@ local function skyApply()
     local how = "the map's own sky dome"
     if #targets == 0 then
         -- none in this map: one of our own, very big, around the players, and the dynamic
-        -- sky hidden while it's up
+        -- sky hidden while it's up (the game's sky sphere model if it's loaded, else the
+        -- engine's plain sphere turned inside out so it's seen from within)
         local mesh = StaticFindObject(SKY_MESH)
+        local inside = false
+        if not valid(mesh) then mesh = StaticFindObject("/Engine/BasicShapes/Sphere.Sphere"); inside = true end
         local smCls = StaticFindObject("/Script/Engine.StaticMeshActor")
         if valid(mesh) and valid(smCls) then
             local a = nil
@@ -218,7 +237,7 @@ local function skyApply()
                     pcall(function() r = mesh:GetBounds().SphereRadius end)
                     s = (CFG.SKY_PICTURE_RADIUS or 400000) / math.max(1, r)
                 end
-                pcall(function() a:SetActorScale3D({ X = s, Y = s, Z = s }) end)
+                pcall(function() a:SetActorScale3D({ X = inside and -s or s, Y = s, Z = s }) end)
                 sky.made = a
                 targets = { c }
                 how = string.format("a sky sphere of the mod's own (x%.0f)", s)
@@ -239,7 +258,7 @@ local function skyApply()
         pcall(function() rot = c.RelativeRotation end)
         sky.changed[#sky.changed + 1] = { c = c, mat = old, rot = rot and { Pitch = rot.Pitch, Yaw = rot.Yaw, Roll = rot.Roll } or nil }
         local mid = nil
-        pcall(function() mid = c:CreateDynamicMaterialInstance(0, valid(old) and old or base) end)
+        pcall(function() mid = c:CreateDynamicMaterialInstance(0, valid(base) and base or old) end)
         if valid(mid) then
             if pn.tex then pcall(function() mid:SetTextureParameterValue(FName(pn.tex), tex) end) end
             if pn.scalar then pcall(function() mid:SetScalarParameterValue(FName(pn.scalar), BRIGHT[sky.bright] or 1) end) end

@@ -14,7 +14,6 @@ local CFG = OK.CFG or {}
 
 -- key, recommended value, why (shown in the log)
 local PLAN = {
-    { "f_vanilla", "Off", "the mod's features on" },
     { "f_pk", "On", "PK overhaul on" },
     { "x_freecammode", "Picture (Crypto aims as normal)", "free camera test: Crypto aims from his own camera" },
     { "x_hudoffall", "Off", "start with HUDs showing (Ctrl+Shift+F11 to test)" },

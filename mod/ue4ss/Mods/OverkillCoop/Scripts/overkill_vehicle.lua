@@ -134,7 +134,11 @@ local function knock(v2, vx, vy, spin)
     end
     local s0 = sliding[k]
     if s0 then s0.vx, s0.vy, s0.spin = s0.vx + vx, s0.vy + vy, spin
-    else sliding[k] = { v = v2, vx = vx, vy = vy, spin = spin } end
+    else
+        -- (its own road-following off while it slides: it pulled the car straight back to the road)
+        pcall(driverOff, v2, true)
+        sliding[k] = { v = v2, vx = vx, vy = vy, spin = spin, off = true }
+    end
 end
 -- one step of the mod's own driving: speed and heading from the inputs, onto the ground
 local function drive(car, dt, steer, gas, brake)
@@ -154,10 +158,28 @@ local function drive(car, dt, steer, gas, brake)
     car.speed = math.max(-top * 0.35, math.min(top, car.speed))
     -- turning: with the speed (a tank turns on the spot)
     local turn = (CFG.CAR_TURN or 85) * steer * dt
+    car.steerIn = steer
     if (car.air or car.bailUntil) and CFG.CAR_TRICKS ~= false then turn = 0 end   -- (in the air the stick flips and spins it)
     if car.tank then car.yaw = car.yaw + turn * 1.2
     else car.yaw = car.yaw + turn * math.min(1, math.abs(car.speed) / 400) * (car.speed >= 0 and 1 or -1) end
-    local ry = math.rad(car.yaw)
+    -- DRIFT (RB): the nose swings round faster than the car's travel follows it, so it slides
+    -- sideways round the bend; let go and it grips again
+    if car.drift and math.abs(car.speed) > (CFG.DRIFT_MIN_SPEED or 450) then
+        car.yaw = car.yaw + (CFG.CAR_TURN or 85) * (CFG.DRIFT_TURN or 0.9) * (car.steerIn or 0) * dt
+        car.moveYaw = car.moveYaw or car.yaw
+        local diff = (car.yaw - car.moveYaw + 540) % 360 - 180
+        car.moveYaw = car.moveYaw + diff * math.min(1, (CFG.DRIFT_GRIP or 1.6) * dt)
+        car.speed = car.speed * (1 - math.min(1, (CFG.DRIFT_SLOW or 0.12) * dt))
+        car.drifting = true
+    else
+        if car.moveYaw then
+            local diff = (car.yaw - car.moveYaw + 540) % 360 - 180
+            car.moveYaw = car.moveYaw + diff * math.min(1, (CFG.DRIFT_RECOVER or 6) * dt)
+            if math.abs(diff) < 1 then car.moveYaw = nil end
+        end
+        if car.drifting and not car.moveYaw then car.drifting = false end
+    end
+    local ry = math.rad(car.moveYaw or car.yaw)
     local nx, ny = l.X + math.cos(ry) * car.speed * dt, l.Y + math.sin(ry) * car.speed * dt
     -- (knocked by another car: slides off, fading)
     if car.knockX or car.knockY then
@@ -179,7 +201,10 @@ local function drive(car, dt, steer, gas, brake)
                 local dx, dy = l2.X - nx, l2.Y - ny
                 local d = math.sqrt(dx * dx + dy * dy)
                 local closing = (dx * fx + dy * fy) * (car.speed >= 0 and 1 or -1)
-                if d < R and d > 1 and closing > 0 then
+                local across = math.abs(dx * -fy + dy * fx)
+                -- (a car is long: anything in a box the length of both cars ahead of the bumper)
+                local reachA = (CFG.BUMP_REACH or 470) * (car.scale or 1) + math.abs(car.speed) * dt * 2
+                if d > 1 and closing > 0 and closing < reachA and across < (CFG.BUMP_WIDTH or 210) * (car.scale or 1) then
                     car.bumpCool[k2] = os.clock()
                     local sp = math.abs(car.speed)
                     local ux, uy = dx / d, dy / d
@@ -194,7 +219,7 @@ local function drive(car, dt, steer, gas, brake)
                         car.speed = car.speed * 0.85
                     end
                     car.bumpAt = os.clock()
-                    if state.gameDamage and sp > (CFG.BUMP_HURT_SPEED or 1400) then pcall(state.gameDamage, v2, sp * 0.02, car.driver) end
+                    if CFG.BUMP_HURT == true and state.gameDamage and sp > (CFG.BUMP_HURT_SPEED or 1400) then pcall(state.gameDamage, v2, sp * 0.02, car.driver) end
                     nx, ny = l.X, l.Y
                     if not car.bumpLogged then car.bumpLogged = true; vlog("bumper cars: knocked %s at %.0f", OK.shortName(v2:GetClass()) or "?", sp) end
                     break
@@ -221,6 +246,14 @@ local function drive(car, dt, steer, gas, brake)
     end
     if not car.air and floor >= l.Z - 8 then
         nz = floor
+        -- (the road's small bumps smoothed out: the ground under the wheels is eased toward, not
+        -- snapped to - a big step still is)
+        if CFG.CAR_SMOOTH ~= false and car.zs and math.abs(nz - car.zs) < (CFG.CAR_SMOOTH_STEP or 35) then
+            car.zs = car.zs + (nz - car.zs) * math.min(1, (CFG.CAR_SMOOTH_RATE or 8) * dt)
+            nz = car.zs
+        else
+            car.zs = nz
+        end
         car.vz = math.max(-400, math.min(CFG.CAR_CLIMB_FLY or 650, gv))
     else
         car.vz = car.vz - G * dt
@@ -266,8 +299,7 @@ local function drive(car, dt, steer, gas, brake)
                     pcall(function() n:LaunchCharacter({ X = vx, Y = vy, Z = vz }, true, true) end)
                     -- (ragdolled bodies take a push on their physics too)
                     pcall(function() n.Mesh:AddImpulse({ X = vx * 60, Y = vy * 60, Z = vz * 60 }, FName("None"), false) end)
-                    -- (you feel it: a jolt in the camera)
-                    car.bumpAt = os.clock()
+                    if CFG.RUNOVER_JOLT == true then car.bumpAt = os.clock() end
                     if state.gameDamage then pcall(state.gameDamage, n, sp * (CFG.RUNOVER_DAMAGE or 0.08), car.driver) end
                     car.speed = car.speed * (car.tank and 0.998 or (CFG.RUNOVER_SLOW or 0.97))
                     car.ranOver = os.clock()
@@ -286,6 +318,23 @@ local function drive(car, dt, steer, gas, brake)
         if okM and moved ~= false then pcall(function() v:K2_SetActorLocation({ X = nx, Y = ny, Z = nz }, false, {}, tp) end) end
     end
     car.blocked = (okM and moved == false) and (car.blocked or 0) + 1 or 0
+    if car.blocked == 1 and CFG.BUMPER_CARS ~= false and car.carsNear and math.abs(car.speed) > 60 then
+        -- (stopped by a car the box missed: it's knocked all the same)
+        local fx, fy = math.cos(ry), math.sin(ry)
+        local best, bd = nil, (CFG.BUMP_BLOCK_REACH or 650) ^ 2
+        for _, v2 in ipairs(car.carsNear) do
+            local l2 = valid(v2) and OK.keyOf(v2) ~= OK.keyOf(v) and locOf(v2)
+            if l2 then local dd = d2(l2, l); if dd < bd then best, bd = v2, dd end end
+        end
+        if best then
+            local l2 = locOf(best)
+            local dx, dy = l2.X - l.X, l2.Y - l.Y
+            local d = math.max(1, math.sqrt(dx * dx + dy * dy))
+            local sp = math.abs(car.speed)
+            knock(best, dx / d * sp * 1.1, dy / d * sp * 1.1, ((dx * -fy + dy * fx) >= 0 and 1 or -1) * (CFG.BUMP_SPIN or 220))
+            car.bumpAt = os.clock()
+        end
+    end
     if car.blocked > 0 and car.blocked < (CFG.CAR_STUCK_FRAMES or 4) then
         -- (a wall: a bump back, some speed lost)
         car.speed = -car.speed * 0.3
@@ -303,6 +352,12 @@ local function drive(car, dt, steer, gas, brake)
         local fx, fy = math.cos(ry), math.sin(ry)
         pitch = math.deg(math.atan(nrm.X * fx + nrm.Y * fy, nrm.Z)) * -1
         roll = math.deg(math.atan(-nrm.X * fy + nrm.Y * fx, nrm.Z))
+    end
+    -- (tilt eased too, so a rough road doesn't shake the car)
+    if not car.air and CFG.CAR_SMOOTH ~= false then
+        local k = math.min(1, (CFG.CAR_TILT_RATE or 6) * dt)
+        pitch = (car.pitch or pitch) + (pitch - (car.pitch or pitch)) * k
+        roll = (car.roll or roll) + (roll - (car.roll or roll)) * k
     end
     car.pitch, car.roll = pitch, roll
     -- STUNTS (skate-game style): in the air the left stick up / down flips it, left / right
@@ -991,11 +1046,11 @@ function VHUD.update(i, d, now)
         end
     end
     local lines = { "RT  Gas          LT  Brake / reverse", "Left stick  Steer     Right stick  Look" }
-    if d.car.tank then lines[#lines + 1] = "RB  Cannon" else lines[#lines + 1] = "Y  Headlights     RB  Doors open / shut     LB  Boost" end
+    if d.car.tank then lines[#lines + 1] = "RB  Cannon" else lines[#lines + 1] = "Y  Headlights     RB  Drift     LB  Boost     D-right  Doors" end
     lines[#lines + 1] = "A  Hop (hold: stunt jump)     B  Horn     X  " .. (d.fp and "Outside view" or "Driver's view")
     if not d.car.tank then lines[#lines + 1] = "In the air: stick flips / spins, LB RB roll, D-right doors (Door Slam)" end
     lines[#lines + 1] = "L3  Eject     D-down (hold)  Self-destruct" .. (isCop(d.car.v) and "     D-left  Siren" or "")
-    if not d.car.tank then lines[#lines + 1] = d.driveBy and "D-up  Drive-by off     RB  Fire" or "D-up  Drive-by (shoot from the car)" end
+    if not d.car.tank and CFG.DRIVEBY == true then lines[#lines + 1] = d.driveBy and "D-up  Drive-by off     RB  Fire" or "D-up  Drive-by (shoot from the car)" end
     lines[#lines + 1] = "R3  PK: pick up / throw     Select + A  Get out"
     local txt = table.concat(lines, "\n")
     if h.shown.ctl ~= txt then h.shown.ctl = txt; ui.setText(h.ctl, txt) end
@@ -1009,6 +1064,9 @@ local function hudLine(d)
 end
 state.vehiclePilotAt = function(i) return driving[i] ~= nil end
 state.vehicleCarOf = function(i) return driving[i] and driving[i].car and driving[i].car.v or nil end
+-- (the EMP: a car's own driver and its lights off, and back)
+state.vehicleDriverOff = function(v, off) return driverOff(v, off) end
+state.vehicleCarLights = function(v, on) return carLights(v, on) end
 state.vehicleDrivenKey = function(k) for _, d in pairs(driving) do if d.car and OK.keyOf(d.car.v) == k then return true end end return false end
 -- (Swap Places on a car puts you in its driver's seat)
 state.vehicleEnter = function(i, pc, pawn) if not driving[i] then enter(i, pc, pawn) end return driving[i] ~= nil end
@@ -1028,6 +1086,8 @@ OK.addTickJob("carSlides", 0.0, function()
         local sp = math.abs(sl.vx) + math.abs(sl.vy)
         if not l or sp < 25 then
             sliding[k] = nil
+            -- (it sits a moment, then drives on)
+            if sl.off and valid(sl.v) then local vv = sl.v; OK.later(CFG.BUMP_RESUME or 2.5, "bumpResume" .. k, function() if valid(vv) and not carTables[OK.keyOf(vv)] then pcall(driverOff, vv, false) end end) end
         elseif dt > 0 then
             local moved = true
             pcall(function() moved = sl.v:K2_SetActorLocation({ X = l.X + sl.vx * dt, Y = l.Y + sl.vy * dt, Z = l.Z }, true, {}, false) end)
@@ -1096,6 +1156,9 @@ OK.addTickJob("vehiclePilot", 0.0, function()
                     if steer == 0 then steer = (down(pc, "D") and 1 or 0) - (down(pc, "A") and 1 or 0) end
                     if now >= (d.peopleAt or 0) then
                         d.peopleAt = now + 0.5
+                        -- (arcade: the car you drive takes no damage from bumps, landings or the
+                        -- road - only its self-destruct blows it up)
+                        if CFG.CAR_INVINCIBLE ~= false and not d.car.tank then pcall(function() OK.setRatio(OK.stat(d.car.v, "m_pHealthStat"), 1.0) end) end
                         -- (Crypto's own buttons stay off: boost, jetpack, guns; the game's own
                         -- driver stays off too: a fleeing driver turned it back on and the
                         -- wheels stopped)
@@ -1195,6 +1258,7 @@ OK.addTickJob("vehiclePilot", 0.0, function()
                         if not d.extLogged then d.extLogged = true; vlog("P%d something else is moving the car (PK or a beam): the driving lets it", i) end
                     end
                     d.car.boost = (down(pc, "Gamepad_LeftShoulder") or down(pc, "LeftShift")) and not d.car.tank
+                    d.car.drift = (down(pc, "Gamepad_RightShoulder") or down(pc, "LeftControl")) and not d.car.tank and not d.car.air
                     d.car.trickX, d.car.trickY = steer, axis(pc, "Gamepad_LeftY")
                     if d.car.trickY == 0 then d.car.trickY = (down(pc, "W") and 1 or 0) - (down(pc, "S") and 1 or 0) end
                     -- (barrel rolls in the air on LB / RB, or Q / E... Q and Z on the keyboard)
@@ -1273,7 +1337,7 @@ OK.addTickJob("vehiclePilot", 0.0, function()
                     local kbG = down(pc, "G")
                     local gEdge = kbG and not d.btn.kbG
                     d.btn.kbG = kbG
-                    if (tap("Gamepad_DPad_Up") or gEdge) and not d.car.tank then
+                    if (tap("Gamepad_DPad_Up") or gEdge) and not d.car.tank and CFG.DRIVEBY == true then
                         d.driveBy = not d.driveBy
                         pcall(function() d.pawn:SetActorHiddenInGame(not d.driveBy) end)
                         pcall(function() d.pawn.Mesh:SetComponentTickEnabled(d.driveBy) end)
@@ -1400,7 +1464,7 @@ OK.addTickJob("vehiclePilot", 0.0, function()
                     local kbK = down(pc, "K")
                     local kEdge = kbK and not d.btn.kbK
                     d.btn.kbK = kbK
-                    if (tap("Gamepad_RightShoulder") or kEdge) and not d.car.tank and not d.driveBy and not d.car.air then
+                    if kEdge and not d.car.tank and not d.driveBy and not d.car.air then
                         local n = 0
                         if d.doorsOpen then n = closeDoors(d) else n = openDoors(d) end
                         d.car.doorsOpen = d.doorsOpen; d.userDoors = true

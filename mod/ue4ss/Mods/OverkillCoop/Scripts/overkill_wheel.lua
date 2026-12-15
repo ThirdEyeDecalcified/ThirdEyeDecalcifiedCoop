@@ -134,7 +134,7 @@ local POWERS = {
     { name = "Overload Mutation",  cost = "3/4 bar",         ready = true, beta = true, cast = "overload",
       desc = "LT: someone glows radioactive green like the mutant cows, and blows up like one when they die." },
     { name = "Furon Sentry Probe", cost = "drain",         ready = true, beta = true, cast = "sentry",
-      desc = "LT: a drone hovers over your shoulder and shoots enemies near you, like the second game's Gastro. Tap LT at someone: it flies over and goes after them. Hold LT: rapid fire (1 dot). Tap LT at nobody: send it home." },
+      desc = "LT: a drone hovers over your shoulder and shoots enemies near you, like the second game's Gastro. Tap LT at someone: it flies over and goes after them. Tap LT at nobody: send it home." },
 }
 
 -- Colours in the game's HUD palette
@@ -1798,6 +1798,7 @@ end
 if state.bankAdd then
     state.bankAdd(SPHERE)
     state.bankAdd("/Game/VFX/Materials/Meshes/M_Hologram_01.M_Hologram_01")
+    state.bankAdd("/Game/VFX/Meshes/Crypto_ForceField_01/SM_Saucer_ForceField_01.SM_Saucer_ForceField_01")
     state.bankAdd("/Game/VFX/PFX/Gameplay/Jetpack/PFX_Dash_ShockWave_LVL1.PFX_Dash_ShockWave_LVL1")
     state.bankAdd("/Game/VFX/PFX/Gameplay/MentalAbilities/BrainExtract/PFX_BrainExtract_ripple_chargeUp.PFX_BrainExtract_ripple_chargeUp")
     state.bankAdd("/Game/VFX/PFX/Gameplay/MentalAbilities/Holobob/PFX_HolobobSwirl_start.PFX_HolobobSwirl_start")
@@ -4338,6 +4339,23 @@ CAST.cloak = function(i, p, pc, pawn, pressed, held, dt)
                         dome.sphere = sph
                     end
                 end
+                -- the saucer's own force-field shell, shrunk down around Crypto (its look, as when
+                -- the saucer's shield is up)
+                if CFG.DEFLECT_SAUCER_SHELL ~= false then pcall(function()
+                    local mesh = StaticFindObject("/Game/VFX/Meshes/Crypto_ForceField_01/SM_Saucer_ForceField_01.SM_Saucer_ForceField_01")
+                    if not valid(mesh) then if state.bankAdd then state.bankAdd("/Game/VFX/Meshes/Crypto_ForceField_01/SM_Saucer_ForceField_01.SM_Saucer_ForceField_01") end; wlog("Deflector: the saucer's shield model isn't loaded (next time)") return end
+                    local a = spawnMeshActor(locOf(pawn), mesh)
+                    if not valid(a) then return end
+                    local r = 100
+                    pcall(function() r = mesh:GetBounds().SphereRadius end)
+                    local k = (CFG.DEFLECT_SHELL_RADIUS or 150) / math.max(1, r)
+                    pcall(function() a:SetActorScale3D({ X = k, Y = k, Z = k }) end)
+                    pcall(function() a.StaticMeshComponent:SetCastShadow(false) end)
+                    pcall(function() a:K2_AttachToActor(pawn, FName("None"), 2, 2, 1, false) end)
+                    pcall(function() a:K2_SetActorRelativeLocation({ X = 0, Y = 0, Z = CFG.DEFLECT_SHELL_Z or 0 }, false, {}, true) end)
+                    dome.shell = a
+                    if not state.shellLogged then state.shellLogged = true; wlog("Deflector: the saucer's shield shell on Crypto (model radius %.0f, scaled x%.2f)", r, k) end
+                end) end
                 -- Crypto's own force field (the game's effect 41, BP_ForceField_Crypto: the
                 -- bubble seen when his shield takes a hit), kept up the whole time
                 local ffComp = subObj(pawn, "m_pEffectComponent") or subObj(pawn, "m_pEffectsComponent")
@@ -4406,6 +4424,7 @@ CAST.cloak = function(i, p, pc, pawn, pressed, held, dt)
                     for _, c in ipairs(fxList) do pcall(function() c:Deactivate() end) end
                     if valid(bubble) then pcall(function() bubble:K2_DestroyActor() end) end
                     if dome.sphere and valid(dome.sphere) then pcall(function() dome.sphere:K2_DestroyActor() end) end
+                    if dome.shell and valid(dome.shell) then pcall(function() dome.shell:K2_DestroyActor() end) end
                     if dome.ff and valid(dome.ff) then pcall(function() dome.ff:K2_DestroyActor() end) end
                     if dome.ffComp and valid(dome.ffComp) then
                         pcall(function() dome.ffComp:DeactivateEffect(CFG.DEFLECT_FORCEFIELD_ID or 41, true) end)
@@ -4542,33 +4561,34 @@ CAST.cloak = function(i, p, pc, pawn, pressed, held, dt)
         return
     end
     if (p.pool or 0) < DOT then wlog("P%d: not enough concentration", i) return end
-    -- decoys: copies of Crypto left standing around where he vanished, and the people nearby
-    -- go after them instead
+    -- decoys: L3 while cloaked leaves a copy of Crypto where you aim (one per press, three at
+    -- most), and the people nearby go after them instead
     local decoys = {}
-    if CFG.CLOAK_DECOYS ~= false and (CFG.CLOAK_DECOY_COUNT or 3) > 0 then
+    local function addDecoy(at)
         local okD, errD = pcall(function()
-            local me = locOf(pawn)
             local cls = StaticFindObject("/Script/Engine.SkeletalMeshActor")
             local mesh, anim = pawn.Mesh.SkeletalMesh, nil
             pcall(function() anim = pawn.Mesh.AnimClass end)
             local yaw0 = pawn:K2_GetActorRotation().Yaw
-            local cnt = CFG.CLOAK_DECOY_COUNT or 3
-            for k = 1, cnt do
-                local an = math.rad(yaw0 + k * 360 / cnt + 30)
-                local at = { X = me.X + math.cos(an) * (CFG.CLOAK_DECOY_SPREAD or 260), Y = me.Y + math.sin(an) * (CFG.CLOAK_DECOY_SPREAD or 260), Z = me.Z - 90 }
-                local a = OK.getWorld():SpawnActor(cls, at, { Pitch = 0, Yaw = yaw0 + math.random(-60, 60), Roll = 0 })
-                if valid(a) then
-                    local c = a.SkeletalMeshComponent
-                    pcall(function() c:SetMobility(2) end)
-                    pcall(function() c:SetSkeletalMesh(mesh, true) end)
-                    if anim then pcall(function() c:SetAnimInstanceClass(anim) end) end
-                    pcall(function() c:SetCollisionEnabled(0) end)
-                    pcall(playFx, "/Game/VFX/PFX/Gameplay/MentalAbilities/Holobob/PFX_HolobobSwirl_start.PFX_HolobobSwirl_start", { X = at.X, Y = at.Y, Z = at.Z + 90 }, 0.8)
-                    decoys[#decoys + 1] = a
-                end
+            local a = OK.getWorld():SpawnActor(cls, at, { Pitch = 0, Yaw = yaw0 + math.random(-60, 60), Roll = 0 })
+            if valid(a) then
+                local c = a.SkeletalMeshComponent
+                pcall(function() c:SetMobility(2) end)
+                pcall(function() c:SetSkeletalMesh(mesh, true) end)
+                if anim then pcall(function() c:SetAnimInstanceClass(anim) end) end
+                pcall(function() c:SetCollisionEnabled(0) end)
+                pcall(playFx, "/Game/VFX/PFX/Gameplay/MentalAbilities/Holobob/PFX_HolobobSwirl_start.PFX_HolobobSwirl_start", { X = at.X, Y = at.Y, Z = at.Z + 90 }, 0.8)
+                decoys[#decoys + 1] = a
             end
         end)
-        wlog("P%d Cloak: %d decoy(s) left behind%s", i, #decoys, okD and "" or (" (" .. tostring(errD) .. ")"))
+        wlog("P%d Cloak: decoy %d of %d%s", i, #decoys, CFG.CLOAK_DECOY_COUNT or 3, okD and "" or (" (" .. tostring(errD) .. ")"))
+    end
+    if CFG.CLOAK_DECOYS_AT_START == true then
+        local me = locOf(pawn)
+        for k = 1, (CFG.CLOAK_DECOY_COUNT or 3) do
+            local an = math.rad(k * 120)
+            if me then addDecoy({ X = me.X + math.cos(an) * 260, Y = me.Y + math.sin(an) * 260, Z = me.Z - 90 }) end
+        end
     end
     local decoyUntil, decoyAt = os.clock() + (CFG.CLOAK_DECOY_SECONDS or 12), 0
     local function decoysOff()
@@ -4594,7 +4614,20 @@ CAST.cloak = function(i, p, pc, pawn, pressed, held, dt)
         -- uses the bar up as it goes (a full bar lasts CLOAK_FULL_SECONDS), on top of the refill
         p.pool = (p.pool or 0) - step * (1 / CFG.CLOAK_FULL_SECONDS + DOT / CFG.POWER_DOT_SECONDS)
         if p.pool <= 0 then p.pool = 0; wlog("P%d Cloak: out of concentration", i) return false end
-        p.powerLabel = "Cloak on  (LT: off)"
+        p.powerLabel = "Cloak on  (LT: off, L3: decoy)"
+        -- L3: a decoy where you aim (or beside you)
+        local l3 = kbDown(pc, "Gamepad_LeftThumbstick") or (i == 1 and kbDown(pc, "MiddleMouseButton"))
+        if l3 and not p.decoyL3 and CFG.CLOAK_DECOYS ~= false and #decoys < (CFG.CLOAK_DECOY_COUNT or 3) then
+            local at = state.aimHit and state.aimHit(pc, myPawn, CFG.CLOAK_DECOY_RANGE or 2500)
+            local me = locOf(myPawn)
+            if not at and me then at = { X = me.X + 200, Y = me.Y, Z = me.Z - 90 } end
+            if at then
+                if me and math.abs(at.Z - me.Z) < 300 then at = { X = at.X, Y = at.Y, Z = at.Z + 0 } end
+                addDecoy(at)
+                decoyUntil = now + (CFG.CLOAK_DECOY_SECONDS or 12)
+            end
+        end
+        p.decoyL3 = l3
         if #decoys > 0 then
             if now > decoyUntil then decoysOff()
             elseif now >= decoyAt then
@@ -5010,7 +5043,15 @@ CAST.tether = function(i, p, pc, pawn, pressed, lt)
             if d < bestD then caught, bestD = n, d end
         end
     end
-    if hookMode and not caught then wlog("P%d Psychic Tether (L3): aim at a person to hook them", i) return end
+    -- (L3 hooks cars too: car to car, car to a post...)
+    local caughtCar = false
+    if hookMode and not caught then
+        for _, v in ipairs(carList()) do
+            local vl = valid(v) and locOf(v)
+            if vl and dist(vl, at) < (CFG.TETHER_CAR_REACH or 500) then caught, caughtCar = v, true break end
+        end
+    end
+    if hookMode and not caught then wlog("P%d Psychic Tether (L3): aim at a person or a car to hook it", i) return end
     if not spend(p, 1) then wlog("P%d: not enough concentration", i) return end
     wlog("P%d Psychic Tether: %s", i, caught and ((hookMode and "hooked " or "caught ") .. OK.nameOf(caught)) or "no one caught: grappling to the spot")
     if caught then
@@ -5026,7 +5067,7 @@ CAST.tether = function(i, p, pc, pawn, pressed, lt)
                 elseif at2 then
                     for _, v in ipairs(carList()) do
                         local vl = valid(v) and locOf(v)
-                        if vl and dist(vl, at2) < 450 then anchor, anchorName = v, "a car" break end
+                        if vl and dist(vl, at2) < 450 and OK.keyOf(v) ~= OK.keyOf(caught) then anchor, anchorName = v, "a car" break end
                     end
                     if not anchor then
                         pin = spawnSphere(at2, 0.25, { R = 1, G = 1, B = 1, A = 1 })
@@ -5067,6 +5108,11 @@ CAST.tether = function(i, p, pc, pawn, pressed, lt)
             local spd = CFG.TETHER_YANK_SPEED or 4500
             local tiedAt = nil
             local rope = CFG.TETHER_ROPE or 260
+            if caughtCar then rope = CFG.TETHER_CAR_ROPE or 450 end
+            -- (people pulled go limp - a ragdoll on the end of the rope - and stay where it
+            -- leaves them, instead of walking back to where they were)
+            if not caughtCar and CFG.TETHER_RAGDOLL ~= false then pcall(goLimp, caught) end
+            local lastT = os.clock()
             addJob("tetherYank", function()
                 if not valid(caught) or (state.deadChar and state.deadChar(caught)) or (anchor and not anchorAt and not valid(anchor)) then
                     if pin and valid(pin) then pcall(function() pin:K2_DestroyActor() end) end
@@ -5076,6 +5122,24 @@ CAST.tether = function(i, p, pc, pawn, pressed, lt)
                 if not (l and h) then return false end
                 local dx, dy, dz = h.X - l.X, h.Y - l.Y, h.Z - l.Z
                 local d = math.sqrt(dx * dx + dy * dy + dz * dz)
+                local nowT = os.clock()
+                local dtT = math.min(0.05, nowT - lastT)
+                lastT = nowT
+                if caughtCar then
+                    -- a car on the rope: hauled along behind (or to) whatever it's tied to
+                    if (anchor or anchorAt) and not tiedAt and (d < rope or nowT - t0 > (CFG.TETHER_YANK_SECONDS or 4)) then tiedAt = nowT end
+                    if tiedAt and nowT - tiedAt > tieFor then
+                        if pin and valid(pin) then pcall(function() pin:K2_DestroyActor() end) end
+                        return false
+                    end
+                    if not (anchor or anchorAt) and d < 300 then return false end
+                    if d > rope then
+                        local st = math.min(d - rope, (CFG.TETHER_CAR_SPEED or 2500) * dtT)
+                        pcall(function() caught:K2_SetActorLocation({ X = l.X + dx / d * st, Y = l.Y + dy / d * st, Z = l.Z + math.max(0, dz / d * st) }, false, {}, true) end)
+                        pcall(function() caught.RootComponent:SetPhysicsLinearVelocity({ X = 0, Y = 0, Z = 0 }, false, FName("None")) end)
+                    end
+                    return true
+                end
                 if anchor or anchorAt then
                     -- tied: kept on a short rope to it (dragged behind a car, hung from a post,
                     -- stuck to another person) until the rope gives out
@@ -5108,7 +5172,8 @@ CAST.tether = function(i, p, pc, pawn, pressed, lt)
                     if pl and type(pl.X) == "number" and (pl.X ~= 0 or pl.Y ~= 0) then
                         dx, dy, dz = h.X - pl.X, h.Y - pl.Y, h.Z - pl.Z
                         d = math.max(1, math.sqrt(dx * dx + dy * dy + dz * dz))
-                        if d < 170 then return false end
+                        if d < 170 and not (anchor or anchorAt) then return false end
+                        if (anchor or anchorAt) and tiedAt and d < rope then return true end
                         sp = math.min(spd, 400 + d * 6)
                     end
                     pcall(function() caught.Mesh:SetAllPhysicsLinearVelocity({ X = dx / d * sp, Y = dy / d * sp, Z = dz / d * sp + 200 }, false) end)
@@ -5459,7 +5524,8 @@ CAST.sentry = function(i, p, pc, pawn, pressed, held, dt)
         if s0.skipHold then if not held then s0.skipHold = nil end return end   -- the press that called it
         if held then
             s0.holdT = (s0.holdT or 0) + (dt or 0.03)
-            if s0.holdT >= (CFG.SENTRY_CHARGE_SECONDS or 0.9) and not s0.charged then
+            -- (rapid fire taken out: holding does nothing more; picking targets stays)
+            if CFG.SENTRY_RAPID == true and s0.holdT >= (CFG.SENTRY_CHARGE_SECONDS or 0.9) and not s0.charged then
                 s0.charged = true
                 if (p.pool or 0) + 1e-6 >= DOT then
                     p.pool = p.pool - DOT
@@ -5546,7 +5612,7 @@ CAST.sentry = function(i, p, pc, pawn, pressed, held, dt)
         p.pool = (p.pool or 0) - step * (1 / CFG.SENTRY_SECONDS + DOT / CFG.POWER_DOT_SECONDS)
         if p.pool <= 0 then p.pool = 0; wlog("P%d Sentry Probe: out of concentration", i) return false end
         local t = os.clock()
-        local rapid = (s.rapidUntil or 0) > t
+        local rapid = CFG.SENTRY_RAPID == true and (s.rapidUntil or 0) > t
         if s.holdT and s.holdT > 0.2 and not s.charged then
             local f = math.min(1, s.holdT / (CFG.SENTRY_CHARGE_SECONDS or 0.9))
             p.powerLabel = "Sentry Probe  charging " .. string.rep("|", math.floor(f * 6 + 0.5)) .. string.rep(".", 6 - math.floor(f * 6 + 0.5))
@@ -7507,7 +7573,7 @@ end)()
                 local flames = {}
                 for f = 1, cnt do
                     local an = f / cnt * math.pi * 2
-                    local okF, c = pcall(playFx, "/Game/VFX/PFX/Gameplay/Weapons/Mech/PFX_ArmquistRemainingFlames.PFX_ArmquistRemainingFlames", { X = at.X + math.cos(an) * rr, Y = at.Y + math.sin(an) * rr, Z = at.Z - 60 }, CFG.MASS_PYRO_RING_SCALE or 1.2)
+                    local okF, c = pcall(playFx, "/Game/VFX/PFX/Gameplay/Weapons/Mech/PFX_ArmquistRemainingFlames.PFX_ArmquistRemainingFlames", { X = at.X + math.cos(an) * rr, Y = at.Y + math.sin(an) * rr, Z = at.Z - 60 }, CFG.MASS_PYRO_RING_SCALE or 0.55)
                     if okF and c then flames[#flames + 1] = c end
                 end
                 -- (those flames loop forever by themselves: put out when the ring's time is up)
@@ -9741,7 +9807,7 @@ end)()
             a:SetActorScale3D({ X = wx, Y = wy, Z = d / 100 })
         end)
     end
-    local function beamShot(pr, start, to, pawn, n, col, reaim, twin, noHurt)
+    local function beamShot(pr, start, to, pawn, n, col, reaim, twin, noHurt, endHurt)
         local label = n and niceName(n) or "beam"
         local secs = CFG.BEAM_SECONDS or 1.6
         local comps = {}
@@ -9774,6 +9840,7 @@ end)()
             end
         end
         local t0, hurtAt, sparkAt, last, checkAt, who = os.clock(), 0, 0, nil, 0, nil
+        local checkAt2 = 0
         local SPARK = CFG.BEAM_SPARK_FX or "/Game/VFX/PFX/Gameplay/Weapons/PFX_Zap-o-Matic_hit_impact_01.PFX_Zap-o-Matic_hit_impact_01"
         addJob("beamShot", function()
             local now = os.clock()
@@ -9823,7 +9890,21 @@ end)()
                 hurtAt = now + 0.15
                 pcall(hurt, who, (CFG.BEAM_DPS or 220) * 0.15 * (state.humanGunDmg or 1), pawn)
             end
-            return now - t0 < (noHurt and (CFG.EMP_BEAM_SECONDS or 0.8) or secs)
+            -- (a beam from the saucer: everything where it lands is burned too - from up
+            -- there the line check found nobody)
+            if endHurt and now >= (checkAt2 or 0) then
+                checkAt2 = now + 0.2
+                local R = CFG.SAUCER_BEAM_BURN_RADIUS or 280
+                for _, a in ipairs(npcList()) do
+                    local al = valid(a) and OK.keyOf(a) ~= OK.keyOf(pawn) and locOf(a)
+                    if al and dist(al, e) < R then pcall(hurt, a, (CFG.SAUCER_BEAM_DPS or 400) * 0.2, pawn) end
+                end
+                for _, v in ipairs(carList()) do
+                    local vl = valid(v) and locOf(v)
+                    if vl and dist(vl, e) < R + 150 then pcall(hurt, v, (CFG.SAUCER_BEAM_CAR_DPS or 600) * 0.2, pawn) end
+                end
+            end
+            return now - t0 < ((noHurt or endHurt) and (CFG.SAUCER_BEAM_SECONDS or 1.5) or secs)
         end, function()
             destroy(line); destroy(line2); destroy(wave)
             if valid(pr) and last and CFG.GUN_NATIVE_IMPACT ~= false and not noHurt then
@@ -9956,7 +10037,7 @@ end)()
                 local lethal = (not opt and state.humanGunReal == true) and realDamage(n) or nil
                 if g.realBeam and CFG.BEAM_REAL ~= false then
                     local aimP, org, clr = opt and opt.aimPawn or pawn, opt and opt.origin, opt and opt.clear
-                    beamShot(pr, start, aimAt, owner, n, (opt and opt.beamCol) or g.beamCol, function() return aimLine(pc, aimP, org, clr) end, g.twin, opt and opt.noHurt)
+                    beamShot(pr, start, aimAt, owner, n, (opt and opt.beamCol) or g.beamCol, function() return aimLine(pc, aimP, org, clr) end, g.twin, opt and opt.noHurt, opt and opt.endHurt)
                 else
                     flyShot(pr, start, aimAt, spd, owner, n, pellets, nil, lethal)
                 end
