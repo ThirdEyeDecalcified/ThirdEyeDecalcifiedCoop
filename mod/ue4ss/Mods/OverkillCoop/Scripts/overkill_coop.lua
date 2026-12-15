@@ -4805,7 +4805,7 @@ state.dumpNearby = function(n)
     table.sort(rows, function(a, b) return a.d < b.d end)
     local fh = io.open(string.format("dump_nearby_%s.txt", tostring(n)), "w")
     if not fh then return end
-    fh:write(string.format("Snapshot %d: within %.0f m of Player 1, nearest first (%d things)\n", n, R / 100, #rows))
+    fh:write(string.format("Snapshot %s: within %.0f m of Player 1, nearest first (%d things)\n", tostring(n), R / 100, #rows))
     for _, r in ipairs(rows) do fh:write(r.t, "\n") end
     -- and anywhere in the map: big ships and the like (for putting the real mothership in
     -- the sky later)
