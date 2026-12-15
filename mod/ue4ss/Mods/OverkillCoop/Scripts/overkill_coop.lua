@@ -4772,7 +4772,9 @@ state.recBuf = {}
 -- the model / effect it shows and what it's attached to. Stands in for a full object dump
 -- when we want the name of something seen on screen (the cow's droppings, say).
 state.dumpNearby = function(n)
-    if CFG.SNAPSHOT_NEARBY == false then return end
+    -- (off again: the cow droppings were found. CFG.SNAPSHOT_NEARBY = true brings it back; the
+    -- main menu's list still runs once)
+    if CFG.SNAPSHOT_NEARBY ~= true and n ~= "menu" then return end
     local pawn = nil
     pcall(function() pawn = player1Controller().Pawn end)
     local at = nil
