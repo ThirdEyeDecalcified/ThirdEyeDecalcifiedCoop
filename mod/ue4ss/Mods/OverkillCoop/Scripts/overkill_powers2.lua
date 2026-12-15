@@ -372,8 +372,13 @@ state.saucerEMP = function(i, pc, ufo)
     local at = state.aimHit and state.aimHit(pc, ufo, CFG.EMP_RANGE or 15000)
     if not at then plog("P%d EMP: nothing under the crosshair", i) return end
     local R = CFG.EMP_RADIUS or 1200
-    -- the beam: the mind-link's straight line, electric blue, saucer to the spot
-    if state.linkToPoint then
+    -- the beam: Silhouette's own beam (no harm from it), the plain blue line if it isn't loaded
+    local beamOk = false
+    if state.gunFire and CFG.EMP_SILHOUETTE_BEAM ~= false then
+        beamOk = pcall(state.gunFire, "BP_Weapon_BossBeam_Shockomator", i, { }, pc, ufo, true, true,
+            { aimPawn = ufo, origin = ufo, owner = ufo, clear = CFG.SAUCER_BEAM_CLEAR or 450, noHurt = true, beamCol = { R = 0.3, G = 0.6, B = 1.0 } })
+    end
+    if not beamOk and state.linkToPoint then
         local tEnd = os.clock() + 0.9
         local saved = CFG.TETHER_HAND
         CFG.TETHER_HAND = false
@@ -472,17 +477,18 @@ end
 -- The EMP Beam as a saucer weapon: picked on the wheel (X), the saucer's own guns are locked
 -- and RT fires the EMP (again every few seconds while held); any other pick puts them back.
 local emp = {}
-state.saucerEmpOn = function(i) return emp[i] ~= nil end
-state.saucerEmpMode = function(i, pc, ufo, on)
+local MODW = { emp = "EMP Beam", robo = "Robo-Prez Beam" }
+state.saucerEmpOn = function(i) return emp[i] and emp[i].kind or nil end
+state.saucerEmpMode = function(i, pc, ufo, on, kind)
     if on then
-        emp[i] = { pc = pc, ufo = ufo }
+        emp[i] = { pc = pc, ufo = ufo, kind = kind or "emp", gunState = {} }
         pcall(state.saucerLock, i, ufo, pc, "emp", { 1 })
-        if state.toast then pcall(state.toast, "EMP Beam - RT fires", 2) end
-        plog("P%d EMP Beam picked (saucer guns locked)", i)
+        if state.toast then pcall(state.toast, (MODW[kind or "emp"] or "?") .. " - RT fires", 2) end
+        plog("P%d %s picked (saucer guns locked)", i, MODW[kind or "emp"] or "?")
     elseif emp[i] then
         emp[i] = nil
         pcall(state.saucerLock, i, nil, nil, "emp", nil)
-        plog("P%d EMP Beam put away", i)
+        plog("P%d saucer's own guns back", i)
     end
 end
 OK.addTickJob("saucerEmp", 0.0, function()
@@ -491,8 +497,20 @@ OK.addTickJob("saucerEmp", 0.0, function()
         if valid(e.pc) then pcall(function() ufo = e.pc.Pawn end) end
         if not (valid(ufo) and state.wheelInSaucer and state.wheelInSaucer(ufo)) then
             state.saucerEmpMode(i, nil, nil, false)
-        elseif not state.trainerOpen and (OK.kbDown(e.pc, "Gamepad_RightTrigger") or (i == 1 and OK.kbDown(e.pc, "LeftMouseButton"))) then
-            if (empAt[i] or 0) <= os.clock() then pcall(state.saucerEMP, i, e.pc, ufo) end
+        else
+            local held = not state.trainerOpen and (OK.kbDown(e.pc, "Gamepad_RightTrigger") or (i == 1 and OK.kbDown(e.pc, "LeftMouseButton"))) or false
+            local pressed = held and not e.was
+            e.was = held
+            if e.kind == "robo" then
+                -- (Robo-Prez's twin beam, through the mod's gun powers, from under the saucer)
+                if state.gunFire then
+                    local ok, err = pcall(state.gunFire, "BP_Weapon_BossBeam_Roboprez", i, e.gunState, e.pc, ufo, pressed, held,
+                        { aimPawn = ufo, origin = ufo, owner = ufo, clear = CFG.SAUCER_BEAM_CLEAR or 450 })
+                    if not ok and not e.errLogged then e.errLogged = true; plog("P%d Robo-Prez Beam failed: %s", i, tostring(err)) end
+                end
+            elseif held and (empAt[i] or 0) <= os.clock() then
+                pcall(state.saucerEMP, i, e.pc, ufo)
+            end
         end
     end
 end)
@@ -595,5 +613,300 @@ OK.addTickJob("saucerProbe", 1.0, function()
             parts[#parts + 1] = string.format("%s %s m away, hidden %s", OK.shortName(u) or "?", (l and pl) and string.format("%.0f", dist2(l, pl) / 100) or "?", tostring(hid))
         end
         plog("Saucer probe on foot: %d saucer(s) in the world%s", #list, #parts > 0 and (": " .. table.concat(parts, "; ")) or "")
+    end
+end)
+
+------------------------------------------------------------------------------------------
+-- Crypto's PK from a puppet or a vehicle (R3): his mind still reaches out while he drives a
+-- body or a car. R3 picks up the person or car under the crosshair, it hangs in front of you
+-- and follows where you look; R3 again throws it where you look. (Puppets whose own moves
+-- use R3 - the bosses - keep that button for their moves.)
+------------------------------------------------------------------------------------------
+local held = {}
+local function srcFor(i)
+    if state.vehiclePilotAt and state.vehiclePilotAt(i) and state.vehicleCarOf then return state.vehicleCarOf(i), "car" end
+    if state.puppetBusy and state.puppetBusy(i) and state.puppetBody then
+        if state.puppetR3Free and not state.puppetR3Free(i) then return nil, "busy" end
+        return state.puppetBody(i), "puppet"
+    end
+    return nil
+end
+local function letGo(i, throw, pc)
+    local h = held[i]
+    held[i] = nil
+    if not h then return end
+    if h.cm and valid(h.cm) then
+        pcall(function() h.cm.GravityScale = h.g or 1 end)
+        pcall(function() h.cm:SetMovementMode(3, 0) end)
+    end
+    if throw and valid(h.t) and valid(pc) then
+        local f = nil
+        pcall(function() f = pc.PlayerCameraManager:GetActorForwardVector() end)
+        if f and state.wheelFling then
+            local sp = CFG.BODY_PK_THROW or 3200
+            pcall(state.wheelFling, h.t, { X = f.X * sp, Y = f.Y * sp, Z = f.Z * sp + 300 }, h.car)
+        end
+        plog("P%d PK (%s): threw %s", i, h.from, OK.nameOf(h.t) or "?")
+    end
+end
+OK.addTickJob("bodyPK", 0.0, function()
+    if CFG.BODY_PK == false then return end
+    local now = os.clock()
+    for _, c in ipairs(controllers()) do
+        local pc, i = c.pc, c.slot
+        local src, from = nil, nil
+        if valid(pc) then src, from = srcFor(i) end
+        local r3 = valid(pc) and OK.kbDown(pc, "Gamepad_RightThumbstick") or false
+        local edge = r3 and not boostState["pk" .. i]
+        boostState["pk" .. i] = r3
+        if not valid(src) then
+            if held[i] then letGo(i, false, pc) end
+        else
+            if edge then
+                if held[i] then
+                    letGo(i, true, pc)
+                else
+                    -- pick up: a person under the crosshair, else a car near where you aim
+                    local t, isCar = nil, false
+                    if state.wheelAimedNPC then pcall(function() t = state.wheelAimedNPC(pc, src, CFG.BODY_PK_RANGE or 5000) end) end
+                    if valid(t) and OK.keyOf(t) == OK.keyOf(src) then t = nil end
+                    if not valid(t) and state.aimHit and state.wheelCars then
+                        local at = state.aimHit(pc, src, CFG.BODY_PK_RANGE or 5000)
+                        if at then
+                            for _, v in ipairs(state.wheelCars()) do
+                                local vl = valid(v) and OK.keyOf(v) ~= OK.keyOf(src) and locOf(v)
+                                if vl and dist2(vl, at) < 450 then t, isCar = v, true break end
+                            end
+                        end
+                    end
+                    if valid(t) then
+                        local h = { t = t, car = isCar, from = from }
+                        if not isCar then
+                            pcall(function() h.cm = t.CharacterMovement end)
+                            pcall(function() h.g = h.cm.GravityScale; h.cm.GravityScale = 0; h.cm:SetMovementMode(5, 0) end)
+                        end
+                        held[i] = h
+                        plog("P%d PK (%s): picked up %s", i, from, OK.nameOf(t) or "?")
+                    else
+                        plog("P%d PK (%s): nothing to pick up there", i, from)
+                    end
+                end
+            end
+            local h = held[i]
+            if h then
+                if not valid(h.t) or (state.deadChar and not h.car and state.deadChar(h.t) and now - (h.deadAt or now) > 3) then
+                    letGo(i, false, pc)
+                else
+                    -- it hangs in front of the body or the car, where you look
+                    pcall(function()
+                        local cam = pc.PlayerCameraManager
+                        local f = cam:GetActorForwardVector()
+                        local sl = src:K2_GetActorLocation()
+                        local d = h.car and (CFG.BODY_PK_CAR_DIST or 900) or (CFG.BODY_PK_DIST or 450)
+                        local want = { X = sl.X + f.X * d, Y = sl.Y + f.Y * d, Z = sl.Z + 150 + f.Z * d * 0.6 }
+                        local l = h.t:K2_GetActorLocation()
+                        local dx, dy, dz = want.X - l.X, want.Y - l.Y, want.Z - l.Z
+                        if h.car then
+                            local k = math.min(1, (CFG.BODY_PK_CAR_FOLLOW or 6) * (now - (h.at or now)))
+                            h.t:K2_SetActorLocation({ X = l.X + dx * k, Y = l.Y + dy * k, Z = l.Z + dz * k }, false, {}, true)
+                            pcall(function() h.t.RootComponent:SetPhysicsLinearVelocity({ X = 0, Y = 0, Z = 0 }, false, FName("None")) end)
+                        elseif valid(h.cm) then
+                            h.cm.Velocity = { X = dx * 6, Y = dy * 6, Z = dz * 6 }
+                        end
+                    end)
+                    h.at = now
+                end
+            end
+        end
+    end
+end)
+OK.onWorldChange(function() held = {} end)
+
+------------------------------------------------------------------------------------------
+-- Spider Legs (power wheel, LT turns them on and off): four long mechanical legs from
+-- Crypto's back, in the saucer's own metal, stepping on their own as he walks. He walks
+-- much faster with them, and walking into a wall climbs it. (First version: the legs are
+-- drawn by the mod from simple shapes, each step placed by the mod.)
+------------------------------------------------------------------------------------------
+local spider = {}
+local CYL, SPH = "/Engine/BasicShapes/Cylinder.Cylinder", "/Engine/BasicShapes/Sphere.Sphere"
+local UFO_MESH = "/Game/Meshes/Vehicles/UFO.UFO"
+if state.bankAdd then pcall(state.bankAdd, UFO_MESH) end
+local function legMetal()
+    local m = nil
+    pcall(function()
+        local mesh = StaticFindObject(UFO_MESH)
+        local k = CFG.SPIDER_MATERIAL_SLOT or 1
+        m = mesh.Materials[k].MaterialInterface
+    end)
+    return valid(m) and m or nil
+end
+local function piece(meshPath, mat)
+    local mesh = StaticFindObject(meshPath)
+    local cls = StaticFindObject("/Script/Engine.StaticMeshActor")
+    if not (valid(mesh) and valid(cls)) then return nil end
+    local a = nil
+    pcall(function() a = OK.getWorld():SpawnActor(cls, { X = 0, Y = 0, Z = -100000 }, { Pitch = 0, Yaw = 0, Roll = 0 }) end)
+    if not valid(a) then return nil end
+    pcall(function()
+        local c = a.StaticMeshComponent
+        c:SetMobility(2)
+        c:SetStaticMesh(mesh)
+        c:SetCollisionEnabled(0)
+        c:SetCastShadow(true)
+        if mat then c:SetMaterial(0, mat) end
+    end)
+    return a
+end
+local function lay(a, p0, p1, w)
+    if not valid(a) then return end
+    local dx, dy, dz = p1.X - p0.X, p1.Y - p0.Y, p1.Z - p0.Z
+    local d = math.max(1, math.sqrt(dx * dx + dy * dy + dz * dz))
+    pcall(function()
+        a:K2_SetActorLocationAndRotation({ X = (p0.X + p1.X) / 2, Y = (p0.Y + p1.Y) / 2, Z = (p0.Z + p1.Z) / 2 },
+            { Pitch = math.deg(math.atan(dz, math.sqrt(dx * dx + dy * dy))) - 90, Yaw = math.deg(math.atan(dy, dx)), Roll = 0 }, false, {}, true)
+        a:SetActorScale3D({ X = w, Y = w, Z = d / 100 })
+    end)
+end
+local function put(a, p, s)
+    if not valid(a) then return end
+    pcall(function() a:K2_SetActorLocation(p, false, {}, true); a:SetActorScale3D({ X = s, Y = s, Z = s }) end)
+end
+-- four legs: front-left, front-right, back-left, back-right (forward, side); diagonal pairs step together
+local LEGS = { { 0.75, -1 }, { 0.75, 1 }, { -0.75, -1 }, { -0.75, 1 } }
+local PAIR = { 1, 2, 2, 1 }
+local function spiderOff(i)
+    local s = spider[i]
+    spider[i] = nil
+    if not s then return end
+    for _, a in ipairs(s.parts) do if valid(a) then pcall(function() a:K2_DestroyActor() end) end end
+    if valid(s.cm) then
+        if s.speed then pcall(function() s.cm.MaxWalkSpeed = s.speed end) end
+        pcall(function() s.cm:SetMovementMode(3, 0) end)
+    end
+    plog("P%d Spider Legs off", i)
+end
+local function spiderOn(i, pawn)
+    local mat = legMetal()
+    local s = { pawn = pawn, parts = {}, legs = {} }
+    pcall(function() s.cm = pawn.CharacterMovement end)
+    for k = 1, 4 do
+        local leg = { thigh = piece(CYL, mat), shin = piece(CYL, mat), knee = piece(SPH, mat), foot = nil, stepT = nil }
+        for _, a in ipairs({ leg.thigh, leg.shin, leg.knee }) do if a then s.parts[#s.parts + 1] = a end end
+        s.legs[k] = leg
+    end
+    local hub = piece(SPH, mat)
+    if hub then s.hub = hub; s.parts[#s.parts + 1] = hub end
+    if valid(s.cm) then
+        pcall(function() s.speed = s.cm.MaxWalkSpeed; s.cm.MaxWalkSpeed = s.speed * (CFG.SPIDER_SPEED or 2.0) end)
+    end
+    spider[i] = s
+    plog("P%d Spider Legs on (%d parts, saucer metal %s, walk speed %s)", i, #s.parts, mat and "yes" or "no", tostring(s.speed))
+end
+state.spiderToggle = function(i, pawn)
+    if spider[i] then spiderOff(i) else spiderOn(i, pawn) end
+end
+state.spiderOn = function(i) return spider[i] ~= nil end
+
+OK.addTickJob("spiderLegs", 0.0, function()
+    local now = os.clock()
+    for i, s in pairs(spider) do
+        local pawn = s.pawn
+        local pc = nil
+        for _, c in ipairs(controllers()) do if c.slot == i then pc = c.pc end end
+        local cur = nil
+        if valid(pc) then pcall(function() cur = pc.Pawn end) end
+        if not valid(pawn) or not cur or OK.keyOf(cur) ~= OK.keyOf(pawn) or (state.deadChar and state.deadChar(pawn)) then
+            spiderOff(i)
+        else
+            local B = locOf(pawn)
+            local yaw = 0
+            pcall(function() yaw = math.rad(pawn:K2_GetActorRotation().Yaw) end)
+            local fx, fy = math.cos(yaw), math.sin(yaw)
+            local rx, ry = -fy, fx
+            local vel = { X = 0, Y = 0, Z = 0 }
+            pcall(function() vel = pawn:GetVelocity() end)
+            local hsp = math.sqrt(vel.X * vel.X + vel.Y * vel.Y)
+            -- climbing: walking into a wall (pushing on, barely moving) climbs it
+            if valid(s.cm) and CFG.SPIDER_CLIMB ~= false then
+                local inp = { X = 0, Y = 0, Z = 0 }
+                pcall(function() inp = pawn:GetLastMovementInputVector() end)
+                local im = math.sqrt((inp.X or 0) ^ 2 + (inp.Y or 0) ^ 2)
+                if im > 0.5 and hsp < 60 and not s.climb and now - (s.pushAt or now) > 0.25 then
+                    s.climb = true
+                    pcall(function() s.cm:SetMovementMode(5, 0) end)
+                    plog("P%d Spider Legs: climbing", i)
+                elseif im > 0.5 and hsp < 60 then
+                    s.pushAt = s.pushAt or now
+                else
+                    s.pushAt = nil
+                end
+                if s.climb then
+                    if im < 0.3 or (hsp > 120 and now - (s.climbHop or 0) > 0.5) then
+                        s.climb = false
+                        pcall(function() s.cm:SetMovementMode(3, 0) end)
+                    else
+                        pcall(function() s.cm.Velocity = { X = (inp.X or 0) * 150, Y = (inp.Y or 0) * 150, Z = CFG.SPIDER_CLIMB_SPEED or 550 } end)
+                        s.climbHop = now
+                    end
+                end
+            end
+            local feetZ = B.Z - (CFG.SPIDER_FEET_DOWN or 90)
+            local hubP = { X = B.X - fx * 25, Y = B.Y - fy * 25, Z = B.Z + 55 }
+            put(s.hub, hubP, 0.22)
+            local reach = CFG.SPIDER_REACH or 175
+            for k, leg in ipairs(s.legs) do
+                local f, sd = LEGS[k][1], LEGS[k][2]
+                local hip = { X = hubP.X + fx * f * 18 + rx * sd * 14, Y = hubP.Y + fy * f * 18 + ry * sd * 14, Z = hubP.Z }
+                local ix, iy = fx * f * reach * 0.8 + rx * sd * reach, fy * f * reach * 0.8 + ry * sd * reach
+                local ideal = { X = B.X + ix + vel.X * 0.18, Y = B.Y + iy + vel.Y * 0.18, Z = feetZ }
+                if s.climb then ideal = { X = B.X + ix * 0.5 + fx * 70, Y = B.Y + iy * 0.5 + fy * 70, Z = B.Z + (f > 0 and 60 or -60) } end
+                if not leg.foot then leg.foot = { X = ideal.X, Y = ideal.Y, Z = ideal.Z } end
+                -- a step when the foot falls too far behind, and its partner pair isn't stepping
+                local fd = math.sqrt((leg.foot.X - ideal.X) ^ 2 + (leg.foot.Y - ideal.Y) ^ 2 + (leg.foot.Z - ideal.Z) ^ 2)
+                if not leg.stepT and fd > (CFG.SPIDER_STRIDE or 70) + hsp * 0.08 then
+                    local busy = false
+                    for k2, l2 in ipairs(s.legs) do if PAIR[k2] ~= PAIR[k] and l2.stepT then busy = true end end
+                    if not busy then leg.stepT, leg.from, leg.to = now, { X = leg.foot.X, Y = leg.foot.Y, Z = leg.foot.Z }, ideal end
+                end
+                if leg.stepT then
+                    local dur = math.max(0.08, (CFG.SPIDER_STEP_TIME or 0.16) - hsp * 0.00005)
+                    local t = math.min(1, (now - leg.stepT) / dur)
+                    leg.to = ideal
+                    local lift = math.sin(t * math.pi) * (CFG.SPIDER_LIFT or 55)
+                    leg.foot = { X = leg.from.X + (leg.to.X - leg.from.X) * t, Y = leg.from.Y + (leg.to.Y - leg.from.Y) * t, Z = leg.from.Z + (leg.to.Z - leg.from.Z) * t + lift }
+                    if t >= 1 then leg.stepT = nil end
+                end
+                -- the knee: high above, spider-like (two segments of fixed length)
+                local L1, L2 = CFG.SPIDER_THIGH or 150, CFG.SPIDER_SHIN or 175
+                local dx, dy, dz = leg.foot.X - hip.X, leg.foot.Y - hip.Y, leg.foot.Z - hip.Z
+                local d = math.max(1, math.min(L1 + L2 - 1, math.sqrt(dx * dx + dy * dy + dz * dz)))
+                local ux, uy, uz = dx / d, dy / d, dz / d
+                local a = (L1 * L1 - L2 * L2 + d * d) / (2 * d)
+                local h = math.sqrt(math.max(0, L1 * L1 - a * a))
+                -- (bent up and outward)
+                local ox, oy, oz = (rx * sd * 0.3), (ry * sd * 0.3), 1
+                local dot = ox * ux + oy * uy + oz * uz
+                local nx, ny, nz = ox - ux * dot, oy - uy * dot, oz - uz * dot
+                local nl = math.max(0.001, math.sqrt(nx * nx + ny * ny + nz * nz))
+                local knee = { X = hip.X + ux * a + nx / nl * h, Y = hip.Y + uy * a + ny / nl * h, Z = hip.Z + uz * a + nz / nl * h }
+                lay(leg.thigh, hip, knee, CFG.SPIDER_THIGH_W or 0.07)
+                lay(leg.shin, knee, leg.foot, CFG.SPIDER_SHIN_W or 0.05)
+                put(leg.knee, knee, 0.1)
+            end
+        end
+    end
+end)
+OK.onWorldChange(function() spider = {} end)
+
+-- on the power wheel
+pcall(function()
+    local POW, CST = state.wheelPOWERS, state.wheelCAST
+    if not (POW and CST) or CFG.SPIDER_LEGS == false then return end
+    POW[#POW + 1] = { name = "Spider Legs", cost = "free", ready = true, beta = true, cast = "spiderlegs",
+        desc = "LT: four long saucer-metal legs from Crypto's back (LT again: off). He walks much faster, and walking into a wall climbs it." }
+    CST.spiderlegs = function(i, p, pc, pawn, pressed)
+        if not pressed then return end
+        state.spiderToggle(i, pawn)
     end
 end)

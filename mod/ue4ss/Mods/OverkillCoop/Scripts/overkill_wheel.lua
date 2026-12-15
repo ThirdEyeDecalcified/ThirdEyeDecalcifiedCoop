@@ -4890,16 +4890,24 @@ end
 -- Psychic Tether = a psychic grapple: LT fires it straight where you're looking (no lock-on),
 -- up to TETHER_RANGE away, and pulls Crypto to whatever it hits. LT again lets go.
 CAST.tether = function(i, p, pc, pawn, pressed, lt)
-    -- a person caught: a quick tap pulls them to you; held, you aim the other end of the rope
-    -- (another person, a car, a lamp post, a wall) and let go to tie them to it
-    local tw = p.tetherWait
-    if tw then
-        if lt and os.clock() - tw.t < (CFG.TETHER_AIM_SECONDS or 6) then return end
-        p.tetherWait = nil
-        local held = os.clock() - tw.t >= (CFG.TETHER_CHAIN_HOLD or 0.35) and CFG.TETHER_CHAIN ~= false
-        local ok, err = pcall(tw.go, held)
-        if not ok then wlog("P%d Psychic Tether failed: %s", i, tostring(err)) end
-        return
+    -- LT: as it always was - a person is pulled to you at once, anything else pulls you to it.
+    -- L3 (its second use): on a person, hooks them on the rope; L3 again on another person, a
+    -- car or any spot ties them to it. (Telling a tap from a hold on LT was too hard in play.)
+    local l3 = kbDown(pc, "Gamepad_LeftThumbstick") or (i == 1 and kbDown(pc, "MiddleMouseButton"))
+    local l3edge = l3 and not p.tetherL3
+    p.tetherL3 = l3
+    local hookMode = false
+    if l3edge and CFG.TETHER_CHAIN ~= false then
+        local hk = p.tetherHook
+        if hk and valid(hk.n) and os.clock() - hk.t < (CFG.TETHER_HOOK_SECONDS or 12) then
+            p.tetherHook = nil
+            local ok, err = pcall(hk.go, true)
+            if not ok then wlog("P%d Psychic Tether failed: %s", i, tostring(err)) end
+            return
+        end
+        p.tetherHook = nil
+        hookMode = true
+        pressed = true
     end
     if not pressed then return end
     if p.grapple then p.grapple.stop = true return end
@@ -4938,8 +4946,9 @@ CAST.tether = function(i, p, pc, pawn, pressed, lt)
             if d < bestD then caught, bestD = n, d end
         end
     end
+    if hookMode and not caught then wlog("P%d Psychic Tether (L3): aim at a person to hook them", i) return end
     if not spend(p, 1) then wlog("P%d: not enough concentration", i) return end
-    wlog("P%d Psychic Tether: %s", i, caught and ("caught " .. OK.nameOf(caught)) or "no one caught: grappling to the spot")
+    wlog("P%d Psychic Tether: %s", i, caught and ((hookMode and "hooked " or "caught ") .. OK.nameOf(caught)) or "no one caught: grappling to the spot")
     if caught then
         local function go(chained)
             local anchor, anchorAt, anchorName, pin = nil, nil, nil, nil
@@ -4969,7 +4978,7 @@ CAST.tether = function(i, p, pc, pawn, pressed, lt)
                 -- just in front of Crypto
                 return { X = l.X + dir.X * 160, Y = l.Y + dir.Y * 160, Z = l.Z + 40 }
             end
-            pcall(arcTo, pawn, caught, 0.9)
+            if CFG.TETHER_ARC == true then pcall(arcTo, pawn, caught, 0.9) end
             -- the same white lightning rope to the person while they're pulled in
             local tieFor = CFG.TETHER_TIE_SECONDS or 10
             if CFG.TETHER_LINK ~= false and state.linkToPoint then
@@ -5048,8 +5057,23 @@ CAST.tether = function(i, p, pc, pawn, pressed, lt)
             if anchorName then wlog("P%d Psychic Tether: %s tied to %s", i, OK.nameOf(caught), anchorName)
             else wlog("P%d Psychic Tether: yanked %s from %.0f m", i, OK.nameOf(caught), (locOf(pawn) and dist(locOf(pawn), at) or 0) / 100) end
         end
-        p.tetherWait = { t = os.clock(), go = go }
-        pcall(arcTo, pawn, caught, 0.5)
+        if hookMode then
+            -- hooked: the white rope holds them while you aim the other end (L3 again)
+            p.tetherHook = { n = caught, t = os.clock(), go = go }
+            local hk = p.tetherHook
+            if state.linkToPoint then
+                pcall(state.linkToPoint, pawn, function()
+                    local hp = nil
+                    pcall(function() hp = caught.Mesh:GetSocketLocation(FName("spine_03")) end)
+                    if not (hp and (hp.X ~= 0 or hp.Y ~= 0)) then hp = locOf(caught) end
+                    return hp
+                end, CFG.TETHER_COLOR or { R = 1, G = 1, B = 1 }, function() return p.tetherHook ~= hk or not valid(caught) or os.clock() - hk.t > (CFG.TETHER_HOOK_SECONDS or 12) end)
+            end
+            if state.toast then pcall(state.toast, "Hooked - aim at a person, car or spot and press L3 to tie them", 2.5) end
+        else
+            local ok, err = pcall(go, false)
+            if not ok then wlog("P%d Psychic Tether failed: %s", i, tostring(err)) end
+        end
         return
     end
     -- a car: the rope hooks its roof and follows it, so you're pulled up on top of it
@@ -6603,8 +6627,11 @@ end
           icon = { { "icon", "quantum" }, { "ufo", "quantum" }, { "decon" } } },
         -- the mod's EMP beam: a saucer weapon of its own - picked, the saucer's guns are locked
         -- and RT fires the EMP (the wheel locks the saucer's own X / Y / B / A while it's open)
-        { key = "Gamepad_FaceButton_Left",   btn = "X", label = "EMP Beam", emp = true, match = {},
+        { key = "Gamepad_FaceButton_Left",   btn = "X", label = "EMP Beam", emp = true, modWeapon = "emp", match = {},
           icon = { { "icon", "emp" }, { "ufo", "emp" } } },
+        -- Robo-Prez's twin beam, the same way (RT fires it from under the saucer)
+        { key = "Gamepad_DPad_Right",        btn = "DPad_Right", label = "Robo-Prez Beam", emp = true, modWeapon = "robo", match = {},
+          icon = { { "icon", "roboprez" }, { "roboprez" } } },
         -- not a weapon: out of the saucer, back on foot
         { key = "Gamepad_DPad_Down", btn = "DPad_Down", label = "Get out and walk", exit = true, match = {}, icon = {} },
     }
@@ -6674,7 +6701,7 @@ end
         addV(col, textBlock(tree, "L3 + R3: back on foot (hold 2 s: unstuck)", 13, COL.cyanDim), 2)
         local cross = U("UniformGridPanel", tree, nm("UCross"))
         pcall(function() cross:SetSlotPadding({ Left = 4, Top = 4, Right = 4, Bottom = 4 }) end)
-        local spots = { Y = { 0, 1 }, X = { 1, 0 }, DPad_Left = { 1, 0 }, B = { 1, 2 }, A = { 2, 1 }, DPad_Down = { 3, 1 } }
+        local spots = { Y = { 0, 1 }, X = { 1, 0 }, DPad_Left = { 1, 0 }, B = { 1, 2 }, A = { 2, 1 }, DPad_Down = { 3, 1 }, DPad_Right = { 3, 2 } }
         local cards = {}
         for k, e in ipairs(UFO_WEAPONS) do
             local b = border(tree, { R = 0, G = 0, B = 0, A = 0 }, 4)
@@ -6736,8 +6763,9 @@ end
         if not o then return end
         local list, cur = weaponsOf(pawn)
         local at = currentIndex(list, cur)
-        if p.ufoLocked and state.saucerEmpOn and state.saucerEmpOn(p.ufoLocked) then
-            for k, e in ipairs(UFO_WEAPONS) do if e.emp then at = k end end
+        local modW = p.ufoLocked and state.saucerEmpOn and state.saucerEmpOn(p.ufoLocked)
+        if modW then
+            for k, e in ipairs(UFO_WEAPONS) do if e.modWeapon == modW then at = k end end
         end
         for k, e in ipairs(UFO_WEAPONS) do
             local c = o.cards[k]
@@ -6854,8 +6882,9 @@ end
                             wlog("P%d saucer wheel: get out and walk (%s)", i, ok and "ok" or tostring(err))
                         end)
                     elseif pick and UFO_WEAPONS[pick].emp then
+                        local kind = UFO_WEAPONS[pick].modWeapon or "emp"
                         OK.later(0.15, "ufoEmp" .. i, function()
-                            if state.saucerEmpMode then pcall(state.saucerEmpMode, i, pc, pawn, true) end
+                            if state.saucerEmpMode then pcall(state.saucerEmpMode, i, pc, pawn, true, kind) end
                         end)
                     elseif pick then
                         if state.saucerEmpMode then pcall(state.saucerEmpMode, i, pc, pawn, false) end
@@ -9648,7 +9677,7 @@ end)()
             a:SetActorScale3D({ X = wx, Y = wy, Z = d / 100 })
         end)
     end
-    local function beamShot(pr, start, to, pawn, n, col, reaim, twin)
+    local function beamShot(pr, start, to, pawn, n, col, reaim, twin, noHurt)
         local label = n and niceName(n) or "beam"
         local secs = CFG.BEAM_SECONDS or 1.6
         local comps = {}
@@ -9726,14 +9755,14 @@ end)()
                 lay(line, start, e, w, w)
             end
             if now >= sparkAt then sparkAt = now + 0.2; pcall(playFx, SPARK, e, 1.2) end
-            if who and now >= hurtAt then
+            if who and now >= hurtAt and not noHurt then
                 hurtAt = now + 0.15
                 pcall(hurt, who, (CFG.BEAM_DPS or 220) * 0.15 * (state.humanGunDmg or 1), pawn)
             end
-            return now - t0 < secs
+            return now - t0 < (noHurt and (CFG.EMP_BEAM_SECONDS or 0.8) or secs)
         end, function()
             destroy(line); destroy(line2); destroy(wave)
-            if valid(pr) and last and CFG.GUN_NATIVE_IMPACT ~= false then
+            if valid(pr) and last and CFG.GUN_NATIVE_IMPACT ~= false and not noHurt then
                 local dx, dy, dz = last.X - start.X, last.Y - start.Y, last.Z - start.Z
                 local dl = math.max(1, math.sqrt(dx * dx + dy * dy + dz * dz))
                 pcall(function() pr:OnImpact(last, { X = dx / dl, Y = dy / dl, Z = dz / dl }, { X = -dx / dl, Y = -dy / dl, Z = -dz / dl }, nil) end)
@@ -9863,7 +9892,7 @@ end)()
                 local lethal = (not opt and state.humanGunReal == true) and realDamage(n) or nil
                 if g.realBeam and CFG.BEAM_REAL ~= false then
                     local aimP, org, clr = opt and opt.aimPawn or pawn, opt and opt.origin, opt and opt.clear
-                    beamShot(pr, start, aimAt, owner, n, g.beamCol, function() return aimLine(pc, aimP, org, clr) end, g.twin)
+                    beamShot(pr, start, aimAt, owner, n, (opt and opt.beamCol) or g.beamCol, function() return aimLine(pc, aimP, org, clr) end, g.twin, opt and opt.noHurt)
                 else
                     flyShot(pr, start, aimAt, spd, owner, n, pellets, nil, lethal)
                 end

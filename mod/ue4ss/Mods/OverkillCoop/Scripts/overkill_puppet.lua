@@ -1457,7 +1457,7 @@ end)
 
 -- on the wheel in Body Snatch's place (and with its icon): Puppet does what it did, and more
 local PUPPET = { name = "Puppet", cost = "2", ready = true, beta = true, cast = "puppet",
-    desc = "LT on someone or a boss: drive their body. LS walk, RB run, A hop, RT their guns, X next gun, Y ragdoll, D-pad right stand up, D-pad down shove, D-pad up grenade, B let go." }
+    desc = "LT on someone or a boss: drive their body. LS walk, RB run, A hop, RT their guns, X next gun, Y ragdoll, D-pad right stand up, D-pad down shove, D-pad up grenade, R3 PK pick up / throw (people), B let go." }
 local replaced = false
 for k, e in ipairs(POWERS) do
     if e.name == "Body Snatch" then POWERS[k] = PUPPET; replaced = true; break end
@@ -1470,6 +1470,17 @@ if CFG.KEEP_RETIRED_POWERS ~= true then
     for _, p0 in pairs(state.wheelP or {}) do if p0.power and p0.power > #POWERS then p0.power = 1 end end
 end
 state.puppetBusy = function(i) return active[i] ~= nil end
+-- (for Crypto's PK on puppets: the body being driven, and whether R3 is free on it - bodies
+-- with three or more own moves use R3 for one)
+state.puppetBody = function(i) return active[i] and active[i].n or nil end
+state.puppetR3Free = function(i)
+    local n = active[i] and active[i].n
+    if not valid(n) then return false end
+    local moves = movesFor(n) or {}
+    local keys = moveKeysFor(n)
+    for mi, k in ipairs(keys) do if k[1] == "Gamepad_RightThumbstick" and moves[mi] then return false end end
+    return true
+end
 -- (is this body someone's puppet right now: bodyguard upkeep leaves it alone meanwhile)
 state.isPuppet = function(a)
     local k = OK.keyOf(a)

@@ -467,6 +467,27 @@ local function newCar(v)
     local car = { v = v, speed = 0, yaw = yaw, lift = gz and math.max(0, l.Z - gz) or 0, tank = isTank(v), scale = 1 }
     pcall(function() car.scale = v:GetActorScale3D().X end)
     car.wheels = findWheels(v)
+    -- a tank's tracks: two track parts lay the chain along a line through its wheel bones, but
+    -- only while the tank's own speed is over a minimum - moved by the mod its own speed reads
+    -- 0, so the chain was left where it was and the tracks "came off". The minimum is dropped
+    -- and the chain kept up to date every frame.
+    if car.tank and CFG.TANK_TRACK_FIX ~= false then
+        car.tracks = {}
+        pcall(function()
+            local cls = StaticFindObject("/Script/BFGCore.BFGActorComponent_TankTrack")
+            for _, c in ipairs(OK.arrayToList(v:K2_GetComponentsByClass(cls)) or {}) do
+                if valid(c) then
+                    local mv = nil
+                    pcall(function() mv = c.m_fMinVelocity end)
+                    pcall(function() c.m_fMinVelocity = -1.0 end)
+                    pcall(function() c:SetComponentTickEnabled(true) end)
+                    pcall(function() c:ShowInstances() end)
+                    car.tracks[#car.tracks + 1] = c
+                    vlog("tank track part %s (its minimum speed was %s)", OK.nameOf(c) or "?", tostring(mv))
+                end
+            end
+        end)
+    end
     return car
 end
 
@@ -863,7 +884,7 @@ function VHUD.update(i, d, now)
     lines[#lines + 1] = "A  Hop (hold: stunt jump)     B  Horn     X  " .. (d.fp and "Outside view" or "Driver's view")
     lines[#lines + 1] = "L3  Eject     D-down (hold)  Self-destruct" .. (isCop(d.car.v) and "     D-left  Siren" or "")
     if not d.car.tank then lines[#lines + 1] = d.driveBy and "D-up  Drive-by off     RB  Fire" or "D-up  Drive-by (shoot from the car)" end
-    lines[#lines + 1] = "Select + A  Get out"
+    lines[#lines + 1] = "R3  PK: pick up / throw     Select + A  Get out"
     local txt = table.concat(lines, "\n")
     if h.shown.ctl ~= txt then h.shown.ctl = txt; ui.setText(h.ctl, txt) end
     return true
@@ -875,6 +896,7 @@ local function hudLine(d)
         nm, math.floor(math.abs(d.car.speed) * (mph and 0.0223694 or 0.036) + 0.5), d.car.tank and "   RB cannon" or "")
 end
 state.vehiclePilotAt = function(i) return driving[i] ~= nil end
+state.vehicleCarOf = function(i) return driving[i] and driving[i].car and driving[i].car.v or nil end
 state.vehicleDrivenKey = function(k) for _, d in pairs(driving) do if d.car and OK.keyOf(d.car.v) == k then return true end end return false end
 -- (Swap Places on a car puts you in its driver's seat)
 state.vehicleEnter = function(i, pc, pawn) if not driving[i] then enter(i, pc, pawn) end return driving[i] ~= nil end
