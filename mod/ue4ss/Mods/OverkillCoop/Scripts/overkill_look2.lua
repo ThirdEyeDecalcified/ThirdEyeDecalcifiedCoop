@@ -257,8 +257,22 @@ local function skyApply()
         local rot = nil
         pcall(function() rot = c.RelativeRotation end)
         sky.changed[#sky.changed + 1] = { c = c, mat = old, rot = rot and { Pitch = rot.Pitch, Yaw = rot.Yaw, Roll = rot.Roll } or nil }
-        local mid = nil
-        pcall(function() mid = c:CreateDynamicMaterialInstance(0, valid(base) and base or old) end)
+        local mid, err1, err2 = nil, nil, nil
+        local okA, eA = pcall(function() mid = c:CreateDynamicMaterialInstance(0, valid(base) and base or old) end)
+        if not okA then err1 = eA end
+        -- (that came back with nothing on every sky sphere - the picture never showed: the
+        -- copy made first, then put on, the way the cloak's see-through look does it)
+        if not valid(mid) then
+            local okB, eB = pcall(function()
+                mid = StaticFindObject("/Script/Engine.Default__KismetMaterialLibrary"):CreateDynamicMaterialInstance(OK.getWorld(), valid(base) and base or old, FName("None"))
+                c:SetMaterial(0, mid)
+            end)
+            if not okB then err2 = eB end
+        end
+        if not valid(mid) and not state.skyMidLogged then
+            state.skyMidLogged = true
+            llog("sky picture: no copy of the sky material could be made (%s / %s; base %s)", tostring(err1 or "nothing back"), tostring(err2 or "nothing back"), valid(base) and "found" or "not loaded")
+        end
         if valid(mid) then
             if pn.tex then pcall(function() mid:SetTextureParameterValue(FName(pn.tex), tex) end) end
             if pn.scalar then pcall(function() mid:SetScalarParameterValue(FName(pn.scalar), BRIGHT[sky.bright] or 1) end) end

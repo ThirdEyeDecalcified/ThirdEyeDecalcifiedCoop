@@ -35,7 +35,7 @@ default("PYRO_SPREAD", 230)           -- how close someone has to be to catch fi
 default("PYRO_MAX", 6)                -- most people on fire at once
 default("BALL_SIZE", 2.2)             -- bowling ball size (1 = 1 metre)
 default("BALL_SPEED", 1500)           -- how fast it rolls (cm/s)
-default("BALL_SECONDS", 6.0)          -- how long it rolls (about 100 m; 3 s stopped it short)
+default("BALL_SECONDS", 12.0)         -- how long it rolls (about 200 m; 6 s was asked to go further)
 default("BALL_DAMAGE", 45)            -- damage to each person it hits
 default("PYRO_KILLS", true)
 default("HYSTERIA_MAX", 8)            -- most people berserk at once
@@ -124,7 +124,7 @@ local POWERS = {
     { name = "Mutant Shockwave",   cost = "2-3",       ready = true, beta = true, cast = "shockwave",
       desc = "Hold LT to charge (3 stages), let go: a ground wave rolls out and launches everyone skyward. (To become the psi mutants' own shockwave.)" },
     { name = "Psi-Barrage",        cost = "2",         ready = true, beta = true, cast = "psibarrage",
-      desc = "LT: the psi mutants' own psychic grenades, thrown at up to 3 enemies in front of you. (Meet a psi mutant once first.)" },
+      desc = "LT: a psychic burst goes off right on up to 3 enemies in front of you (or where you aim), knocking everyone near it off their feet." },
     { name = "Super Baller Disc",  cost = "2",         ready = true, beta = true, cast = "baller", hidden = true,
       desc = "LT: a purple disc like the second game's Dislocator. It skims to your target, latches on and drags them, bowling over anyone in the way, then bounces to the next one." },
     { name = "Black Hole PK",      cost = "3",         ready = true, beta = true, cast = "blackhole",
@@ -1756,7 +1756,7 @@ end
 local fx = { jobs = {}, fires = {} }
 local function addJob(name, fn, cleanup) fx.jobs[#fx.jobs + 1] = { name = name, fn = fn, cleanup = cleanup } end
 state.wheelAddJob = addJob
-OK.onWorldChange(function() fx = { jobs = {}, fires = {} }; limpAt = {}; carCache = {} end)
+OK.onWorldChange(function() fx = { jobs = {}, fires = {} }; limpAt = {}; carCache = {}; state.cloakDecoys = {} end)
 
 -- the engine's plain sphere, used for the black hole, the bowling ball, the sentry drone and
 -- the invisible "anchors" that carry the end of a lightning arc
@@ -1798,6 +1798,7 @@ end
 if state.bankAdd then
     state.bankAdd(SPHERE)
     state.bankAdd("/Game/VFX/Materials/Meshes/M_Hologram_01.M_Hologram_01")
+    state.bankAdd("/Game/VFX/Meshes/Misc/SM_ShockWave.SM_ShockWave")
     state.bankAdd("/Game/VFX/Meshes/Crypto_ForceField_01/SM_Saucer_ForceField_01.SM_Saucer_ForceField_01")
     state.bankAdd("/Game/VFX/PFX/Gameplay/Jetpack/PFX_Dash_ShockWave_LVL1.PFX_Dash_ShockWave_LVL1")
     state.bankAdd("/Game/VFX/PFX/Gameplay/MentalAbilities/BrainExtract/PFX_BrainExtract_ripple_chargeUp.PFX_BrainExtract_ripple_chargeUp")
@@ -4040,6 +4041,9 @@ local function cloakLook(pawn, on)
     local mesh = valid(pawn) and subObj(pawn, "Mesh")
     if not mesh then return end
     local key = OK.keyOf(pawn)
+    -- (switched on twice without an off between, it took its own see-through copies for his
+    -- real look, and coming back only his head showed: on again while on does nothing)
+    if on and cloakSaved[key] then return end
     if on then
         local mat = nil
         if CFG.CLOAK_MATERIAL ~= "" then
@@ -4161,7 +4165,88 @@ local function cloakLook(pawn, on)
         pcall(function() mesh:SetVisibility(true, true) end)
     end
 end
+-- Decoys: L3 on the Cloak power (cloaked or not) leaves a copy of Crypto where you aim, one
+-- per press, three at most; the people nearby go after them instead. They go after a while.
+state.cloakDecoys = {}
+state.cloakDecoy = function(i, p, pc, pawn)
+    local D = state.cloakDecoys[i] or { list = {} }
+    state.cloakDecoys[i] = D
+    for k = #D.list, 1, -1 do if not valid(D.list[k]) then table.remove(D.list, k) end end
+    if #D.list >= (CFG.CLOAK_DECOY_COUNT or 3) then return end
+    local me = locOf(pawn)
+    local at, dir = nil, nil
+    if state.aimHit then at, dir = state.aimHit(pc, pawn, CFG.CLOAK_DECOY_RANGE or 2500) end
+    -- (nothing hit, or only the ground at his feet: a few metres out where he looks)
+    if me and (not at or dist(at, me) < 250) then
+        local yaw = 0
+        pcall(function() yaw = math.rad(pc.PlayerCameraManager:GetCameraRotation().Yaw) end)
+        at = { X = me.X + math.cos(yaw) * 450, Y = me.Y + math.sin(yaw) * 450, Z = me.Z - 90 }
+    end
+    if not at then return end
+    local okD, errD = pcall(function()
+        local cls = StaticFindObject("/Script/Engine.SkeletalMeshActor")
+        local mesh, anim = pawn.Mesh.SkeletalMesh, nil
+        pcall(function() anim = pawn.Mesh.AnimClass end)
+        local yaw0 = pawn:K2_GetActorRotation().Yaw
+        local a = OK.getWorld():SpawnActor(cls, at, { Pitch = 0, Yaw = yaw0 + math.random(-60, 60), Roll = 0 })
+        if valid(a) then
+            local c = a.SkeletalMeshComponent
+            pcall(function() c:SetMobility(2) end)
+            pcall(function() c:SetSkeletalMesh(mesh, true) end)
+            if anim then pcall(function() c:SetAnimInstanceClass(anim) end) end
+            pcall(function() c:SetCollisionEnabled(0) end)
+            pcall(function() a:K2_SetActorLocation(at, false, {}, true) end)
+            pcall(playFx, "/Game/VFX/PFX/Gameplay/MentalAbilities/Holobob/PFX_HolobobSwirl_start.PFX_HolobobSwirl_start", { X = at.X, Y = at.Y, Z = at.Z + 90 }, 0.8)
+            D.list[#D.list + 1] = a
+        end
+    end)
+    D.untilT = os.clock() + (CFG.CLOAK_DECOY_SECONDS or 12)
+    wlog("P%d Cloak: decoy %d of %d, %.0f cm from him%s", i, #D.list, CFG.CLOAK_DECOY_COUNT or 3, me and dist(at, me) or -1, okD and "" or (" (" .. tostring(errD) .. ")"))
+    if D.job then return end
+    D.job = true
+    local lureAt = 0
+    addJob("decoys" .. i, function()
+        local now = os.clock()
+        for k = #D.list, 1, -1 do if not valid(D.list[k]) then table.remove(D.list, k) end end
+        if now > (D.untilT or 0) or #D.list == 0 then return false end
+        if now >= lureAt then
+            -- people close by turn to a decoy and go to it
+            lureAt = now + 2
+            local skipD = playerKeys()
+            for _, m in ipairs(npcList()) do
+                local mk = valid(m) and OK.keyOf(m)
+                local ml = mk and not skipD[mk] and locOf(m)
+                if ml then
+                    local best, bd = nil, CFG.CLOAK_DECOY_PULL or 3500
+                    for _, a in ipairs(D.list) do local al = valid(a) and locOf(a); if al and dist(al, ml) < bd then best, bd = a, dist(al, ml) end end
+                    if best then
+                        pcall(function()
+                            local ctl = m:GetController()
+                            ctl:K2_SetFocus(best)
+                            if bd > 500 then ctl:MoveToActor(best, 350, true, true, true, nil, true) end
+                        end)
+                    end
+                end
+            end
+        end
+        return true
+    end, function()
+        for _, a in ipairs(D.list) do
+            if valid(a) then
+                local l = locOf(a)
+                if l then pcall(playFx, "/Game/VFX/PFX/Gameplay/MentalAbilities/Holobob/PFX_HolobobSwirl_start.PFX_HolobobSwirl_start", { X = l.X, Y = l.Y, Z = l.Z + 90 }, 0.8) end
+                pcall(function() a:K2_DestroyActor() end)
+            end
+        end
+        D.list, D.job = {}, nil
+    end)
+end
 CAST.cloak = function(i, p, pc, pawn, pressed, held, dt)
+    -- L3 on this power, cloaked or not: a decoy where you aim (a clean tap only, on letting go)
+    local l3tap = false
+    if state.stickTap then l3tap = state.stickTap(i, pc, pawn, "L3")
+    else local l3 = kbDown(pc, "Gamepad_LeftThumbstick"); l3tap = l3 and not p.decoyL3; p.decoyL3 = l3 end
+    if l3tap and CFG.CLOAK_DECOYS ~= false and state.cloakDecoy then pcall(state.cloakDecoy, i, p, pc, pawn) end
     if pressed then p.cloakT = 0 end
     if p.cloakT == nil then return end
     if held then
@@ -4340,8 +4425,9 @@ CAST.cloak = function(i, p, pc, pawn, pressed, held, dt)
                     end
                 end
                 -- the saucer's own force-field shell, shrunk down around Crypto (its look, as when
-                -- the saucer's shield is up)
-                if CFG.DEFLECT_SAUCER_SHELL ~= false then pcall(function()
+                -- the saucer's shield is up) - off: it came out a solid grey ball; the rippling
+                -- bubble is the look wanted (CFG.DEFLECT_SAUCER_SHELL = true puts it back)
+                if CFG.DEFLECT_SAUCER_SHELL == true then pcall(function()
                     local mesh = StaticFindObject("/Game/VFX/Meshes/Crypto_ForceField_01/SM_Saucer_ForceField_01.SM_Saucer_ForceField_01")
                     if not valid(mesh) then if state.bankAdd then state.bankAdd("/Game/VFX/Meshes/Crypto_ForceField_01/SM_Saucer_ForceField_01.SM_Saucer_ForceField_01") end; wlog("Deflector: the saucer's shield model isn't loaded (next time)") return end
                     local a = spawnMeshActor(locOf(pawn), mesh)
@@ -4561,46 +4647,6 @@ CAST.cloak = function(i, p, pc, pawn, pressed, held, dt)
         return
     end
     if (p.pool or 0) < DOT then wlog("P%d: not enough concentration", i) return end
-    -- decoys: L3 while cloaked leaves a copy of Crypto where you aim (one per press, three at
-    -- most), and the people nearby go after them instead
-    local decoys = {}
-    local function addDecoy(at)
-        local okD, errD = pcall(function()
-            local cls = StaticFindObject("/Script/Engine.SkeletalMeshActor")
-            local mesh, anim = pawn.Mesh.SkeletalMesh, nil
-            pcall(function() anim = pawn.Mesh.AnimClass end)
-            local yaw0 = pawn:K2_GetActorRotation().Yaw
-            local a = OK.getWorld():SpawnActor(cls, at, { Pitch = 0, Yaw = yaw0 + math.random(-60, 60), Roll = 0 })
-            if valid(a) then
-                local c = a.SkeletalMeshComponent
-                pcall(function() c:SetMobility(2) end)
-                pcall(function() c:SetSkeletalMesh(mesh, true) end)
-                if anim then pcall(function() c:SetAnimInstanceClass(anim) end) end
-                pcall(function() c:SetCollisionEnabled(0) end)
-                pcall(playFx, "/Game/VFX/PFX/Gameplay/MentalAbilities/Holobob/PFX_HolobobSwirl_start.PFX_HolobobSwirl_start", { X = at.X, Y = at.Y, Z = at.Z + 90 }, 0.8)
-                decoys[#decoys + 1] = a
-            end
-        end)
-        wlog("P%d Cloak: decoy %d of %d%s", i, #decoys, CFG.CLOAK_DECOY_COUNT or 3, okD and "" or (" (" .. tostring(errD) .. ")"))
-    end
-    if CFG.CLOAK_DECOYS_AT_START == true then
-        local me = locOf(pawn)
-        for k = 1, (CFG.CLOAK_DECOY_COUNT or 3) do
-            local an = math.rad(k * 120)
-            if me then addDecoy({ X = me.X + math.cos(an) * 260, Y = me.Y + math.sin(an) * 260, Z = me.Z - 90 }) end
-        end
-    end
-    local decoyUntil, decoyAt = os.clock() + (CFG.CLOAK_DECOY_SECONDS or 12), 0
-    local function decoysOff()
-        for _, a in ipairs(decoys) do
-            if valid(a) then
-                local l = locOf(a)
-                if l then pcall(playFx, "/Game/VFX/PFX/Gameplay/MentalAbilities/Holobob/PFX_HolobobSwirl_start.PFX_HolobobSwirl_start", { X = l.X, Y = l.Y, Z = l.Z + 90 }, 0.8) end
-                pcall(function() a:K2_DestroyActor() end)
-            end
-        end
-        decoys = {}
-    end
     setInvisible(pawn, true)
     local myPawn = pawn
     cloakLook(pawn, true)
@@ -4615,46 +4661,9 @@ CAST.cloak = function(i, p, pc, pawn, pressed, held, dt)
         p.pool = (p.pool or 0) - step * (1 / CFG.CLOAK_FULL_SECONDS + DOT / CFG.POWER_DOT_SECONDS)
         if p.pool <= 0 then p.pool = 0; wlog("P%d Cloak: out of concentration", i) return false end
         p.powerLabel = "Cloak on  (LT: off, L3: decoy)"
-        -- L3: a decoy where you aim (or beside you)
-        local l3 = kbDown(pc, "Gamepad_LeftThumbstick") or (i == 1 and kbDown(pc, "MiddleMouseButton"))
-        if l3 and not p.decoyL3 and CFG.CLOAK_DECOYS ~= false and #decoys < (CFG.CLOAK_DECOY_COUNT or 3) then
-            local at = state.aimHit and state.aimHit(pc, myPawn, CFG.CLOAK_DECOY_RANGE or 2500)
-            local me = locOf(myPawn)
-            if not at and me then at = { X = me.X + 200, Y = me.Y, Z = me.Z - 90 } end
-            if at then
-                if me and math.abs(at.Z - me.Z) < 300 then at = { X = at.X, Y = at.Y, Z = at.Z + 0 } end
-                addDecoy(at)
-                decoyUntil = now + (CFG.CLOAK_DECOY_SECONDS or 12)
-            end
-        end
-        p.decoyL3 = l3
-        if #decoys > 0 then
-            if now > decoyUntil then decoysOff()
-            elseif now >= decoyAt then
-                -- people close by turn to a decoy and go to it
-                decoyAt = now + 2
-                local skipD = playerKeys()
-                for _, m in ipairs(npcList()) do
-                    local mk = valid(m) and OK.keyOf(m)
-                    local ml = mk and not skipD[mk] and locOf(m)
-                    if ml then
-                        local best, bd = nil, CFG.CLOAK_DECOY_PULL or 3500
-                        for _, a in ipairs(decoys) do local al = valid(a) and locOf(a); if al and dist(al, ml) < bd then best, bd = a, dist(al, ml) end end
-                        if best then
-                            pcall(function()
-                                local ctl = m:GetController()
-                                ctl:K2_SetFocus(best)
-                                if bd > 500 then ctl:MoveToActor(best, 350, true, true, true, nil, true) end
-                            end)
-                        end
-                    end
-                end
-            end
-        end
         return true
     end,
         function()
-            pcall(decoysOff)
             if valid(myPawn) then setInvisible(myPawn, false); cloakLook(myPawn, false) end
             p.cloakOn, p.cloakStop = nil, nil
             p.powerLabel = nil
@@ -4795,7 +4804,7 @@ state.fireProjectile = fireProjectile
 CAST.psibarrage = function(i, p, pc, pawn, pressed)
     if not pressed then return end
     local cls = psiClass("psigrenade")
-    if not cls then wlog("P%d Psi-Barrage: meet a psi mutant first (the mod borrows their grenades)", i) return end
+    if not cls and (CFG.PSI_BARRAGE_GRENADE == true or CFG.PSI_BARRAGE_SEEN_GRENADE) then wlog("P%d Psi-Barrage: meet a psi mutant first (the mod borrows their grenades)", i) return end
     local hit = cone(pc, pawn, 2500, 0.6)
     local targets = {}
     for _, e in ipairs(hit) do if isEnemy(e.n) and #targets < 3 then targets[#targets + 1] = e.n end end
@@ -4823,6 +4832,31 @@ CAST.psibarrage = function(i, p, pc, pawn, pressed)
                 -- the grenade lands right on them and does its own thing (its red field and what
                 -- follows); only the grenade itself isn't seen
                 local at = { X = l.X, Y = l.Y, Z = l.Z + 30 }
+                if CFG.PSI_BARRAGE_GRENADE ~= true then
+                    -- just the effect, right away: a psi burst on the spot and the knock-back -
+                    -- no grenade sitting there and nothing thrown later (CFG.PSI_BARRAGE_GRENADE
+                    -- = true brings the hidden grenade back)
+                    pcall(playFx, CFG.PSI_BARRAGE_FX or "/Game/VFX/PFX/Gameplay/MentalAbilities/BrainExtract/PFX_BrainExtractPSI_Explode.PFX_BrainExtractPSI_Explode", at, CFG.PSI_BARRAGE_FX_SCALE or 1.6)
+                    if CFG.PSI_BARRAGE_SHOCK ~= false then
+                        local R, up = CFG.PSI_BARRAGE_SHOCK_RADIUS or 450, CFG.PSI_BARRAGE_SHOCK_UP or 1000
+                        local skip = playerKeys()
+                        local function hitIt(a, car)
+                            local key = OK.keyOf(a)
+                            if skip[key] then return end
+                            local al = locOf(a)
+                            if not al then return end
+                            local dx, dy = al.X - at.X, al.Y - at.Y
+                            local d = math.sqrt(dx * dx + dy * dy)
+                            if d > R or math.abs(al.Z - at.Z) > 350 then return end
+                            d = math.max(d, 1)
+                            fling(a, { X = dx / d * 300, Y = dy / d * 300, Z = car and up * 0.7 or up }, car)
+                            if not car then hurt(a, CFG.PSI_BARRAGE_SHOCK_DAMAGE or 30, pawn) end
+                        end
+                        for _, a in ipairs(npcList()) do if valid(a) then hitIt(a, false) end end
+                        for _, v in ipairs(carList()) do if valid(v) then hitIt(v, true) end end
+                    end
+                    pr = true
+                else
                 local cdo, tel0 = nil, nil
                 pcall(function() cdo = cls:GetCDO(); tel0 = cdo.m_pEffectTelegraphClass; cdo.m_pEffectTelegraphClass = nil end)
                 pr = fireProjectile(cls, { X = at.X, Y = at.Y, Z = at.Z + 80 }, at, pawn, 300, 0)
@@ -4917,6 +4951,7 @@ CAST.psibarrage = function(i, p, pc, pawn, pressed)
                         return true
                     end)
                 end
+                end
             end
             local tt = CFG.PSI_BARRAGE_SEEN_GRENADE and math.min(2.0, dist(me, l) / (CFG.PSI_SHOT_SPEED or 2200)) or 0.05
             -- (the seen-grenade version: a share of health on landing; the hidden one hurts
@@ -4991,7 +5026,12 @@ CAST.tether = function(i, p, pc, pawn, pressed, lt)
     -- L3 (its second use): on a person, hooks them on the rope; L3 again on another person, a
     -- car or any spot ties them to it. (Telling a tap from a hold on LT was too hard in play.)
     local l3 = kbDown(pc, "Gamepad_LeftThumbstick") or (i == 1 and kbDown(pc, "MiddleMouseButton"))
-    local l3edge = l3 and not p.tetherL3
+    -- R3: the spider legs on and off - a clean tap only (state.stickTap: not with L3, PK, a
+    -- shoulder button, the wheel...)
+    if state.stickTap and state.stickTap(i, pc, pawn, "R3") and state.spiderToggle and CFG.SPIDER_LEGS ~= false then pcall(state.spiderToggle, i, pawn) end
+    -- L3: a clean tap, on letting go
+    local l3edge = false
+    if state.stickTap then l3edge = state.stickTap(i, pc, pawn, "L3") else l3edge = l3 and not p.tetherL3 end
     p.tetherL3 = l3
     local hookMode = false
     if l3edge and CFG.TETHER_CHAIN ~= false then
@@ -5113,6 +5153,7 @@ CAST.tether = function(i, p, pc, pawn, pressed, lt)
             -- leaves them, instead of walking back to where they were)
             if not caughtCar and CFG.TETHER_RAGDOLL ~= false then pcall(goLimp, caught) end
             local lastT = os.clock()
+            local caughtCarOff = false
             addJob("tetherYank", function()
                 if not valid(caught) or (state.deadChar and state.deadChar(caught)) or (anchor and not anchorAt and not valid(anchor)) then
                     if pin and valid(pin) then pcall(function() pin:K2_DestroyActor() end) end
@@ -5126,6 +5167,14 @@ CAST.tether = function(i, p, pc, pawn, pressed, lt)
                 local dtT = math.min(0.05, nowT - lastT)
                 lastT = nowT
                 if caughtCar then
+                    -- (its driver off while it's on the rope - the traffic's own driving took it
+                    -- back to its road - and back on a few seconds after it's let go)
+                    if not caughtCarOff and state.vehicleDriverOff and not (state.vehicleDrivenKey and state.vehicleDrivenKey(OK.keyOf(caught))) then
+                        caughtCarOff = true
+                        pcall(state.vehicleDriverOff, caught, true)
+                        local cv = caught
+                        after(tieFor + (CFG.TETHER_YANK_SECONDS or 4) + 3, function() if valid(cv) and not (state.vehicleDrivenKey and state.vehicleDrivenKey(OK.keyOf(cv))) then pcall(state.vehicleDriverOff, cv, false) end end)
+                    end
                     -- a car on the rope: hauled along behind (or to) whatever it's tied to
                     if (anchor or anchorAt) and not tiedAt and (d < rope or nowT - t0 > (CFG.TETHER_YANK_SECONDS or 4)) then tiedAt = nowT end
                     if tiedAt and nowT - tiedAt > tieFor then
@@ -5135,7 +5184,11 @@ CAST.tether = function(i, p, pc, pawn, pressed, lt)
                     if not (anchor or anchorAt) and d < 300 then return false end
                     if d > rope then
                         local st = math.min(d - rope, (CFG.TETHER_CAR_SPEED or 2500) * dtT)
-                        pcall(function() caught:K2_SetActorLocation({ X = l.X + dx / d * st, Y = l.Y + dy / d * st, Z = l.Z + math.max(0, dz / d * st) }, false, {}, true) end)
+                        -- (swept: a wall or a building stops it - it went straight through them)
+                        local moved = true
+                        pcall(function() moved = caught:K2_SetActorLocation({ X = l.X + dx / d * st, Y = l.Y + dy / d * st, Z = l.Z + math.max(0, dz / d * st) }, true, {}, false) end)
+                        -- (stuck on something: lifted over it a little)
+                        if moved == false then pcall(function() caught:K2_SetActorLocation({ X = l.X, Y = l.Y, Z = l.Z + 40 }, true, {}, false) end) end
                         pcall(function() caught.RootComponent:SetPhysicsLinearVelocity({ X = 0, Y = 0, Z = 0 }, false, FName("None")) end)
                     end
                     return true
@@ -6759,9 +6812,6 @@ end
         -- and RT fires the EMP (the wheel locks the saucer's own X / Y / B / A while it's open)
         { key = "Gamepad_FaceButton_Left",   btn = "X", label = "EMP Beam", emp = true, modWeapon = "emp", match = {},
           icon = { { "icon", "emp" }, { "ufo", "emp" } } },
-        -- Robo-Prez's twin beam, the same way (RT fires it from under the saucer)
-        { key = "Gamepad_DPad_Right",        btn = "DPad_Right", label = "Robo-Prez Beam", emp = true, modWeapon = "robo", match = {},
-          icon = { { "icon", "roboprez" }, { "roboprez" } } },
         -- not a weapon: out of the saucer, back on foot
         { key = "Gamepad_DPad_Down", btn = "DPad_Down", label = "Get out and walk", exit = true, match = {}, icon = {} },
     }
@@ -7193,7 +7243,7 @@ end)()
     NEW[#NEW + 1] = { name = "Kinetic Overload", cost = "1-2", ready = true, beta = true, cast = "kinetic",
         desc = "Tap LT: the person you aim at can't stop bouncing. Hold LT: a yellow bowling ball grows; let go to roll it." }
     NEW[#NEW + 1] = { name = "Psychic Tether", cost = "1", ready = true, beta = true, cast = "tether",
-        desc = "LT: a psychic grapple where you look; it pulls you to what it hits. LT again lets go." }
+        desc = "LT: a psychic grapple where you look; it pulls you to what it hits. LT again lets go. L3: hook someone, L3 again ties them to what you aim at. R3: spider legs on/off." }
     NEW[#NEW + 1] = { name = "Silhouette Spin", cost = "3", ready = true, beta = true, cast = "tornado",
         desc = "LT: Silhouette's spin attack. Crypto spins like a tornado for a few seconds, whipping Zap-O-Matic lightning out in every direction." }
     for _, e in ipairs(NEW) do POWERS[#POWERS + 1] = e end
@@ -9120,15 +9170,32 @@ end)()
     -- another from Crypto's head to the person's, each turned to face along the line and
     -- growing as it goes, for as long as the link shows
     local function ringLink(pawn, n, secs, col)
-        local tpl = gameAsset(CFG.MIND_RING_FX or "/Game/VFX/PFX/Gameplay/Jetpack/PFX_Dash_ShockWave_LVL1.PFX_Dash_ShockWave_LVL1")
-        if not tpl then return false end
-        local gs = OK.getStatics()
+        -- (the jetpack's shockwave effect always lies flat, whatever way it's turned - the rings
+        -- went down round Crypto's feet: the game's shockwave ring mesh instead, which can be
+        -- stood up facing along the line, each one growing as it goes)
+        local mesh = gameAsset(CFG.MIND_RING_MESH or "/Game/VFX/Meshes/Misc/SM_ShockWave.SM_ShockWave")
+        local smCls = StaticFindObject("/Script/Engine.StaticMeshActor")
+        if not (mesh and valid(smCls)) then return false end
         local N = CFG.MIND_RING_COUNT or 6
         local t0, k = os.clock(), 0
         local nextAt = 0
+        local live = {}
         addJob("mindRings", function()
             local now = os.clock()
-            if not (valid(pawn) and valid(n)) or now - t0 > secs then return false end
+            -- each ring grows for a moment, then goes
+            for j = #live, 1, -1 do
+                local r = live[j]
+                local age = now - r.t
+                if age > (CFG.MIND_RING_LIFE or 0.4) or not valid(r.a) then
+                    if valid(r.a) then pcall(function() r.a:K2_DestroyActor() end) end
+                    table.remove(live, j)
+                else
+                    local g = r.s * (1 + age * (CFG.MIND_RING_GROW or 2.0))
+                    pcall(function() r.a:SetActorScale3D({ X = g, Y = g, Z = g * 0.5 }) end)
+                end
+            end
+            local ending = not (valid(pawn) and valid(n)) or now - t0 > secs
+            if ending then return #live > 0 end
             if now < nextAt then return true end
             nextAt = now + (CFG.MIND_RING_GAP or 0.07)
             local a, b = nil, nil
@@ -9136,16 +9203,40 @@ end)()
             if not (a and type(a.X) == "number" and (a.X ~= 0 or a.Y ~= 0)) then a = locOf(pawn) end
             pcall(function() b = n.Mesh:GetSocketLocation(FName("head")) end)
             if not (b and type(b.X) == "number" and (b.X ~= 0 or b.Y ~= 0)) then b = locOf(n) end
-            if not (a and b) then return false end
+            if not (a and b) then return true end
             k = k % N + 1
             local f = k / N
             local p0 = { X = a.X + (b.X - a.X) * f, Y = a.Y + (b.Y - a.Y) * f, Z = a.Z + (b.Z - a.Z) * f }
             local dx, dy, dz = b.X - a.X, b.Y - a.Y, b.Z - a.Z
-            -- (the ring's flat face turned to face along the line)
+            -- (its flat face turned to face along the line: its up axis along the line)
             local rot = { Pitch = math.deg(math.atan(dz, math.sqrt(dx * dx + dy * dy))) - 90, Yaw = math.deg(math.atan(dy, dx)), Roll = 0 }
-            local sc = (CFG.MIND_RING_SMALL or 0.25) + ((CFG.MIND_RING_BIG or 0.9) - (CFG.MIND_RING_SMALL or 0.25)) * f
-            pcall(function() gs:SpawnEmitterAtLocation(OK.getWorld(), tpl, p0, rot, { X = sc, Y = sc, Z = sc }, true, 0) end)
+            local sc = (CFG.MIND_RING_SMALL or 0.12) + ((CFG.MIND_RING_BIG or 0.45) - (CFG.MIND_RING_SMALL or 0.12)) * f
+            local ra = nil
+            pcall(function() ra = OK.getWorld():SpawnActor(smCls, p0, rot) end)
+            if valid(ra) then
+                pcall(function()
+                    local c = ra.StaticMeshComponent
+                    c:SetMobility(2)
+                    c:SetStaticMesh(mesh)
+                    c:SetCollisionEnabled(0)
+                    c:SetCastShadow(false)
+                    ra:K2_SetActorRotation(rot, false)
+                    ra:SetActorScale3D({ X = sc, Y = sc, Z = sc * 0.5 })
+                end)
+                live[#live + 1] = { a = ra, t = now, s = sc }
+                if not state.ringMatLogged then
+                    state.ringMatLogged = true
+                    local mn = "?"
+                    pcall(function() mn = OK.shortName(ra.StaticMeshComponent:GetMaterial(0)) end)
+                    local ext = "?"
+                    pcall(function() local e = mesh:GetBounds().BoxExtent; ext = string.format("%.0f x %.0f x %.0f", e.X, e.Y, e.Z) end)
+                    wlog("Mind link: ring mesh %s (half-size %s), material %s", OK.shortName(mesh) or "?", ext, mn)
+                end
+            end
             return true
+        end, function()
+            for _, r in ipairs(live) do if valid(r.a) then pcall(function() r.a:K2_DestroyActor() end) end end
+            live = {}
         end)
         if not state.ringLogged then state.ringLogged = true; wlog("Mind link: ripple rings (%d along the line)", N) end
         return true
@@ -9564,6 +9655,8 @@ end)()
     local function wanted(n)
         local m = CFG.NPC_GUN_POWERS
         if m == "Off" then return false end
+        -- (the bosses' two beams, taken off Crypto's wheel; CFG.BOSS_BEAMS_ON_FOOT = true puts them back)
+        if CFG.BOSS_BEAMS_ON_FOOT ~= true and (n == "BP_Weapon_BossBeam_Roboprez" or n == "BP_Weapon_BossBeam_Shockomator") then return false end
         if m == "Majestic and mutants" then return famOf(n) <= 2 end
         if m == "All collected" or m == "All enemy guns" then return true end
         return not plain(n)

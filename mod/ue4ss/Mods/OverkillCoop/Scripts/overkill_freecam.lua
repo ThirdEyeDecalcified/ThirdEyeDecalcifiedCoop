@@ -772,6 +772,66 @@ local function logoPath()
     local here = (debug.getinfo(1, "S").source or ""):gsub("^@", ""):gsub("/", "\\")
     return (here:match("^(.*\\)Scripts\\[^\\]*$") or "") .. "logo.png"
 end
+-- The loading screen's words in the Dusk Demon font (the IN!/OUT! words' font): one picture
+-- per letter (Mods/OverkillCoop/Glyphs, made by tools/make_glyph_pictures.py), cyan for the
+-- loading lines and pink for the Free Love line, set in rows. Without the pictures: plain text.
+local function glyphDir() return (logoPath():gsub("logo%.png$", "")) .. "Glyphs\\" end
+local function glyphsLoad()
+    local G = { size = {}, tex = {}, rows = {} }
+    local f = io.open(glyphDir() .. "glyphs.txt", "r")
+    if not f then return nil end
+    for line in f:lines() do
+        local c, w, h, a = line:match("^(%d+) (%d+) (%d+) (%d+)")
+        if c then G.size[tonumber(c)] = { w = tonumber(w), h = tonumber(h), a = tonumber(a) } end
+    end
+    f:close()
+    if next(G.size) == nil then return nil end
+    return G
+end
+local function glyphTex(G, col, code)
+    local key = col .. code
+    if G.tex[key] == nil then
+        G.tex[key] = false
+        pcall(function()
+            local t = StaticFindObject("/Script/Engine.Default__KismetRenderingLibrary"):ImportFileAsTexture2D(OK.getWorld(), glyphDir() .. key .. ".png")
+            if valid(t) then G.tex[key] = t end
+        end)
+    end
+    return G.tex[key] or nil
+end
+local function glyphRow(G, r, txt, col)
+    local row = G.rows[r]
+    if not row then return end
+    if row.text == txt and row.col == col then return end
+    row.text, row.col = txt, col
+    local k = 0
+    for ch in txt:gmatch(".") do
+        -- (the font has capitals only: small letters are drawn as capitals)
+        local code = ch:upper():byte()
+        local sz = G.size[code] or G.size[63]
+        if sz then
+            k = k + 1
+            local img = row.imgs[k]
+            if not img then
+                pcall(function()
+                    img = StaticConstructObject(StaticFindObject("/Script/UMG.Image"), G.tree, FName("OK_LoadG" .. r .. "_" .. k))
+                    local slot = row.hb:AddChildToHorizontalBox(img)
+                    row.slots[k] = slot
+                end)
+                row.imgs[k] = img
+            end
+            if img and valid(img) then
+                local tex = glyphTex(G, col, G.size[code] and code or 63)
+                pcall(function() if tex then img:SetBrushFromTexture(tex, true) end end)
+                -- (the next letter starts at its advance: the slanted letters overlap a little)
+                pcall(function() row.slots[k]:SetPadding({ Left = 0, Top = 0, Right = (sz.a - sz.w) * (G.scale or 1), Bottom = 0 }) end)
+                pcall(function() img:SetBrushSize({ X = sz.w * (G.scale or 1), Y = sz.h * (G.scale or 1) }) end)
+                pcall(function() img:SetVisibility(4) end)
+            end
+        end
+    end
+    for j = k + 1, #row.imgs do if row.imgs[j] and valid(row.imgs[j]) then pcall(function() row.imgs[j]:SetVisibility(1) end) end end
+end
 local function buildLoadScreen()
     local pc = OK.player1Controller()
     local wbl = StaticFindObject("/Script/UMG.Default__WidgetBlueprintLibrary")
@@ -820,10 +880,42 @@ local function buildLoadScreen()
             end)
         end
     end
-    pcall(function() local f = tb.Font; f.Size = 26; tb:SetFont(f) end)
-    pcall(function() tb:SetColorAndOpacity({ SpecifiedColor = { R = 0.55, G = 1, B = 0.55, A = 1 }, ColorUseRule = 0 }) end)
+    -- (cyan and smaller; only the Free Love line is pink)
+    local G = (CFG.LOAD_SCREEN_GLYPHS ~= false) and glyphsLoad() or nil
+    if G then
+        G.tree, G.scale = tree, CFG.LOAD_SCREEN_GLYPH_SCALE or 1.0
+        for r = 1, 7 do
+            pcall(function()
+                local hb = StaticConstructObject(StaticFindObject("/Script/UMG.HorizontalBox"), tree, FName("OK_LoadRow" .. r))
+                local slot = box:AddChildToVerticalBox(hb)
+                slot:SetHorizontalAlignment(2)
+                slot:SetPadding({ Left = 0, Top = (r == 1) and 24 or 2, Right = 0, Bottom = 0 })
+                G.rows[r] = { hb = hb, imgs = {}, slots = {}, text = nil }
+            end)
+        end
+        if #G.rows < 7 then G = nil end
+    end
+    state.loadG = G
+    pcall(function() local f = tb.Font; f.Size = CFG.LOAD_SCREEN_TEXT_SIZE or 18; tb:SetFont(f) end)
+    pcall(function() tb:SetColorAndOpacity({ SpecifiedColor = { R = 0.35, G = 0.9, B = 1, A = 1 }, ColorUseRule = 0 }) end)
     pcall(function() tb:SetJustification(1) end)
     pcall(function() local slot = box:AddChildToVerticalBox(tb); slot:SetHorizontalAlignment(2); slot:SetPadding({ Left = 0, Top = 24, Right = 0, Bottom = 0 }) end)
+    if G then pcall(function() tb:SetVisibility(1) end) end
+    -- (the plain-text way: the Free Love line on its own, pink, between the others)
+    state.loadLoveTb, state.loadTb2 = nil, nil
+    if not G then pcall(function()
+        local lt = make("TextBlock", "OK_LoadLove")
+        local t2 = make("TextBlock", "OK_LoadText2")
+        for _, x in ipairs({ lt, t2 }) do
+            local f = x.Font; f.Size = CFG.LOAD_SCREEN_TEXT_SIZE or 18; x:SetFont(f)
+            x:SetJustification(1)
+            local slot = box:AddChildToVerticalBox(x); slot:SetHorizontalAlignment(2)
+        end
+        lt:SetColorAndOpacity({ SpecifiedColor = { R = 1, G = 0.45, B = 0.75, A = 1 }, ColorUseRule = 0 })
+        t2:SetColorAndOpacity({ SpecifiedColor = { R = 0.35, G = 0.9, B = 1, A = 1 }, ColorUseRule = 0 })
+        state.loadLoveTb, state.loadTb2 = lt, t2
+    end) end
+    log("Loading screen: words %s", G and "in the Dusk Demon letters" or "as plain text")
     -- the credit, small, in the bottom-right corner (over the black: an overlay holds both)
     local rooted = false
     pcall(function()
@@ -846,10 +938,7 @@ local function buildLoadScreen()
     pcall(function() w:AddToViewport(2000) end)
     pcall(function() w:SetVisibility(0) end)
     loadW, loadText = w, tb
-    -- the joke: you've been hit with Free Love before you even start (its pool-party song)
-    if CFG.LOAD_SCREEN_LOVE ~= false then
-        pcall(function() tb:SetColorAndOpacity({ SpecifiedColor = { R = 1, G = 0.45, B = 0.75, A = 1 }, ColorUseRule = 0 }) end)
-    end
+    -- (the joke - you've been hit with Free Love before you even start - is its own pink line)
     -- the menu can't be used until the mod has loaded: the loading screen takes the keyboard
     -- and pad as well as the mouse (nobody can start a game too early and miss the mod)
     pcall(function() w:SetIsFocusable(true) end)
@@ -1006,6 +1095,7 @@ OK.addTickJob("loadScreen", 0.0, function()
         loadGone = true
         if valid(loadW) then pcall(function() loadW:RemoveFromParent() end) end
         loadW, loadText, state.loadScreenUp = nil, nil, false
+        state.loadG, state.loadLoveTb, state.loadTb2 = nil, nil, nil
         unlockMenu()
         -- (the loading screen's song plays on until a button is pressed at the start screen -
         -- that's when the game's own menu music would start - or a map starts)
@@ -1093,13 +1183,27 @@ OK.addTickJob("loadScreen", 0.0, function()
     end
     local estTotal = state.loadEst
     local left = math.max(0, math.floor(estTotal - waited + 0.5))
-    local txt = "Third Eye Decalcified Co-op  build " .. tostring(state.build or "?") .. "\n"
-        .. (left > 0 and string.format("about %d seconds to go (it usually takes about %d)\n", left, estTotal) or "almost there...\n") .. (love and (hearts .. "you've been hit with FREE LOVE " .. hearts .. "\n") or "")
-        .. "loading the mod  " .. (pr and string.format("%d / %d", pr.done, pr.total) or "...")
+    local top = "Third Eye Decalcified Co-op  build " .. tostring(state.build or "?") .. "\n"
+        .. (left > 0 and string.format("about %d seconds to go (it usually takes about %d)", left, estTotal) or "almost there...")
+    local loveLine = love and (hearts .. "you've been hit with FREE LOVE " .. hearts) or ""
+    local txt = "loading the mod  " .. (pr and string.format("%d / %d", pr.done, pr.total) or "...")
         .. (state.bankWarming and (state.warmProgress and string.format("\nwarming up the people and bosses  %d / %d", state.warmProgress.done, state.warmProgress.total) or "\nwarming up the people and bosses...") or "")
         .. (CFG.LOAD_SCREEN_ETA == true and ("\n" .. etaText()) or "")   -- (the time guess was off: off unless asked for)
         .. (state.loadSongName and ("\n~ " .. (((function() local okN, n = pcall(state.loadingSong, "name"); return okN and type(n) == "string" and n or nil end)()) or state.loadSongName) .. " ~") or "")
-    pcall(function() loadText:SetText(FText(txt)) end)
+    local G = state.loadG
+    if G then
+        local rows = {}
+        for ln in (top .. "\n"):gmatch("([^\n]*)\n") do rows[#rows + 1] = { ln, "c" } end
+        if loveLine ~= "" then rows[#rows + 1] = { loveLine, "p" } end
+        for ln in (txt .. "\n"):gmatch("([^\n]*)\n") do rows[#rows + 1] = { ln, "c" } end
+        for r = 1, 7 do pcall(glyphRow, G, r, rows[r] and rows[r][1] or "", rows[r] and rows[r][2] or "c") end
+    elseif state.loadLoveTb then
+        pcall(function() loadText:SetText(FText(top)) end)
+        pcall(function() state.loadLoveTb:SetText(FText(loveLine)) end)
+        pcall(function() state.loadTb2:SetText(FText(txt)) end)
+    else
+        pcall(function() loadText:SetText(FText(top .. "\n" .. (loveLine ~= "" and (loveLine .. "\n") or "") .. txt)) end)
+    end
     -- (the menu may try to take the controls back: the loading screen keeps them till done)
     pcall(function() if not loadW:HasKeyboardFocus() then loadW:SetKeyboardFocus() end end)
 end)

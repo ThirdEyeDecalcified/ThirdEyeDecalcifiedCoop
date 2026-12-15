@@ -168,56 +168,40 @@ local BEAM_MESH = "/Game/VFX/Meshes/Misc/SM_Abducto_Beam_24_256.SM_Abducto_Beam_
 if state.bankAdd then pcall(state.bankAdd, BEAM_CLASS); pcall(state.bankAdd, BEAM_MESH) end
 local beams = {}
 
+-- (the game's own beam actor: it draws its beam from where it stands to the point it's given
+-- (StartBeam, then UpdateBeam each frame) - so it stands high above the spot, unscaled and
+-- unturned, and is pointed straight down. Before, it was scaled and stood on the ground,
+-- which drew it slanted off to one side)
+local function beamAim(b)
+    if not valid(b.actor) or not b.real then return end
+    pcall(function() b.actor:UpdateBeam(nil, b.at, { X = 0, Y = 0, Z = 1 }) end)
+end
 local function beamActor(at, height, radius)
     local world = OK.getWorld and OK.getWorld()
     if not world then return nil end
     local a = nil
     local cls = StaticFindObject(BEAM_CLASS)
-    if valid(cls) then pcall(function() a = world:SpawnActor(cls, at, { Pitch = 0, Yaw = 0, Roll = 0 }) end) end
-    local mc = nil
+    local top = { X = at.X, Y = at.Y, Z = at.Z + height }
+    if valid(cls) then pcall(function() a = world:SpawnActor(cls, top, { Pitch = 0, Yaw = 0, Roll = 0 }) end) end
     if valid(a) then
-        pcall(function()
-            for _, c in ipairs(OK.arrayToList(a:K2_GetComponentsByClass(StaticFindObject("/Script/Engine.StaticMeshComponent")))) do
-                if valid(c) then mc = c break end
-            end
-        end)
-    else
-        local mesh = StaticFindObject(BEAM_MESH)
-        local smCls = StaticFindObject("/Script/Engine.StaticMeshActor")
-        if not (valid(mesh) and valid(smCls)) then return nil end
-        pcall(function() a = world:SpawnActor(smCls, at, { Pitch = 0, Yaw = 0, Roll = 0 }) end)
-        if not valid(a) then return nil end
-        mc = a.StaticMeshComponent
-        pcall(function() mc:SetMobility(2) end)
-        pcall(function() mc:SetStaticMesh(mesh) end)
+        local started = pcall(function() a:StartBeam() end)
+        local aimed = pcall(function() a:UpdateBeam(nil, at, { X = 0, Y = 0, Z = 1 }) end)
+        plog("Abducto-Beam: the game's beam up (start %s, aimed %s)", started and "ok" or "failed", aimed and "ok" or "failed")
+        return a, true
     end
+    -- (no beam actor: its mesh, stood upright)
+    local mesh = StaticFindObject(BEAM_MESH)
+    local smCls = StaticFindObject("/Script/Engine.StaticMeshActor")
+    if not (valid(mesh) and valid(smCls)) then return nil end
+    pcall(function() a = world:SpawnActor(smCls, at, { Pitch = 0, Yaw = 0, Roll = 0 }) end)
     if not valid(a) then return nil end
-    if valid(mc) then pcall(function() mc:SetCollisionEnabled(0) end) end
-    -- which way the beam mesh runs, so it can be stood upright and sized
-    local ext = nil
-    pcall(function() ext = mc.StaticMesh:GetBounds().BoxExtent end)
-    local ex, ey, ez = 24, 24, 128
-    if ext and type(ext.X) == "number" then ex, ey, ez = math.max(1, ext.X), math.max(1, ext.Y), math.max(1, ext.Z) end
-    local rot, sc = { Pitch = 0, Yaw = 0, Roll = 0 }, nil
-    if ex > ez and ex > ey then
-        rot = { Pitch = 90, Yaw = 0, Roll = 0 }   -- (runs along X: stood up)
-        sc = { X = height / (2 * ex), Y = radius / ey, Z = radius / ez }
-    else
-        sc = { X = radius / ex, Y = radius / ey, Z = height / (2 * ez) }
-    end
-    pcall(function() a:K2_SetActorRotation(rot, false) end)
-    pcall(function() a:SetActorScale3D(sc) end)
-    -- its bottom on the ground
-    pcall(function()
-        local o, e = { X = 0, Y = 0, Z = 0 }, { X = 0, Y = 0, Z = 0 }
-        a:GetActorBounds(false, o, e)
-        if type(o.Z) == "number" and type(e.Z) == "number" and e.Z > 1 then
-            local l = a:K2_GetActorLocation()
-            a:K2_SetActorLocation({ X = l.X + (at.X - o.X), Y = l.Y + (at.Y - o.Y), Z = l.Z + (at.Z - (o.Z - e.Z)) }, false, {}, true)
-        end
-    end)
-    plog("Abducto-Beam: beam up (mesh %.0f x %.0f x %.0f, %s)", ex, ey, ez, valid(cls) and "the saucer's beam" or "its mesh")
-    return a
+    local mc = a.StaticMeshComponent
+    pcall(function() mc:SetMobility(2) end)
+    pcall(function() mc:SetStaticMesh(mesh) end)
+    pcall(function() mc:SetCollisionEnabled(0) end)
+    pcall(function() a:SetActorScale3D({ X = radius / 24, Y = radius / 24, Z = height / 256 }) end)
+    plog("Abducto-Beam: beam up (its mesh only)")
+    return a, false
 end
 
 state.abductoBeam = function(i, pc, pawn)
@@ -225,12 +209,12 @@ state.abductoBeam = function(i, pc, pawn)
     if not at then plog("P%d Abducto-Beam: nothing under the crosshair", i) return false end
     local secs = CFG.ABDUCTO_SECONDS or 7
     local R = CFG.ABDUCTO_PULL_RADIUS or 1100
-    local b = { at = at, t0 = os.clock(), untilT = os.clock() + secs, people = {}, cars = {}, by = pawn,
-        actor = beamActor(at, CFG.ABDUCTO_HEIGHT or 2600, CFG.ABDUCTO_BEAM_RADIUS or 260), R = R }
+    local b = { at = at, t0 = os.clock(), untilT = os.clock() + secs, people = {}, cars = {}, by = pawn, R = R }
+    b.actor, b.real = beamActor(at, CFG.ABDUCTO_HEIGHT or 2600, CFG.ABDUCTO_BEAM_RADIUS or 260)
     -- (the saucer's beam piece showed nothing on its own: a glowing column of light, the
     -- mod's own, an outer soft one and a bright core)
     b.glow = {}
-    if state.wx and state.wx.spawnSphere then
+    if state.wx and state.wx.spawnSphere and CFG.ABDUCTO_GLOW == true then
         local H = CFG.ABDUCTO_HEIGHT or 2600
         for _, spec in ipairs({ { r = CFG.ABDUCTO_BEAM_RADIUS or 260, op = 0.22, glow = 12 }, { r = (CFG.ABDUCTO_BEAM_RADIUS or 260) * 0.45, op = 0.4, glow = 40 } }) do
             local a = nil
@@ -258,7 +242,7 @@ state.abductoBeam = function(i, pc, pawn)
 end
 
 local function beamEnd(b)
-    if valid(b.actor) then pcall(function() b.actor:K2_DestroyActor() end) end
+    if valid(b.actor) then pcall(function() if b.real then b.actor:StopBeam() end end); pcall(function() b.actor:K2_DestroyActor() end) end
     for _, a in ipairs(b.glow or {}) do if valid(a) then pcall(function() a:K2_DestroyActor() end) end end
     if b.snd then pcall(function() b.snd:Stop() end) end
     local down = -(CFG.ZEROG_DROP_SPEED or 1600)
@@ -273,6 +257,8 @@ local function beamEnd(b)
     for _, e in pairs(b.cars) do
         if valid(e.v) then
             nC = nC + 1
+            local vv = e.v
+            if e.off then OK.later(4, "abductoCar" .. (keyOf(vv) or ""), function() if valid(vv) and not (state.vehicleDrivenKey and state.vehicleDrivenKey(OK.keyOf(vv))) then pcall(state.vehicleDriverOff, vv, false) end end) end
             if state.wheelFling then pcall(state.wheelFling, e.v, { X = 0, Y = 0, Z = down }, true) end
         end
     end
@@ -292,6 +278,7 @@ OK.addTickJob("abductoBeams", 0.0, function()
             pcall(beamEnd, b)
             table.remove(beams, k)
         else
+            beamAim(b)
             local age = now - b.t0
             -- every 0.3 s: anyone new in reach is caught
             if now >= (b.scanAt or 0) then
@@ -318,7 +305,11 @@ OK.addTickJob("abductoBeams", 0.0, function()
                         local vk = valid(v) and keyOf(v)
                         local vl = vk and not b.cars[vk] and locOf(v)
                         if vl and dist2(vl, b.at) < b.R and math.abs(vl.Z - b.at.Z) < 1500 and not (state.vehicleDrivenKey and state.vehicleDrivenKey(vk)) then
-                            b.cars[vk] = { v = v, h = 250 + math.random(0, 500), ph = math.random() * 6.28 }
+                            -- (its driver switched off while it's held: the traffic's own driving
+                            -- pulled it straight back down onto the road)
+                            local off = state.vehicleDriverOff and pcall(state.vehicleDriverOff, v, true)
+                            pcall(function() v.RootComponent:SetSimulatePhysics(false) end)
+                            b.cars[vk] = { v = v, off = off, h = 250 + math.random(0, 500), ph = math.random() * 6.28 }
                         end
                     end
                 end
@@ -399,7 +390,8 @@ state.saucerEMP = function(i, pc, ufo)
         beamOk = pcall(state.gunFire, "BP_Weapon_BossBeam_Shockomator", i, {}, pc, ufo, true, true,
             { aimPawn = ufo, origin = ufo, owner = ufo, clear = CFG.SAUCER_BEAM_CLEAR or 450, noHurt = true, beamCol = { R = 0.3, G = 0.6, B = 1.0 } })
     end
-    if not beamOk and state.linkToPoint then
+    -- (Silhouette's beam fired but showed nothing in the saucer: the plain line always shows too)
+    if (not beamOk or CFG.EMP_LINE ~= false) and state.linkToPoint then
         local tEnd = os.clock() + 0.9
         local saved = CFG.TETHER_HAND
         CFG.TETHER_HAND = false
@@ -469,7 +461,11 @@ state.saucerEMP = function(i, pc, ufo)
             end)
         end
     end
-    plog("P%d EMP: %d car(s) stalled, %d machine(s) shorted out (the game's own EMP took %d)", i, nCars, nBots, nGame)
+    local near = nil
+    for _, v in ipairs(state.wheelCars and state.wheelCars() or {}) do local vl = valid(v) and locOf(v); if vl then local d = dist2(vl, at); if not near or d < near then near = d end end end
+    local ul = locOf(ufo)
+    plog("P%d EMP: %d car(s) stalled, %d machine(s) shorted out (the game's own EMP took %d); hit %.0f m out, nearest car %s m from it", i, nCars, nBots, nGame,
+        ul and math.sqrt((ul.X - at.X) ^ 2 + (ul.Y - at.Y) ^ 2 + (ul.Z - at.Z) ^ 2) / 100 or -1, near and string.format("%.0f", near / 100) or "-")
 end
 
 -- The saucer's input locks: the game's own lock groups on its input (0 movement, 1 weapons,
@@ -483,30 +479,52 @@ local function iaOf(pawn, pc)
     return valid(ia) and ia or nil
 end
 state.saucerLock = function(i, pawn, pc, reason, groups)
-    local L = locks[i] or { reasons = {} }
+    -- (only the mod's own entries are added and taken back out: before, the whole list was
+    -- copied when the first lock went on and written back when the last came off - anything
+    -- the game had locked in between (taking off, a transmog) stayed locked for good, and the
+    -- saucer's abilities stopped working)
+    local L = locks[i] or { reasons = {}, added = {} }
     locks[i] = L
     if pawn then L.pawn, L.pc = pawn, pc end
     L.reasons[reason] = groups
     local ia = iaOf(L.pawn, L.pc)
     if not ia then return false end
-    if L.ia ~= ia then L.ia, L.base = ia, nil end
-    if not L.base then
-        L.base = {}
-        pcall(function() ia.m_aLockedGroups:ForEach(function(_, e) L.base[#L.base + 1] = e:get() end) end)
-    end
+    if L.ia ~= ia then L.ia, L.added = ia, {} end
     local want, seen = {}, {}
-    for _, g in ipairs(L.base) do if not seen[g] then seen[g] = true; want[#want + 1] = g end end
     for _, gs in pairs(L.reasons) do for _, g in ipairs(gs) do if not seen[g] then seen[g] = true; want[#want + 1] = g end end end
     local ok = pcall(function()
         local arr = ia.m_aLockedGroups
+        local cur = {}
+        arr:ForEach(function(_, e) cur[#cur + 1] = e:get() end)
+        -- ours out (one entry each, from the end)
+        for _, g in ipairs(L.added) do
+            for k = #cur, 1, -1 do if cur[k] == g then table.remove(cur, k) break end end
+        end
+        -- ours in
+        L.added = {}
+        for _, g in ipairs(want) do cur[#cur + 1] = g; L.added[#L.added + 1] = g end
         arr:Empty()
-        for k, g in ipairs(want) do arr[k] = g end
+        for k, g in ipairs(cur) do arr[k] = g end
     end)
     pcall(function() ia:RefreshCache() end)
-    if next(L.reasons) == nil then L.base = nil end
     if not L.logged then L.logged = true; plog("P%d saucer input locks %s (%d group(s))", i, ok and "set" or "couldn't be set", #want) end
     return ok
 end
+-- (in case one is ever left behind: out of the saucer, or nothing holding them, ours come off)
+OK.addTickJob("saucerLockCheck", 1.0, function()
+    for i, L in pairs(locks) do
+        if #(L.added or {}) > 0 then
+            local stillIn = false
+            pcall(function() stillIn = valid(L.pc) and valid(L.pawn) and OK.keyOf(L.pc.Pawn) == OK.keyOf(L.pawn) end)
+            if not stillIn then
+                L.reasons = {}
+                pcall(state.saucerLock, i, nil, nil, "check", nil)
+                L.reasons = {}
+            end
+        end
+    end
+end)
+OK.onWorldChange(function() locks = {} end)
 
 -- The EMP Beam as a saucer weapon: picked on the wheel (X), the saucer's own guns are locked
 -- and RT fires the EMP (again every few seconds while held); any other pick puts them back.
@@ -518,34 +536,49 @@ local MODW = { emp = "EMP Beam", robo = "Robo-Prez Beam" }
 local tint = {}
 local TINT_WORDS = CFG.SAUCER_TINT_WORDS or { "Weapon", "Indicator", "Mode" }
 local function saucerTintScan(i, ufo)
+    -- (the first try found no parts at all: the components are listed per mesh class now, and
+    -- the colour names read off each material's own list of set colours)
     local list = {}
-    pcall(function()
-        local cls = StaticFindObject("/Script/Engine.MeshComponent")
-        for _, c in ipairs(OK.arrayToList(ufo:K2_GetComponentsByClass(cls)) or {}) do
-            if valid(c) then
-                local n = 0
-                pcall(function() n = c:GetNumMaterials() end)
-                for k = 0, n - 1 do
-                    local mat = nil
-                    pcall(function() mat = c:GetMaterial(k) end)
-                    if valid(mat) then
-                        local names = {}
-                        pcall(function()
-                            local base = mat:GetBaseMaterial()
-                            local path = OK.nameOf(base):gsub("^%S+%s+", "")
-                            for x = 0, 20 do
-                                local ex = StaticFindObject(path .. ":MaterialExpressionVectorParameter_" .. x)
-                                if valid(ex) then pcall(function() names[#names + 1] = ex.ParameterName:ToString() end) end
-                            end
-                        end)
-                        list[#list + 1] = { c = c, k = k, mat = mat, names = names }
-                    end
+    local comps = {}
+    for _, cn in ipairs({ "StaticMeshComponent", "SkeletalMeshComponent" }) do
+        pcall(function()
+            local arr = ufo:K2_GetComponentsByClass(StaticFindObject("/Script/Engine." .. cn))
+            local got = OK.arrayToList(arr) or {}
+            if #got == 0 then pcall(function() for _, c in ipairs(arr) do got[#got + 1] = c end end) end
+            for _, c in ipairs(got) do
+                local cc = c
+                if type(c) == "userdata" and not valid(c) then pcall(function() cc = c:get() end) end
+                if valid(cc) then comps[#comps + 1] = cc end
+            end
+        end)
+    end
+    for _, c in ipairs(comps) do
+        local n = 0
+        pcall(function() n = c:GetNumMaterials() end)
+        for k = 0, n - 1 do
+            local mat = nil
+            pcall(function() mat = c:GetMaterial(k) end)
+            if valid(mat) then
+                local names, seen = {}, {}
+                local function take(m, depth)
+                    if not valid(m) or depth > 3 then return end
+                    pcall(function()
+                        local vals = m.VectorParameterValues
+                        for j = 1, #vals do
+                            local nm = vals[j].ParameterInfo.Name:ToString()
+                            if not seen[nm] then seen[nm] = true; names[#names + 1] = nm end
+                        end
+                    end)
+                    pcall(function() take(m.Parent, depth + 1) end)
                 end
+                take(mat, 0)
+                list[#list + 1] = { c = c, k = k, mat = mat, names = names }
             end
         end
-    end)
+    end
     if not state.saucerTintLogged then
         state.saucerTintLogged = true
+        plog("saucer colour scan: %d part(s), %d material slot(s)", #comps, #list)
         for _, e in ipairs(list) do
             local vals = {}
             for _, nm in ipairs(e.names) do
@@ -572,6 +605,9 @@ local function saucerTint(i, ufo, on, kind)
         for _, nm in ipairs(e.names) do
             local hit = false
             for _, w in ipairs(TINT_WORDS) do if nm:find(w, 1, true) then hit = true end end
+            -- (every colour of the weapon-system material: its lights are the weapon's colour)
+            local mn = OK.shortName(e.mat) or ""
+            if mn:find("WeaponSystem", 1, true) and (nm:lower():find("emis") or nm:lower():find("color") or nm:lower():find("colour") or nm:lower():find("light")) then hit = true end
             if hit then
                 local mid = e.mat
                 if not (mid.SetVectorParameterValue and OK.nameOf(mid):find("MaterialInstanceDynamic", 1, true)) then
@@ -664,6 +700,42 @@ local function shove(ufo, vx, vy, vz, dt)
     -- (its own movement told the same speed, so it doesn't fight back: that was the judder)
     pcall(function() local cm = ufo:GetMovementComponent(); cm.Velocity = { X = vx, Y = vy, Z = vz } end)
 end
+-- (the smooth way: the saucer's own flying, made much faster with no drift - its top speed
+-- raised and its speeding up and stopping made instant - so the game moves it every frame
+-- itself. Moving it from the mod judders: the mod's ticks don't line up with the frames.
+-- CFG.SAUCER_DRIVE_MODE = "shove" brings the old way back)
+local TUNE = { m_fLateralMaxSpeed = "speed", m_fLateralMaxAcceleration = "acc", m_fLateralBreakDeceleration = "acc", m_fLateralFriction = "fric" }
+local function tune(b, ufo, on, mult)
+    local mc = nil
+    pcall(function() mc = ufo:GetMovementComponent() end)
+    if not valid(mc) then return false end
+    if on then
+        if not b.saved or b.savedMc ~= mc then
+            b.saved, b.savedMc = {}, mc
+            for k in pairs(TUNE) do pcall(function() local v = mc[k]; if type(v) == "number" then b.saved[k] = v end end) end
+        end
+        local any = false
+        for k, what in pairs(TUNE) do
+            local v0 = b.saved[k]
+            if v0 then
+                local v = (what == "speed") and v0 * mult or ((what == "acc") and math.max(v0, 1) * (CFG.SAUCER_DRIVE_ACCEL or 40) or math.max(v0, 1) * (CFG.SAUCER_DRIVE_FRICTION or 8))
+                pcall(function() mc[k] = v end)
+                any = true
+            end
+        end
+        if not b.tuneLogged then
+            b.tuneLogged = true
+            local parts = {}
+            for k, v in pairs(b.saved) do parts[#parts + 1] = string.format("%s %.0f", k, v) end
+            plog("gravity drive: the saucer's own flying sped up (was %s)", #parts > 0 and table.concat(parts, ", ") or "none readable")
+        end
+        return any
+    elseif b.saved and valid(b.savedMc) then
+        for k, v in pairs(b.saved) do pcall(function() b.savedMc[k] = v end) end
+        b.saved, b.savedMc = nil, nil
+    end
+    return true
+end
 OK.addTickJob("saucerBoost", 0.0, function()
     if CFG.SAUCER_BOOST == false or not state.wheelInSaucer then return end
     local now = os.clock()
@@ -681,7 +753,8 @@ OK.addTickJob("saucerBoost", 0.0, function()
         local held = down and b.pressAt and now - b.pressAt >= (CFG.SAUCER_DRIVE_HOLD or 0.3)
         if held and CFG.SAUCER_GRAVITY_DRIVE ~= false then
             if not b.driving then b.driving = true; plog("P%d gravity drive on", i) end
-            pcall(function()
+            local tuned = CFG.SAUCER_DRIVE_MODE ~= "shove" and tune(b, ufo, true, CFG.SAUCER_DRIVE_MULT or 6)
+            if not tuned then pcall(function()
                 local cam = pc.PlayerCameraManager
                 local f, r = cam:GetActorForwardVector(), cam:GetActorRightVector()
                 -- (level: forward and back follow the stick's direction only, not the camera's tilt)
@@ -704,15 +777,23 @@ OK.addTickJob("saucerBoost", 0.0, function()
                 else
                     shove(ufo, 0, 0, 0, dt)   -- (hangs dead still)
                 end
-            end)
+            end) end
         else
             if b.driving then b.driving = false; plog("P%d gravity drive off", i) end
+            if b.saved and not (b.untilT and now < b.untilT) then tune(b, ufo, false) end
             -- a quick tap: the burst
             if not down and b.was and b.pressAt and now - b.pressAt < (CFG.SAUCER_DRIVE_HOLD or 0.3) and now > (b.readyAt or 0) and inS then
                 b.untilT, b.readyAt = now + (CFG.SAUCER_BOOST_SECONDS or 1.2), now + (CFG.SAUCER_BOOST_COOLDOWN or 2.5)
                 plog("P%d saucer boost", i)
             end
-            if b.untilT and now < b.untilT and inS then
+            if b.untilT and now < b.untilT and inS and CFG.SAUCER_DRIVE_MODE ~= "shove" and tune(b, ufo, true, CFG.SAUCER_BOOST_MULT or 4) then
+                -- (the burst: straight ahead, through the game's own flying)
+                pcall(function()
+                    local f = pc.PlayerCameraManager:GetActorForwardVector()
+                    local fl = math.max(0.001, math.sqrt(f.X * f.X + f.Y * f.Y))
+                    ufo:AddMovementInput({ X = f.X / fl, Y = f.Y / fl, Z = 0 }, 1.0, true)
+                end)
+            elseif b.untilT and now < b.untilT and inS then
                 pcall(function()
                     local f = pc.PlayerCameraManager:GetActorForwardVector()
                     local fl = math.max(0.001, math.sqrt(f.X * f.X + f.Y * f.Y))
@@ -793,8 +874,12 @@ OK.addTickJob("bodyPK", 0.0, function()
         local pc, i = c.pc, c.slot
         local src, from = nil, nil
         if valid(pc) then src, from = srcFor(i) end
-        local r3 = valid(pc) and OK.kbDown(pc, "Gamepad_RightThumbstick") or false
+        -- (a puppet: RB, as Crypto's own PK; a car: R3 - RB drifts)
+        local pkKey = (from == "puppet") and (CFG.BODY_PK_PUPPET_KEY or "Gamepad_RightShoulder") or "Gamepad_RightThumbstick"
+        local r3 = valid(pc) and OK.kbDown(pc, pkKey) or false
         local edge = r3 and not boostState["pk" .. i]
+        -- (not with L3 down too - L3 + R3 calls the saucer - or Select, or the trainer open)
+        if edge and valid(pc) and (state.trainerOpen or OK.kbDown(pc, "Gamepad_Special_Left") or (pkKey == "Gamepad_RightThumbstick" and OK.kbDown(pc, "Gamepad_LeftThumbstick"))) then edge = false end
         boostState["pk" .. i] = r3
         if not valid(src) then
             if held[i] then letGo(i, false, pc) end
@@ -858,6 +943,62 @@ OK.addTickJob("bodyPK", 0.0, function()
     end
 end)
 OK.onWorldChange(function() held = {} end)
+
+------------------------------------------------------------------------------------------
+-- L3 / R3 as a power's second use (Tether hook, spider legs, cloak decoys): only a clean tap
+-- counts. It fires when the stick is let go, and only if, all the while it was down, nothing
+-- else was using the sticks or the shoulder buttons: the other stick (L3 + R3 calls the saucer),
+-- PK (RB held, something held, the game's own PK button), LB (the weapon wheel), Select (skins),
+-- the power wheel or the trainer open, the free camera, a cutscene, a puppet, a car or the
+-- saucer, the game's own mind power in use - and not if it was held long (over 0.6 s).
+------------------------------------------------------------------------------------------
+local taps = {}
+local function stickBusy(i, pc, pawn, other)
+    local kb = OK.kbDown
+    if state.trainerOpen or state.freecamOn then return "menu" end
+    if kb(pc, other) then return "both sticks" end
+    if kb(pc, "Gamepad_RightShoulder") or kb(pc, "Gamepad_LeftShoulder") or kb(pc, "Gamepad_Special_Left") or kb(pc, "Gamepad_Special_Right") then return "a shoulder or Select" end
+    if (state.pkRB and state.pkRB[i]) or (state.pkHolding and state.pkHolding[i]) then return "PK" end
+    if state.pkHeldOf then local okH, t = pcall(state.pkHeldOf, pawn); if okH and t then return "PK" end end
+    local P = state.wheelP
+    if P and P[i] and P[i].overlay then return "power wheel" end
+    if state.inCutscene and state.inCutscene(pc) then return "cutscene" end
+    if (state.puppetBusy and state.puppetBusy(i)) or (state.vehiclePilotAt and state.vehiclePilotAt(i)) then return "puppet or car" end
+    if state.wheelInSaucer and state.wheelInSaucer(pawn) then return "saucer" end
+    local busy = nil
+    pcall(function()
+        local v = pawn.Mesh:GetAnimInstance().m_pVariables
+        if v.m_bIsPKButtonBeeingHeld == true then busy = "PK" end
+    end)
+    return busy
+end
+state.stickBusy = stickBusy
+-- which: "L3" or "R3"; true once, on letting go of a clean tap
+state.stickTap = function(i, pc, pawn, which)
+    local key = (which == "R3") and "Gamepad_RightThumbstick" or "Gamepad_LeftThumbstick"
+    local other = (which == "R3") and "Gamepad_LeftThumbstick" or "Gamepad_RightThumbstick"
+    local t = taps[i .. which] or {}
+    taps[i .. which] = t
+    local down = valid(pc) and OK.kbDown(pc, key) or false
+    if i == 1 and which == "L3" and not down and valid(pc) then down = OK.kbDown(pc, "MiddleMouseButton") end
+    local now = os.clock()
+    if down then
+        if not t.at then t.at, t.spoiled = now, nil end
+        local why = stickBusy(i, pc, pawn, other)
+        if why then t.spoiled = why end
+        return false
+    end
+    if not t.at then return false end
+    local held = now - t.at
+    local spoiled = t.spoiled
+    t.at, t.spoiled = nil, nil
+    if spoiled or held > (CFG.STICK_TAP_MAX or 0.6) then
+        if not state.stickTapLogged then state.stickTapLogged = true; plog("P%d %s not used for the power (%s)", i, which, spoiled or "held too long") end
+        return false
+    end
+    return true
+end
+OK.onWorldChange(function() taps = {} end)
 
 ------------------------------------------------------------------------------------------
 -- Spider Legs (power wheel, LT turns them on and off): four long mechanical legs from
@@ -966,7 +1107,14 @@ OK.addTickJob("spiderLegs", 0.0, function()
         for _, c in ipairs(controllers()) do if c.slot == i then pc = c.pc end end
         local cur = nil
         if valid(pc) then pcall(function() cur = pc.Pawn end) end
-        if not valid(pawn) or not cur or OK.keyOf(cur) ~= OK.keyOf(pawn) or (state.deadChar and state.deadChar(pawn)) then
+        -- (off too once the Psychic Tether isn't the power picked: they stayed on before)
+        local tetherOn = true
+        pcall(function()
+            local P, POW = state.wheelP, state.wheelPOWERS
+            local pw = P and P[i] and POW and POW[P[i].power or 1]
+            if pw and CFG.SPIDER_OWN_POWER ~= true then tetherOn = (pw.cast == "tether") end
+        end)
+        if not valid(pawn) or not cur or OK.keyOf(cur) ~= OK.keyOf(pawn) or (state.deadChar and state.deadChar(pawn)) or not tetherOn then
             spiderOff(i)
         else
             local B = locOf(pawn)
@@ -1007,23 +1155,25 @@ OK.addTickJob("spiderLegs", 0.0, function()
             pcall(function()
                 for _, bn in ipairs({ CFG.SPIDER_BONE or "spine_03", "spine_02", "Spine2" }) do
                     local q = pawn.Mesh:GetSocketLocation(FName(bn))
-                    if q and type(q.X) == "number" and (q.X ~= 0 or q.Y ~= 0) then hubP = { X = q.X - fx * (CFG.SPIDER_BACK or 28), Y = q.Y - fy * (CFG.SPIDER_BACK or 28), Z = q.Z + (CFG.SPIDER_UP or 20) } break end
+                    -- (a bone the body doesn't have gives the mesh's own spot - at his feet, where
+                    -- the legs came out of last time: only a point up his body counts)
+                    if q and type(q.X) == "number" and (q.X ~= 0 or q.Y ~= 0) and q.Z > B.Z - 10 then hubP = { X = q.X - fx * (CFG.SPIDER_BACK or 28), Y = q.Y - fy * (CFG.SPIDER_BACK or 28), Z = q.Z + (CFG.SPIDER_UP or 20) } break end
                 end
             end)
-            hubP = hubP or { X = B.X - fx * 28, Y = B.Y - fy * 28, Z = B.Z + 45 }
+            hubP = hubP or { X = B.X - fx * 25, Y = B.Y - fy * 25, Z = B.Z + (CFG.SPIDER_HUB_UP or 30) }
             put(s.hub, hubP, 0.16)
             -- (as the drawing: knees high over his head, long legs reaching far out to the ground)
-            local reach = CFG.SPIDER_REACH or 300
+            local reach = CFG.SPIDER_REACH or 170
             for k, leg in ipairs(s.legs) do
                 local f, sd = LEGS[k][1], LEGS[k][2]
-                local hip = { X = hubP.X + fx * f * 18 + rx * sd * 14, Y = hubP.Y + fy * f * 18 + ry * sd * 14, Z = hubP.Z }
-                local ix, iy = fx * f * reach * 0.8 + rx * sd * reach, fy * f * reach * 0.8 + ry * sd * reach
+                local hip = { X = hubP.X + fx * f * 10 + rx * sd * 12, Y = hubP.Y + fy * f * 10 + ry * sd * 12, Z = hubP.Z + (f > 0 and 8 or 0) }
+                local ix, iy = fx * f * reach * 0.9 + rx * sd * reach * 0.8, fy * f * reach * 0.9 + ry * sd * reach * 0.8
                 local ideal = { X = B.X + ix + vel.X * 0.18, Y = B.Y + iy + vel.Y * 0.18, Z = feetZ }
                 if s.climb then ideal = { X = B.X + ix * 0.5 + fx * 70, Y = B.Y + iy * 0.5 + fy * 70, Z = B.Z + (f > 0 and 60 or -60) } end
                 if not leg.foot then leg.foot = { X = ideal.X, Y = ideal.Y, Z = ideal.Z } end
                 -- a step when the foot falls too far behind, and its partner pair isn't stepping
                 local fd = math.sqrt((leg.foot.X - ideal.X) ^ 2 + (leg.foot.Y - ideal.Y) ^ 2 + (leg.foot.Z - ideal.Z) ^ 2)
-                if not leg.stepT and fd > (CFG.SPIDER_STRIDE or 120) + hsp * 0.1 then
+                if not leg.stepT and fd > (CFG.SPIDER_STRIDE or 90) + hsp * 0.1 then
                     local busy = false
                     for k2, l2 in ipairs(s.legs) do if PAIR[k2] ~= PAIR[k] and l2.stepT then busy = true end end
                     if not busy then leg.stepT, leg.from, leg.to = now, { X = leg.foot.X, Y = leg.foot.Y, Z = leg.foot.Z }, ideal end
@@ -1032,12 +1182,12 @@ OK.addTickJob("spiderLegs", 0.0, function()
                     local dur = math.max(0.1, (CFG.SPIDER_STEP_TIME or 0.22) - hsp * 0.00005)
                     local t = math.min(1, (now - leg.stepT) / dur)
                     leg.to = ideal
-                    local lift = math.sin(t * math.pi) * (CFG.SPIDER_LIFT or 90)
+                    local lift = math.sin(t * math.pi) * (CFG.SPIDER_LIFT or 60)
                     leg.foot = { X = leg.from.X + (leg.to.X - leg.from.X) * t, Y = leg.from.Y + (leg.to.Y - leg.from.Y) * t, Z = leg.from.Z + (leg.to.Z - leg.from.Z) * t + lift }
                     if t >= 1 then leg.stepT = nil end
                 end
                 -- the knee: high above, spider-like (two segments of fixed length)
-                local L1, L2 = CFG.SPIDER_THIGH or 230, CFG.SPIDER_SHIN or 340
+                local L1, L2 = CFG.SPIDER_THIGH or 130, CFG.SPIDER_SHIN or 200
                 local dx, dy, dz = leg.foot.X - hip.X, leg.foot.Y - hip.Y, leg.foot.Z - hip.Z
                 local d = math.max(1, math.min(L1 + L2 - 1, math.sqrt(dx * dx + dy * dy + dz * dz)))
                 local ux, uy, uz = dx / d, dy / d, dz / d
@@ -1061,7 +1211,7 @@ OK.onWorldChange(function() spider = {} end)
 -- on the power wheel
 pcall(function()
     local POW, CST = state.wheelPOWERS, state.wheelCAST
-    if not (POW and CST) or CFG.SPIDER_LEGS == false then return end
+    if not (POW and CST) or CFG.SPIDER_LEGS == false or CFG.SPIDER_OWN_POWER ~= true then return end
     POW[#POW + 1] = { name = "Spider Legs", cost = "free", ready = true, beta = true, cast = "spiderlegs",
         desc = "LT: four long saucer-metal legs from Crypto's back (LT again: off). He walks much faster, and walking into a wall climbs it." }
     CST.spiderlegs = function(i, p, pc, pawn, pressed)

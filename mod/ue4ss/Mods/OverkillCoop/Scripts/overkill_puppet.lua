@@ -5,7 +5,7 @@
     for big bodies). While you drive:
       left stick   walk (they walk the way they always do)
       right stick  turn the camera
-      A            jump (a boss: its own leap)          RB  run          Y  ragdoll
+      A            jump (a boss: its own leap)          L3  run          RB  Crypto's PK          Y  ragdoll
       RT           fire the body's own weapons (each fires like that gun: its projectile, rate,
                    clip, reload); X switches between them when it has more than one
       D-pad left   their own attack (the game's routine; steps through a boss's moves)
@@ -69,7 +69,9 @@ local function gunsOf(n)
         seen[gname] = true
         -- (their real gun first, the way they use it - its own shots, rate and moves - aimed
         -- where you aim; the mod's stand-in only if nothing comes out of it)
-        if guns[gname] and not guns[gname].standIn and CFG.PUPPET_REAL_FIRE == false then out[#out + 1] = { name = gname, actor = w }
+        -- (now the mod's shots from their gun by default: the gun firing itself aimed where the
+        -- body's own aiming pointed, not where you aim. CFG.PUPPET_REAL_FIRE = true: the old way)
+        if guns[gname] and not guns[gname].standIn and CFG.PUPPET_REAL_FIRE ~= true then out[#out + 1] = { name = gname, actor = w }
         elseif guns[gname] and not guns[gname].standIn then out[#out + 1] = { name = gname, actor = w, native = true, standIn = true }
         else
             -- (a gun the mod hasn't recorded, like Robo-Prez's chest beam: it fires itself,
@@ -407,10 +409,10 @@ function HUD.update(i, pp, now)
             if moves[mi] then lines[#lines + 1] = string.format("%-12s %s", k[2], moves[mi][1]) end
         end
     end
-    lines[#lines + 1] = "D-pad down   " .. (stomper and "Stomp" or "Shove  (in the air: slam)")
+    if stomper or isBoss(n) or CFG.PUPPET_HUMAN_SHOVE == true then lines[#lines + 1] = "D-pad down   " .. (stomper and "Stomp" or "Shove  (in the air: slam)") end
     if canGrenade(n) then lines[#lines + 1] = "D-pad up     Grenade" end
     lines[#lines + 1] = "D-pad right  Stand up"
-    lines[#lines + 1] = (isBoss(n) and "A  Leap" or "A  Jump") .. "     Y  Ragdoll (hold: cruise control)     RB  Run     B  Let go"
+    lines[#lines + 1] = (isBoss(n) and "A  Leap" or "A  Jump") .. "     Y  Ragdoll (hold: cruise control)     L3  Run     RB  PK     B  Let go"
     hudSet(h, "ctl", h.ctl, table.concat(lines, "\n"))
 end
 
@@ -1002,7 +1004,24 @@ OK.addTickJob("puppet", 0.0, function()
                     end
                 end
                 -- walking, the way the camera faces
-                local running = down(pc, "Gamepad_RightShoulder")
+                -- run: L3 (click: run on, until the stick is let go) - RB is Crypto's PK now.
+                -- A body with a move of its own on L3 runs with the stick pushed all the way.
+                local running = false
+                do
+                    local l3Move, mv = false, movesFor(n) or {}
+                    for mi, k in ipairs(moveKeysFor(n)) do if k[1] == "Gamepad_LeftThumbstick" and mv[mi] then l3Move = true end end
+                    local sx, sy = axis(pc, "Gamepad_LeftX"), axis(pc, "Gamepad_LeftY")
+                    local smag = math.sqrt(sx * sx + sy * sy)
+                    if CFG.PUPPET_RUN_KEY == "RB" then running = down(pc, "Gamepad_RightShoulder")
+                    elseif l3Move then running = smag > 0.95
+                    else
+                        local l3 = down(pc, "Gamepad_LeftThumbstick")
+                        if l3 and not pp.l3RunWas then pp.runToggle = not pp.runToggle end
+                        pp.l3RunWas = l3
+                        if smag < 0.2 then pp.runToggle = false end
+                        running = pp.runToggle == true
+                    end
+                end
                 if running ~= pp.running then
                     pp.running = running
                     pcall(function() n.CharacterMovement.MaxWalkSpeed = running and pp.jog * (CFG.PUPPET_RUN or 2.2) or pp.jog end)
@@ -1109,6 +1128,8 @@ OK.addTickJob("puppet", 0.0, function()
                     local okJ = false
                     if CFG.PUPPET_REAL_JUMP ~= false then
                         okJ = pcall(function()
+                            -- (on the paths' own walking they can't jump at all: plain walking first)
+                            if not isBoss(n) then pcall(function() n.CharacterMovement:SetMovementMode(1, 0) end) end
                             n.CharacterMovement.JumpZVelocity = isBoss(n) and (CFG.PUPPET_JUMP_BOSS or 700) or (CFG.PUPPET_JUMP_PERSON or 520)
                             n:Jump()
                         end)
@@ -1122,10 +1143,12 @@ OK.addTickJob("puppet", 0.0, function()
                                 local up = 0
                                 pcall(function() up = nn.CharacterMovement.Velocity.Z or 0 end)
                                 if up < 50 then
-                                    pcall(function() nn.CharacterMovement:SetMovementMode(1, 0) end)
+                                    -- (lifted by setting their speed upward and letting them fall -
+                                    -- a launch makes the game knock a person over, the ragdoll hop)
                                     local v = { X = 0, Y = 0, Z = 0 }
                                     pcall(function() v = nn.CharacterMovement.Velocity end)
-                                    pcall(function() nn:LaunchCharacter({ X = v.X or 0, Y = v.Y or 0, Z = CFG.PUPPET_HOP or 480 }, false, true) end)
+                                    pcall(function() nn.CharacterMovement:SetMovementMode(3, 0) end)
+                                    pcall(function() nn.CharacterMovement.Velocity = { X = v.X or 0, Y = v.Y or 0, Z = CFG.PUPPET_HOP or 480 } end)
                                     if not state.puppetHopLogged then state.puppetHopLogged = true; plog("puppet jump: the body's own jump didn't lift them; a hop instead") end
                                 end
                             end)
@@ -1134,7 +1157,8 @@ OK.addTickJob("puppet", 0.0, function()
                     if not okJ and not isBoss(n) then
                         local v = { X = 0, Y = 0, Z = 0 }
                         pcall(function() v = n.CharacterMovement.Velocity end)
-                        pcall(function() n:LaunchCharacter({ X = (v.X or 0) * 0.3, Y = (v.Y or 0) * 0.3, Z = CFG.PUPPET_JUMP or 760 }, false, true) end)
+                        pcall(function() n.CharacterMovement:SetMovementMode(3, 0) end)
+                        pcall(function() n.CharacterMovement.Velocity = { X = v.X or 0, Y = v.Y or 0, Z = CFG.PUPPET_HOP or 480 } end)
                     end
                     pp.jumpAt = now
                 end
@@ -1220,7 +1244,8 @@ OK.addTickJob("puppet", 0.0, function()
                     end)
                 end
                 -- D-pad down: a mech stomps; in the air, a ground slam; on foot, a kick
-                if edge("Gamepad_DPad_Down") and c then
+                -- (people's shove taken off: only bosses and power suits have one)
+                if edge("Gamepad_DPad_Down") and c and (CFG.PUPPET_HUMAN_SHOVE == true or isBoss(n) or OK.nameOf(n):find("PowerSuit", 1, true)) then
                     pp.kickedAt = now
                     local falling = false
                     pcall(function() falling = n.CharacterMovement:IsFalling() end)
@@ -1440,7 +1465,7 @@ OK.addTickJob("puppet", 0.0, function()
                 -- the controls, at the top of the screen
                 if i == 1 and state.toast and not HUD[i] and now >= (pp.helpAt or 0) then
                     pp.helpAt = now + 3
-                    pcall(state.toast, "PUPPET  LS walk  RB run  A jump  RT fire  X next gun  Y ragdoll  D-left their own attack  D-right stand up  D-down shove / slam / stomp  D-up grenade  B let go"
+                    pcall(state.toast, "PUPPET  LS walk  L3 run  RB PK  A jump  RT fire  X next gun  Y ragdoll  D-left their own attack  D-right stand up  D-up grenade  B let go"
                         .. (pp.fake.powerLabel and ("   |   " .. pp.fake.powerLabel) or ""), 3.5)
                 end
                 if p then
@@ -1457,7 +1482,7 @@ end)
 
 -- on the wheel in Body Snatch's place (and with its icon): Puppet does what it did, and more
 local PUPPET = { name = "Puppet", cost = "2", ready = true, beta = true, cast = "puppet",
-    desc = "LT on someone or a boss: drive their body. LS walk, RB run, A hop, RT their guns, X next gun, Y ragdoll, D-pad right stand up, D-pad down shove, D-pad up grenade, R3 PK pick up / throw (people), B let go." }
+    desc = "LT on someone or a boss: drive their body. LS walk, L3 run, A jump, RT their guns, X next gun, Y ragdoll, D-pad right stand up, D-pad up grenade, RB PK pick up / throw, B let go." }
 local replaced = false
 for k, e in ipairs(POWERS) do
     if e.name == "Body Snatch" then POWERS[k] = PUPPET; replaced = true; break end
@@ -1474,11 +1499,13 @@ state.puppetBusy = function(i) return active[i] ~= nil end
 -- with three or more own moves use R3 for one)
 state.puppetBody = function(i) return active[i] and active[i].n or nil end
 state.puppetR3Free = function(i)
+    -- (Crypto's PK is on RB for a puppet now - no body's moves use RB, and running went to L3)
     local n = active[i] and active[i].n
     if not valid(n) then return false end
+    local key = CFG.BODY_PK_PUPPET_KEY or "Gamepad_RightShoulder"
     local moves = movesFor(n) or {}
     local keys = moveKeysFor(n)
-    for mi, k in ipairs(keys) do if k[1] == "Gamepad_RightThumbstick" and moves[mi] then return false end end
+    for mi, k in ipairs(keys) do if k[1] == key and moves[mi] then return false end end
     return true
 end
 -- (is this body someone's puppet right now: bodyguard upkeep leaves it alone meanwhile)
