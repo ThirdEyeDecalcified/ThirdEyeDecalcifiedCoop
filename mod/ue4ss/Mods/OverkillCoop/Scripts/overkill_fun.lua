@@ -4500,6 +4500,126 @@ end
             if not J.ownMissLogged then J.ownMissLogged = true; flog("Area 42 jet: its own model never showed up (parts seen: %s) - the parked jet's pieces put on", #names > 0 and table.concat(names, ", ") or "none") end
         end
     end
+
+    -- PUPPET A JET: the Puppet power aimed at a jet or bomber in the sky takes it over. Left stick
+    -- steers (up climbs), A is the throttle, RT its guns, RB a missile, B lets go (it goes back
+    -- to fighting you); Puppet again lets go too. Crypto stays where he stood, safe. Fly it
+    -- into the ground and it's gone.
+    J.pup = {}
+    local function pupStop(i, why)
+        local pu = J.pup[i]
+        if not pu then return end
+        J.pup[i] = nil
+        if valid(pu.pc) and valid(pu.pawn) then
+            pcall(function() pu.pc:SetViewTargetWithBlend(pu.pawn, 0.4, 0, 0, false) end)
+            pcall(function() pu.pawn:EnableInput(pu.pc) end)
+        end
+        if valid(pu.cam) then pcall(function() pu.cam:K2_DestroyActor() end) end
+        if pu.jet and pu.jet.mode == "puppet" then pu.jet.mode, pu.jet.modeAt, pu.jet.spin = "outbound", os.clock(), 0; pu.jet.outFrom = { X = pu.jet.at.X, Y = pu.jet.at.Y } end
+        if pu.jet then pu.jet.pup = nil end
+        flog("P%d let go of the %s (%s)", i, pu.jet and pu.jet.bomber and "bomber" or "jet", why or "?")
+    end
+    state.jetPuppetBusy = function(i) return J.pup[i] ~= nil end
+    state.jetPuppet = function(i, p, pc, pawn)
+        if J.pup[i] then pupStop(i, "Puppet again"); return true end
+        if CFG.JET_PUPPET == false or #J.jets == 0 then return false end
+        local cl, cr = nil, nil
+        pcall(function() cl = pc.PlayerCameraManager:GetCameraLocation(); cr = pc.PlayerCameraManager:GetCameraRotation() end)
+        if not (cl and cr) then return false end
+        local y, pt = math.rad(cr.Yaw), math.rad(cr.Pitch)
+        local fx, fy, fz = math.cos(y) * math.cos(pt), math.sin(y) * math.cos(pt), math.sin(pt)
+        local best, bc = nil, math.cos(math.rad(CFG.JET_PUPPET_CONE or 14))
+        for _, jet in ipairs(J.jets) do
+            if valid(jet.a) and not jet.pup and jet.mode ~= "down" and jet.mode ~= "leave" then
+                local dx, dy, dz = jet.at.X - cl.X, jet.at.Y - cl.Y, jet.at.Z - cl.Z
+                local d = math.sqrt(dx * dx + dy * dy + dz * dz)
+                local c = (dx * fx + dy * fy + dz * fz) / math.max(1, d)
+                if d < (CFG.JET_PUPPET_RANGE or 30000) and c > bc then bc, best = c, jet end
+            end
+        end
+        if not best then return false end
+        if state.wheelSpend and not state.wheelSpend(p, CFG.JET_PUPPET_COST or 2) then flog("P%d: not enough concentration to take the jet", i); return true end
+        local cam = nil
+        pcall(function() cam = OK.getWorld():SpawnActor(StaticFindObject("/Script/Engine.CameraActor"), best.at, { Pitch = 0, Yaw = best.yaw, Roll = 0 }) end)
+        if not valid(cam) then return false end
+        pcall(function() cam.CameraComponent.bConstrainAspectRatio = false end)
+        pcall(function() pc:SetViewTargetWithBlend(cam, 0.5, 0, 0, false) end)
+        pcall(function() pawn:DisableInput(pc) end)
+        local hp = nil
+        pcall(function() hp = OK.healthRatio(pawn) end)
+        best.mode, best.modeAt, best.pup, best.spin = "puppet", os.clock(), i, 0
+        J.pup[i] = { jet = best, pc = pc, pawn = pawn, cam = cam, hp = hp, was = {}, fireAt = 0, missileAt = 0, speed = best.speed }
+        if state.playFx then pcall(state.playFx, "/Game/VFX/PFX/Gameplay/MentalAbilities/BrainExtract/PFX_BrainExtract_ripple_chargeUp.PFX_BrainExtract_ripple_chargeUp", best.at, 1.5) end
+        if state.toast then pcall(state.toast, "Flying it: left stick steer, A throttle, RT guns, RB missile, B let go", 4) end
+        flog("P%d took over the %s %d", i, best.bomber and "bomber" or "jet", best.k)
+        return true
+    end
+    -- one frame of flying the jet you've taken
+    local function pupStep(jet, dt, now, gz, crash)
+        local pu = J.pup[jet.pup]
+        if not pu or not valid(pu.pc) then jet.mode = "outbound"; jet.outFrom = { X = jet.at.X, Y = jet.at.Y }; return end
+        local pc = pu.pc
+        local function ax(n) local ok, v = pcall(function() return pc:GetInputAnalogKeyState({ KeyName = FName(n) }) end); v = (ok and type(v) == "number") and v or 0; return math.abs(v) < 0.15 and 0 or v end
+        local function edge(key) local d = OK.kbDown(pc, key); local e = d and not pu.was[key]; pu.was[key] = d; return e end
+        if edge("Gamepad_FaceButton_Right") then pupStop(jet.pup, "B"); return end
+        local lx, ly = ax("Gamepad_LeftX"), ax("Gamepad_LeftY")
+        -- throttle: A held speeds up, let go it eases back to cruising
+        local top = jet.bomber and (CFG.BOMBER_SPEED or 2800) * 1.6 or (CFG.JET_PUPPET_TOP or 7500)
+        local cruise = jet.bomber and (CFG.BOMBER_SPEED or 2800) or (CFG.JET_SPEED or 4200)
+        local wantSp = OK.kbDown(pc, "Gamepad_FaceButton_Bottom") and top or cruise
+        pu.speed = pu.speed + (wantSp - pu.speed) * math.min(1, dt * 1.5)
+        jet.speed = pu.speed
+        local turn = jet.bomber and 45 or (CFG.JET_PUPPET_TURN or 80)
+        jet.yaw = jet.yaw + lx * turn * dt
+        local wantPitch = ly * (CFG.JET_PUPPET_PITCH or 45) * (CFG.JET_PUPPET_INVERT and -1 or 1)
+        jet.pitch = jet.pitch + (wantPitch - jet.pitch) * math.min(1, dt * 3)
+        jet.roll = jet.roll + ((-lx * 60) - jet.roll) * math.min(1, dt * 4)
+        local y, p = math.rad(jet.yaw), math.rad(jet.pitch)
+        local fx, fy, fz = math.cos(y) * math.cos(p), math.sin(y) * math.cos(p), math.sin(p)
+        jet.at = { X = jet.at.X + fx * jet.speed * dt, Y = jet.at.Y + fy * jet.speed * dt, Z = jet.at.Z + fz * jet.speed * dt }
+        pcall(function() jet.a:K2_SetActorLocationAndRotation(jet.at, { Pitch = jet.pitch, Yaw = jet.yaw + (CFG.JET_YAW_OFFSET or 0), Roll = jet.roll }, false, {}, true) end)
+        -- chase camera: behind and a little above, looking past the nose
+        local back, up = jet.bomber and 4200 or 1800, jet.bomber and 1100 or 450
+        local ca = { X = jet.at.X - fx * back, Y = jet.at.Y - fy * back, Z = jet.at.Z - fz * back + up }
+        local la = { X = jet.at.X + fx * 3000, Y = jet.at.Y + fy * 3000, Z = jet.at.Z + fz * 3000 }
+        local ddx, ddy, ddz = la.X - ca.X, la.Y - ca.Y, la.Z - ca.Z
+        pcall(function() pu.cam:K2_SetActorLocationAndRotation(ca, { Pitch = math.deg(math.atan(ddz, math.sqrt(ddx * ddx + ddy * ddy))), Yaw = math.deg(math.atan(ddy, ddx)), Roll = jet.roll * 0.3 }, false, {}, true) end)
+        -- Crypto, standing where he was, can't be hurt meanwhile
+        if pu.hp then pcall(function() OK.setRatio(OK.stat(pu.pawn, "m_pHealthStat"), pu.hp) end) end
+        -- guns (RT) and a missile (RB) straight ahead (the bomber: RT drops bombs)
+        local nose = { X = jet.at.X + fx * 900, Y = jet.at.Y + fy * 900, Z = jet.at.Z + fz * 900 - 60 }
+        if OK.kbDown(pc, "Gamepad_RightTrigger") and now >= pu.fireAt then
+            if jet.bomber then
+                pu.fireAt = now + 0.35
+                local bz = ground(jet.at.X, jet.at.Y, jet.at.Z, { jet.a }) or (jet.at.Z - 4000)
+                local bt = { X = jet.at.X, Y = jet.at.Y, Z = bz + 50 }
+                if wx().gameExplosion then OK.later(1.0, "pupBomb" .. tostring(now), function() pcall(wx().gameExplosion, bt, pu.pawn) end) end
+            elseif state.fireProjectile then
+                pu.fireAt = now + (CFG.JET_FIRE_EVERY or 0.07)
+                local cls = obj(GUN)
+                if cls then
+                    local okF, pr = pcall(state.fireProjectile, cls, nose, { X = nose.X + fx * 20000 + (math.random() - 0.5) * 150, Y = nose.Y + fy * 20000 + (math.random() - 0.5) * 150, Z = nose.Z + fz * 20000 }, pu.pawn, CFG.JET_BULLET_SPEED or 40000, 0)
+                    if okF and pr then pcall(function() pr:K2_GetRootComponent():IgnoreActorWhenMoving(jet.a, true) end) end
+                end
+            end
+        end
+        if edge("Gamepad_RightShoulder") and now >= pu.missileAt and state.fireProjectile and not jet.bomber then
+            pu.missileAt = now + (CFG.JET_PUPPET_MISSILE_EVERY or 2)
+            local cls = obj(MISSILE)
+            if cls then
+                local from = { X = jet.at.X + fx * 2000, Y = jet.at.Y + fy * 2000, Z = jet.at.Z + fz * 2000 - 150 }
+                local okM, pr = pcall(state.fireProjectile, cls, from, { X = from.X + fx * 30000, Y = from.Y + fy * 30000, Z = from.Z + fz * 30000 }, pu.pawn, 9000, 0)
+                if okM and pr then pcall(function() pr:K2_GetRootComponent():IgnoreActorWhenMoving(jet.a, true) end) end
+            end
+        end
+        -- flown into the ground
+        if jet.at.Z <= gz + 120 then
+            local i = jet.pup
+            pupStop(i, "crashed")
+            jet.mode = "down"
+            crash()
+        end
+    end
     OK.addTickJob("area42Jets", 0.0, function()
         local now = os.clock()
         local want = wantJets()
@@ -4539,7 +4659,9 @@ end
             local jet = spawnJet(target, #J.jets + 1)
             if jet then J.jets[#J.jets + 1] = jet end
         end
-        if not want then for _, jet in ipairs(J.jets) do if jet.mode ~= "leave" and jet.mode ~= "down" then jet.mode, jet.modeAt = "leave", now end end end
+        if not want then for _, jet in ipairs(J.jets) do if jet.mode ~= "leave" and jet.mode ~= "down" and jet.mode ~= "puppet" then jet.mode, jet.modeAt = "leave", now end end end
+        -- (a flown jet that's gone or out of your hands: you're let go)
+        for pi, pu in pairs(J.pup) do if not (pu.jet and valid(pu.jet.a) and pu.jet.mode == "puppet") then pupStop(pi, "it's gone") end end
         for k = #J.jets, 1, -1 do
             local jet = J.jets[k]
             local dt = math.min(0.05, now - (jet.last or now))
@@ -4549,7 +4671,7 @@ end
                 -- shot down: a burning dive into the ground
                 -- (a plane with no health of its own read "dead" at once: only a change counts)
                 if jet.deadStart == nil then jet.deadStart = (state.deadChar and state.deadChar(jet.a)) and true or false end
-                if jet.mode ~= "down" and jet.mode ~= "show" and not jet.deadStart and state.deadChar and state.deadChar(jet.a) then
+                if jet.mode ~= "down" and jet.mode ~= "show" and jet.mode ~= "puppet" and not jet.deadStart and state.deadChar and state.deadChar(jet.a) then
                     jet.mode, jet.modeAt = "down", now
                     flog("Area 42 jet %d shot down!", jet.k)
                 end
@@ -4572,7 +4694,7 @@ end
                 -- (held with PK: the PK moves it; let go, it falls out of the sky)
                 local held = jet.mode == "held"
                 if state.pkHeldOf and now >= (jet.pkAt or 0) then jet.pkAt = now + 0.15; held = false; for _, p2 in ipairs(ps) do local okH, t2 = pcall(state.pkHeldOf, p2.pawn); if okH and valid(t2) and OK.keyOf(t2) == OK.keyOf(jet.a) then held = true end end end
-                if held and jet.mode ~= "held" then jet.mode, jet.modeAt = "held", now; flog("Area 42 %s %d caught with PK", jet.bomber and "bomber" or "jet", jet.k) end
+                if held and jet.mode ~= "held" and jet.mode ~= "puppet" then jet.mode, jet.modeAt = "held", now; flog("Area 42 %s %d caught with PK", jet.bomber and "bomber" or "jet", jet.k) end
                 local function crash()
                     if valid(jet.fire) then pcall(function() jet.fire:DeactivateSystem() end); local ff = jet.fire; OK.later(1.5, "jetFire" .. tostring(OK.keyOf(ff)), function() if valid(ff) then pcall(function() ff:K2_DestroyComponent(ff) end) end end) end
                     if wx().gameExplosion then pcall(wx().gameExplosion, { X = jet.at.X, Y = jet.at.Y, Z = math.max(gz + 100, jet.at.Z - 100) }, jet.target.pawn) end
@@ -4608,7 +4730,15 @@ end
                     local spread = CFG.JET_SPREAD or 350
                     pcall(state.fireProjectile, cls, nose, { X = tl.X + (math.random() - 0.5) * spread, Y = tl.Y + (math.random() - 0.5) * spread, Z = tl.Z + (math.random() - 0.5) * 120 }, jet.a, CFG.JET_BULLET_SPEED or 40000, 0)
                 end
-                if jet.mode == "held" then
+                if jet.mode == "puppet" then
+                    if jet.deadStart == false and state.deadChar and state.deadChar(jet.a) then
+                        local pi = jet.pup
+                        pupStop(pi, "shot down")
+                        jet.mode, jet.modeAt = "down", now
+                    else
+                        pcall(pupStep, jet, dt, now, gz, crash)
+                    end
+                elseif jet.mode == "held" then
                     jet.at = locOf(jet.a) or jet.at
                     if not held then
                         jet.mode, jet.modeAt = "down", now
@@ -4732,5 +4862,5 @@ end
             end
         end
     end)
-    OK.onWorldChange(function() J.jets = {}; J.nextSpawn = nil end)
+    OK.onWorldChange(function() J.jets = {}; J.nextSpawn = nil; J.pup = {} end)
 end)()

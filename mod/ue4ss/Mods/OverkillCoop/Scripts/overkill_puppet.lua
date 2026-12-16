@@ -840,6 +840,12 @@ end
 
 CAST.puppet = function(i, p, pc, pawn, pressed)
     if not pressed then return end
+    -- (a jet in the sky in front of you: you fly it - see the jets in overkill_fun.lua)
+    if state.jetPuppet and not active[i] then
+        local okJ, took = pcall(state.jetPuppet, i, p, pc, pawn)
+        if okJ and took then return end
+        if not okJ then plog("P%d jet puppet failed: %s", i, tostring(took)) end
+    end
     if active[i] then
         -- BODY HOP: LT at someone else jumps straight into them (the body left wakes up
         -- confused); LT at nobody lets go as before
