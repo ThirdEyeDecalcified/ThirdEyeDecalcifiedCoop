@@ -3912,6 +3912,15 @@ end
     local MODES = { "Off", "Wanted level 3 and up", "Saucer only", "Wanted 3+ or the saucer", "Always (test)" }
     add({ key = "c_jets", page = P_COMBAT, label = "Area 42 jets: strafing runs", options = MODES,
         get = function() return J.mode end, set = function(v) J.mode = v; flog("Area 42 jets: %s", v) end })
+    -- (for testing: two jets sent straight at Player 1, whatever the wanted level)
+    J.force = "Off"
+    add({ key = "c_jetsnow", page = P_COMBAT, label = "Area 42 jets: send two at me now (test)", options = { "Off", "Send them" },
+        get = function() return J.force end,
+        set = function(v)
+            J.force = v
+            if v == "Send them" then J.nextSpawn = 0 end
+            flog("Area 42 jets test: %s (plane %s)", v, valid(StaticFindObject(CLS)) and "loaded" or "NOT loaded yet")
+        end })
     local function obj(p) local o = StaticFindObject(p); if not valid(o) then pcall(function() LoadAsset(p) end); o = StaticFindObject(p) end; return valid(o) and o or nil end
     local function players()
         local out = {}
@@ -3925,14 +3934,18 @@ end
     local function wanted()
         local lv = 0
         pcall(function() lv = FindFirstOf("GameStateBase"):GetAlertSystemManager():GetCurrentResponseLevelIndex() end)
-        return lv or 0
+        lv = lv or 0
+        if J.mode ~= "Off" and lv ~= J.lastLv then J.lastLv = lv; flog("Area 42 jets: wanted level now %s", tostring(lv)) end
+        return lv
     end
     local function anyInSaucer()
         for _, p in ipairs(players()) do if state.wheelInSaucer and state.wheelInSaucer(p.pawn) then return true, p end end
         return false
     end
     local function wantJets()
-        if J.mode == "Off" or not state.inLiveMap then return false end
+        if not state.inLiveMap then return false end
+        if J.force == "Send them" then return true end
+        if J.mode == "Off" then return false end
         if J.mode == "Always (test)" then return true end
         local w3, sc = wanted() >= 3, anyInSaucer()
         if J.mode == "Wanted level 3 and up" then return w3 end
@@ -3995,6 +4008,7 @@ end
         local sc = CFG.JET_SCALE or 1.0
         if sc ~= 1 then pcall(function() a:SetActorScale3D({ X = sc, Y = sc, Z = sc }) end) end
         local hid = foldGear(a)
+        if not J.meshLogged then J.meshLogged = true; pcall(function() flog("Area 42 jet's model: %s", a.Mesh.SkeletalMesh:GetFullName()) end) end
         -- its engine: a jet roar riding on it
         local snd = nil
         pcall(function()
@@ -4044,6 +4058,7 @@ end
             local target = ps[math.random(#ps)]
             local _, sp = anyInSaucer()
             if sp and J.mode ~= "Wanted level 3 and up" then target = sp end
+            if J.force == "Send them" then target = ps[1] end
             local jet = spawnJet(target, #J.jets + 1)
             if jet then J.jets[#J.jets + 1] = jet end
         end

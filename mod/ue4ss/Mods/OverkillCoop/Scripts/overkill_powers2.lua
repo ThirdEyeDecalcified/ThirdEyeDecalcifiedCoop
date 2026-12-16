@@ -836,12 +836,17 @@ OK.addTickJob("saucerBoost", 0.0, function()
                     local f = pc.PlayerCameraManager:GetActorForwardVector()
                     local fl = math.max(0.001, math.sqrt(f.X * f.X + f.Y * f.Y))
                     f = { X = f.X / fl, Y = f.Y / fl, Z = 0 }
-                    local sp = CFG.SAUCER_BOOST_SPEED or 9000
+                    -- (eases off over the burst instead of ending at full speed)
+                    local left = math.max(0, (b.untilT - now) / (CFG.SAUCER_BOOST_SECONDS or 1.2))
+                    local sp = (CFG.SAUCER_BOOST_SPEED or 6000) * (0.3 + 0.7 * left)
                     shove(ufo, f.X * sp, f.Y * sp, 0, dt)
                 end)
             end
             if b.untilT and (now >= b.untilT or not inS) then
                 b.untilT = nil
+                -- (its speed taken off at the end: left at the burst's speed, the saucer kept going
+                -- and went far out over the map)
+                pcall(function() local mc = ufo:GetMovementComponent(); mc.Velocity = { X = 0, Y = 0, Z = 0 } end)
                 pcall(function()
                     local mc = ufo:GetMovementComponent()
                     plog("P%d saucer boost over: its flying now max speed %s, accel %s, brake %s, friction %s, movement mode %s", i,
@@ -1143,6 +1148,7 @@ local function spiderOff(i)
     spider[i] = nil
     if not s then return end
     if s.posed and valid(s.pawn) then pcall(function() s.pawn.Mesh:GetAnimInstance():StopSlotAnimation(0.25, FName("DefaultSlot")) end) end
+    if s.paused and valid(s.pawn) then pcall(function() s.pawn.Mesh.bPauseAnims = false end) end
     for _, a in ipairs(s.parts) do if valid(a) then pcall(function() a:K2_DestroyActor() end) end end
     if valid(s.cm) then
         if s.speed then pcall(function() s.cm.MaxWalkSpeed = s.speed end) end
@@ -1231,7 +1237,20 @@ OK.addTickJob("spiderLegs", CFG.SPIDER_TICK or 0.03, function()   -- (30 times a
             -- away for good - turned on again from the wheel when wanted
             local mm = nil
             pcall(function() mm = s.cm.MovementMode end)
-            if not s.climb and mm == 3 and vel.Z > (CFG.SPIDER_JET_RISE or 150) then s.riseSince = s.riseSince or now else s.riseSince = nil end
+            -- (the jetpack flies him in the "flying" movement mode, not falling: that was missed)
+            local jetting = false
+            pcall(function()
+                local jc = pawn.m_pJetpackPilotComponent
+                if valid(jc) then
+                    for _, f in ipairs({ "m_bIsJetpackActive", "m_bJetpackActive", "m_bIsActive", "bIsActive" }) do
+                        local okJ, v = pcall(function() return jc[f] end)
+                        if okJ and v == true then jetting = true end
+                    end
+                end
+            end)
+            local rising = (mm == 3 or mm == 5) and vel.Z > (CFG.SPIDER_JET_RISE or 150)
+            if not s.climb and (jetting or rising or (mm == 5 and (s.groundD or 0) - (s.lift or 0) > 250)) then s.riseSince = s.riseSince or now else s.riseSince = nil end
+            if mm ~= s.mmLogged then s.mmLogged = mm; plog("P%d Spider Legs: his movement mode %s%s", i, tostring(mm), jetting and " (jetpack)" or "") end
             if CFG.SPIDER_JETPACK_FOLDS ~= false and s.riseSince and now - s.riseSince > (CFG.SPIDER_JET_SECONDS or 0.6) then
                 plog("P%d Spider Legs: jetpack used - legs folded away (turn them on again from the wheel)", i)
                 spiderOff(i)
@@ -1245,11 +1264,21 @@ OK.addTickJob("spiderLegs", CFG.SPIDER_TICK or 0.03, function()   -- (30 times a
                     local an = StaticFindObject(CFG.SPIDER_RIDE_ANIM or "/Game/Animation/Characters/Crypto/Locomotion_Unarmed/Flying/c_unarmed_fly_N_ascent.c_unarmed_fly_N_ascent")
                     if not valid(an) then if not s.poseMiss then s.poseMiss = true; plog("Spider Legs: his riding pose isn't loaded") end return end
                     local ai = pawn.Mesh:GetAnimInstance()
-                    if not ai:IsPlayingSlotAnimation(an, FName("DefaultSlot")) then
+                    if not s.pauseInstead and not ai:IsPlayingSlotAnimation(an, FName("DefaultSlot")) then
                         ai:PlaySlotAnimationAsDynamicMontage(an, FName("DefaultSlot"), 0.25, 0.25, 1.0, 1000, -1, 0)
                         s.posed = true
+                        s.tries = (s.tries or 0) + 1
+                        -- (his animations had no slot for it: he kept walking. Then his own
+                        -- animation is held still instead, at a moment he's standing)
+                        if s.tries >= 2 then s.pauseInstead = true; plog("P%d Spider Legs: his riding pose didn't take - his own animation is held still instead", i) end
                     end
                 end)
+            end
+            -- (the slot pose showed as playing but he went on walking: held still is the default)
+            if CFG.SPIDER_RIDE_SLOT ~= true then s.pauseInstead = true end
+            if s.pauseInstead and not s.paused and hsp < 40 then
+                pcall(function() pawn.Mesh.bPauseAnims = true end)
+                s.paused = true
             end
             -- climbing: walking into a wall (pushing on, barely moving) climbs it
             if valid(s.cm) and CFG.SPIDER_CLIMB ~= false then
@@ -1546,7 +1575,7 @@ end)
                     seg:SetActorScale3D({ X = w, Y = w, Z = H / 100 * 0.05 })
                 end) end
             end
-            if valid(d.brain) then pcall(function() d.brain:K2_SetActorLocation({ X = p.X, Y = p.Y, Z = p.Z + H * 1.05 }, false, {}, true) end) end
+            if valid(d.brain) then pcall(function() d.brain:K2_SetActorLocation({ X = p.X, Y = p.Y, Z = p.Z + H + 18 }, false, {}, true) end) end
             return
         end
         if valid(d.body) then pcall(function() d.body:K2_SetActorLocation(p, false, {}, true) end) end
@@ -1635,10 +1664,13 @@ end)
         if d.probe then
             -- (made its own: the drawing's big green lens glowing on its front, and the coiled
             -- tail of shrinking discs spinning behind it)
-            local metal = legMetal()
-            d.eye = sphere(at, (CFG.BRAIN_DRONE_HEIGHT or 30) / 100 * 0.32, { R = 0.25, G = 1.0, B = 0.3, op = 1.0, glow = 90, lines = 0 })
-            d.tail = {}
-            for k = 1, CFG.BRAIN_DRONE_TAIL or 6 do local a = piece(CYL, metal); if a then d.tail[#d.tail + 1] = a end end
+            -- (just the collector's own model: the added lens and tail are off unless asked for)
+            if CFG.BRAIN_DRONE_EXTRAS == true then
+                local metal = legMetal()
+                d.eye = sphere(at, (CFG.BRAIN_DRONE_HEIGHT or 30) / 100 * 0.32, { R = 0.25, G = 1.0, B = 0.3, op = 1.0, glow = 90, lines = 0 })
+                d.tail = {}
+                for k = 1, CFG.BRAIN_DRONE_TAIL or 6 do local a = piece(CYL, metal); if a then d.tail[#d.tail + 1] = a end end
+            end
             BD.drones[i] = d
             sound(A.sStart, at)
             fx(A.fxPop, at, 0.3)
@@ -1731,7 +1763,7 @@ end)
                         if h then fx(A.fxPop, h, 0.6) end
                         if not BD.loggedRip then BD.loggedRip = true; plog("Brain Drain: brain ripped (brain-extract damage %s, dead before %s)", dt_ and "found" or "not loaded", tostring(before)) end
                         if valid(d.ripFx) then pcall(function() d.ripFx:DeactivateSystem() end) end
-                        d.brain = sphere(d.at, CFG.BRAIN_DRONE_BRAIN_SIZE or 0.06, { R = 1.0, G = 0.55, B = 0.65, op = 0.95, glow = 12, lines = 0.2 })
+                        d.brain = sphere(d.at, CFG.BRAIN_DRONE_BRAIN_SIZE or 0.22, { R = 1.0, G = 0.55, B = 0.65, op = 0.95, glow = 12, lines = 0.2 })
                         d.mode, d.target = "carry", nil
                     end
                 elseif d.mode == "carry" then
@@ -1907,8 +1939,15 @@ end)()
                 if w then
                     if (l3e and w.dir > 0) or (r3e and w.dir < 0) then stop(i, true)
                     elseif l3e or r3e then w.dir = -w.dir; plog("P%d PK whirlwind: the other way", i) end
-                elseif (l3e or r3e) and (picked(i) == "blackhole" or CFG.PK_WHIRL_ANY_POWER == true) then
-                    pcall(start, i, pc, pawn, l3e and 1 or -1)
+                elseif (l3e or r3e) then
+                    -- (it never started last time: what it saw is written down each click)
+                    local held = state.pkHeldOf and state.pkHeldOf(pawn) or nil
+                    local pk = picked(i)
+                    if pk == "blackhole" or valid(held) then plog("P%d PK whirlwind check: %s clicked, power %s, holding %s", i, l3e and "L3" or "R3", tostring(pk), valid(held) and (OK.shortName(held:GetClass()) or "?") or "nothing") end
+                    if (pk == "blackhole" or CFG.PK_WHIRL_ANY_POWER == true) and valid(held) then
+                        local ok, err = pcall(start, i, pc, pawn, l3e and 1 or -1)
+                        if not ok then plog("P%d PK whirlwind failed: %s", i, tostring(err)) end
+                    end
                 end
             end
             local w = W[i]
@@ -2010,7 +2049,7 @@ end)()
             if d < 50 or d > range then return end
             -- (a big thing is easier to hit: the cone widens by its size)
             local c = (dx * dir.X + dy * dir.Y + dz * dir.Z) / d
-            local widen = math.min(0.08, (scaleOf(a) * 60) / d)
+            local widen = math.min(0.012, (scaleOf(a) * 25) / d)
             if c + widen > bestCos then bestCos, best = c + widen, a end
         end
         local me = valid(pawn) and OK.keyOf(pawn)
@@ -2036,17 +2075,28 @@ end)()
             SR[i] = s
         end
         if not s then return end
-        if not lt then
-            markers(i, pc, s, false)
-            if #s.list > 0 then plog("P%d Shrink Ray let go: %d sized", i, #s.list) end
-            SR[i] = nil
-            return
-        end
         local now = os.clock()
         dt = dt or 0.03
+        if not lt then
+            -- (let go: they drop where they are, and the sticks still resize them for a few seconds)
+            if not s.released then
+                s.released = now
+                for _, e in ipairs(s.list) do
+                    if valid(e.a) then
+                        if e.lifted == "npc" then pcall(function() e.a.CharacterMovement:SetMovementMode(3, 0) end)
+                        elseif e.lifted == "phys" then pcall(function() e.liftComp:SetSimulatePhysics(true) end) end
+                        e.lifted = nil
+                    end
+                end
+                if #s.list > 0 then plog("P%d Shrink Ray let go: %d held (the sticks still resize them for %d s)", i, #s.list, CFG.SHRINK_ARMED or 6) end
+            end
+            if now - s.released > (CFG.SHRINK_ARMED or 6) or #s.list == 0 then markers(i, pc, s, false); SR[i] = nil; return end
+            markers(i, pc, s, true)
+            s.noCatch = true
+        end
         -- catch what the crosshair sweeps over
-        if now >= s.scanAt and #s.list < (CFG.SHRINK_MAX_TARGETS or 6) then
-            s.scanAt = now + 0.08
+        if not s.noCatch and now >= s.scanAt and #s.list < (CFG.SHRINK_MAX_TARGETS or 6) then
+            s.scanAt = now + 0.15
             local a = pick(pc, pawn, s.keys)
             if a then
                 local k = OK.keyOf(a)
@@ -2064,6 +2114,39 @@ end)()
             end
         end
         markers(i, pc, s, true)
+        -- (held up with PK while LT is held: everything caught floats in a ring in front of him)
+        if lt and CFG.SHRINK_LIFT ~= false and #s.list > 0 then
+            local me = locOf(pawn)
+            local yaw = 0
+            pcall(function() yaw = math.rad(pc.PlayerCameraManager:GetCameraRotation().Yaw) end)
+            if me then
+                for k, e in ipairs(s.list) do
+                    local a = e.a
+                    if valid(a) then
+                        if not e.lifted then
+                            if wx().isNPC and wx().isNPC(a) then
+                                pcall(function() a.CharacterMovement:DisableMovement() end); e.lifted = "npc"
+                            else
+                                pcall(function()
+                                    local r = a:K2_GetRootComponent()
+                                    if r:IsSimulatingPhysics(FName("None")) then r:SetSimulatePhysics(false); e.lifted = "phys"; e.liftComp = r else e.lifted = "move" end
+                                end)
+                                e.lifted = e.lifted or "move"
+                            end
+                        end
+                        local n = #s.list
+                        local an = yaw + (k - (n + 1) / 2) * math.rad(CFG.SHRINK_LIFT_SPREAD or 28)
+                        local dist = (CFG.SHRINK_LIFT_DIST or 700) + (e.cur or 1) * 120
+                        local want = { X = me.X + math.cos(an) * dist, Y = me.Y + math.sin(an) * dist, Z = me.Z + (CFG.SHRINK_LIFT_UP or 220) + math.sin(now * 2 + k) * 20 }
+                        local cl = locOf(a) or want
+                        local f = math.min(1, dt * 4)
+                        local to = { X = cl.X + (want.X - cl.X) * f, Y = cl.Y + (want.Y - cl.Y) * f, Z = cl.Z + (want.Z - cl.Z) * f }
+                        pcall(function() a:K2_SetActorLocation(to, false, {}, true) end)
+                        pcall(function() a:K2_GetRootComponent():SetPhysicsLinearVelocity({ X = 0, Y = 0, Z = 0 }, false, FName("None")) end)
+                    end
+                end
+            end
+        end
         local l3 = OK.kbDown(pc, "Gamepad_LeftThumbstick")
         local r3 = OK.kbDown(pc, "Gamepad_RightThumbstick")
         if #s.list == 0 then return end
