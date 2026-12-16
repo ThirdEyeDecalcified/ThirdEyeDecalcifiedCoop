@@ -4361,7 +4361,9 @@ end
                 -- (the bomber: its wings are its longest side, so its nose is a quarter turn from
                 -- that; which way round is CFG.BOMBER_NOSE_YAW, logged with snapshots)
                 if bomber then
-                    myaw = CFG.BOMBER_NOSE_YAW
+                    -- (measured: stood on a parked bomber facing its nose the view was 56 against its
+                    -- -32, facing the tail -125 - its nose is a quarter turn round, like the jets)
+                    myaw = CFG.BOMBER_NOSE_YAW or -90
                     if myaw == nil then
                         myaw = 0
                         pcall(function()
@@ -4440,6 +4442,11 @@ end
         local skel, others, names = nil, {}, {}
         local function consider(cc)
             if not valid(cc) then return end
+            -- (only the plane's own parts: the bomber model riding on it was listed too and
+            -- hidden along with the jet - the bomber was heard but never seen)
+            local own = nil
+            pcall(function() own = cc:GetOwner() end)
+            if valid(own) and OK.keyOf(own) ~= OK.keyOf(a) then return end
             local nm = OK.shortName(cc) or "?"
             if nm == "CharacterMesh0" then return end
             local sk, st = nil, nil
@@ -4554,15 +4561,17 @@ end
                 local ign = { jet.a }
                 for _, j2 in ipairs(J.jets) do if valid(j2.a) then ign[#ign + 1] = j2.a end end
                 for _, p2 in ipairs(ps) do if valid(p2.pawn) then ign[#ign + 1] = p2.pawn end end
-                local gz = ground(jet.at.X, jet.at.Y, jet.at.Z, ign) or (tl and tl.Z - 100) or jet.at.Z - 9000
+                -- (looked up a few times a second, not every frame: the jets were the heaviest job)
+                if not jet.gz or now >= (jet.gzAt or 0) then jet.gzAt = now + 0.12; jet.gz = ground(jet.at.X, jet.at.Y, jet.at.Z, ign) end
+                local gz = jet.gz or (tl and tl.Z - 100) or jet.at.Z - 9000
                 local dx, dy = tl.X - jet.at.X, tl.Y - jet.at.Y
                 local hd = math.sqrt(dx * dx + dy * dy)
                 local toT = math.deg(math.atan(dy, dx))
                 local off = math.abs(((toT - jet.yaw + 540) % 360) - 180)
                 if not jet.modelDone then pcall(ownModel, jet, now) end
                 -- (held with PK: the PK moves it; let go, it falls out of the sky)
-                local held = false
-                if state.pkHeldOf then for _, p2 in ipairs(ps) do local okH, t2 = pcall(state.pkHeldOf, p2.pawn); if okH and valid(t2) and OK.keyOf(t2) == OK.keyOf(jet.a) then held = true end end end
+                local held = jet.mode == "held"
+                if state.pkHeldOf and now >= (jet.pkAt or 0) then jet.pkAt = now + 0.15; held = false; for _, p2 in ipairs(ps) do local okH, t2 = pcall(state.pkHeldOf, p2.pawn); if okH and valid(t2) and OK.keyOf(t2) == OK.keyOf(jet.a) then held = true end end end
                 if held and jet.mode ~= "held" then jet.mode, jet.modeAt = "held", now; flog("Area 42 %s %d caught with PK", jet.bomber and "bomber" or "jet", jet.k) end
                 local function crash()
                     if valid(jet.fire) then pcall(function() jet.fire:DeactivateSystem() end); local ff = jet.fire; OK.later(1.5, "jetFire" .. tostring(OK.keyOf(ff)), function() if valid(ff) then pcall(function() ff:K2_DestroyComponent(ff) end) end end) end
@@ -4640,7 +4649,10 @@ end
                         local cls = obj(MISSILE)
                         if cls then
                             local y = math.rad(jet.yaw)
-                            pcall(state.fireProjectile, cls, { X = jet.at.X + math.cos(y) * 900, Y = jet.at.Y + math.sin(y) * 900, Z = jet.at.Z - 150 }, tl, jet.a, CFG.JET_MISSILE_SPEED or 3500, 0)
+                            -- (slower than the jet, it was flown into straight away: faster now, further
+                            -- out ahead, and the jet doesn't hit it)
+                            local okM, pr = pcall(state.fireProjectile, cls, { X = jet.at.X + math.cos(y) * 2000, Y = jet.at.Y + math.sin(y) * 2000, Z = jet.at.Z - 200 }, { X = tl.X, Y = tl.Y, Z = tl.Z + 60 }, jet.a, CFG.JET_MISSILE_SPEED or 7000, 0)
+                            if okM and pr then pcall(function() pr:K2_GetRootComponent():IgnoreActorWhenMoving(jet.a, true) end) end
                             flog("Area 42 jet %d: missile away", jet.k)
                         end
                     end
