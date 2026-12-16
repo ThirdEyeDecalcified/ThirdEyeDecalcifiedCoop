@@ -325,6 +325,12 @@ local function drive(car, dt, steer, gas, brake)
     local tp = car.tank == true   -- (a tank's tracks hang on physics: moved without teleporting they fell off)
     local sweepHit = {}
     local okM, moved = pcall(function() return v:K2_SetActorLocation({ X = nx, Y = ny, Z = nz + 2 }, true, sweepHit, tp) end)
+    -- (a tank's treads are laid along bones of a posed copy of its model: that copy is told
+    -- to take the real model's pose each move, so the line the links follow comes along)
+    if car.tank and valid(car.poseMesh) and CFG.TANK_TRACK_COPY_POSE ~= false then
+        local okP = pcall(function() car.poseMesh:CopyPoseFromSkeletalComponent(v.m_pMesh) end)
+        if not car.poseCopyLogged then car.poseCopyLogged = true; vlog("tank treads: posed copy %s", okP and "follows the tank's model" or "couldn't copy its pose") end
+    end
     if okM and moved == false and CFG.CAR_IGNORE_UNSEEN ~= false then
         -- (stopped by something nobody can see - a hidden car or person kept for traffic, a
         -- blocking volume - like hitting an invisible wall: it's driven through, and named)
@@ -720,8 +726,42 @@ local function newCar(v)
                     pcall(function() c.m_fMinVelocity = -1.0 end)
                     pcall(function() c:SetComponentTickEnabled(true) end)
                     pcall(function() c:ShowInstances() end)
+                    -- (every frame, not now and then)
+                    pcall(function() c:SetTFrequence(CFG.TANK_TRACK_FREQ or 0.0) end)
                     car.tracks[#car.tracks + 1] = c
                     vlog("tank track part %s (its minimum speed was %s)", OK.nameOf(c) or "?", tostring(mv))
+                    -- THE TREADS LEFT LYING ON THE ROAD: the chain links (one many-copies model)
+                    -- and the line they're laid along were left where the tank started - not
+                    -- riding on the tank, so moved by the mod it drove off without them. Each is
+                    -- fastened to the tank where it is now, so it goes wherever the tank goes
+                    -- (still laid by the game along the wheels when it does update)
+                    local root = nil
+                    pcall(function() root = v:K2_GetRootComponent() end)
+                    local parts = {}
+                    pcall(function() parts[#parts + 1] = { "links", c.m_pInstanceMeshComp } end)
+                    pcall(function() parts[#parts + 1] = { "line", c.m_pSplineComponent } end)
+                    pcall(function()
+                        local arr = c.m_pSplineActorComponentArray
+                        local n = 0
+                        pcall(function() n = #arr end)
+                        for k = 1, n do local e = arr[k]; if type(e) == "userdata" and not valid(e) then pcall(function() e = e:get() end) end; parts[#parts + 1] = { "line " .. k, e } end
+                    end)
+                    for _, pr in ipairs(parts) do
+                        local comp = pr[2]
+                        if valid(comp) and valid(root) then
+                            local par, absL = "none", "?"
+                            pcall(function() local p = comp:GetAttachParent(); par = valid(p) and (OK.shortName(p) or "?") or "none" end)
+                            pcall(function() absL = tostring(comp.bAbsoluteLocation) end)
+                            local cl = nil
+                            pcall(function() local q = comp:K2_GetComponentLocation(); cl = string.format("%.0f m from the tank", math.sqrt((q.X - l.X) ^ 2 + (q.Y - l.Y) ^ 2 + (q.Z - l.Z) ^ 2) / 100) end)
+                            local fixed = false
+                            if par == "none" or absL == "true" or CFG.TANK_TRACK_ATTACH_ALWAYS == true then
+                                pcall(function() comp:SetAbsolute(false, false, false) end)
+                                fixed = pcall(function() comp:K2_AttachToComponent(root, FName("None"), 1, 1, 1, false) end)
+                            end
+                            vlog("tank %s %s: on %s, fixed in the world %s, %s%s", OK.shortName(c) or "track", pr[1], par, absL, cl or "?", fixed and " - fastened to the tank" or "")
+                        end
+                    end
                 end
             end
         end)
