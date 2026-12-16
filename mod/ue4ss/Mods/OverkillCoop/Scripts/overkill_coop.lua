@@ -4897,8 +4897,9 @@ state.snapshot = function(why)
             end
         end
     end)
-    for _, f in ipairs({ "populationReport", "radarReport" }) do
-        local okR, errR = pcall(function() state[f]() end)
+    for _, f in ipairs({ "populationReport", "radarReport", "planeReport" }) do
+        local okR, errR = true, nil
+        if state[f] then okR, errR = pcall(function() state[f]() end) end
         if not okR then log("  (%s failed: %s)", f, tostring(errR)) end
     end
     log("===== end of snapshot %d =====", state.snapN)

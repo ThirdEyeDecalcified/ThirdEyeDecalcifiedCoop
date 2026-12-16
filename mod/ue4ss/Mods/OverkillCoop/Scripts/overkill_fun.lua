@@ -4027,6 +4027,24 @@ end
                         local arr = pl:K2_GetComponentsByClass(StaticFindObject("/Script/Engine.MeshComponent"))
                         for _, c in ipairs(OK.arrayToList(arr) or {}) do local cc = c; if type(c) == "userdata" and not valid(c) then pcall(function() cc = c:get() end) end; if valid(cc) then comps[#comps + 1] = cc end end
                     end)
+                    -- (the list by class came back empty last time - nothing was written down:
+                    -- everything under the plane's root as well, and its own mesh)
+                    if #comps == 0 then
+                        local seen = {}
+                        local function take(c) if valid(c) and not seen[OK.keyOf(c)] then seen[OK.keyOf(c)] = true; comps[#comps + 1] = c end end
+                        pcall(function() take(pl.Mesh) end)
+                        pcall(function()
+                            local out = {}
+                            pl:K2_GetRootComponent():GetChildrenComponents(true, out)
+                            for _, c in ipairs(out) do local cc = c; if type(c) == "userdata" and not valid(c) then pcall(function() cc = c:get() end) end; take(cc) end
+                        end)
+                    end
+                    if not J.captureDiag then
+                        J.captureDiag = true
+                        local names = {}
+                        for _, c in ipairs(comps) do names[#names + 1] = OK.shortName(c) or "?" end
+                        flog("Area 42 jets: parked jet %s has %d part(s): %s", OK.shortName(pl) or "?", #comps, table.concat(names, ", "):sub(1, 600))
+                    end
                     local lines, desc = {}, {}
                     local yr = math.rad(ar.Yaw)
                     for _, c in ipairs(comps) do
@@ -4055,6 +4073,25 @@ end
                 end
             end
         end
+    end
+    -- (snapshots: the nearest parked plane's facing and the camera's - stand on one facing
+    -- its nose and press the Guide button, and the log says which way its model points)
+    state.planeReport = function()
+        local pc = OK.player1Controller()
+        local pw = nil
+        pcall(function() pw = pc.Pawn end)
+        local pl = valid(pw) and locOf(pw)
+        if not pl then return end
+        local best, bd = nil, 6000 * 6000
+        for _, p in ipairs(FindAllOf("BP_PlaneCharacter_C") or {}) do
+            local l = valid(p) and locOf(p)
+            if l then local d = (l.X - pl.X) ^ 2 + (l.Y - pl.Y) ^ 2; if d < bd then bd, best = d, p end end
+        end
+        if not best then return end
+        local ay, cy = "?", "?"
+        pcall(function() ay = string.format("%.0f", best:K2_GetActorRotation().Yaw) end)
+        pcall(function() cy = string.format("%.0f", pc.PlayerCameraManager:GetCameraRotation().Yaw) end)
+        flog("  nearest plane %s %.0f m away: plane yaw %s, camera yaw %s", OK.shortName(best) or "?", math.sqrt(bd) / 100, ay, cy)
     end
     -- the pieces put on one of the mod's jets, riding on it
     local function buildParts(a, at)
@@ -4230,7 +4267,14 @@ end
                 pcall(function() c.bNeverDistanceCull = true end)
                 pcall(function() c.LDMaxDrawDistance = 0; c.CachedMaxDrawDistance = 0 end)
                 pcall(function() body:K2_AttachToActor(a, FName("None"), 0, 0, 1, false) end)
-                pcall(function() body:K2_SetActorRelativeRotation({ Pitch = CFG.JET_MODEL_PITCH or 0, Yaw = CFG.JET_MODEL_YAW or 0, Roll = 0 }, false, {}, true) end)
+                -- (it flew sideways: the model's nose isn't along its own forward. The parked
+                -- planes hold it turned the right way - that turn is used when written down)
+                local myaw = CFG.JET_MODEL_YAW
+                if myaw == nil then
+                    for _, pt in ipairs(readParts() or {}) do if pt.path:find("Military_Jet", 1, true) then myaw = pt.rot.Yaw end end
+                end
+                if myaw == nil then myaw = 90 end
+                pcall(function() body:K2_SetActorRelativeRotation({ Pitch = CFG.JET_MODEL_PITCH or 0, Yaw = myaw, Roll = 0 }, false, {}, true) end)
                 local ms = CFG.JET_MODEL_SCALE or 1.0
                 if ms ~= 1 then pcall(function() body:SetActorRelativeScale3D({ X = ms, Y = ms, Z = ms }) end) end
                 pcall(function() a.Mesh:SetVisibility(false, true) end)
@@ -4367,9 +4411,11 @@ end
                     if hd < (CFG.JET_RUN_START or 45000) and off < 15 then jet.mode, jet.modeAt = "run", now; flog("Area 42 jet %d: strafing run", jet.k) end
                 elseif jet.mode == "run" then
                     steer(jet, toT, dt, (hd > 30000) and 18 or 0)
-                    fly(jet, dt, gz, CFG.JET_RUN_ALT or 1200)
+                    fly(jet, dt, gz, CFG.JET_RUN_ALT or 450)
                     -- guns: a line of rounds walking in on the target
-                    local inRange = hd < (CFG.JET_GUN_RANGE or 35000) and off < 25
+                    -- (their bullets ran out before reaching him from up high: they only open up when low and close)
+                    local d3 = math.sqrt(hd * hd + (jet.at.Z - tl.Z) ^ 2)
+                    local inRange = d3 < (CFG.JET_GUN_RANGE or 7000) and (jet.at.Z - tl.Z) < (CFG.JET_GUN_MAX_UP or 1800) and off < 25
                     if inRange and now >= jet.fireAt and state.fireProjectile then
                         jet.fireAt = now + (CFG.JET_FIRE_EVERY or 0.07)
                         local cls = obj(GUN)
