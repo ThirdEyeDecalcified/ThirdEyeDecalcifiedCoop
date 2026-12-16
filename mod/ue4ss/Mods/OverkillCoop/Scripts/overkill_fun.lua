@@ -4233,7 +4233,31 @@ end
         -- hides it and wears the big "49" bomber instead.
         local bomber = J.nextKind == "bomber"
         local skel = nil
-        pcall(function() local x = a.SkeletonMesh; if valid(x) then skel = x end end)
+        -- (found by the parts list the parked-plane look uses - by name and by its root's children
+        -- it was missed, so the second model stayed on and nothing was turned)
+        local diag, others = {}, {}
+        pcall(function()
+            local arr = a:K2_GetComponentsByClass(StaticFindObject("/Script/Engine.MeshComponent"))
+            for _, c in ipairs(OK.arrayToList(arr) or {}) do
+                local cc = c
+                if type(c) == "userdata" and not valid(c) then pcall(function() cc = c:get() end) end
+                if valid(cc) then
+                    local nm = OK.shortName(cc) or "?"
+                    local asset, vis = nil, false
+                    pcall(function() local m = cc.SkeletalMesh; if valid(m) then asset = m end end)
+                    if not asset then pcall(function() local m = cc.StaticMesh; if valid(m) then asset = m end end) end
+                    pcall(function() vis = cc:IsVisible() end)
+                    diag[#diag + 1] = string.format("%s=%s%s", nm, asset and ((OK.nameOf(asset) or "?"):gsub("^%S+%s+", ""):match("[^%.]+$") or "?") or "none", vis and "" or " (hidden)")
+                    if asset and nm ~= "CharacterMesh0" then
+                        local isSk = false
+                        pcall(function() isSk = valid(cc.SkeletalMesh) end)
+                        if isSk and not skel then skel = cc else others[#others + 1] = cc end
+                    end
+                end
+            end
+        end)
+        if not J.compsLogged then J.compsLogged = true; flog("Area 42 jet: its parts as spawned: %s", table.concat(diag, ", ")) end
+        if not skel then pcall(function() local x = a.SkeletonMesh; if valid(x) then skel = x end end) end
         if not skel then
             pcall(function()
                 local out = {}
@@ -4244,8 +4268,11 @@ end
         local skelHas = false
         pcall(function() skelHas = valid(skel.SkeletalMesh) end)
         if skelHas and bomber then pcall(function() skel:SetVisibility(false, true) end)
+            for _, o in ipairs(others) do pcall(function() o:SetVisibility(false, true) end) end
         elseif skelHas and CFG.JET_OWN_MODEL ~= false then
             hasModel = true
+            -- (any other model it carries put away: one plane, not two)
+            for _, o in ipairs(others) do pcall(function() o:SetVisibility(false, true) end) end
             local rr = { Pitch = 0, Yaw = 0, Roll = 0 }
             pcall(function() local r = skel.RelativeRotation; rr = { Pitch = r.Pitch, Yaw = r.Yaw, Roll = r.Roll } end)
             pcall(function() skel:K2_SetRelativeRotation({ Pitch = rr.Pitch, Yaw = rr.Yaw - (CFG.JET_NOSE_YAW or 90), Roll = rr.Roll }, false, {}, true) end)
@@ -4255,7 +4282,7 @@ end
             if not J.ownLogged then J.ownLogged = true; flog("Area 42 jet: its own model %s (turned %.0f to lead with the nose)", (OK.nameOf(skel.SkeletalMesh) or "?"):gsub("^%S+%s+", ""), -(CFG.JET_NOSE_YAW or 90)) end
         end
         local body = nil
-        local parts = (not hasModel) and buildParts(a, at) or nil
+        local parts = (not hasModel and not bomber) and buildParts(a, at) or nil
         if parts then
             hasModel = true
             pcall(function() a.Mesh:SetVisibility(false, true) end)
@@ -4351,7 +4378,7 @@ end
         end)
         local jet = { a = a, body = body, parts = parts, bomber = bomber, at = at, yaw = math.deg(an) + 180, pitch = 0, roll = 0, speed = bomber and (CFG.BOMBER_SPEED or 2800) or (CFG.JET_SPEED or 4200), mode = "approach", target = target,
             fireAt = 0, t0 = os.clock(), modeAt = os.clock(), snd = snd, k = k, gearHidden = hid }
-        flog("Area 42 jet %d took off (%.0f m out)%s", k, far / 100, hid > 0 and "" or " - no landing gear bones found to fold")
+        flog("Area 42 %s %d took off (%.0f m out)%s", bomber and "bomber" or "jet", k, far / 100, (bomber or hid > 0) and "" or " - no landing gear bones found to fold")
         return jet
     end
     local function remove(jet)
