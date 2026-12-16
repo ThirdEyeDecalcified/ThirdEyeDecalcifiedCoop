@@ -4397,8 +4397,9 @@ end
             -- (it played flat at full volume wherever the jet was: now it fades with distance,
             -- by the game's explosion falloff, and is quieter)
             local att = obj(CFG.JET_SOUND_FALLOFF or "/Game/Audio/Attenuation/SAttenuation_Explosion.SAttenuation_Explosion")
-            if w then snd = StaticFindObject("/Script/Engine.Default__GameplayStatics"):SpawnSoundAttached(w, a:K2_GetRootComponent(), FName("None"), { X = 0, Y = 0, Z = 0 }, { Pitch = 0, Yaw = 0, Roll = 0 }, 0, false, CFG.JET_VOLUME or 1.0, 0.8, 0, att, nil, false) end
+            if w then snd = StaticFindObject("/Script/Engine.Default__GameplayStatics"):SpawnSoundAttached(w, a:K2_GetRootComponent(), FName("None"), { X = 0, Y = 0, Z = 0 }, { Pitch = 0, Yaw = 0, Roll = 0 }, 0, false, CFG.JET_VOLUME or 1.0, 0.8, 0, (CFG.JET_SOUND_FALLOFF and att) or nil, nil, false) end
         end)
+        flog("Area 42 %s engine sound %s", bomber and "bomber" or "jet", valid(snd) and "on" or "missing")
         local jet = { a = a, body = body, parts = parts, bomber = bomber, at = at, yaw = math.deg(an) + 180, pitch = 0, roll = 0, spin = 0, speed = bomber and (CFG.BOMBER_SPEED or 2800) or (CFG.JET_SPEED or 4200), mode = "inbound", target = target,
             fireAt = 0, t0 = os.clock(), modeAt = os.clock(), snd = snd, k = k, gearHidden = hid }
         flog("Area 42 %s %d took off (%.0f m out)%s", bomber and "bomber" or "jet", k, far / 100, (bomber or hid > 0) and "" or " - no landing gear bones found to fold")
@@ -4542,7 +4543,7 @@ end
         if not ui or CFG.JET_PUPPET_HUD == false then return end
         local ok, err = pcall(function()
             local w, tree = ui.newHost(pu.pc)
-            if not w then return end
+            if not w then flog("P%d jet HUD: no widget to build it in", i); return end
             local U, nm, COL = ui.U, ui.nm, ui.COL
             local card = ui.border(tree, { R = 0.0, G = 0.06, B = 0.09, A = 0.72 }, 10)
             local v = U("VerticalBox", tree, nm("JetV"))
@@ -4569,6 +4570,7 @@ end
             if not pcall(function() w:AddToPlayerScreen(6) end) then return end
             pcall(function() w:SetAlignmentInViewport({ X = 0, Y = 1 }) end)
             pu.hud = { w = w, stat = stat, ctl = ctl, shown = {}, nextAt = 0, placeAt = 0 }
+            flog("P%d jet HUD up (in viewport %s)", i, tostring(w:IsInViewport()))
         end)
         if not ok then flog("P%d jet HUD failed: %s", i, tostring(err)) end
     end
@@ -4577,6 +4579,8 @@ end
         if not h or now < h.nextAt or not valid(h.w) then return end
         h.nextAt = now + 0.2
         local ui = state.wheelUI
+        pcall(function() local v = h.w:GetVisibility(); if v == 1 or v == 2 then h.w:SetVisibility(4) end end)
+        pcall(function() if h.w:GetRenderOpacity() < 1 then h.w:SetRenderOpacity(1.0) end end)
         if now >= h.placeAt then
             h.placeAt = now + 2
             pcall(function()
@@ -4592,6 +4596,7 @@ end
         pcall(function() hp = OK.healthRatio(pu.jet.a) or 1 end)
         local mis = pu.jet.bomber and "" or (now >= pu.missileAt and "     missile ready" or string.format("     missile %.1f s", pu.missileAt - now))
         local st = string.format("Health %d%%     %d km/h%s", math.floor(math.max(0, math.min(1, hp)) * 100 + 0.5), math.floor(pu.speed * 0.036 + 0.5), mis)
+        if pu.far then st = st .. string.format("\nToo far from Crypto (%d m) - turning back", math.floor(pu.far / 100)) end
         if h.shown.stat ~= st then h.shown.stat = st; ui.setText(h.stat, st) end
         local c = pu.jet.bomber and "Left stick  steer (up: climb)\nA  throttle     RT  drop bombs\nB  let go" or "Left stick  steer (up: climb)\nA  throttle     RT  guns     RB  missile\nB  let go"
         if h.shown.ctl ~= c then h.shown.ctl = c; ui.setText(h.ctl, c) end
@@ -4640,7 +4645,7 @@ end
         local hp = nil
         pcall(function() hp = OK.healthRatio(pawn) end)
         best.mode, best.modeAt, best.pup, best.spin = "puppet", os.clock(), i, 0
-        J.pup[i] = { jet = best, pc = pc, pawn = pawn, cam = cam, hp = hp, was = {}, fireAt = 0, missileAt = 0, speed = best.speed }
+        J.pup[i] = { jet = best, pc = pc, pawn = pawn, cam = cam, hp = hp, was = {}, fireAt = 0, missileAt = 0, speed = best.speed, at0 = os.clock() }
         pcall(pupHudOpen, i, J.pup[i])
         pcall(pupThrust, J.pup[i], true)
         if state.playFx then pcall(state.playFx, "/Game/VFX/PFX/Gameplay/MentalAbilities/BrainExtract/PFX_BrainExtract_ripple_chargeUp.PFX_BrainExtract_ripple_chargeUp", best.at, 1.5) end
@@ -4672,6 +4677,22 @@ end
         local function edge(key) local d = OK.kbDown(pc, key); local e = d and not pu.was[key]; pu.was[key] = d; return e end
         if edge("Gamepad_FaceButton_Right") then pupStop(jet.pup, "B"); return end
         local lx, ly = ax("Gamepad_LeftX"), ax("Gamepad_LeftY")
+        -- THE LEASH: flown far from Crypto, the game unloaded the ground around him and he was
+        -- lost (no body, no pause - the game had to be closed). Past a distance it turns itself
+        -- back towards him; much further and you're let go.
+        local cl = valid(pu.pawn) and locOf(pu.pawn)
+        pu.far = nil
+        if cl then
+            local fdx, fdy = jet.at.X - cl.X, jet.at.Y - cl.Y
+            local fd = math.sqrt(fdx * fdx + fdy * fdy)
+            if fd > (CFG.JET_PUPPET_LEASH_HARD or 90000) then pupStop(jet.pup, "too far from Crypto"); return end
+            if fd > (CFG.JET_PUPPET_LEASH or 55000) then
+                pu.far = fd
+                local back = math.deg(math.atan(-fdy, -fdx))
+                local diff = ((back - jet.yaw + 540) % 360) - 180
+                lx = math.max(-1, math.min(1, diff / 30))
+            end
+        elseif not valid(pu.pawn) then pupStop(jet.pup, "Crypto is gone"); return end
         -- throttle: A held speeds up, let go it eases back to cruising
         local top = jet.bomber and (CFG.BOMBER_SPEED or 2800) * 1.6 or (CFG.JET_PUPPET_TOP or 7500)
         local cruise = jet.bomber and (CFG.BOMBER_SPEED or 2800) or (CFG.JET_SPEED or 4200)
@@ -4723,7 +4744,8 @@ end
             end
         end
         -- flown into the ground
-        if jet.at.Z <= gz + 120 then
+        local realG = jet.gz or (gz - 1000)
+        if jet.at.Z <= realG + 60 and now - (pu.at0 or 0) > 0.8 then
             local i = jet.pup
             pupStop(i, "crashed")
             jet.mode = "down"
@@ -4801,6 +4823,25 @@ end
                 local toT = math.deg(math.atan(dy, dx))
                 local off = math.abs(((toT - jet.yaw + 540) % 360) - 180)
                 if not jet.modelDone then pcall(ownModel, jet, now) end
+                -- (the engine: louder as it comes close, nearly silent far off)
+                if valid(jet.snd) and now >= (jet.sndAt or 0) then
+                    jet.sndAt = now + 0.15
+                    local d3 = math.sqrt(hd * hd + (jet.at.Z - tl.Z) ^ 2)
+                    local f = math.max(0, math.min(1, 1 - d3 / (CFG.JET_HEAR or 120000)))
+                    local vol = (CFG.JET_VOLUME or 1.0) * (jet.mode == "puppet" and 0.8 or (0.05 + 0.95 * f * f))
+                    pcall(function() jet.snd:SetVolumeMultiplier(vol) end)
+                end
+                -- (the bomber was never seen though its bombs fell: what its model is doing, written down)
+                if jet.bomber and (jet.diagN or 0) < 3 and now >= (jet.diagAt or 0) then
+                    jet.diagAt, jet.diagN = now + 4, (jet.diagN or 0) + 1
+                    local b, vis, hid, bl, sm = jet.body, "?", "?", nil, "?"
+                    pcall(function() vis = tostring(b.StaticMeshComponent:IsVisible()) end)
+                    pcall(function() hid = tostring(b.bHidden) end)
+                    pcall(function() sm = (OK.nameOf(b.StaticMeshComponent.StaticMesh) or "?"):match("[^%.]+$") end)
+                    bl = valid(b) and locOf(b)
+                    flog("Area 42 bomber %d: %.0f m from you, %.0f m up; model %s %s, visible %s, hidden %s, %s", jet.k, hd / 100, (jet.at.Z - tl.Z) / 100, valid(b) and "there" or "GONE", sm, vis, hid,
+                        bl and string.format("%.0f m from the plane", math.sqrt((bl.X - jet.at.X) ^ 2 + (bl.Y - jet.at.Y) ^ 2 + (bl.Z - jet.at.Z) ^ 2) / 100) or "-")
+                end
                 -- (held with PK: the PK moves it; let go, it falls out of the sky)
                 local held = jet.mode == "held"
                 if state.pkHeldOf and now >= (jet.pkAt or 0) then jet.pkAt = now + 0.15; held = false; for _, p2 in ipairs(ps) do local okH, t2 = pcall(state.pkHeldOf, p2.pawn); if okH and valid(t2) and OK.keyOf(t2) == OK.keyOf(jet.a) then held = true end end end
