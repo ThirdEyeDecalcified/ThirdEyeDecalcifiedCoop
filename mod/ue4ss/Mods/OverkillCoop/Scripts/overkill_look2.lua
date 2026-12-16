@@ -404,3 +404,74 @@ OK.onWorldChange(function()
     if sky.mode ~= "Game's own" then llog("sky picture %s left behind with the old map", sky.mode) end
     sky.mode, sky.shown, sky.pendingAt = "Game's own", nil, nil
 end)
+
+------------------------------------------------------------------------------------------
+-- The real mothership in the sky: the game's own model of it (the one in the main menu),
+-- hung far off over the map - as sharp as anything else in the game, unlike a picture.
+------------------------------------------------------------------------------------------
+;(function()
+    local MS = "/Game/Meshes/Mothership/Mothership_Exterior.Mothership_Exterior"
+    if state.bankAdd then pcall(state.bankAdd, MS) end
+    local M = { mode = "Off", a = nil }
+    local PLACES = {
+        -- distance (m), height (m), how big across (m), angle round from the map's north
+        ["High overhead"] = { 600, 900, 900, 30 },
+        ["Over the horizon"] = { 2500, 450, 1400, 210 },
+        ["Hovering close"] = { 350, 320, 450, 120 },
+    }
+    local function remove()
+        if valid(M.a) then pcall(function() M.a:K2_DestroyActor() end) end
+        M.a = nil
+    end
+    local function place()
+        remove()
+        local p = PLACES[M.mode]
+        if not p then return end
+        -- (not inside the mothership itself, nor the menus)
+        local wn = ""
+        pcall(function() wn = OK.getWorld():GetFullName() end)
+        if wn:find("Mothership", 1, true) or wn:find("Menu", 1, true) then return end
+        local mesh = StaticFindObject(MS)
+        if not valid(mesh) then pcall(function() LoadAsset(MS) end); mesh = StaticFindObject(MS) end
+        if not valid(mesh) then llog("mothership in the sky: its model isn't loaded (start from the main menu)") return end
+        local pc = OK.player1Controller()
+        local pawn = valid(pc) and OK.getPawn(pc)
+        local c0 = { X = 0, Y = 0, Z = 0 }
+        pcall(function() local l = pawn:K2_GetActorLocation(); c0 = { X = l.X, Y = l.Y, Z = l.Z } end)
+        local ang = math.rad(p[4])
+        local at = { X = c0.X + math.cos(ang) * p[1] * 100, Y = c0.Y + math.sin(ang) * p[1] * 100, Z = c0.Z + p[2] * 100 }
+        local cls = StaticFindObject("/Script/Engine.StaticMeshActor")
+        local a = nil
+        pcall(function() a = OK.getWorld():SpawnActor(cls, at, { Pitch = 0, Yaw = math.deg(ang) + 180, Roll = 0 }) end)
+        if not valid(a) then llog("mothership in the sky: couldn't be made") return end
+        local r = 1
+        pcall(function() r = mesh:GetBounds().SphereRadius end)
+        local sc = (p[3] * 100 / 2) / math.max(1, r)
+        pcall(function()
+            local c = a.StaticMeshComponent
+            c:SetMobility(2)
+            c:SetStaticMesh(mesh)
+            c:SetCollisionEnabled(0)
+            c:SetCastShadow(false)
+            -- (never culled for being far away)
+            c.LDMaxDrawDistance = 0
+            c.CachedMaxDrawDistance = 0
+            c.bNeverDistanceCull = true
+            a:SetActorScale3D({ X = sc, Y = sc, Z = sc })
+        end)
+        M.a = a
+        llog("mothership in the sky: %s (%.0f m off, %.0f m up, model radius %.0f cm, scale %.1f)", M.mode, p[1], p[2], r, sc)
+    end
+    add({ key = "w_mothership", page = 4, label = "The real mothership in the sky", options = { "Off", "High overhead", "Hovering close", "Over the horizon" },
+        get = function() return M.mode end,
+        set = function(v) M.mode = v; local ok, e = pcall(place); if not ok then llog("mothership in the sky failed: %s", tostring(e)) end end })
+    -- (a slow turn, like it's holding station)
+    OK.addTickJob("skyMothership", 0.1, function()
+        if not valid(M.a) then return end
+        pcall(function() local r = M.a:K2_GetActorRotation(); M.a:K2_SetActorRotation({ Pitch = 0, Yaw = r.Yaw + (CFG.SKY_MOTHERSHIP_TURN or 0.15), Roll = 0 }, false) end)
+    end)
+    OK.onWorldChange(function()
+        M.a = nil
+        if M.mode ~= "Off" then OK.later(6, "skyMothershipAgain", function() pcall(place) end) end
+    end)
+end)()

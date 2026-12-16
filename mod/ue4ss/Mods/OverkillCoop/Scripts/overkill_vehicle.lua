@@ -658,12 +658,37 @@ state.trainerExtras[#state.trainerExtras + 1] = { key = "w_nightlights", page = 
     get = function() return nightMode end,
     set = function(v) nightMode = v; pcall(state.nightLights, v == "With night" and nightAsked or nil, true); vlog("street lamps and headlights: %s", v) end }
 -- (cars and lamps that stream in later get the same)
-OK.addTickJob("nightLights", 4.0, function()
+-- (the game turns a car's lights back off by itself in daylight: they only blinked on. So
+-- lit cars near the players are checked often and put back on whenever the game switched
+-- them off)
+OK.addTickJob("nightLights", CFG.CAR_LIGHTS_CHECK or 0.25, function()
     if state.nightForced == nil then return end
+    local now = os.clock()
+    local full = now >= (state.carLightsFullAt or 0)
+    if full then state.carLightsFullAt = now + 4 end
+    local near = {}
+    for _, pc in ipairs({ OK.player1Controller(), state.p2 }) do
+        local pw = valid(pc) and OK.getPawn(pc)
+        local l = valid(pw) and locOf(pw)
+        if l then near[#near + 1] = l end
+    end
+    local R = (CFG.CAR_LIGHTS_NEAR or 8000) ^ 2
     for _, v in ipairs(FindAllOf("BFGBasicVehicle") or {}) do
         if valid(v) then
             local e = carLit[OK.keyOf(v)]
-            if not (e and e.on == state.nightForced) and not isDead(v) then pcall(carLights, v, state.nightForced) end
+            local close = false
+            local vl = locOf(v)
+            if vl then for _, l in ipairs(near) do if d2(vl, l) < R then close = true end end end
+            if not (e and e.on == state.nightForced) then
+                if full or close then if not isDead(v) then pcall(carLights, v, state.nightForced) end end
+            elseif close and state.nightForced == true then
+                local off = false
+                pcall(function() off = v.m_bCarLightsOn ~= true or not v.FrontLeftSpotLight:IsVisible() end)
+                if off and not isDead(v) then
+                    pcall(carLights, v, true)
+                    if not state.carLightsFightLogged then state.carLightsFightLogged = true; vlog("headlights: the game switched a car's lights off again - put back on (kept on from now)") end
+                end
+            end
         end
     end
     if state.nightForced and os.clock() >= (state.lampScanAt or 0) then state.lampScanAt = os.clock() + 20; pcall(lampsNight, true) end

@@ -7878,7 +7878,7 @@ end)()
                             state.ballCried = state.ballCried or {}
                             local ck = OK.keyOf(t)
                             -- (and one cry at a time across everyone: a chain of four made a wall of screams)
-                            if os.clock() - (state.ballCried[ck] or -100) > (CFG.BALL_LIGHTNING_CRY_GAP or 20) and os.clock() - (state.ballCryAny or -100) > (CFG.BALL_LIGHTNING_CRY_EVERY or 4) and CFG.BALL_LIGHTNING_CRY ~= false then
+                            if os.clock() - (state.ballCried[ck] or -100) > (CFG.BALL_LIGHTNING_CRY_GAP or 1e9) and os.clock() - (state.ballCryAny or -100) > (CFG.BALL_LIGHTNING_CRY_EVERY or 4) and CFG.BALL_LIGHTNING_CRY ~= false then
                                 state.ballCryAny = os.clock()
                                 state.ballCried[ck] = os.clock()
                                 pcall(playSound, VO, locOf(t), 1.0)
@@ -8403,6 +8403,12 @@ end)()
     numRow("t_chainbend", "TEST Mind chain: bend", "MIND_CHAIN_BEND", { "0 (straight)", "0.05", "0.15", "0.3", "0.5", "1.0 (game's own)" }, 0.15)
     numRow("t_chainspeed", "TEST Mind chain: wave speed", "MIND_CHAIN_SPEED", { "0.1", "0.2", "0.35", "0.5", "0.75", "1.0 (game's own)" }, 0.35)
     numRow("t_chainsecs", "TEST Mind chain: how long it stays", "MIND_LINK_SECONDS", { "1.5 s", "3 s", "5 s", "10 s" }, 1.5)
+    -- (the rings: thickness, bend and wave speed above work on them too; these are theirs alone)
+    numRow("t_ringcount", "TEST Mind rings: how many along the line", "MIND_RING_COUNT", { "3", "4", "6", "8", "12" }, 6)
+    numRow("t_ringsmall", "TEST Mind rings: size at his head", "MIND_RING_SMALL", { "0.05", "0.08", "0.12", "0.2", "0.3" }, 0.12)
+    numRow("t_ringbig", "TEST Mind rings: size at their end", "MIND_RING_BIG", { "0.2", "0.3", "0.45", "0.7", "1.0" }, 0.45)
+    numRow("t_ringlife", "TEST Mind rings: how long each lasts", "MIND_RING_LIFE", { "0.25 s", "0.45 s", "0.7 s", "1.0 s" }, 0.45)
+    numRow("t_ringgrow", "TEST Mind rings: how much each grows", "MIND_RING_GROW", { "0 (none)", "1", "2", "4" }, 2)
     testRow("t_chainend", "TEST Mind chain: lands on their", { "Head", "Neck", "Chest", "Pelvis" },
         function() return ({ head = "Head", neck_01 = "Neck", spine_03 = "Chest", pelvis = "Pelvis" })[CFG.MIND_CHAIN_END or "head"] or "Head" end,
         function(v) CFG.MIND_CHAIN_END = ({ Head = "head", Neck = "neck_01", Chest = "spine_03", Pelvis = "pelvis" })[v] or "head" end)
@@ -9268,8 +9274,17 @@ end)()
             if now < nextAt then return true end
             nextAt = now + (CFG.MIND_RING_GAP or 0.07)
             local a, b = nil, nil
-            pcall(function() a = pawn.Mesh:GetSocketLocation(FName("head")) end)
-            if not (a and type(a.X) == "number" and (a.X ~= 0 or a.Y ~= 0)) then a = locOf(pawn) end
+            local how = "head bone"
+            for _, bn in ipairs({ "head", "Head", "neck_01" }) do
+                if not a then pcall(function()
+                    local q = pawn.Mesh:GetSocketLocation(FName(bn))
+                    local base = locOf(pawn)
+                    -- (only a point up near his head counts: a missing bone gives his feet)
+                    if q and type(q.X) == "number" and base and q.Z > base.Z + 20 then a = q; how = bn .. " bone" end
+                end) end
+            end
+            if not a then local l = locOf(pawn); if l then a = { X = l.X, Y = l.Y, Z = l.Z + (CFG.MIND_RING_HEAD_UP or 70) }; how = "a guess above his middle" end end
+            if not state.ringFromLogged then state.ringFromLogged = true; local l = locOf(pawn); wlog("Mind rings: from %s (%.0f cm above his middle)", how, (a and l) and (a.Z - l.Z) or -1) end
             pcall(function() b = n.Mesh:GetSocketLocation(FName("head")) end)
             if not (b and type(b.X) == "number" and (b.X ~= 0 or b.Y ~= 0)) then b = locOf(n) end
             if not (a and b) then return true end
@@ -9588,6 +9603,31 @@ end)()
         if not at then return end
         local tpl = StaticFindObject(POO)
         local c = valid(tpl) and playFx(tpl, at, CFG.PROBE_POO_SCALE or 0.6) or nil
+        -- (the cutscene effect alone showed nothing falling: real droppings drop out of them,
+        -- small lumps of the cow-pat model that fall and land, gone after a few seconds)
+        local yaw = 0
+        pcall(function() yaw = math.rad(t:K2_GetActorRotation().Yaw) end)
+        for k = 1, CFG.PROBE_POO_LUMPS or 4 do
+            after((k - 1) * 0.18, function()
+                local m = StaticFindObject(string.format(PAT, (k % 8) + 1, (k % 8) + 1))
+                if not valid(m) then return end
+                local p = at
+                pcall(function() local v = mesh:GetSocketLocation(FName("pelvis")); if v and (v.X ~= 0 or v.Y ~= 0) then p = { X = v.X, Y = v.Y, Z = v.Z } end end)
+                local lump = spawnMeshActor({ X = p.X - math.cos(yaw) * 18, Y = p.Y - math.sin(yaw) * 18, Z = p.Z - 10 }, m)
+                if not lump then return end
+                pcall(function()
+                    local cc = lump.StaticMeshComponent
+                    cc:SetMobility(2)
+                    local sc = CFG.PROBE_POO_LUMP_SIZE or 0.09
+                    lump:SetActorScale3D({ X = sc, Y = sc, Z = sc })
+                    cc:SetCollisionProfileName(FName("PhysicsActor"), true)
+                    cc:SetCollisionEnabled(3)
+                    cc:SetSimulatePhysics(true)
+                    cc:SetPhysicsLinearVelocity({ X = -math.cos(yaw) * 60, Y = -math.sin(yaw) * 60, Z = -50 }, false, FName("None"))
+                end)
+                after(CFG.PROBE_POO_LUMP_SECONDS or 6, function() if valid(lump) then pcall(function() lump:K2_DestroyActor() end) end end)
+            end)
+        end
         after(CFG.PROBE_POO_PAT_AFTER or 1.2, function()
             local l = valid(t) and locOf(t) or at
             if not l then return end
@@ -9607,6 +9647,9 @@ end)()
             if a then
                 pcall(function() a.StaticMeshComponent:SetCollisionEnabled(0) end)
                 pcall(function() a:K2_SetActorRotation({ Pitch = 0, Yaw = math.random() * 360, Roll = 0 }, false) end)
+                -- (a quarter the size of a cow's)
+                local ps = CFG.PROBE_POO_PAT_SIZE or 0.25
+                pcall(function() a:SetActorScale3D({ X = ps, Y = ps, Z = ps }) end)
                 local fl = StaticFindObject(FLIES)
                 if valid(fl) then playFx(fl, { X = l.X - 25, Y = l.Y, Z = gz + 20 }, 1.0) end
                 pats[#pats + 1] = a

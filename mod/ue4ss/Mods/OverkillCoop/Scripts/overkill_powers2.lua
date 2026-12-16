@@ -1392,11 +1392,22 @@ end)
         sDone = "/Game/Audio/Cues/Ability/s_ability_ufo_brainextract_done_cue.s_ability_ufo_brainextract_done_cue",
         fxRip = "/Game/VFX/PFX/Gameplay/MentalAbilities/BrainExtract/PFX_BrainExtract_ripple_chargeUp.PFX_BrainExtract_ripple_chargeUp",
         fxPop = "/Game/VFX/PFX/Gameplay/MentalAbilities/BrainExtract/PFX_BrainExtractPSI_Explode.PFX_BrainExtractPSI_Explode",
+        -- the game's own Furon Probe (the collectible: a chrome ball with a green eye on
+        -- tentacles - the drawing's probe) and its idle animation
+        probe = "/Game/Meshes/Items/probe_skeletal_mesh.probe_skeletal_mesh",
+        probeAnim = "/Game/Animation/items/probe/probe_stand_shake.probe_stand_shake",
+        probeAnim2 = "/Game/Animation/items/probe/probe_stand.probe_stand",
     }
     if state.bankAdd then for _, p in pairs(A) do pcall(state.bankAdd, p) end end
     local function wx() return state.wx or {} end
     local function obj(p) local o = StaticFindObject(p); if not valid(o) then pcall(function() LoadAsset(p) end); o = StaticFindObject(p) end; return valid(o) and o or nil end
-    local function sound(p, at) if state.playSound then pcall(state.playSound, p, at, CFG.BRAIN_DRONE_VOLUME or 0.8) end end
+    local function sound(p, at)
+        if not state.playSound then return end
+        local ok, c = pcall(state.playSound, p, at, CFG.BRAIN_DRONE_VOLUME or 0.8)
+        -- (the start cue loops by itself: it went on for ever. Every sound is stopped after a
+        -- moment)
+        if ok and c then OK.later(CFG.BRAIN_DRONE_SOUND_SECONDS or 1.6, "bdSnd" .. tostring(os.clock()), function() pcall(function() c:Stop() end) end) end
+    end
     local function fx(p, at, s) if state.playFx then local ok, c = pcall(state.playFx, p, at, s or 1); return ok and c or nil end end
     local function d3(a, b) local x, y, z = a.X - b.X, a.Y - b.Y, a.Z - b.Z; return math.sqrt(x * x + y * y + z * z) end
     local function headOf(n)
@@ -1428,7 +1439,30 @@ end)
     -- (built like the brain-probe drawing: a chrome ball with a big green lens at the front,
     -- a coiled tail of shrinking rings trailing behind it, thin tentacles hanging under it that
     -- reach down and grip a head while it rips)
-    local SZ = function() return CFG.BRAIN_DRONE_SIZE or 0.38 end
+    local SZ = function() return CFG.BRAIN_DRONE_SIZE or 0.095 end
+    -- the ground under a spot (it floats just above it)
+    local function groundZ(x, y, z, ignore)
+        local gz = nil
+        pcall(function()
+            local ks = StaticFindObject("/Script/Engine.Default__KismetSystemLibrary")
+            local hit = {}
+            if ks:LineTraceSingle(OK.getWorld(), { X = x, Y = y, Z = z + 150 }, { X = x, Y = y, Z = z - 1500 }, 0, false, ignore or {}, 0, hit, true, { R = 0, G = 0, B = 0, A = 0 }, { R = 0, G = 0, B = 0, A = 0 }, 0) then
+                local p = hit.ImpactPoint or hit.Location
+                if p and type(p.Z) == "number" then gz = p.Z end
+            end
+        end)
+        return gz
+    end
+    local function low(d, p)
+        -- (a spot moved down to just above the ground, checked a few times a second)
+        local now = os.clock()
+        if not d.gAt or now >= d.gAt or math.abs((d.gX or 0) - p.X) + math.abs((d.gY or 0) - p.Y) > 300 then
+            d.gAt, d.gX, d.gY = now + 0.15, p.X, p.Y
+            d.gz = groundZ(p.X, p.Y, p.Z, { d.pawn }) or d.gz
+        end
+        if not d.gz then return p end
+        return { X = p.X, Y = p.Y, Z = d.gz + (CFG.BRAIN_DRONE_HOVER or 35) }
+    end
     local function place(d)
         local now = os.clock()
         local bob = math.sin(now * 7 + d.i) * 8
@@ -1445,6 +1479,11 @@ end)
         d.prev = p
         local r = 50 * SZ()                       -- (the ball's radius in cm)
         local D = d.dir
+        if valid(d.probe) then
+            pcall(function() d.probe:K2_SetActorLocationAndRotation({ X = p.X, Y = p.Y, Z = p.Z - (d.probeLift or 0) }, { Pitch = 0, Yaw = math.deg(math.atan(D.Y, D.X)) + (CFG.BRAIN_DRONE_YAW or 0), Roll = 0 }, false, {}, true) end)
+            if valid(d.brain) then pcall(function() d.brain:K2_SetActorLocation({ X = p.X, Y = p.Y, Z = p.Z + (d.probeH or 30) * 0.6 }, false, {}, true) end) end
+            return
+        end
         if valid(d.body) then pcall(function() d.body:K2_SetActorLocation(p, false, {}, true) end) end
         if valid(d.eye) then pcall(function() d.eye:K2_SetActorLocation({ X = p.X + D.X * r * 0.8, Y = p.Y + D.Y * r * 0.8, Z = p.Z + D.Z * r * 0.8 }, false, {}, true) end) end
         if valid(d.ring) then pcall(function()
@@ -1486,7 +1525,7 @@ end)
     end
     local function scale(a, s) if valid(a) then pcall(function() a:SetActorScale3D({ X = s, Y = s, Z = s }) end) end end
     local function gone(d)
-        for _, a in ipairs({ d.body, d.eye, d.ring, d.brain }) do if valid(a) then pcall(function() a:K2_DestroyActor() end) end end
+        for _, a in ipairs({ d.body, d.eye, d.ring, d.brain, d.probe }) do if valid(a) then pcall(function() a:K2_DestroyActor() end) end end
         for _, a in ipairs(d.tail or {}) do if valid(a) then pcall(function() a:K2_DestroyActor() end) end end
         for _, a in ipairs(d.tent or {}) do if valid(a) then pcall(function() a:K2_DestroyActor() end) end end
         BD.drones[d.i] = nil
@@ -1505,6 +1544,38 @@ end)
         local at = packAt(pawn)
         if not at then return false end
         d = { i = i, pc = pc, pawn = pawn, p = p, at = at, mode = "out", t0 = os.clock(), count = 0, claimed = {}, idleSince = nil, lastT = os.clock() }
+        -- the game's own Furon Probe model, playing its idle shake, if it's loaded
+        pcall(function()
+            local sk = obj(A.probe)
+            local cls = StaticFindObject("/Script/Engine.SkeletalMeshActor")
+            if not (sk and valid(cls)) then return end
+            local a = OK.getWorld():SpawnActor(cls, at, { Pitch = 0, Yaw = 0, Roll = 0 })
+            if not valid(a) then return end
+            local c = a.SkeletalMeshComponent
+            c:SetSkeletalMesh(sk, true)
+            c:SetCollisionEnabled(0)
+            -- (sized from its own bounds: CFG.BRAIN_DRONE_HEIGHT cm tall)
+            local h = 100
+            pcall(function() local b = sk:GetBounds(); h = math.max(1, b.BoxExtent.Z * 2); d.probeBase = b.Origin.Z - b.BoxExtent.Z end)
+            local sc = (CFG.BRAIN_DRONE_HEIGHT or 30) / h
+            a:SetActorScale3D({ X = sc, Y = sc, Z = sc })
+            d.probeH = h * sc
+            d.probeScale = sc
+            d.probeLift = 0
+            local an = obj(A.probeAnim) or obj(A.probeAnim2)
+            if an then pcall(function() c:PlayAnimation(an, true) end) end
+            d.probe = a
+            plog("Brain Drain: the game's Furon Probe model (%.0f cm tall model, scale %.2f, animation %s)", h, sc, an and "on" or "none")
+        end)
+        if d.probe then
+            d.eye = nil
+            BD.drones[i] = d
+            sound(A.sStart, at)
+            fx(A.fxPop, at, 0.3)
+            plog("P%d Brain Drain: drone out of the jetpack (concentration %.0f%%)", i, (p.pool or 0) * 100)
+            return true
+        end
+        -- (not loaded: one built from shapes)
         -- the body: a ball of the saucer's metal, a glowing green lens in a metal collar, a
         -- coiled tail, four tentacles
         local metal = legMetal()
@@ -1516,7 +1587,7 @@ end)
         d.tail, d.tent = {}, {}
         for k = 1, CFG.BRAIN_DRONE_TAIL or 7 do local a = piece(CYL, metal); if a then d.tail[#d.tail + 1] = a end end
         for k = 1, CFG.BRAIN_DRONE_TENTACLES or 4 do local a = piece(CYL, metal); if a then d.tent[#d.tent + 1] = a end end
-        if not d.body then plog("P%d Brain Drain: the drone couldn't be made", i) return false end
+        if not d.body and not d.probe then plog("P%d Brain Drain: the drone couldn't be made", i) return false end
         BD.drones[i] = d
         sound(A.sStart, at)
         fx(A.fxPop, at, 0.5)
@@ -1538,10 +1609,10 @@ end)
                 local full = (d.p.pool or 0) >= 0.999
                 if d.mode == "out" then
                     -- (pops up out of the pack first)
-                    flyTo(d, { X = pack.X, Y = pack.Y, Z = pack.Z + 160 }, 600, dt)
+                    flyTo(d, low(d, { X = pack.X, Y = pack.Y, Z = pack.Z }), 600, dt)
                     if now - d.t0 > 0.35 then d.mode = "seek" end
                 elseif d.mode == "seek" and full and not d.target then
-                    flyTo(d, { X = pack.X - (pack.X - (locOf(d.pawn) or pack).X) * 0.0, Y = pack.Y, Z = pack.Z + 120 }, 1200, dt)
+                    flyTo(d, low(d, { X = pack.X, Y = pack.Y, Z = pack.Z }), 1200, dt)
                 elseif d.mode == "seek" then
                     if not (d.target and valid(d.target)) or (state.deadChar and state.deadChar(d.target)) then
                         d.target = nil
@@ -1561,8 +1632,9 @@ end)
                     if d.target then
                         local h = headOf(d.target)
                         if h then
-                            local to = { X = h.X, Y = h.Y, Z = h.Z + 45 }
-                            if flyTo(d, to, CFG.BRAIN_DRONE_SPEED or 1800, dt) < 40 then
+                            local flat = math.sqrt((h.X - d.at.X) ^ 2 + (h.Y - d.at.Y) ^ 2)
+                            local to = flat > 150 and low(d, { X = h.X, Y = h.Y, Z = h.Z }) or { X = h.X, Y = h.Y, Z = h.Z + 25 }
+                            if flyTo(d, to, CFG.BRAIN_DRONE_SPEED or 1800, dt) < 40 and flat <= 150 then
                                 d.mode, d.ripT = "rip", now
                                 sound(A.sStart, h)
                                 d.ripFx = fx(A.fxRip, h, 0.6)
@@ -1571,12 +1643,12 @@ end)
                     else
                         -- nobody near: it waits by his shoulder
                         if not d.idleSince then d.idleSince = now; plog("P%d Brain Drain: nobody near - waiting by his shoulder", i) end
-                        flyTo(d, { X = pack.X, Y = pack.Y, Z = pack.Z + 120 }, 1200, dt)
+                        flyTo(d, low(d, { X = pack.X, Y = pack.Y, Z = pack.Z }), 1200, dt)
                     end
                 elseif d.mode == "rip" then
                     local n = d.target
                     local h = valid(n) and headOf(n)
-                    if h then d.at = { X = h.X, Y = h.Y, Z = h.Z + 40 + math.sin((now - d.ripT) * 30) * 6 } end
+                    if h then d.at = { X = h.X, Y = h.Y, Z = h.Z + 20 + math.sin((now - d.ripT) * 30) * 4 } end
                     if now - d.ripT > (CFG.BRAIN_DRONE_RIP or 1.1) then
                         -- the game's own brain-extract death; a plain kill if that isn't taken
                         -- (the game's brain-extract death made them vanish: a plain kill unless asked)
@@ -1588,11 +1660,11 @@ end)
                         if h then fx(A.fxPop, h, 0.6) end
                         if not BD.loggedRip then BD.loggedRip = true; plog("Brain Drain: brain ripped (brain-extract damage %s, dead before %s)", dt_ and "found" or "not loaded", tostring(before)) end
                         if valid(d.ripFx) then pcall(function() d.ripFx:DeactivateSystem() end) end
-                        d.brain = sphere(d.at, CFG.BRAIN_DRONE_BRAIN_SIZE or 0.13, { R = 1.0, G = 0.55, B = 0.65, op = 0.95, glow = 12, lines = 0.2 })
+                        d.brain = sphere(d.at, CFG.BRAIN_DRONE_BRAIN_SIZE or 0.06, { R = 1.0, G = 0.55, B = 0.65, op = 0.95, glow = 12, lines = 0.2 })
                         d.mode, d.target = "carry", nil
                     end
                 elseif d.mode == "carry" then
-                    if flyTo(d, { X = pack.X, Y = pack.Y, Z = pack.Z + 60 }, CFG.BRAIN_DRONE_SPEED or 1800, dt) < 70 then
+                    if flyTo(d, low(d, { X = pack.X, Y = pack.Y, Z = pack.Z }), CFG.BRAIN_DRONE_SPEED or 1800, dt) < 70 then
                         local gain = CFG.BRAIN_DRONE_GAIN or 0.25
                         d.p.pool = math.min(1, (d.p.pool or 0) + gain)
                         d.count = d.count + 1
@@ -1613,6 +1685,7 @@ end)
                     local left = flyTo(d, pack, 1600, dt)
                     if left < 50 then
                         d.shrink = (d.shrink or 1) - dt * 4
+                        if valid(d.probe) and d.probeScale then local s0 = d.probeScale * math.max(0.05, d.shrink); pcall(function() d.probe:SetActorScale3D({ X = s0, Y = s0, Z = s0 }) end) end
                         scale(d.body, SZ() * math.max(0.05, d.shrink))
                         scale(d.eye, SZ() * 0.5 * math.max(0.05, d.shrink))
                         for _, a in ipairs(d.tail or {}) do if valid(a) then pcall(function() a:SetActorHiddenInGame(true) end) end end
