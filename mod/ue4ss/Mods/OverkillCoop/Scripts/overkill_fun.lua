@@ -3894,3 +3894,236 @@ state.hideBossBarIfNone = function()
     end
     if hidden > 0 then flog("No boss left: the boss health bar put away (%d)", hidden) end
 end
+
+------------------------------------------------------------------------------------------
+-- AREA 42 JETS (Combat page): the parked planes from Area 42 take off as an enemy. Two jets
+-- circle in, line up on a player and make strafing runs with their guns - pull up, come round,
+-- again. Turned on by the wanted level, the saucer or always (for testing). They're people as
+-- far as the game is concerned (a character with a plane's body), so they can be shot down:
+-- then they dive and blow up. Their landing gear is folded away (hidden) in the air.
+------------------------------------------------------------------------------------------
+;(function()
+    local CLS = "/Game/Blueprints/Character/Objects/BP_PlaneCharacter.BP_PlaneCharacter_C"
+    local GUN = "/Game/Blueprints/Projectiles/BP_ProjectileBullet_ArmquistMachineGun.BP_ProjectileBullet_ArmquistMachineGun_C"
+    local MISSILE = "/Game/Blueprints/Projectiles/BP_Projectile_HomingMissile.BP_Projectile_HomingMissile_C"
+    local ENGINE = "/Game/Audio/Waves/Boss_VTS/Roboprez/Roboprez_SFX_Projectile_SAM_Jet_Loop.Roboprez_SFX_Projectile_SAM_Jet_Loop"
+    if state.bankAdd then for _, p in ipairs({ CLS, GUN, MISSILE, ENGINE }) do pcall(state.bankAdd, p) end end
+    local J = { mode = "Off", jets = {}, logged = false }
+    local MODES = { "Off", "Wanted level 3 and up", "Saucer only", "Wanted 3+ or the saucer", "Always (test)" }
+    add({ key = "c_jets", page = P_COMBAT, label = "Area 42 jets: strafing runs", options = MODES,
+        get = function() return J.mode end, set = function(v) J.mode = v; flog("Area 42 jets: %s", v) end })
+    local function obj(p) local o = StaticFindObject(p); if not valid(o) then pcall(function() LoadAsset(p) end); o = StaticFindObject(p) end; return valid(o) and o or nil end
+    local function players()
+        local out = {}
+        for _, c in ipairs(wx().controllers and wx().controllers() or {}) do
+            local pw = nil
+            pcall(function() pw = c.pc.Pawn end)
+            if valid(pw) then out[#out + 1] = { pc = c.pc, pawn = pw, slot = c.slot } end
+        end
+        return out
+    end
+    local function wanted()
+        local lv = 0
+        pcall(function() lv = FindFirstOf("GameStateBase"):GetAlertSystemManager():GetCurrentResponseLevelIndex() end)
+        return lv or 0
+    end
+    local function anyInSaucer()
+        for _, p in ipairs(players()) do if state.wheelInSaucer and state.wheelInSaucer(p.pawn) then return true, p end end
+        return false
+    end
+    local function wantJets()
+        if J.mode == "Off" or not state.inLiveMap then return false end
+        if J.mode == "Always (test)" then return true end
+        local w3, sc = wanted() >= 3, anyInSaucer()
+        if J.mode == "Wanted level 3 and up" then return w3 end
+        if J.mode == "Saucer only" then return sc end
+        return w3 or sc
+    end
+    local function ground(x, y, z)
+        local gz = nil
+        pcall(function()
+            local hit = {}
+            if StaticFindObject("/Script/Engine.Default__KismetSystemLibrary"):LineTraceSingle(OK.getWorld(), { X = x, Y = y, Z = z + 20000 }, { X = x, Y = y, Z = z - 20000 }, 0, false, {}, 0, hit, true,
+                { R = 0, G = 0, B = 0, A = 0 }, { R = 0, G = 0, B = 0, A = 0 }, 0) then
+                local p = hit.ImpactPoint or hit.Location
+                if p and type(p.Z) == "number" then gz = p.Z end
+            end
+        end)
+        return gz
+    end
+    -- the landing gear: any bone named like a wheel or the gear, hidden (and logged once)
+    local function foldGear(a)
+        local mesh = nil
+        pcall(function() mesh = a.Mesh end)
+        if not valid(mesh) then return 0 end
+        local names, hidden = {}, 0
+        pcall(function()
+            local n = mesh:GetNumBones()
+            for b = 0, n - 1 do
+                local bn = mesh:GetBoneName(b):ToString()
+                names[#names + 1] = bn
+                local lo = bn:lower()
+                if lo:find("wheel", 1, true) or lo:find("gear", 1, true) or lo:find("tire", 1, true) or lo:find("tyre", 1, true) or lo:find("strut", 1, true) then
+                    mesh:HideBoneByName(FName(bn), 0)
+                    hidden = hidden + 1
+                end
+            end
+        end)
+        if not J.bonesLogged then
+            J.bonesLogged = true
+            flog("Area 42 jet: %d bones (%s), %d landing gear bones hidden", #names, table.concat(names, ", "):sub(1, 900), hidden)
+        end
+        return hidden
+    end
+    local function spawnJet(target, k)
+        local cls = obj(CLS)
+        if not cls then
+            if not J.noCls then J.noCls = true; flog("Area 42 jets: the plane isn't loaded (start from the main menu once Area 42 has been visited)") end
+            return nil
+        end
+        local tl = locOf(target.pawn)
+        if not tl then return nil end
+        local an = math.random() * math.pi * 2
+        local far = CFG.JET_SPAWN_DIST or 250000
+        local at = { X = tl.X + math.cos(an) * far, Y = tl.Y + math.sin(an) * far, Z = tl.Z + (CFG.JET_CRUISE or 9000) + k * 600 }
+        local a = nil
+        pcall(function() a = OK.getWorld():SpawnActor(cls, at, { Pitch = 0, Yaw = math.deg(an) + 180, Roll = 0 }) end)
+        if not valid(a) then return nil end
+        pcall(function() a:DetachFromControllerPendingDestroy() end)
+        pcall(function() a.CharacterMovement:DisableMovement() end)
+        pcall(function() a.CharacterMovement.GravityScale = 0 end)
+        local sc = CFG.JET_SCALE or 1.0
+        if sc ~= 1 then pcall(function() a:SetActorScale3D({ X = sc, Y = sc, Z = sc }) end) end
+        local hid = foldGear(a)
+        -- its engine: a jet roar riding on it
+        local snd = nil
+        pcall(function()
+            local w = obj(ENGINE)
+            if w then snd = StaticFindObject("/Script/Engine.Default__GameplayStatics"):SpawnSoundAttached(w, a:K2_GetRootComponent(), FName("None"), { X = 0, Y = 0, Z = 0 }, { Pitch = 0, Yaw = 0, Roll = 0 }, 0, false, CFG.JET_VOLUME or 1.6, 0.8, 0, nil, nil, false) end
+        end)
+        local jet = { a = a, at = at, yaw = math.deg(an) + 180, pitch = 0, roll = 0, speed = CFG.JET_SPEED or 6500, mode = "approach", target = target,
+            fireAt = 0, t0 = os.clock(), modeAt = os.clock(), snd = snd, k = k, gearHidden = hid }
+        flog("Area 42 jet %d took off (%.0f m out)%s", k, far / 100, hid > 0 and "" or " - no landing gear bones found to fold")
+        return jet
+    end
+    local function remove(jet)
+        if valid(jet.snd) then pcall(function() jet.snd:Stop() end) end
+        if valid(jet.a) then pcall(function() jet.a:K2_DestroyActor() end) end
+    end
+    local function steer(jet, want, dt, turnRate)
+        local diff = ((want - jet.yaw + 540) % 360) - 180
+        local step = math.max(-turnRate * dt, math.min(turnRate * dt, diff))
+        jet.yaw = jet.yaw + step
+        -- (banks into the turn)
+        local wantRoll = math.max(-70, math.min(70, -diff * 1.2))
+        jet.roll = jet.roll + (wantRoll - jet.roll) * math.min(1, dt * 3)
+    end
+    local function fly(jet, dt, gz, wantAlt)
+        local wantZ = gz + wantAlt
+        local dz = wantZ - jet.at.Z
+        local climb = math.max(-2500, math.min(2500, dz * 1.2))
+        jet.pitch = jet.pitch + (math.deg(math.atan(climb, jet.speed)) - jet.pitch) * math.min(1, dt * 2.5)
+        local y = math.rad(jet.yaw)
+        jet.at = { X = jet.at.X + math.cos(y) * jet.speed * dt, Y = jet.at.Y + math.sin(y) * jet.speed * dt, Z = jet.at.Z + climb * dt }
+        pcall(function()
+            jet.a:K2_SetActorLocationAndRotation(jet.at, { Pitch = jet.pitch, Yaw = jet.yaw + (CFG.JET_YAW_OFFSET or 0), Roll = jet.roll }, false, {}, true)
+        end)
+    end
+    OK.addTickJob("area42Jets", 0.0, function()
+        local now = os.clock()
+        local want = wantJets()
+        -- how many: two (or a number set in the config)
+        local nWant = want and (CFG.JET_COUNT or 2) or 0
+        local ps = players()
+        if #ps == 0 then return end
+        -- take off / leave
+        local alive = 0
+        for _, jet in ipairs(J.jets) do if valid(jet.a) and jet.mode ~= "leave" then alive = alive + 1 end end
+        if alive < nWant and now >= (J.nextSpawn or 0) then
+            J.nextSpawn = now + (CFG.JET_SPAWN_GAP or 6)
+            local target = ps[math.random(#ps)]
+            local _, sp = anyInSaucer()
+            if sp and J.mode ~= "Wanted level 3 and up" then target = sp end
+            local jet = spawnJet(target, #J.jets + 1)
+            if jet then J.jets[#J.jets + 1] = jet end
+        end
+        if not want then for _, jet in ipairs(J.jets) do if jet.mode ~= "leave" and jet.mode ~= "down" then jet.mode, jet.modeAt = "leave", now end end end
+        for k = #J.jets, 1, -1 do
+            local jet = J.jets[k]
+            local dt = math.min(0.05, now - (jet.last or now))
+            jet.last = now
+            if not valid(jet.a) then table.remove(J.jets, k)
+            else
+                -- shot down: a burning dive into the ground
+                if jet.mode ~= "down" and state.deadChar and state.deadChar(jet.a) then
+                    jet.mode, jet.modeAt = "down", now
+                    flog("Area 42 jet %d shot down!", jet.k)
+                end
+                local tl = valid(jet.target.pawn) and locOf(jet.target.pawn) or nil
+                if not tl then jet.target = ps[1]; tl = locOf(ps[1].pawn) end
+                local gz = ground(jet.at.X, jet.at.Y, jet.at.Z) or (tl and tl.Z - 100) or jet.at.Z - 9000
+                local dx, dy = tl.X - jet.at.X, tl.Y - jet.at.Y
+                local hd = math.sqrt(dx * dx + dy * dy)
+                local toT = math.deg(math.atan(dy, dx))
+                local off = math.abs(((toT - jet.yaw + 540) % 360) - 180)
+                if jet.mode == "approach" then
+                    -- come round on to the target, high, then dive into the run
+                    steer(jet, toT, dt, CFG.JET_TURN or 40)
+                    fly(jet, dt, gz, CFG.JET_CRUISE or 9000)
+                    if hd < (CFG.JET_RUN_START or 220000) and off < 12 then jet.mode, jet.modeAt = "run", now; flog("Area 42 jet %d: strafing run", jet.k) end
+                elseif jet.mode == "run" then
+                    steer(jet, toT, dt, (hd > 30000) and 18 or 0)
+                    fly(jet, dt, gz, CFG.JET_RUN_ALT or 2200)
+                    -- guns: a line of rounds walking in on the target
+                    local inRange = hd < (CFG.JET_GUN_RANGE or 90000) and off < 25
+                    if inRange and now >= jet.fireAt and state.fireProjectile then
+                        jet.fireAt = now + (CFG.JET_FIRE_EVERY or 0.07)
+                        local cls = obj(GUN)
+                        if cls then
+                            local y, p = math.rad(jet.yaw), math.rad(jet.pitch)
+                            local nose = { X = jet.at.X + math.cos(y) * 900, Y = jet.at.Y + math.sin(y) * 900, Z = jet.at.Z - 120 }
+                            local spread = CFG.JET_SPREAD or 600
+                            -- (aimed a little short and walking forward: the rounds stitch a line through him)
+                            local lead = math.max(0, hd - 1500) * 0.15
+                            local aimAt = { X = tl.X - math.cos(y) * lead + (math.random() - 0.5) * spread, Y = tl.Y - math.sin(y) * lead + (math.random() - 0.5) * spread, Z = tl.Z - 40 }
+                            pcall(state.fireProjectile, cls, nose, aimAt, jet.a, CFG.JET_BULLET_SPEED or 40000, 0)
+                        end
+                    end
+                    -- the saucer: a missile now and then
+                    if state.wheelInSaucer and state.wheelInSaucer(jet.target.pawn) and inRange and now >= (jet.missileAt or 0) and state.fireProjectile then
+                        jet.missileAt = now + (CFG.JET_MISSILE_EVERY or 3)
+                        local cls = obj(MISSILE)
+                        if cls then pcall(state.fireProjectile, cls, { X = jet.at.X, Y = jet.at.Y, Z = jet.at.Z - 200 }, tl, jet.a, 6000, 0) end
+                    end
+                    -- past him: pull up and go round again
+                    if hd < (CFG.JET_PASS or 4000) or (off > 100 and hd < 30000) then jet.mode, jet.modeAt = "pull", now end
+                elseif jet.mode == "pull" then
+                    fly(jet, dt, gz, CFG.JET_CRUISE or 9000)
+                    steer(jet, jet.yaw + (jet.k % 2 == 0 and 1 or -1) * 30, dt, 25)
+                    if now - jet.modeAt > (CFG.JET_PULL_SECONDS or 7) then jet.mode, jet.modeAt = "approach", now end
+                elseif jet.mode == "leave" then
+                    fly(jet, dt, gz, 20000)
+                    if now - jet.modeAt > 12 then remove(jet); table.remove(J.jets, k) end
+                elseif jet.mode == "down" then
+                    jet.pitch = math.max(-55, jet.pitch - dt * 25)
+                    jet.roll = jet.roll + dt * 160
+                    local y = math.rad(jet.yaw)
+                    local p = math.rad(jet.pitch)
+                    jet.at = { X = jet.at.X + math.cos(y) * jet.speed * dt * math.cos(p), Y = jet.at.Y + math.sin(y) * jet.speed * dt * math.cos(p), Z = jet.at.Z + math.sin(p) * jet.speed * dt }
+                    pcall(function() jet.a:K2_SetActorLocationAndRotation(jet.at, { Pitch = jet.pitch, Yaw = jet.yaw + (CFG.JET_YAW_OFFSET or 0), Roll = jet.roll }, false, {}, true) end)
+                    if now >= (jet.smokeAt or 0) and wx().playFx then
+                        jet.smokeAt = now + 0.15
+                        pcall(wx().playFx, "/Game/VFX/PFX/Gameplay/Weapons/Mech/PFX_ArmquistRemainingFlames.PFX_ArmquistRemainingFlames", jet.at, 2.0)
+                    end
+                    if jet.at.Z <= gz + 150 or now - jet.modeAt > 12 then
+                        if wx().gameExplosion then pcall(wx().gameExplosion, { X = jet.at.X, Y = jet.at.Y, Z = gz + 100 }, jet.target.pawn) end
+                        if wx().playFx then pcall(wx().playFx, "/Game/VFX/PFX/Gameplay/MentalAbilities/BrainExtract/PFX_BrainExtractPSI_Explode.PFX_BrainExtractPSI_Explode", { X = jet.at.X, Y = jet.at.Y, Z = gz + 100 }, 6) end
+                        flog("Area 42 jet %d crashed", jet.k)
+                        remove(jet); table.remove(J.jets, k)
+                    end
+                end
+            end
+        end
+    end)
+    OK.onWorldChange(function() J.jets = {}; J.nextSpawn = nil end)
+end)()
