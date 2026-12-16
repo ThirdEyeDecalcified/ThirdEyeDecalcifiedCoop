@@ -3914,11 +3914,12 @@ end
         get = function() return J.mode end, set = function(v) J.mode = v; flog("Area 42 jets: %s", v) end })
     -- (for testing: two jets sent straight at Player 1, whatever the wanted level)
     J.force = "Off"
-    add({ key = "c_jetsnow", page = P_COMBAT, label = "Area 42 jets: send two at me now (test)", options = { "Off", "Send them" },
+    add({ key = "c_jetsnow", page = P_COMBAT, label = "Area 42 jets: send two at me now (test)", options = { "Off", "Send them", "One circling right above me" },
         get = function() return J.force end,
         set = function(v)
             J.force = v
             if v == "Send them" then J.nextSpawn = 0 end
+            if v == "One circling right above me" then J.showNow = true end
             flog("Area 42 jets test: %s (plane %s)", v, valid(StaticFindObject(CLS)) and "loaded" or "NOT loaded yet")
         end })
     local function obj(p) local o = StaticFindObject(p); if not valid(o) then pcall(function() LoadAsset(p) end); o = StaticFindObject(p) end; return valid(o) and o or nil end
@@ -3946,7 +3947,7 @@ end
     end
     local function wantJets()
         if not state.inLiveMap then return false end
-        if J.force == "Send them" then return true end
+        if J.force == "Send them" or J.force == "One circling right above me" then return true end
         if J.mode == "Off" then return false end
         if J.mode == "Always (test)" then return true end
         local w3, sc = wanted() >= 3, anyInSaucer()
@@ -3990,7 +3991,7 @@ end
         end
         return hidden
     end
-    local function spawnJet(target, k)
+    local function spawnJet(target, k, above)
         local cls = obj(CLS)
         if not cls then
             if not J.noCls then J.noCls = true; flog("Area 42 jets: the plane isn't loaded (start from the main menu once Area 42 has been visited)") end
@@ -4001,6 +4002,7 @@ end
         local an = math.random() * math.pi * 2
         local far = CFG.JET_SPAWN_DIST or 250000
         local at = { X = tl.X + math.cos(an) * far, Y = tl.Y + math.sin(an) * far, Z = tl.Z + (CFG.JET_CRUISE or 9000) + k * 600 }
+        if above then at = { X = tl.X + (CFG.JET_SHOW_RADIUS or 2500), Y = tl.Y, Z = tl.Z + (CFG.JET_SHOW_UP or 2500) }; an = 0 end
         local a = nil
         local okS, errS = pcall(function() a = OK.getWorld():SpawnActor(cls, at, { Pitch = 0, Yaw = math.deg(an) + 180, Roll = 0 }) end)
         if not valid(a) then
@@ -4055,9 +4057,11 @@ end
         local body = nil
         if not hasModel then
             pcall(function()
-                local MEMS = "overkill_jet_static.txt"
+                -- (last time "ava" matched Military_Caravan: the jet flew as a caravan. The game's
+                -- own jet model is asked for by name first; the remembered pick is a new file)
+                local MEMS = "overkill_jet_static2.txt"
                 local sm = nil
-                if CFG.JET_STATIC_MODEL then sm = obj(CFG.JET_STATIC_MODEL) end
+                sm = obj(CFG.JET_STATIC_MODEL or "/Game/Meshes/Vehicles/Military_Jet.Military_Jet")
                 if not sm then
                     local path = nil
                     pcall(function() local fh = io.open(MEMS, "r"); if fh then path = (fh:read("*l") or ""):gsub("%s+$", ""); fh:close() end end)
@@ -4066,11 +4070,11 @@ end
                 if not sm and not J.staticScanned then
                     J.staticScanned = true
                     local cands, names = {}, {}
-                    local WANT = { "fighter", "f84", "f_84", "f-84", "thunderjet", "meteor", "ava", "jet", "aircraft", "airplane", "plane", "b29", "b_29", "bomber" }
+                    local WANT = { "military_jet", "fighter", "f84", "thunderjet", "meteor", "jet", "aircraft", "airplane", "b29", "bomber" }
                     for _, x in ipairs(FindAllOf("StaticMesh") or {}) do
                         local nm = (OK.nameOf(x) or "")
                         local lo = nm:lower()
-                        if not (lo:find("jetpack", 1, true) or lo:find("jepack", 1, true) or lo:find("plane_1m", 1, true) or lo:find("water", 1, true) or lo:find("sm_plane_", 1, true) or lo:find("plane_12x2", 1, true) or lo:find("oob_", 1, true) or lo:find("planet", 1, true)) then
+                        if not (lo:find("jetpack", 1, true) or lo:find("jepack", 1, true) or lo:find("plane_1m", 1, true) or lo:find("water", 1, true) or lo:find("sm_plane_", 1, true) or lo:find("plane_12x2", 1, true) or lo:find("oob_", 1, true) or lo:find("planet", 1, true) or lo:find("caravan", 1, true) or lo:find("basicshapes", 1, true)) then
                             for rank, w in ipairs(WANT) do
                                 if lo:find(w, 1, true) then cands[#cands + 1] = { x = x, rank = rank }; names[#names + 1] = nm; break end
                             end
@@ -4155,8 +4159,22 @@ end
         local ps = players()
         if #ps == 0 then return end
         -- take off / leave
+        -- (test: one jet circling slowly just above Player 1 for half a minute, no shooting -
+        -- to see whether one shows at all)
+        if J.force == "One circling right above me" then
+            nWant = 0
+            if J.showNow then
+                J.showNow = false
+                local jet = spawnJet(ps[1], #J.jets + 1, true)
+                if jet then
+                    jet.mode, jet.modeAt, jet.speed, jet.circ = "show", now, CFG.JET_SHOW_SPEED or 1800, 0
+                    J.jets[#J.jets + 1] = jet
+                    flog("Area 42 jet: one circling right above you (%s)", jet.body and "plain model riding on it" or "its own model")
+                else flog("Area 42 jet: the test jet couldn't be made (see above)") end
+            end
+        end
         local alive = 0
-        for _, jet in ipairs(J.jets) do if valid(jet.a) and jet.mode ~= "leave" then alive = alive + 1 end end
+        for _, jet in ipairs(J.jets) do if valid(jet.a) and jet.mode ~= "leave" and jet.mode ~= "show" then alive = alive + 1 end end
         if alive < nWant and now >= (J.nextSpawn or 0) then
             J.nextSpawn = now + (CFG.JET_SPAWN_GAP or 6)
             local target = ps[math.random(#ps)]
@@ -4174,7 +4192,9 @@ end
             if not valid(jet.a) then remove(jet); table.remove(J.jets, k)
             else
                 -- shot down: a burning dive into the ground
-                if jet.mode ~= "down" and state.deadChar and state.deadChar(jet.a) then
+                -- (a plane with no health of its own read "dead" at once: only a change counts)
+                if jet.deadStart == nil then jet.deadStart = (state.deadChar and state.deadChar(jet.a)) and true or false end
+                if jet.mode ~= "down" and jet.mode ~= "show" and not jet.deadStart and state.deadChar and state.deadChar(jet.a) then
                     jet.mode, jet.modeAt = "down", now
                     flog("Area 42 jet %d shot down!", jet.k)
                 end
@@ -4185,7 +4205,23 @@ end
                 local hd = math.sqrt(dx * dx + dy * dy)
                 local toT = math.deg(math.atan(dy, dx))
                 local off = math.abs(((toT - jet.yaw + 540) % 360) - 180)
-                if jet.mode == "approach" then
+                if jet.mode == "show" then
+                    jet.circ = (jet.circ or 0) + dt * (jet.speed / (CFG.JET_SHOW_RADIUS or 2500))
+                    local R = CFG.JET_SHOW_RADIUS or 2500
+                    local pl = locOf(ps[1].pawn) or tl
+                    jet.at = { X = pl.X + math.cos(jet.circ) * R, Y = pl.Y + math.sin(jet.circ) * R, Z = pl.Z + (CFG.JET_SHOW_UP or 2500) }
+                    jet.yaw, jet.roll, jet.pitch = math.deg(jet.circ) + 90, -25, 0
+                    pcall(function() jet.a:K2_SetActorLocationAndRotation(jet.at, { Pitch = 0, Yaw = jet.yaw + (CFG.JET_YAW_OFFSET or 0), Roll = jet.roll }, false, {}, true) end)
+                    if now >= (jet.showLog or 0) then
+                        jet.showLog = now + 3
+                        local al, hid = locOf(jet.a), "?"
+                        pcall(function() hid = tostring(jet.a.bHidden) end)
+                        local bl = valid(jet.body) and locOf(jet.body)
+                        flog("Area 42 test jet: at %.0f m from you, hidden %s, model %s", al and math.sqrt((al.X - pl.X) ^ 2 + (al.Y - pl.Y) ^ 2 + (al.Z - pl.Z) ^ 2) / 100 or -1, hid,
+                            bl and string.format("riding %.0f m from it", math.sqrt((bl.X - al.X) ^ 2 + (bl.Y - al.Y) ^ 2 + (bl.Z - al.Z) ^ 2) / 100) or "none")
+                    end
+                    if now - jet.modeAt > (CFG.JET_SHOW_SECONDS or 30) then remove(jet); table.remove(J.jets, k); flog("Area 42 test jet gone") end
+                elseif jet.mode == "approach" then
                     -- come round on to the target, high, then dive into the run
                     steer(jet, toT, dt, CFG.JET_TURN or 40)
                     fly(jet, dt, gz, CFG.JET_CRUISE or 9000)
