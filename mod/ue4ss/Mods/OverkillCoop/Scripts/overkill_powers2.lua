@@ -822,7 +822,9 @@ OK.addTickJob("saucerBoost", 0.0, function()
                 b.untilT, b.readyAt = now + (CFG.SAUCER_BOOST_SECONDS or 1.2), now + (CFG.SAUCER_BOOST_COOLDOWN or 2.5)
                 plog("P%d saucer boost", i)
             end
-            if b.untilT and now < b.untilT and inS and CFG.SAUCER_DRIVE_MODE ~= "shove" and tune(b, ufo, true, CFG.SAUCER_BOOST_MULT or 2.5) then
+            -- (the burst through the game's own flying left the saucer stuck in place afterwards:
+            -- the burst moves it directly now, and its flying is left alone)
+            if b.untilT and now < b.untilT and inS and CFG.SAUCER_BOOST_TUNE == true and tune(b, ufo, true, CFG.SAUCER_BOOST_MULT or 2.5) then
                 -- (the burst: straight ahead, through the game's own flying)
                 pcall(function()
                     local f = pc.PlayerCameraManager:GetActorForwardVector()
@@ -838,7 +840,14 @@ OK.addTickJob("saucerBoost", 0.0, function()
                     shove(ufo, f.X * sp, f.Y * sp, 0, dt)
                 end)
             end
-            if b.untilT and (now >= b.untilT or not inS) then b.untilT = nil end
+            if b.untilT and (now >= b.untilT or not inS) then
+                b.untilT = nil
+                pcall(function()
+                    local mc = ufo:GetMovementComponent()
+                    plog("P%d saucer boost over: its flying now max speed %s, accel %s, brake %s, friction %s, movement mode %s", i,
+                        tostring(mc.m_fLateralMaxSpeed), tostring(mc.m_fLateralMaxAcceleration), tostring(mc.m_fLateralBreakDeceleration), tostring(mc.m_fLateralFriction), tostring(mc.MovementMode))
+                end)
+            end
         end
         if not down then b.pressAt = nil end
         b.was = down
@@ -1070,7 +1079,7 @@ OK.onWorldChange(function() taps = {} end)
 local spider = {}
 local CYL, SPH = "/Engine/BasicShapes/Cylinder.Cylinder", "/Engine/BasicShapes/Sphere.Sphere"
 local UFO_MESH = "/Game/Meshes/Vehicles/UFO.UFO"
-if state.bankAdd then pcall(state.bankAdd, UFO_MESH) end
+if state.bankAdd then pcall(state.bankAdd, UFO_MESH); pcall(state.bankAdd, "/Game/Animation/Characters/Crypto/Locomotion_Unarmed/Flying/c_unarmed_fly_N_ascent.c_unarmed_fly_N_ascent") end
 local function legMetal()
     -- the saucer's plain hull metal (its glowing light-strip material looked like neon tubes):
     -- the slot whose name says hull / body / metal, else its first
@@ -1133,6 +1142,7 @@ local function spiderOff(i)
     local s = spider[i]
     spider[i] = nil
     if not s then return end
+    if s.posed and valid(s.pawn) then pcall(function() s.pawn.Mesh:GetAnimInstance():StopSlotAnimation(0.25, FName("DefaultSlot")) end) end
     for _, a in ipairs(s.parts) do if valid(a) then pcall(function() a:K2_DestroyActor() end) end end
     if valid(s.cm) then
         if s.speed then pcall(function() s.cm.MaxWalkSpeed = s.speed end) end
@@ -1217,6 +1227,30 @@ OK.addTickJob("spiderLegs", CFG.SPIDER_TICK or 0.03, function()   -- (30 times a
             local vel = { X = 0, Y = 0, Z = 0 }
             pcall(function() vel = pawn:GetVelocity() end)
             local hsp = math.sqrt(vel.X * vel.X + vel.Y * vel.Y)
+            -- the jetpack: rising through the air for a while (not climbing) folds the legs
+            -- away for good - turned on again from the wheel when wanted
+            local mm = nil
+            pcall(function() mm = s.cm.MovementMode end)
+            if not s.climb and mm == 3 and vel.Z > (CFG.SPIDER_JET_RISE or 150) then s.riseSince = s.riseSince or now else s.riseSince = nil end
+            if CFG.SPIDER_JETPACK_FOLDS ~= false and s.riseSince and now - s.riseSince > (CFG.SPIDER_JET_SECONDS or 0.6) then
+                plog("P%d Spider Legs: jetpack used - legs folded away (turn them on again from the wheel)", i)
+                spiderOff(i)
+                -- (the rest of this pass finds its parts gone; its height is already put back)
+                s.capH, s.posed = nil, false
+            end
+            -- his own legs still: he rides, in his flying pose, while the legs walk
+            if CFG.SPIDER_RIDE_POSE ~= false and spider[i] and now >= (s.poseAt or 0) then
+                s.poseAt = now + (CFG.SPIDER_POSE_EVERY or 5)
+                pcall(function()
+                    local an = StaticFindObject(CFG.SPIDER_RIDE_ANIM or "/Game/Animation/Characters/Crypto/Locomotion_Unarmed/Flying/c_unarmed_fly_N_ascent.c_unarmed_fly_N_ascent")
+                    if not valid(an) then if not s.poseMiss then s.poseMiss = true; plog("Spider Legs: his riding pose isn't loaded") end return end
+                    local ai = pawn.Mesh:GetAnimInstance()
+                    if not ai:IsPlayingSlotAnimation(an, FName("DefaultSlot")) then
+                        ai:PlaySlotAnimationAsDynamicMontage(an, FName("DefaultSlot"), 0.25, 0.25, 1.0, 1000, -1, 0)
+                        s.posed = true
+                    end
+                end)
+            end
             -- climbing: walking into a wall (pushing on, barely moving) climbs it
             if valid(s.cm) and CFG.SPIDER_CLIMB ~= false then
                 local inp = { X = 0, Y = 0, Z = 0 }
@@ -1232,9 +1266,16 @@ OK.addTickJob("spiderLegs", CFG.SPIDER_TICK or 0.03, function()   -- (30 times a
                     s.pushAt = nil
                 end
                 if s.climb then
-                    if im < 0.3 or (hsp > 120 and now - (s.climbHop or 0) > 0.5) then
-                        s.climb = false
+                    s.climbAt = s.climbAt or now
+                    -- (over the top: no wall in front any more for a moment - it kept climbing
+                    -- up into the air before, since the old check was reset every tick)
+                    if s.wallAhead then s.noWallSince = nil else s.noWallSince = s.noWallSince or now end
+                    local cleared = s.noWallSince and now - s.noWallSince > (CFG.SPIDER_CLIMB_CLEAR or 0.25) and now - s.climbAt > 0.4
+                    if im < 0.3 or cleared then
+                        s.climb, s.climbAt, s.noWallSince = false, nil, nil
                         pcall(function() s.cm:SetMovementMode(3, 0) end)
+                        -- (a little push forward on to the roof)
+                        if cleared then pcall(function() s.cm.Velocity = { X = fx * 300, Y = fy * 300, Z = 150 } end) end
                     else
                         pcall(function() s.cm.Velocity = { X = (inp.X or 0) * 150, Y = (inp.Y or 0) * 150, Z = CFG.SPIDER_CLIMB_SPEED or 550 } end)
                         s.climbHop = now
@@ -1336,7 +1377,7 @@ OK.addTickJob("spiderLegs", CFG.SPIDER_TICK or 0.03, function()   -- (30 times a
                     if t >= 1 then leg.stepT = nil end
                 end
                 -- the knee: high above, spider-like (two segments of fixed length)
-                local L1, L2 = CFG.SPIDER_THIGH or 120, CFG.SPIDER_SHIN or 190
+                local L1, L2 = CFG.SPIDER_THIGH or 140, CFG.SPIDER_SHIN or 230
                 local dx, dy, dz = leg.foot.X - hip.X, leg.foot.Y - hip.Y, leg.foot.Z - hip.Z
                 local d = math.max(1, math.min(L1 + L2 - 1, math.sqrt(dx * dx + dy * dy + dz * dz)))
                 local ux, uy, uz = dx / d, dy / d, dz / d
@@ -1344,19 +1385,24 @@ OK.addTickJob("spiderLegs", CFG.SPIDER_TICK or 0.03, function()   -- (30 times a
                 local h = math.sqrt(math.max(0, L1 * L1 - a * a))
                 -- (bent outward and a little up, like the saucer's legs: knees out to the side at
                 -- about his shoulder height, not high over his head)
-                local ox, oy, oz = (rx * sd * 1.0 + fx * f * 0.3), (ry * sd * 1.0 + fy * f * 0.3), CFG.SPIDER_KNEE_UP or 0.45
+                -- (like the saucer's own landing legs in the screenshots: thin, the knee standing
+                -- high above him, a long straight lower leg down to a sharp point - built to fold)
+                local ox, oy, oz = (rx * sd * 0.6 + fx * f * 0.2), (ry * sd * 0.6 + fy * f * 0.2), CFG.SPIDER_KNEE_UP or 1.3
                 local dot = ox * ux + oy * uy + oz * uz
                 local nx, ny, nz = ox - ux * dot, oy - uy * dot, oz - uz * dot
                 local nl = math.max(0.001, math.sqrt(nx * nx + ny * ny + nz * nz))
                 local knee = { X = hip.X + ux * a + nx / nl * h, Y = hip.Y + uy * a + ny / nl * h, Z = hip.Z + uz * a + nz / nl * h }
-                lay(leg.thigh, hip, knee, CFG.SPIDER_THIGH_W or 0.12)
-                local mid = { X = knee.X + (leg.foot.X - knee.X) * 0.62, Y = knee.Y + (leg.foot.Y - knee.Y) * 0.62, Z = knee.Z + (leg.foot.Z - knee.Z) * 0.62 }
-                lay(leg.shin, knee, mid, CFG.SPIDER_SHIN_W or 0.095)
-                lay(leg.shin2, mid, leg.foot, CFG.SPIDER_PISTON_W or 0.055)
-                put(leg.knee, knee, CFG.SPIDER_KNEE_SIZE or 0.15)
+                lay(leg.thigh, hip, knee, CFG.SPIDER_THIGH_W or 0.065)
+                local mid = { X = knee.X + (leg.foot.X - knee.X) * 0.45, Y = knee.Y + (leg.foot.Y - knee.Y) * 0.45, Z = knee.Z + (leg.foot.Z - knee.Z) * 0.45 }
+                lay(leg.shin, knee, mid, CFG.SPIDER_SHIN_W or 0.05)
+                lay(leg.shin2, mid, leg.foot, CFG.SPIDER_PISTON_W or 0.028)
+                put(leg.knee, knee, CFG.SPIDER_KNEE_SIZE or 0.09)
+                -- (the sharp point: a thin stretched tip along the lower leg, its end at the foot)
                 if valid(leg.pad) then pcall(function()
-                    leg.pad:K2_SetActorLocation({ X = leg.foot.X, Y = leg.foot.Y, Z = leg.foot.Z + 3 }, false, {}, true)
-                    leg.pad:SetActorScale3D({ X = 0.24, Y = 0.24, Z = 0.07 })
+                    local ex, ey, ez = leg.foot.X - mid.X, leg.foot.Y - mid.Y, leg.foot.Z - mid.Z
+                    local el = math.max(1, math.sqrt(ex * ex + ey * ey + ez * ez))
+                    local tip = { X = leg.foot.X - ex / el * 10, Y = leg.foot.Y - ey / el * 10, Z = leg.foot.Z - ez / el * 10 }
+                    lay(leg.pad, tip, leg.foot, 0.012)
                 end) end
             end
         end
@@ -1480,8 +1526,27 @@ end)
         local r = 50 * SZ()                       -- (the ball's radius in cm)
         local D = d.dir
         if valid(d.probe) then
+            local H = d.probeH or 30
             pcall(function() d.probe:K2_SetActorLocationAndRotation({ X = p.X, Y = p.Y, Z = p.Z - (d.probeLift or 0) }, { Pitch = 0, Yaw = math.deg(math.atan(D.Y, D.X)) + (CFG.BRAIN_DRONE_YAW or 0), Roll = 0 }, false, {}, true) end)
-            if valid(d.brain) then pcall(function() d.brain:K2_SetActorLocation({ X = p.X, Y = p.Y, Z = p.Z + (d.probeH or 30) * 0.6 }, false, {}, true) end) end
+            -- (the ball sits in the top part of the model: lens on its front, tail out its back)
+            local bc = { X = p.X, Y = p.Y, Z = p.Z + H * (CFG.BRAIN_DRONE_BALL_UP or 0.62) }
+            local br = H * 0.2
+            if valid(d.eye) then pcall(function() d.eye:K2_SetActorLocation({ X = bc.X + D.X * br, Y = bc.Y + D.Y * br, Z = bc.Z }, false, {}, true) end) end
+            d.trail = d.trail or {}
+            for k, seg in ipairs(d.tail or {}) do
+                local spin = now * 6 + k * 1.3
+                local back = br * (0.9 + k * 0.45)
+                local want = { X = bc.X - D.X * back + (-D.Y) * math.cos(spin) * br * 0.2, Y = bc.Y - D.Y * back + D.X * math.cos(spin) * br * 0.2, Z = bc.Z + math.sin(spin) * br * 0.2 }
+                local cur = d.trail[k] or want
+                cur = { X = cur.X + (want.X - cur.X) * 0.5, Y = cur.Y + (want.Y - cur.Y) * 0.5, Z = cur.Z + (want.Z - cur.Z) * 0.5 }
+                d.trail[k] = cur
+                local w = H / 100 * (0.42 - k * 0.055)
+                if valid(seg) then pcall(function()
+                    seg:K2_SetActorLocationAndRotation(cur, { Pitch = -90 + math.sin(spin) * 12, Yaw = math.deg(math.atan(D.Y, D.X)), Roll = math.cos(spin) * 12 }, false, {}, true)
+                    seg:SetActorScale3D({ X = w, Y = w, Z = H / 100 * 0.05 })
+                end) end
+            end
+            if valid(d.brain) then pcall(function() d.brain:K2_SetActorLocation({ X = p.X, Y = p.Y, Z = p.Z + H * 1.05 }, false, {}, true) end) end
             return
         end
         if valid(d.body) then pcall(function() d.body:K2_SetActorLocation(p, false, {}, true) end) end
@@ -1568,7 +1633,12 @@ end)
             plog("Brain Drain: the game's Furon Probe model (%.0f cm tall model, scale %.2f, animation %s)", h, sc, an and "on" or "none")
         end)
         if d.probe then
-            d.eye = nil
+            -- (made its own: the drawing's big green lens glowing on its front, and the coiled
+            -- tail of shrinking discs spinning behind it)
+            local metal = legMetal()
+            d.eye = sphere(at, (CFG.BRAIN_DRONE_HEIGHT or 30) / 100 * 0.32, { R = 0.25, G = 1.0, B = 0.3, op = 1.0, glow = 90, lines = 0 })
+            d.tail = {}
+            for k = 1, CFG.BRAIN_DRONE_TAIL or 6 do local a = piece(CYL, metal); if a then d.tail[#d.tail + 1] = a end end
             BD.drones[i] = d
             sound(A.sStart, at)
             fx(A.fxPop, at, 0.3)
@@ -1600,7 +1670,8 @@ end)
         for i, d in pairs(BD.drones) do
             local dt = math.min(0.1, now - d.lastT)
             d.lastT = now
-            if not valid(d.pawn) or not valid(d.body) then gone(d)
+            -- (the probe model has no "body" part: it went straight back in the jetpack)
+            if not valid(d.pawn) or not (valid(d.body) or valid(d.probe)) then gone(d)
             else
                 local pack = packAt(d.pawn) or d.at
                 -- (it stays out with him - full concentration or not - until called home with LT:
@@ -1708,6 +1779,52 @@ end)
             if not pressed then return end
             local ok, err = pcall(state.brainDrone, i, pc, pawn, p)
             if not ok then plog("P%d Brain Drain failed: %s", i, tostring(err)) end
+        end
+    end)
+end)()
+
+------------------------------------------------------------------------------------------
+-- Saucer free look: click L3 in the saucer and the view (and with it the aim) can tilt all the
+-- way up and down, not only the game's fixed downward angle. Click again for the game's own.
+------------------------------------------------------------------------------------------
+;(function()
+    local FL = {}
+    OK.addTickJob("saucerFreeLook", 0.03, function()
+        if CFG.SAUCER_FREE_LOOK == false or not state.wheelInSaucer then return end
+        for _, c in ipairs(controllers()) do
+            local pc, i = c.pc, c.slot
+            local ufo = nil
+            if valid(pc) then pcall(function() ufo = pc.Pawn end) end
+            local f = FL[i] or {}
+            FL[i] = f
+            local inS = valid(ufo) and state.wheelInSaucer(ufo) and not state.trainerOpen
+            local cm = nil
+            if valid(pc) then pcall(function() cm = pc.PlayerCameraManager end) end
+            if not inS then
+                if f.on and valid(cm) and f.saved then pcall(function() cm.ViewPitchMin, cm.ViewPitchMax = f.saved[1], f.saved[2] end) end
+                f.on, f.was = false, false
+            else
+                local down = OK.kbDown(pc, CFG.SAUCER_FREE_LOOK_KEY or "Gamepad_LeftThumbstick")
+                -- (not while the saucer wheel or another L3 use has it)
+                if down and not f.was and not (state.stickBusy and state.stickBusy(i)) then
+                    f.on = not f.on
+                    if valid(cm) then
+                        if f.on then
+                            pcall(function() f.saved = { cm.ViewPitchMin, cm.ViewPitchMax } end)
+                            pcall(function() cm.ViewPitchMin, cm.ViewPitchMax = -88, 88 end)
+                            -- (the saucer's own limit on how far its view tilts)
+                            pcall(function() ufo.bUseControllerRotationPitch = false end)
+                            plog("P%d saucer free look on (the game's view tilt was %s to %s)", i, tostring(f.saved and f.saved[1]), tostring(f.saved and f.saved[2]))
+                        else
+                            if f.saved then pcall(function() cm.ViewPitchMin, cm.ViewPitchMax = f.saved[1], f.saved[2] end) end
+                            plog("P%d saucer free look off", i)
+                        end
+                    end
+                end
+                f.was = down
+                -- (kept wide: the saucer sets its own tilt limits again)
+                if f.on and valid(cm) then pcall(function() if cm.ViewPitchMax < 80 or cm.ViewPitchMin > -80 then cm.ViewPitchMin, cm.ViewPitchMax = -88, 88 end end) end
+            end
         end
     end)
 end)()

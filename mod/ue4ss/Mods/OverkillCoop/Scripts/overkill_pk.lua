@@ -873,6 +873,21 @@ local function Tick(pc)
     local pk = findPKComponent(pawn)
     -- PK is on whenever the ability holds something: tap RB (blue, stays on) or hold RB (red).
     local target = valid(pk) and getHeldActor(pk) or nil
+    -- (an invisible car - a hidden wreck or a parked one the game keeps hidden - grabbed and
+    -- thrown took the game down: anything hidden is let go of at once)
+    if valid(target) and valid(pk) then
+        local hidden = false
+        pcall(function() hidden = target.bHidden == true end)
+        if not hidden then pcall(function() local r = target:K2_GetRootComponent(); hidden = r and r.bVisible == false end) end
+        if hidden then
+            pcall(function() pk:ForceStop() end)
+            if State.lastHiddenKey ~= tostring(target:GetFullName()) then
+                State.lastHiddenKey = tostring(target:GetFullName())
+                log(string.format("%s PK: let go of %s - it's hidden (grabbing invisible things crashed the game)", State.label, className(target)))
+            end
+            target = nil
+        end
+    end
     if valid(pk) then
         local okS, st = pcall(function() return pk.m_eAbilityState end)
         st = okS and st or nil

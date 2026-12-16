@@ -939,7 +939,10 @@ local function enter(i, pc, pawn)
         doors = doors, doorsAt = os.clock() + (CFG.CAR_DOORS_CLOSE_AFTER or 1.5) }
     if #doors > 0 then vlog("P%d %d door(s) (closed: %s)", i, #doors, string.format("%.0f/%.0f/%.0f", doors[1].r.Pitch, doors[1].r.Yaw, doors[1].r.Roll)) else vlog("P%d no doors listed on this one", i) end
     -- (the car isn't something people go after while you're hidden in it)
-    pcall(function() local ai = v.m_pAITargetComponent; if valid(ai) then ai:Deactivate(); driving[i].carAiOff = ai end end)
+    -- (a tank is: soldiers shot at nothing and nobody fought it - it stays a target)
+    if not (isTank(v) and CFG.TANK_STAYS_TARGET ~= false) then
+        pcall(function() local ai = v.m_pAITargetComponent; if valid(ai) then ai:Deactivate(); driving[i].carAiOff = ai end end)
+    end
     if car.tank then vlog("P%d tank: %d of its parts quietened, turret bone %s", i, #quiet, tostring(turret)) end
     -- the driver's view for this vehicle: a little behind its steering wheel at eye height
     -- (each car's own), or from its size if it has no steering-wheel bone
@@ -1641,6 +1644,37 @@ OK.addTickJob("vehiclePilot", 0.0, function()
                         local base = { X = c.X, Y = c.Y, Z = c.Z + (CFG.TANK_GUN_UP or 230) }
                         local from = { X = base.X + dir.X * (CFG.TANK_GUN_OUT or 650), Y = base.Y + dir.Y * (CFG.TANK_GUN_OUT or 650), Z = base.Z + dir.Z * (CFG.TANK_GUN_OUT or 650) }
                         local to = { X = from.X + dir.X * 12000, Y = from.Y + dir.Y * 12000, Z = from.Z + dir.Z * 12000 }
+                        -- the tank's own turret aiming (the game's AI tanks turn theirs this way): told
+                        -- where to aim, it turns the real turret itself
+                        if CFG.TANK_NATIVE_AIM ~= false then pcall(function()
+                            local ti = d.car.v.m_tankInfo
+                            if not d.tankInfoLogged then
+                                d.tankInfoLogged = true
+                                local mode, yw = "?", "?"
+                                pcall(function() mode = tostring(ti.m_eAimingMode) end)
+                                pcall(function() yw = tostring(ti.m_yaw) end)
+                                vlog("P%d tank aiming: mode %s, yaw %s, gun socket %s", i, mode, yw, tostring((function() local n = "?"; pcall(function() n = d.car.v.m_strWeaponSocketName:ToString() end); return n end)()))
+                            end
+                            ti.m_vTargetLocation = { X = to.X, Y = to.Y, Z = to.Z }
+                        end) end
+                        -- the shell leaves from the gun's own muzzle along the barrel, wherever the
+                        -- barrel really points (it went off to one side of where the gun showed)
+                        pcall(function()
+                            local mesh = d.car.v.m_pMesh
+                            local sock = d.car.v.m_strWeaponSocketName
+                            local sl = mesh:GetSocketLocation(sock)
+                            local sr = mesh:GetSocketRotation(sock)
+                            if sl and type(sl.X) == "number" and (sl.X ~= 0 or sl.Y ~= 0) and CFG.TANK_FROM_MUZZLE ~= false then
+                                local my, mp = math.rad(sr.Yaw), math.rad(sr.Pitch)
+                                local md = { X = math.cos(my) * math.cos(mp), Y = math.sin(my) * math.cos(mp), Z = math.sin(mp) }
+                                -- (the barrel's yaw, the view's pitch: the gun barely lifts)
+                                local mdir = { X = math.cos(my) * math.cos(ap), Y = math.sin(my) * math.cos(ap), Z = math.sin(ap) }
+                                if CFG.TANK_MUZZLE_PITCH == true then mdir = md end
+                                from = { X = sl.X + mdir.X * 80, Y = sl.Y + mdir.Y * 80, Z = sl.Z + mdir.Z * 80 }
+                                to = { X = from.X + mdir.X * 12000, Y = from.Y + mdir.Y * 12000, Z = from.Z + mdir.Z * 12000 }
+                                if not d.muzzleLogged then d.muzzleLogged = true; vlog("P%d tank: shells from its muzzle (barrel yaw %.0f, view yaw %.0f)", i, sr.Yaw, aimYaw) end
+                            end
+                        end)
                         -- (prototype crosshair 4 where the shell lands, only while you drive it
                         -- and outside cutscenes, like the mod's other reticles)
                         if state.texMarkerAt then

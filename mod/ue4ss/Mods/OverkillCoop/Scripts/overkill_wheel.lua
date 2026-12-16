@@ -9615,15 +9615,21 @@ end)()
                 pcall(function() local v = mesh:GetSocketLocation(FName("pelvis")); if v and (v.X ~= 0 or v.Y ~= 0) then p = { X = v.X, Y = v.Y, Z = v.Z } end end)
                 local lump = spawnMeshActor({ X = p.X - math.cos(yaw) * 18, Y = p.Y - math.sin(yaw) * 18, Z = p.Z - 10 }, m)
                 if not lump then return end
-                pcall(function()
-                    local cc = lump.StaticMeshComponent
-                    cc:SetMobility(2)
-                    local sc = CFG.PROBE_POO_LUMP_SIZE or 0.09
-                    lump:SetActorScale3D({ X = sc, Y = sc, Z = sc })
-                    cc:SetCollisionProfileName(FName("PhysicsActor"), true)
-                    cc:SetCollisionEnabled(3)
-                    cc:SetSimulatePhysics(true)
-                    cc:SetPhysicsLinearVelocity({ X = -math.cos(yaw) * 60, Y = -math.sin(yaw) * 60, Z = -50 }, false, FName("None"))
+                -- (dropped by hand, not by physics - the physics ones never showed: a short arc
+                -- back and down to the ground under them)
+                local sc = CFG.PROBE_POO_LUMP_SIZE or 0.12
+                pcall(function() lump.StaticMeshComponent:SetMobility(2); lump.StaticMeshComponent:SetCollisionEnabled(0); lump:SetActorScale3D({ X = sc, Y = sc, Z = sc }) end)
+                local s0 = { X = p.X - math.cos(yaw) * 18, Y = p.Y - math.sin(yaw) * 18, Z = p.Z - 10 }
+                local floorZ = (locOf(t) or p).Z - 88
+                local t0, vz = os.clock(), -20
+                addJob("pooLump", function()
+                    if not valid(lump) then return false end
+                    local tt = os.clock() - t0
+                    local z = s0.Z + vz * tt - 490 * tt * tt
+                    local done = z <= floorZ
+                    if done then z = floorZ end
+                    pcall(function() lump:K2_SetActorLocation({ X = s0.X - math.cos(yaw) * 40 * tt, Y = s0.Y - math.sin(yaw) * 40 * tt, Z = z }, false, {}, true) end)
+                    return not done
                 end)
                 after(CFG.PROBE_POO_LUMP_SECONDS or 6, function() if valid(lump) then pcall(function() lump:K2_DestroyActor() end) end end)
             end)
@@ -9643,12 +9649,12 @@ end)()
                     if p and type(p.Z) == "number" then gz = p.Z end
                 end
             end)
-            local a = spawnMeshActor({ X = l.X - 25, Y = l.Y, Z = gz }, m)
+            local a = spawnMeshActor({ X = l.X - 25, Y = l.Y, Z = gz + 2 }, m)
             if a then
                 pcall(function() a.StaticMeshComponent:SetCollisionEnabled(0) end)
                 pcall(function() a:K2_SetActorRotation({ Pitch = 0, Yaw = math.random() * 360, Roll = 0 }, false) end)
                 -- (a quarter the size of a cow's)
-                local ps = CFG.PROBE_POO_PAT_SIZE or 0.25
+                local ps = CFG.PROBE_POO_PAT_SIZE or 0.5
                 pcall(function() a:SetActorScale3D({ X = ps, Y = ps, Z = ps }) end)
                 local fl = StaticFindObject(FLIES)
                 if valid(fl) then playFx(fl, { X = l.X - 25, Y = l.Y, Z = gz + 20 }, 1.0) end
@@ -9678,6 +9684,22 @@ end)()
                         local c = playFx(tpl, nil, CFG.PROBE_FLIES_SCALE or 1.5, valid(mesh) and mesh or t:K2_GetRootComponent())
                         wlog("Probe flies on %s: %s", OK.nameOf(t), c and "on" or "failed")
                         pcall(poop, t)
+                        -- (an unarmed person carries a hidden pistol the game gives everyone: the probe
+                        -- knocked it out of their hand for all to see - old ladies dropping pistols.
+                        -- A civilian's weapon is taken away first)
+                        if CFG.PROBE_KEEP_CIVILIAN_GUN ~= true and (OK.nameOf(t:GetClass()) or ""):find("Civilian", 1, true) then
+                            pcall(function()
+                                local out = {}
+                                t:GetAttachedActors(out, true)
+                                local gone = 0
+                                for _, w in ipairs(OK.arrayToList and OK.arrayToList(out) or out) do
+                                    if type(w) == "userdata" and not valid(w) then pcall(function() w = w:get() end) end
+                                    local wn = valid(w) and (OK.nameOf(w:GetClass()) or "") or ""
+                                    if wn:find("Weapon", 1, true) or wn:find("Pistol", 1, true) or wn:find("Gun", 1, true) then pcall(function() w:K2_DestroyActor() end); gone = gone + 1 end
+                                end
+                                if gone > 0 and not state.probeGunLogged then state.probeGunLogged = true; wlog("Probe: a civilian's hidden gun taken away before it dropped (%d)", gone) end
+                            end)
+                        end
                     elseif not state.fliesMissLogged then
                         state.fliesMissLogged = true; wlog("Probe flies: effect not loaded (start from the main menu)")
                     end

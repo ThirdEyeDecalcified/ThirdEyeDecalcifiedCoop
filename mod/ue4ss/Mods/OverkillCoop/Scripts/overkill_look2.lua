@@ -438,7 +438,16 @@ end)
         local pawn = valid(pc) and OK.getPawn(pc)
         local c0 = { X = 0, Y = 0, Z = 0 }
         pcall(function() local l = pawn:K2_GetActorLocation(); c0 = { X = l.X, Y = l.Y, Z = l.Z } end)
-        local ang = math.rad(p[4])
+        -- (kept out of the sun: in front of it, it washed out pink and see-through)
+        local deg = p[4]
+        pcall(function()
+            local sun = FindFirstOf("DirectionalLight")
+            local yaw = sun:K2_GetActorRotation().Yaw
+            local sunAz = (yaw + 180) % 360
+            local off = ((deg - sunAz + 540) % 360) - 180
+            if math.abs(off) < (CFG.SKY_MOTHERSHIP_SUN_GAP or 70) then deg = sunAz + (off >= 0 and 1 or -1) * (CFG.SKY_MOTHERSHIP_SUN_GAP or 70) + 40 end
+        end)
+        local ang = math.rad(deg)
         local at = { X = c0.X + math.cos(ang) * p[1] * 100, Y = c0.Y + math.sin(ang) * p[1] * 100, Z = c0.Z + p[2] * 100 }
         local cls = StaticFindObject("/Script/Engine.StaticMeshActor")
         local a = nil
@@ -466,9 +475,13 @@ end)
         get = function() return M.mode end,
         set = function(v) M.mode = v; local ok, e = pcall(place); if not ok then llog("mothership in the sky failed: %s", tostring(e)) end end })
     -- (a slow turn, like it's holding station)
-    OK.addTickJob("skyMothership", 0.1, function()
-        if not valid(M.a) then return end
-        pcall(function() local r = M.a:K2_GetActorRotation(); M.a:K2_SetActorRotation({ Pitch = 0, Yaw = r.Yaw + (CFG.SKY_MOTHERSHIP_TURN or 0.15), Roll = 0 }, false) end)
+    -- (every frame, by the time passed: ten steps a second looked choppy)
+    OK.addTickJob("skyMothership", 0.0, function()
+        if not valid(M.a) then M.last = nil return end
+        local now = os.clock()
+        local dt = math.min(0.1, now - (M.last or now))
+        M.last = now
+        pcall(function() local r = M.a:K2_GetActorRotation(); M.a:K2_SetActorRotation({ Pitch = 0, Yaw = r.Yaw + (CFG.SKY_MOTHERSHIP_TURN or 1.5) * dt, Roll = 0 }, false) end)
     end)
     OK.onWorldChange(function()
         M.a = nil
