@@ -4397,7 +4397,7 @@ end
             -- (it played flat at full volume wherever the jet was: now it fades with distance,
             -- by the game's explosion falloff, and is quieter)
             local att = obj(CFG.JET_SOUND_FALLOFF or "/Game/Audio/Attenuation/SAttenuation_Explosion.SAttenuation_Explosion")
-            if w then snd = StaticFindObject("/Script/Engine.Default__GameplayStatics"):SpawnSoundAttached(w, a:K2_GetRootComponent(), FName("None"), { X = 0, Y = 0, Z = 0 }, { Pitch = 0, Yaw = 0, Roll = 0 }, 0, false, CFG.JET_VOLUME or 0.6, 0.8, 0, att, nil, false) end
+            if w then snd = StaticFindObject("/Script/Engine.Default__GameplayStatics"):SpawnSoundAttached(w, a:K2_GetRootComponent(), FName("None"), { X = 0, Y = 0, Z = 0 }, { Pitch = 0, Yaw = 0, Roll = 0 }, 0, false, CFG.JET_VOLUME or 1.0, 0.8, 0, att, nil, false) end
         end)
         local jet = { a = a, body = body, parts = parts, bomber = bomber, at = at, yaw = math.deg(an) + 180, pitch = 0, roll = 0, spin = 0, speed = bomber and (CFG.BOMBER_SPEED or 2800) or (CFG.JET_SPEED or 4200), mode = "inbound", target = target,
             fireAt = 0, t0 = os.clock(), modeAt = os.clock(), snd = snd, k = k, gearHidden = hid }
@@ -4415,10 +4415,24 @@ end
         local step = math.max(-turnRate * dt, math.min(turnRate * dt, diff))
         jet.yaw = jet.yaw + step
         -- (banks into the turn)
-        local wantRoll = math.max(-70, math.min(70, -diff * 1.2))
+        -- (leaned the wrong way in turns: a right turn rolls the right wing down)
+        local wantRoll = math.max(-70, math.min(70, diff * 1.2 * (CFG.JET_ROLL_SIGN or 1)))
         jet.roll = jet.roll + (wantRoll - jet.roll) * math.min(1, dt * 3)
     end
     local function fly(jet, dt, gz, wantAlt)
+        -- (bombers bobbed straight up and down in the distance: a big plane climbs and dives
+        -- slowly and stays nearly level)
+        if jet.bomber then
+            local tz0 = jet.target and valid(jet.target.pawn) and locOf(jet.target.pawn)
+            local base = tz0 and tz0.Z or gz
+            local dz = (base + wantAlt) - jet.at.Z
+            local climb = math.max(-(CFG.BOMBER_CLIMB or 500), math.min(CFG.BOMBER_CLIMB or 500, dz * 0.5))
+            jet.pitch = jet.pitch + (math.deg(math.atan(climb, jet.speed)) - jet.pitch) * math.min(1, dt)
+            local y = math.rad(jet.yaw)
+            jet.at = { X = jet.at.X + math.cos(y) * jet.speed * dt, Y = jet.at.Y + math.sin(y) * jet.speed * dt, Z = jet.at.Z + climb * dt }
+            pcall(function() jet.a:K2_SetActorLocationAndRotation(jet.at, { Pitch = jet.pitch, Yaw = jet.yaw + (CFG.JET_YAW_OFFSET or 0), Roll = jet.roll * 0.4 }, false, {}, true) end)
+            return
+        end
         -- (from the ground under the jet, but never far below the target: over a cliff edge
         -- or a missed ground trace it dived to the valley floor or flew miles up)
         local tz = jet.target and valid(jet.target.pawn) and locOf(jet.target.pawn)
@@ -4515,11 +4529,89 @@ end
             pcall(function() pu.pawn:EnableInput(pu.pc) end)
         end
         if valid(pu.cam) then pcall(function() pu.cam:K2_DestroyActor() end) end
+        pcall(pupThrust, pu, false)
+        if pu.hud and valid(pu.hud.w) then pcall(function() pu.hud.w:RemoveFromParent() end) end
         if pu.jet and pu.jet.mode == "puppet" then pu.jet.mode, pu.jet.modeAt, pu.jet.spin = "outbound", os.clock(), 0; pu.jet.outFrom = { X = pu.jet.at.X, Y = pu.jet.at.Y } end
         if pu.jet then pu.jet.pup = nil end
         flog("P%d let go of the %s (%s)", i, pu.jet and pu.jet.bomber and "bomber" or "jet", why or "?")
     end
     state.jetPuppetBusy = function(i) return J.pup[i] ~= nil end
+    -- the flown jet's card (bottom left, the puppet card's style) and its afterburner
+    local function pupHudOpen(i, pu)
+        local ui = state.wheelUI
+        if not ui or CFG.JET_PUPPET_HUD == false then return end
+        local ok, err = pcall(function()
+            local w, tree = ui.newHost(pu.pc)
+            if not w then return end
+            local U, nm, COL = ui.U, ui.nm, ui.COL
+            local card = ui.border(tree, { R = 0.0, G = 0.06, B = 0.09, A = 0.72 }, 10)
+            local v = U("VerticalBox", tree, nm("JetV"))
+            local function line(str, size, col)
+                local t = ui.textBlock(tree, str, size, col)
+                pcall(function() t:SetJustification(0) end)
+                local sl = v:AddChildToVerticalBox(t)
+                pcall(function() sl:SetHorizontalAlignment(0); sl:SetPadding({ Left = 0, Top = 1, Right = 0, Bottom = 1 }) end)
+                return t
+            end
+            local top = U("HorizontalBox", tree, nm("JetTop"))
+            local chip = ui.border(tree, COL.cyan, 0)
+            pcall(function() chip:SetPadding({ Left = 6, Top = 0, Right = 6, Bottom = 0 }) end)
+            pcall(function() chip:SetContent(ui.textBlock(tree, "PILOT", 12, { R = 0.0, G = 0.1, B = 0.12, A = 1 })) end)
+            local name = ui.textBlock(tree, pu.jet.bomber and "Air Army bomber" or "Air Army jet", 16, COL.yellow)
+            pcall(function() local sl = top:AddChildToHorizontalBox(chip); sl:SetVerticalAlignment(2); sl:SetPadding({ Left = 0, Top = 0, Right = 8, Bottom = 0 }) end)
+            pcall(function() local sl = top:AddChildToHorizontalBox(name); sl:SetVerticalAlignment(2) end)
+            pcall(function() local sl = v:AddChildToVerticalBox(top); sl:SetHorizontalAlignment(0) end)
+            local stat = line("", 14, COL.white)
+            local ctl = line("", 13, COL.cyanDim or COL.grey)
+            pcall(function() card:SetContent(v) end)
+            pcall(function() tree.RootWidget = card end)
+            pcall(function() w:SetVisibility(4) end)
+            if not pcall(function() w:AddToPlayerScreen(6) end) then return end
+            pcall(function() w:SetAlignmentInViewport({ X = 0, Y = 1 }) end)
+            pu.hud = { w = w, stat = stat, ctl = ctl, shown = {}, nextAt = 0, placeAt = 0 }
+        end)
+        if not ok then flog("P%d jet HUD failed: %s", i, tostring(err)) end
+    end
+    local function pupHudUpdate(i, pu, now)
+        local h = pu.hud
+        if not h or now < h.nextAt or not valid(h.w) then return end
+        h.nextAt = now + 0.2
+        local ui = state.wheelUI
+        if now >= h.placeAt then
+            h.placeAt = now + 2
+            pcall(function()
+                local wbl = StaticFindObject("/Script/UMG.Default__WidgetLayoutLibrary")
+                local size = wbl:GetViewportSize(OK.getWorld())
+                local sc = wbl:GetViewportScale(OK.getWorld())
+                sc = (type(sc) == "number" and sc > 0) and sc or 1
+                local aw, ah = ui.areaOf(i, size)
+                h.w:SetPositionInViewport({ X = aw * (CFG.PUPPET_HUD_X or 0.14), Y = ah - (CFG.PUPPET_HUD_BOTTOM or 30) * sc }, true)
+            end)
+        end
+        local hp = 1
+        pcall(function() hp = OK.healthRatio(pu.jet.a) or 1 end)
+        local mis = pu.jet.bomber and "" or (now >= pu.missileAt and "     missile ready" or string.format("     missile %.1f s", pu.missileAt - now))
+        local st = string.format("Health %d%%     %d km/h%s", math.floor(math.max(0, math.min(1, hp)) * 100 + 0.5), math.floor(pu.speed * 0.036 + 0.5), mis)
+        if h.shown.stat ~= st then h.shown.stat = st; ui.setText(h.stat, st) end
+        local c = pu.jet.bomber and "Left stick  steer (up: climb)\nA  throttle     RT  drop bombs\nB  let go" or "Left stick  steer (up: climb)\nA  throttle     RT  guns     RB  missile\nB  let go"
+        if h.shown.ctl ~= c then h.shown.ctl = c; ui.setText(h.ctl, c) end
+    end
+    local THRUST = "/Game/VFX/PFX/Gameplay/Jetpack/PFX_Jetpack_thruster_loop_01.PFX_Jetpack_thruster_loop_01"
+    if state.bankAdd then pcall(state.bankAdd, THRUST) end
+    local function pupThrust(pu, on)
+        if on and not pu.thrust and wx().playFx and CFG.JET_PUPPET_FLAME ~= false then
+            local okF, c = pcall(wx().playFx, THRUST, pu.jet.at, CFG.JET_FLAME_SIZE or 3.0, pu.jet.a:K2_GetRootComponent())
+            if okF and valid(c) then
+                pu.thrust = c
+                pcall(function() c:K2_SetRelativeLocationAndRotation({ X = -(pu.jet.bomber and (CFG.BOMBER_TAIL or 1400) or (CFG.JET_TAIL or 650)), Y = 0, Z = CFG.JET_TAIL_UP or 20 }, { Pitch = CFG.JET_FLAME_PITCH or -90, Yaw = 0, Roll = 0 }, false, {}, true) end)
+            end
+        elseif not on and valid(pu.thrust) then
+            local c = pu.thrust
+            pu.thrust = nil
+            pcall(function() c:DeactivateSystem() end)
+            OK.later(1.0, "jetFlameOff" .. tostring(OK.keyOf(c)), function() pcall(function() c:K2_DestroyComponent(c) end) end)
+        end
+    end
     state.jetPuppet = function(i, p, pc, pawn)
         if J.pup[i] then pupStop(i, "Puppet again"); return true end
         if CFG.JET_PUPPET == false or #J.jets == 0 then return false end
@@ -4549,10 +4641,27 @@ end
         pcall(function() hp = OK.healthRatio(pawn) end)
         best.mode, best.modeAt, best.pup, best.spin = "puppet", os.clock(), i, 0
         J.pup[i] = { jet = best, pc = pc, pawn = pawn, cam = cam, hp = hp, was = {}, fireAt = 0, missileAt = 0, speed = best.speed }
+        pcall(pupHudOpen, i, J.pup[i])
+        pcall(pupThrust, J.pup[i], true)
         if state.playFx then pcall(state.playFx, "/Game/VFX/PFX/Gameplay/MentalAbilities/BrainExtract/PFX_BrainExtract_ripple_chargeUp.PFX_BrainExtract_ripple_chargeUp", best.at, 1.5) end
-        if state.toast then pcall(state.toast, "Flying it: left stick steer, A throttle, RT guns, RB missile, B let go", 4) end
+
         flog("P%d took over the %s %d", i, best.bomber and "bomber" or "jet", best.k)
         return true
+    end
+    -- a bomb: one of the soldiers' grenades let go from the bomber's belly
+    local GRENADE = "/Game/Blueprints/Projectiles/BP_Grenade.BP_Grenade_C"
+    if state.bankAdd then pcall(state.bankAdd, GRENADE) end
+    local function dropBomb(jet, owner)
+        local cls = obj(GRENADE)
+        if not (cls and state.fireProjectile) then
+            if wx().gameExplosion then local bz = ground(jet.at.X, jet.at.Y, jet.at.Z, { jet.a }) or (jet.at.Z - 4000); local bt = { X = jet.at.X, Y = jet.at.Y, Z = bz + 50 }; OK.later(1.0, "bomb" .. tostring(os.clock()), function() pcall(wx().gameExplosion, bt, owner) end) end
+            return
+        end
+        local y = math.rad(jet.yaw)
+        local from = { X = jet.at.X, Y = jet.at.Y, Z = jet.at.Z - 350 }
+        local to = { X = from.X + math.cos(y) * 600, Y = from.Y + math.sin(y) * 600, Z = from.Z - 3000 }
+        local okB, pr = pcall(state.fireProjectile, cls, from, to, owner, CFG.BOMB_SPEED or 1500, 0)
+        if okB and pr then pcall(function() pr:K2_GetRootComponent():IgnoreActorWhenMoving(jet.a, true) end) end
     end
     -- one frame of flying the jet you've taken
     local function pupStep(jet, dt, now, gz, crash)
@@ -4573,7 +4682,7 @@ end
         jet.yaw = jet.yaw + lx * turn * dt
         local wantPitch = ly * (CFG.JET_PUPPET_PITCH or 45) * (CFG.JET_PUPPET_INVERT and -1 or 1)
         jet.pitch = jet.pitch + (wantPitch - jet.pitch) * math.min(1, dt * 3)
-        jet.roll = jet.roll + ((-lx * 60) - jet.roll) * math.min(1, dt * 4)
+        jet.roll = jet.roll + ((lx * 60 * (CFG.JET_ROLL_SIGN or 1)) - jet.roll) * math.min(1, dt * 4)
         local y, p = math.rad(jet.yaw), math.rad(jet.pitch)
         local fx, fy, fz = math.cos(y) * math.cos(p), math.sin(y) * math.cos(p), math.sin(p)
         jet.at = { X = jet.at.X + fx * jet.speed * dt, Y = jet.at.Y + fy * jet.speed * dt, Z = jet.at.Z + fz * jet.speed * dt }
@@ -4584,16 +4693,17 @@ end
         local la = { X = jet.at.X + fx * 3000, Y = jet.at.Y + fy * 3000, Z = jet.at.Z + fz * 3000 }
         local ddx, ddy, ddz = la.X - ca.X, la.Y - ca.Y, la.Z - ca.Z
         pcall(function() pu.cam:K2_SetActorLocationAndRotation(ca, { Pitch = math.deg(math.atan(ddz, math.sqrt(ddx * ddx + ddy * ddy))), Yaw = math.deg(math.atan(ddy, ddx)), Roll = jet.roll * 0.3 }, false, {}, true) end)
+        pupHudUpdate(jet.pup, pu, now)
+        -- (the afterburner flares with the throttle)
+        if valid(pu.thrust) then pcall(function() local f = (CFG.JET_FLAME_SIZE or 3.0) * (0.7 + 0.6 * math.max(0, (pu.speed - cruise) / math.max(1, top - cruise))); pu.thrust:SetWorldScale3D({ X = f, Y = f, Z = f }) end) end
         -- Crypto, standing where he was, can't be hurt meanwhile
         if pu.hp then pcall(function() OK.setRatio(OK.stat(pu.pawn, "m_pHealthStat"), pu.hp) end) end
         -- guns (RT) and a missile (RB) straight ahead (the bomber: RT drops bombs)
         local nose = { X = jet.at.X + fx * 900, Y = jet.at.Y + fy * 900, Z = jet.at.Z + fz * 900 - 60 }
         if OK.kbDown(pc, "Gamepad_RightTrigger") and now >= pu.fireAt then
             if jet.bomber then
-                pu.fireAt = now + 0.35
-                local bz = ground(jet.at.X, jet.at.Y, jet.at.Z, { jet.a }) or (jet.at.Z - 4000)
-                local bt = { X = jet.at.X, Y = jet.at.Y, Z = bz + 50 }
-                if wx().gameExplosion then OK.later(1.0, "pupBomb" .. tostring(now), function() pcall(wx().gameExplosion, bt, pu.pawn) end) end
+                pu.fireAt = now + 0.3
+                pcall(dropBomb, jet, pu.pawn)
             elseif state.fireProjectile then
                 pu.fireAt = now + (CFG.JET_FIRE_EVERY or 0.07)
                 local cls = obj(GUN)
@@ -4696,6 +4806,9 @@ end
                 if state.pkHeldOf and now >= (jet.pkAt or 0) then jet.pkAt = now + 0.15; held = false; for _, p2 in ipairs(ps) do local okH, t2 = pcall(state.pkHeldOf, p2.pawn); if okH and valid(t2) and OK.keyOf(t2) == OK.keyOf(jet.a) then held = true end end end
                 if held and jet.mode ~= "held" and jet.mode ~= "puppet" then jet.mode, jet.modeAt = "held", now; flog("Area 42 %s %d caught with PK", jet.bomber and "bomber" or "jet", jet.k) end
                 local function crash()
+                    -- (the jets lost their break-apart: the game breaks a plane up when it dies, so
+                    -- a crash kills it properly first)
+                    if state.gameDamage and not (state.deadChar and state.deadChar(jet.a)) then pcall(state.gameDamage, jet.a, 100000, jet.target and jet.target.pawn) end
                     if valid(jet.fire) then pcall(function() jet.fire:DeactivateSystem() end); local ff = jet.fire; OK.later(1.5, "jetFire" .. tostring(OK.keyOf(ff)), function() if valid(ff) then pcall(function() ff:K2_DestroyComponent(ff) end) end end) end
                     if wx().gameExplosion then pcall(wx().gameExplosion, { X = jet.at.X, Y = jet.at.Y, Z = math.max(gz + 100, jet.at.Z - 100) }, jet.target.pawn) end
                     pcall(breakApart, jet)
@@ -4774,7 +4887,7 @@ end
                     end
                     fly(jet, dt, gz, alt)
                     guns()
-                    if not jet.bomber and not jet.missileFired and hd > 12000 and hd < (CFG.JET_MISSILE_RANGE or 40000) and off < 12 and state.fireProjectile then
+                    if not jet.bomber and not jet.missileFired and hd > (CFG.JET_MISSILE_MIN or 5000) and hd < (CFG.JET_MISSILE_RANGE or 15000) and off < 12 and state.fireProjectile then
                         jet.missileFired = true
                         local cls = obj(MISSILE)
                         if cls then
@@ -4786,11 +4899,9 @@ end
                             flog("Area 42 jet %d: missile away", jet.k)
                         end
                     end
-                    if jet.bomber and hd < (CFG.BOMBER_DROP_REACH or 3500) and now >= (jet.bombAt or 0) and wx().gameExplosion then
-                        jet.bombAt = now + (CFG.BOMBER_DROP_EVERY or 0.35)
-                        local bz = ground(jet.at.X, jet.at.Y, jet.at.Z, { jet.a }) or (tl.Z - 50)
-                        local bt = { X = jet.at.X, Y = jet.at.Y, Z = bz + 50 }
-                        OK.later(CFG.BOMBER_FALL or 1.2, "bomb" .. tostring(now) .. jet.k, function() pcall(wx().gameExplosion, bt, jet.a) end)
+                    if jet.bomber and hd < (CFG.BOMBER_DROP_REACH or 4500) and now >= (jet.bombAt or 0) then
+                        jet.bombAt = now + (CFG.BOMBER_DROP_EVERY or 0.3)
+                        pcall(dropBomb, jet, jet.a)
                     end
                     -- (badly hurt and close: now and then it dives straight into him)
                     if not jet.bomber and not jet.kamiChecked and hd < 40000 then
@@ -4810,7 +4921,7 @@ end
                     jet.roll = jet.roll * math.max(0, 1 - dt * 3)
                     fly(jet, dt, gz, jet.bomber and (CFG.BOMBER_ALT or 4000) + 500 or (CFG.JET_CRUISE or 3000))
                     local ox, oy = jet.at.X - jet.outFrom.X, jet.at.Y - jet.outFrom.Y
-                    if math.sqrt(ox * ox + oy * oy) > (jet.bomber and (CFG.BOMBER_RUNOUT or 90000) or (CFG.JET_RUNOUT or 55000)) then
+                    if math.sqrt(ox * ox + oy * oy) > (jet.bomber and (CFG.BOMBER_RUNOUT or 45000) or (CFG.JET_RUNOUT or 55000)) then
                         local tricks = { "roll", "loop", "bank" }
                         jet.trick = jet.bomber and "bank" or tricks[math.random(#tricks)]
                         jet.mode, jet.modeAt, jet.spin = "turn", now, 0

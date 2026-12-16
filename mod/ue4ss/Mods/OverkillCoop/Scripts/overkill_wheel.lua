@@ -1527,6 +1527,16 @@ local function playFx(key, at, scale, attachTo)
         end
     end
     if not state["fxLog" .. key] then state["fxLog" .. key] = true; wlog("Effect %s: %s", key, (ok and valid(c)) and "playing" or ("failed: " .. tostring(c))) end
+    -- (THE BLUE ORBS: the charge-up ripple loops for ever, so every power that played it left
+    -- a blue orb hanging in the air for good. Wherever it's played from, it's put out after a
+    -- moment)
+    if ok and valid(c) and CFG.RIPPLE_AUTO_OFF ~= false and (OK.nameOf(tpl) or ""):find("ripple_chargeUp", 1, true) then
+        local cc = c
+        OK.later(CFG.RIPPLE_SECONDS or 1.2, "rippleOff" .. tostring(OK.keyOf(cc)), function()
+            pcall(function() cc:DeactivateSystem() end)
+            OK.later(1.0, "rippleGone" .. tostring(OK.keyOf(cc)), function() pcall(function() cc:K2_DestroyComponent(cc) end) end)
+        end)
+    end
     return (ok and valid(c)) and c or nil
 end
 local function playSound(key, at, volume)
@@ -6931,7 +6941,7 @@ end
             end
         end
         addV(col, textBlock(tree, "SAUCER  WEAPONS", 22, COL.cyan), 4)
-        addV(col, textBlock(tree, "LB + L3 + R3: back on foot", 13, COL.cyanDim), 2)
+        addV(col, textBlock(tree, "L3 + R3: back on foot     L3 (tap): free look", 13, COL.cyanDim), 2)
         local cross = U("UniformGridPanel", tree, nm("UCross"))
         pcall(function() cross:SetSlotPadding({ Left = 4, Top = 4, Right = 4, Bottom = 4 }) end)
         local spots = { Y = { 0, 1 }, X = { 1, 0 }, DPad_Left = { 1, 0 }, B = { 1, 2 }, A = { 2, 1 }, DPad_Down = { 3, 1 }, DPad_Right = { 3, 2 } }
@@ -6964,7 +6974,8 @@ end
         end
         gridAdd(cross, sized(tree, U("SizeBox", tree, nm("UMid")), 30, 30), 1, 1)
         addV(col, cross, 4)
-        addV(col, textBlock(tree, "Let go of LB to switch  -  D-pad up: boost (hold: gravity drive)", 11, COL.cyanDim), 2)
+        addV(col, textBlock(tree, "Let go of LB to switch   -   RT fires the picked weapon", 11, COL.cyanDim), 2)
+        addV(col, textBlock(tree, "D-pad up: boost (hold: gravity drive)   -   D-pad down: get out and walk", 11, COL.cyanDim), 2)
         pcall(function() tree.RootWidget = root end)
         pcall(function() w:SetVisibility(4) end)
         pcall(function() w:SetRenderOpacity(1.0) end)
