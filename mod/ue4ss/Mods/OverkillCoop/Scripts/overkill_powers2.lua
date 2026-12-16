@@ -1828,3 +1828,138 @@ end)()
         end
     end)
 end)()
+
+------------------------------------------------------------------------------------------
+-- PK WHIRLWIND (Black Hole PK picked, something held with PK): click L3 and whatever you hold
+-- swings round you anticlockwise like a bat on a rope, R3 clockwise - anyone in its path is
+-- batted away. Click the same stick again to let fly (thrown off along the swing), the other
+-- stick to swing the other way. It lets fly by itself after a few seconds.
+------------------------------------------------------------------------------------------
+;(function()
+    local W = {}
+    local function wx() return state.wx or {} end
+    local function picked(i)
+        local ok, cast = pcall(function()
+            local P, POW = state.wheelP, state.wheelPOWERS
+            return POW[P[i].power or 1].cast
+        end)
+        return ok and cast or nil
+    end
+    local function stop(i, throw)
+        local w = W[i]
+        if not w then return end
+        W[i] = nil
+        local t = w.t
+        if valid(t) then
+            -- (back to itself)
+            if w.isNpc then pcall(function() t.CharacterMovement:SetMovementMode(3, 0) end) end
+            for _, cc in ipairs(w.frozen or {}) do if valid(cc) then pcall(function() cc:SetSimulatePhysics(true) end) end end
+            if throw and wx().fling then
+                local sp = CFG.PK_WHIRL_THROW or 3200
+                local tx, ty = -math.sin(w.ang) * w.dir, math.cos(w.ang) * w.dir
+                pcall(wx().fling, t, { X = tx * sp, Y = ty * sp, Z = sp * 0.3 }, not w.isNpc)
+            end
+        end
+        plog("P%d PK whirlwind %s (%d batted away)", i, throw and "let fly" or "over", w.hits or 0)
+    end
+    state.pkWhirling = function(i) return W[i] ~= nil end
+    local function start(i, pc, pawn, dir)
+        if not state.pkHeldOf then return end
+        local t, ab = state.pkHeldOf(pawn)
+        if not valid(t) then return end
+        local isNpc = wx().isNPC and wx().isNPC(t) or false
+        if wx().letGo and ab then pcall(wx().letGo, ab, t) end
+        local frozen = {}
+        if isNpc then
+            pcall(function() t.CharacterMovement:DisableMovement() end)
+        else
+            -- (its physics off while it swings, or the physics wins and it flies off)
+            pcall(function()
+                local r = t:K2_GetRootComponent()
+                if r:IsSimulatingPhysics(FName("None")) then r:SetSimulatePhysics(false); frozen[#frozen + 1] = r end
+            end)
+            pcall(function()
+                local m = t.m_pMesh
+                if valid(m) and m:IsSimulatingPhysics(FName("None")) then m:SetSimulatePhysics(false); frozen[#frozen + 1] = m end
+            end)
+        end
+        local me, tl = locOf(pawn), locOf(t)
+        local ang = (me and tl) and math.atan(tl.Y - me.Y, tl.X - me.X) or 0
+        local car = not isNpc and (OK.nameOf(t:GetClass()) or ""):find("Vehicle", 1, true) ~= nil
+        W[i] = { t = t, isNpc = isNpc, car = car, dir = dir, ang = ang, t0 = os.clock(), last = os.clock(), frozen = frozen, hits = 0, hitAt = 0, struck = {}, spin = 0 }
+        plog("P%d PK whirlwind: %s swings %s", i, OK.shortName(t:GetClass()) or "?", dir > 0 and "anticlockwise" or "clockwise")
+    end
+    local stick = {}
+    OK.addTickJob("pkWhirl", 0.0, function()
+        local now = os.clock()
+        for _, c in ipairs(wx().controllers and wx().controllers() or {}) do
+            local pc, i = c.pc, c.slot
+            local pawn = nil
+            if valid(pc) then pcall(function() pawn = pc.Pawn end) end
+            local st = stick[i] or {}
+            stick[i] = st
+            local l3 = valid(pc) and OK.kbDown(pc, "Gamepad_LeftThumbstick") or false
+            local r3 = valid(pc) and OK.kbDown(pc, "Gamepad_RightThumbstick") or false
+            local l3e, r3e = l3 and not st.l3, r3 and not st.r3
+            st.l3, st.r3 = l3, r3
+            if CFG.PK_WHIRL ~= false and valid(pawn) and not state.trainerOpen then
+                local w = W[i]
+                if w then
+                    if (l3e and w.dir > 0) or (r3e and w.dir < 0) then stop(i, true)
+                    elseif l3e or r3e then w.dir = -w.dir; plog("P%d PK whirlwind: the other way", i) end
+                elseif (l3e or r3e) and (picked(i) == "blackhole" or CFG.PK_WHIRL_ANY_POWER == true) then
+                    pcall(start, i, pc, pawn, l3e and 1 or -1)
+                end
+            end
+            local w = W[i]
+            if w then
+                local dt = math.min(0.05, now - w.last)
+                w.last = now
+                local me = valid(pawn) and locOf(pawn)
+                if not (me and valid(w.t)) or now - w.t0 > (CFG.PK_WHIRL_SECONDS or 5) then
+                    stop(i, valid(w.t))
+                else
+                    -- swing up to speed, round him at chest height
+                    local spd = math.rad(CFG.PK_WHIRL_SPEED or 560) * math.min(1, (now - w.t0) / 0.5 + 0.2)
+                    w.ang = w.ang + spd * dt * w.dir
+                    local R = w.car and (CFG.PK_WHIRL_CAR_RADIUS or 520) or (CFG.PK_WHIRL_RADIUS or 340)
+                    local at = { X = me.X + math.cos(w.ang) * R, Y = me.Y + math.sin(w.ang) * R, Z = me.Z + (w.car and 120 or 60) }
+                    w.spin = w.spin + dt * 900 * w.dir
+                    pcall(function()
+                        w.t:K2_SetActorLocationAndRotation(at, { Pitch = w.isNpc and 90 or 0, Yaw = math.deg(w.ang) + w.spin * (w.isNpc and 0 or 1), Roll = 0 }, false, {}, true)
+                        local r = w.t:K2_GetRootComponent()
+                        r:SetPhysicsLinearVelocity({ X = 0, Y = 0, Z = 0 }, false, FName("None"))
+                    end)
+                    if w.isNpc then pcall(function() w.t.Mesh:K2_SetWorldLocation(at, false, {}, true) end) end
+                    -- anyone it sweeps through: batted off along the swing
+                    if now >= w.hitAt then
+                        w.hitAt = now + 0.05
+                        local skip = wx().playerKeys and wx().playerKeys() or {}
+                        local tk = OK.keyOf(w.t)
+                        local tx, ty = -math.sin(w.ang) * w.dir, math.cos(w.ang) * w.dir
+                        local function bat(a, isCar)
+                            local k = valid(a) and OK.keyOf(a)
+                            if not k or k == tk or skip[k] or (w.struck[k] and now - w.struck[k] < 1.0) then return end
+                            local l = locOf(a)
+                            if not l then return end
+                            local reach = (isCar and 330 or 170) + (w.car and 120 or 0)
+                            if (l.X - at.X) ^ 2 + (l.Y - at.Y) ^ 2 + ((l.Z - at.Z) * 0.5) ^ 2 > reach * reach then return end
+                            w.struck[k] = now
+                            w.hits = w.hits + 1
+                            local sp = (isCar and 1500 or 2400) * (CFG.PK_WHIRL_BAT or 1.0)
+                            -- (out from him as well as along the swing, and up)
+                            local ox, oy = l.X - me.X, l.Y - me.Y
+                            local ol = math.max(1, math.sqrt(ox * ox + oy * oy))
+                            pcall(wx().fling, a, { X = (tx * 0.7 + ox / ol * 0.5) * sp, Y = (ty * 0.7 + oy / ol * 0.5) * sp, Z = sp * 0.45 }, isCar)
+                            if wx().hurt then pcall(wx().hurt, a, isCar and 60 or 35, pawn) end
+                            if wx().playFx then pcall(wx().playFx, "/Game/VFX/PFX/Gameplay/Weapons/PFX_Zap-o-Matic_hit_impact_01.PFX_Zap-o-Matic_hit_impact_01", l, 0.8) end
+                        end
+                        for _, n in ipairs(wx().npcList and wx().npcList() or {}) do bat(n, false) end
+                        for _, v in ipairs(wx().carList and wx().carList() or {}) do bat(v, true) end
+                    end
+                end
+            end
+        end
+    end)
+    OK.onWorldChange(function() W = {} end)
+end)()

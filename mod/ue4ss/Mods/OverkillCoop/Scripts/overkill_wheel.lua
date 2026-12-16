@@ -128,7 +128,7 @@ local POWERS = {
     { name = "Super Baller Disc",  cost = "2",         ready = true, beta = true, cast = "baller", hidden = true,
       desc = "LT: a purple disc like the second game's Dislocator. It skims to your target, latches on and drags them, bowling over anyone in the way, then bounces to the next one." },
     { name = "Black Hole PK",      cost = "3",         ready = true, beta = true, cast = "blackhole",
-      desc = "LT while holding something with PK: it becomes a black hole. Everything nearby slams into it, then it blows." },
+      desc = "LT while holding something with PK: it becomes a black hole. Everything nearby slams into it, then it blows. L3 / R3 while holding: whirlwind - it swings round you (L3 one way, R3 the other), batting people away; same stick again lets it fly." },
     { name = "Cloak & Deflector",  cost = "drain",     ready = true, beta = true, cast = "cloak",
       desc = "Tap LT: cloak on (uses the bar up as it goes), tap again: off. Hold LT: Crypto's shield as a dome." },
     { name = "Overload Mutation",  cost = "3/4 bar",         ready = true, beta = true, cast = "overload",
