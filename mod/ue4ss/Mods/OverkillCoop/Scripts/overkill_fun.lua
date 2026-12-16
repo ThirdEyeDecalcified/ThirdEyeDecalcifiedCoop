@@ -4007,6 +4007,49 @@ end
             if not J.spawnFailLogged then J.spawnFailLogged = true; flog("Area 42 jets: the plane wouldn't spawn (%s)", okS and "nothing came back" or tostring(errS)) end
             return nil
         end
+        -- (the plane came with no model at all - invisible, only its engine heard: the game puts
+        -- the model on the planes it places in Area 42. Taken from one of those if any are
+        -- here, else the one remembered from Area 42, else any plane-like model in memory)
+        pcall(function()
+            local m = a.Mesh
+            local has = false
+            pcall(function() has = valid(m.SkeletalMesh) end)
+            if has then return end
+            local MEMF = "overkill_jet_model.txt"
+            local sk = nil
+            for _, p in ipairs(FindAllOf("BP_PlaneCharacter_C") or {}) do
+                if valid(p) and OK.keyOf(p) ~= OK.keyOf(a) then
+                    pcall(function() local x = p.Mesh.SkeletalMesh; if valid(x) then sk = x end end)
+                    if sk then break end
+                end
+            end
+            if sk then
+                pcall(function() local fh = io.open(MEMF, "w"); if fh then fh:write((sk:GetFullName():gsub("^%S+%s+", "")), "\n"); fh:close() end end)
+            else
+                local path = nil
+                pcall(function() local fh = io.open(MEMF, "r"); if fh then path = (fh:read("*l") or ""):gsub("%s+$", ""); fh:close() end end)
+                if path and path ~= "" then sk = obj(path) end
+            end
+            if not sk then
+                for _, x in ipairs(FindAllOf("SkeletalMesh") or {}) do
+                    local nm = (OK.nameOf(x) or ""):lower()
+                    if (nm:find("plane", 1, true) or nm:find("fighter", 1, true) or nm:find("aircraft", 1, true) or nm:find("airplane", 1, true) or nm:find("f86", 1, true) or nm:find("sabre", 1, true))
+                        and not nm:find("jetpack", 1, true) then sk = x; break end
+                end
+            end
+            if sk then
+                m:SetSkeletalMesh(sk, true)
+                pcall(function() a.Mesh:SetVisibility(true, true) end)
+                if not J.modelSet then J.modelSet = true; flog("Area 42 jet: model %s put on", OK.nameOf(sk) or "?") end
+            elseif not J.noModel then
+                J.noModel = true
+                flog("Area 42 jets: no plane model in memory - visit Area 42 once (the planes there give theirs) and they'll have one after")
+            end
+        end)
+        -- (no model: no jet - an invisible plane roaring overhead is worse than none)
+        local hasModel = false
+        pcall(function() hasModel = valid(a.Mesh.SkeletalMesh) end)
+        if not hasModel and CFG.JET_WITHOUT_MODEL ~= true then pcall(function() a:K2_DestroyActor() end); return nil end
         pcall(function() a:DetachFromControllerPendingDestroy() end)
         pcall(function() a.CharacterMovement:DisableMovement() end)
         pcall(function() a.CharacterMovement.GravityScale = 0 end)
@@ -4018,7 +4061,10 @@ end
         local snd = nil
         pcall(function()
             local w = obj(ENGINE)
-            if w then snd = StaticFindObject("/Script/Engine.Default__GameplayStatics"):SpawnSoundAttached(w, a:K2_GetRootComponent(), FName("None"), { X = 0, Y = 0, Z = 0 }, { Pitch = 0, Yaw = 0, Roll = 0 }, 0, false, CFG.JET_VOLUME or 1.6, 0.8, 0, nil, nil, false) end
+            -- (it played flat at full volume wherever the jet was: now it fades with distance,
+            -- by the game's explosion falloff, and is quieter)
+            local att = obj(CFG.JET_SOUND_FALLOFF or "/Game/Audio/Attenuation/SAttenuation_Explosion.SAttenuation_Explosion")
+            if w then snd = StaticFindObject("/Script/Engine.Default__GameplayStatics"):SpawnSoundAttached(w, a:K2_GetRootComponent(), FName("None"), { X = 0, Y = 0, Z = 0 }, { Pitch = 0, Yaw = 0, Roll = 0 }, 0, false, CFG.JET_VOLUME or 0.6, 0.8, 0, att, nil, false) end
         end)
         local jet = { a = a, at = at, yaw = math.deg(an) + 180, pitch = 0, roll = 0, speed = CFG.JET_SPEED or 6500, mode = "approach", target = target,
             fireAt = 0, t0 = os.clock(), modeAt = os.clock(), snd = snd, k = k, gearHidden = hid }

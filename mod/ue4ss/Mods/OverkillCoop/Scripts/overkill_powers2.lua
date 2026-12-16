@@ -705,6 +705,9 @@ state.saucerZap = function(i, e, pc, ufo, pressed)
         if a and X.tintArc then pcall(X.tintArc, a, col) end
     end
     local under = function() local l = locOf(ufo); return l and { X = l.X, Y = l.Y, Z = l.Z - (CFG.SZAP_UNDER or 160) } or nil end
+    -- (the game's lightning never showed from the saucer: the mod draws its own jagged bolts
+    -- for every jump, flickering, kept up until the next zap)
+    e.boltActors = nil
     if not first then
         -- (nothing near the crosshair: sparks where it hits)
         if state.playFx then pcall(state.playFx, "/Game/VFX/PFX/Gameplay/Weapons/PFX_Zap-o-Matic_hit_impact_01.PFX_Zap-o-Matic_hit_impact_01", at, 1.6) end
@@ -720,10 +723,16 @@ state.saucerZap = function(i, e, pc, ufo, pressed)
         used[keyOf(nx.a)] = true
         chain[#chain + 1] = nx
     end
-    bolt(ufo, first.a, under)
+    if CFG.SZAP_GAME_ARCS == true then bolt(ufo, first.a, under) end
+    e.bolts = { { from = under, to = function() local l = locOf(first.a); return l and { X = l.X, Y = l.Y, Z = l.Z + 30 } end, segs = CFG.SZAP_SEGS_MAIN or 7, w = CFG.SZAP_WIDTH_MAIN or 9 } }
     local dmg = CFG.SZAP_DAMAGE or 30
     for k, c in ipairs(chain) do
-        if k > 1 then bolt(chain[k - 1].a, c.a) end
+        if k > 1 then
+            if CFG.SZAP_GAME_ARCS == true then bolt(chain[k - 1].a, c.a) end
+            local pa, pb = chain[k - 1].a, c.a
+            e.bolts[#e.bolts + 1] = { from = function() local l = locOf(pa); return l and { X = l.X, Y = l.Y, Z = l.Z + 30 } end,
+                to = function() local l = locOf(pb); return l and { X = l.X, Y = l.Y, Z = l.Z + 30 } end, segs = CFG.SZAP_SEGS_HOP or 4, w = CFG.SZAP_WIDTH_HOP or 5 }
+        end
         local amount = dmg * ((CFG.SZAP_FALLOFF or 0.92) ^ (k - 1))
         local l = locOf(c.a)
         if c.car then
@@ -750,23 +759,105 @@ state.saucerZap = function(i, e, pc, ufo, pressed)
         end
         if l and state.playFx and (k == 1 or math.random() < 0.5) then pcall(state.playFx, "/Game/VFX/PFX/Gameplay/Weapons/PFX_Zap-o-Matic_hit_impact_01.PFX_Zap-o-Matic_hit_impact_01", l, 0.9) end
     end
+    e.boltUntil = now + (CFG.SZAP_EVERY or 0.3) + 0.12
     e.zapN = (e.zapN or 0) + 1
     e.zapMax = math.max(e.zapMax or 0, #chain)
+end
+-- the bolts: glowing pieces (a pool kept per player), each bolt broken into a few pieces with
+-- random kinks, re-kinked every few hundredths of a second so it crackles
+state.saucerZapDraw = function(e)
+    local now = os.clock()
+    local pool = e.boltPool or {}
+    e.boltPool = pool
+    local used = 0
+    if e.bolts and now < (e.boltUntil or 0) then
+        if now < (e.boltRedraw or 0) then return end
+        e.boltRedraw = now + (CFG.SZAP_FLICKER or 0.045)
+        local X = state.wx or {}
+        local cyl = StaticFindObject("/Engine/BasicShapes/Cylinder.Cylinder")
+        local function piece()
+            used = used + 1
+            local a = pool[used]
+            if a == nil or not valid(a) then
+                if used > (CFG.SZAP_PIECES_MAX or 80) or not (X.spawnSphere and valid(cyl)) then return nil end
+                a = X.spawnSphere({ X = 0, Y = 0, Z = -100000 }, 0.05, { R = 0.45, G = 0.75, B = 1.0, A = 1, op = CFG.SZAP_OPACITY or 0.95, glow = CFG.SZAP_GLOW or 14, lines = 0.25 }, true)
+                if not valid(a) then return nil end
+                pcall(function() a.StaticMeshComponent:SetStaticMesh(cyl) end)
+                pcall(function() a.StaticMeshComponent:SetCastShadow(false) end)
+                pool[used] = a
+            end
+            return a
+        end
+        for _, b in ipairs(e.bolts) do
+            local p0, p1 = b.from(), b.to()
+            if p0 and p1 then
+                local dx, dy, dz = p1.X - p0.X, p1.Y - p0.Y, p1.Z - p0.Z
+                local len = math.sqrt(dx * dx + dy * dy + dz * dz)
+                local jag = math.min(len * 0.12, CFG.SZAP_JAG or 160)
+                local pts = { p0 }
+                for k = 1, b.segs - 1 do
+                    local t = k / b.segs
+                    pts[#pts + 1] = { X = p0.X + dx * t + (math.random() * 2 - 1) * jag, Y = p0.Y + dy * t + (math.random() * 2 - 1) * jag, Z = p0.Z + dz * t + (math.random() * 2 - 1) * jag }
+                end
+                pts[#pts + 1] = p1
+                for k = 1, #pts - 1 do
+                    local a = piece()
+                    if not a then break end
+                    local q0, q1 = pts[k], pts[k + 1]
+                    local ex, ey, ez = q1.X - q0.X, q1.Y - q0.Y, q1.Z - q0.Z
+                    local d = math.sqrt(ex * ex + ey * ey + ez * ez)
+                    if d > 1 then
+                        local th = b.w / 100 * (0.7 + math.random() * 0.6)
+                        pcall(function()
+                            a:K2_SetActorLocationAndRotation({ X = (q0.X + q1.X) / 2, Y = (q0.Y + q1.Y) / 2, Z = (q0.Z + q1.Z) / 2 },
+                                { Pitch = math.deg(math.atan(ez, math.sqrt(ex * ex + ey * ey))) - 90, Yaw = math.deg(math.atan(ey, ex)), Roll = 0 }, false, {}, true)
+                            a:SetActorScale3D({ X = th, Y = th, Z = d / 100 })
+                            a:SetActorHiddenInGame(false)
+                        end)
+                    end
+                end
+            end
+        end
+    end
+    -- (the rest of the pool put away)
+    for k = used + 1, #pool do
+        local a = pool[k]
+        if valid(a) and not (e.hiddenFrom and k >= e.hiddenFrom) then pcall(function() a:SetActorHiddenInGame(true) end) end
+    end
+    e.hiddenFrom = used + 1
+end
+state.saucerZapClear = function(e)
+    for _, a in ipairs(e.boltPool or {}) do if valid(a) then pcall(function() a:K2_DestroyActor() end) end end
+    e.boltPool, e.bolts = nil, nil
 end
 state.saucerEmpOn = function(i) return emp[i] and emp[i].kind or nil end
 state.saucerEmpMode = function(i, pc, ufo, on, kind)
     if on then
-        if emp[i] then pcall(saucerTint, i, emp[i].ufo, false) end
+        if emp[i] then pcall(saucerTint, i, emp[i].ufo, false); if state.saucerZapClear then pcall(state.saucerZapClear, emp[i]) end end
         emp[i] = { pc = pc, ufo = ufo, kind = kind or "emp", gunState = {} }
         pcall(state.saucerLock, i, ufo, pc, "emp", { 1 })
         pcall(saucerTint, i, ufo, true, kind or "emp")
         if state.toast then pcall(state.toast, (MODW[kind or "emp"] or "?") .. " - RT fires", 2) end
         plog("P%d %s picked (saucer guns locked)", i, MODW[kind or "emp"] or "?")
     elseif emp[i] then
+        if state.saucerZapClear then pcall(state.saucerZapClear, emp[i]) end
         pcall(saucerTint, i, emp[i].ufo, false)
         emp[i] = nil
         pcall(state.saucerLock, i, nil, nil, "emp", nil)
         plog("P%d saucer's own guns back", i)
+        -- (after the Zap the saucer's own weapons stopped working: what's still locked on its
+        -- input, written down; a weapons lock left with no reason of the mod's is taken off)
+        local ii = i
+        OK.later(0.5, "gunsBackCheck" .. i, function()
+            local L = locks[ii]
+            local ia = L and iaOf(L.pawn, L.pc)
+            if not ia then return end
+            local cur = {}
+            pcall(function() ia.m_aLockedGroups:ForEach(function(_, e2) cur[#cur + 1] = e2:get() end) end)
+            local reasons = {}
+            for r, g in pairs(L.reasons or {}) do if g then reasons[#reasons + 1] = r end end
+            plog("P%d saucer guns back: input locks now {%s}, the mod's reasons {%s}", ii, table.concat(cur, ","), table.concat(reasons, ","))
+        end)
     end
 end
 OK.addTickJob("saucerEmp", 0.0, function()
@@ -791,6 +882,7 @@ OK.addTickJob("saucerEmp", 0.0, function()
                     if not ok and not e.errLogged then e.errLogged = true; plog("P%d Robo-Prez Beam failed: %s", i, tostring(err)) end
                 end
             elseif e.kind == "zap" then
+                if state.saucerZapDraw then pcall(state.saucerZapDraw, e) end
                 if held and state.saucerZap then
                     local ok, err = pcall(state.saucerZap, i, e, e.pc, ufo, pressed)
                     if not ok and not e.errLogged then e.errLogged = true; plog("P%d Zap-O-Matic Storm failed: %s", i, tostring(err)) end
@@ -1925,7 +2017,7 @@ end)()
 ------------------------------------------------------------------------------------------
 ;(function()
     local FL = {}
-    OK.addTickJob("saucerFreeLook", 0.03, function()
+    OK.addTickJob("saucerFreeLook", 0.0, function()
         if CFG.SAUCER_FREE_LOOK == false or not state.wheelInSaucer then return end
         for _, c in ipairs(controllers()) do
             local pc, i = c.pc, c.slot
@@ -2015,10 +2107,14 @@ end)()
                     if cr then
                         if f.pitch == nil then f.pitch = cr.Pitch > 180 and cr.Pitch - 360 or cr.Pitch; f.diag = now + 0.5; f.diagN = 0 end
                         local ry = stickAxis(pc, "Gamepad_RightY")
-                        if math.abs(ry) > 0.15 then f.pitch = math.max(-85, math.min(70, f.pitch + ry * (CFG.SAUCER_FREE_LOOK_SPEED or 90) * dtf * (CFG.SAUCER_FREE_LOOK_INVERT and -1 or 1))) end
+                        if math.abs(ry) > 0.15 then f.pitch = math.max(-85, math.min(70, f.pitch - ry * (CFG.SAUCER_FREE_LOOK_SPEED or 90) * dtf * (CFG.SAUCER_FREE_LOOK_INVERT and -1 or 1))) end
                         pcall(function() pc:SetControlRotation({ Pitch = f.pitch, Yaw = cr.Yaw, Roll = 0 }) end)
-                        for _, e in ipairs(f.handles or {}) do
-                            if valid(e.h) then pcall(function() e.h:K2_SetWorldRotation({ Pitch = f.pitch, Yaw = cr.Yaw, Roll = 0 }, false, {}, true) end) end
+                        -- (the camera follows the control tilt by itself - the log showed it - so its
+                        -- handle isn't turned as well: the two fought and it juddered)
+                        if CFG.SAUCER_FREE_LOOK_TURN_HANDLE == true then
+                            for _, e in ipairs(f.handles or {}) do
+                                if valid(e.h) then pcall(function() e.h:K2_SetWorldRotation({ Pitch = f.pitch, Yaw = cr.Yaw, Roll = 0 }, false, {}, true) end) end
+                            end
                         end
                         if now >= (f.diag or 0) and (f.diagN or 0) < 6 then
                             f.diag, f.diagN = now + 1, (f.diagN or 0) + 1
