@@ -4760,6 +4760,21 @@ end
         local ps = players()
         if #ps == 0 then return end
         if now >= (J.captureAt or 0) then J.captureAt = now + 5; pcall(captureParts) end
+        -- incoming missiles: the rocket marker on each while it flies
+        if J.missiles and #J.missiles > 0 then
+            for mi = #J.missiles, 1, -1 do
+                local m = J.missiles[mi]
+                local ml = valid(m.pr) and locOf(m.pr)
+                local hid = false
+                pcall(function() hid = m.pr.bHidden == true end)
+                if not ml or hid or now - m.t0 > 8 then
+                    if state.texMarkerHide then pcall(state.texMarkerHide, m.id) end
+                    table.remove(J.missiles, mi)
+                elseif state.texMarkerAt and valid(m.pc) then
+                    pcall(state.texMarkerAt, m.id, m.pc, CFG.JET_MISSILE_MARK or "SHOOT_Marker", ml, CFG.JET_MISSILE_MARK_SIZE or 56, nil)
+                end
+            end
+        end
         -- take off / leave
         -- (test: one jet circling slowly just above Player 1 for half a minute, no shooting -
         -- to see whether one shows at all)
@@ -4928,15 +4943,23 @@ end
                     end
                     fly(jet, dt, gz, alt)
                     guns()
-                    if not jet.bomber and not jet.missileFired and hd > (CFG.JET_MISSILE_MIN or 5000) and hd < (CFG.JET_MISSILE_RANGE or 15000) and off < 12 and state.fireProjectile then
+                    if not jet.bomber and not jet.missileFired and hd > (CFG.JET_MISSILE_MIN or 500) and hd < (CFG.JET_MISSILE_RANGE or 1600) and off < 20 and state.fireProjectile then
                         jet.missileFired = true
                         local cls = obj(MISSILE)
                         if cls then
                             local y = math.rad(jet.yaw)
                             -- (slower than the jet, it was flown into straight away: faster now, further
                             -- out ahead, and the jet doesn't hit it)
-                            local okM, pr = pcall(state.fireProjectile, cls, { X = jet.at.X + math.cos(y) * 2000, Y = jet.at.Y + math.sin(y) * 2000, Z = jet.at.Z - 200 }, { X = tl.X, Y = tl.Y, Z = tl.Z + 60 }, jet.a, CFG.JET_MISSILE_SPEED or 7000, 0)
-                            if okM and pr then pcall(function() pr:K2_GetRootComponent():IgnoreActorWhenMoving(jet.a, true) end) end
+                            -- (fired close - about 50 feet - from the nose, homing on him the way the
+                            -- rocket soldiers' missiles do, so the game's own warning shows; the mod's
+                            -- marker rides on it too)
+                            local okM, pr = pcall(state.fireProjectile, cls, { X = jet.at.X + math.cos(y) * 700, Y = jet.at.Y + math.sin(y) * 700, Z = jet.at.Z - 150 }, { X = tl.X, Y = tl.Y, Z = tl.Z + 60 }, jet.a, CFG.JET_MISSILE_SPEED or 5000, 0, { homingTarget = jet.target.pawn })
+                            if okM and pr then
+                                pcall(function() pr:K2_GetRootComponent():IgnoreActorWhenMoving(jet.a, true) end)
+                                J.missiles = J.missiles or {}
+                                J.missiles[#J.missiles + 1] = { pr = pr, pc = jet.target.pc, t0 = now, id = "jetMissile" .. tostring(now) }
+                                if state.toast and CFG.JET_MISSILE_TOAST ~= false then pcall(state.toast, "Incoming missile!", 1.2) end
+                            end
                             flog("Area 42 jet %d: missile away", jet.k)
                         end
                     end
