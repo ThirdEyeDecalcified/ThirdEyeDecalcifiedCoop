@@ -489,7 +489,10 @@ state.saucerLock = function(i, pawn, pc, reason, groups)
     L.reasons[reason] = groups
     local ia = iaOf(L.pawn, L.pc)
     if not ia then return false end
-    if L.ia ~= ia then L.ia, L.added = ia, {} end
+    -- (compared by address: a fresh handle every call never matched, so the list of the mod's
+    -- own locks was forgotten each time and they were never taken back off - after the Zap /
+    -- EMP the saucer's own weapons stayed locked: {1,2,1,1,2,1} with no reason left)
+    if keyOf(L.ia) ~= keyOf(ia) then L.ia, L.added = ia, {} end
     local want, seen = {}, {}
     for _, gs in pairs(L.reasons) do for _, g in ipairs(gs) do if not seen[g] then seen[g] = true; want[#want + 1] = g end end end
     local ok = pcall(function()
@@ -826,7 +829,42 @@ state.saucerZapDraw = function(e)
     end
     e.hiddenFrom = used + 1
 end
+-- the HUD while the Zap-O-Matic Storm is picked: the Death Ray's weapon icon and crosshair
+-- (the saucer's own gun underneath) show the Zap-O-Matic's instead, put back after
+local ZAP_HUD = {
+    { from = "Icon_Weapon_DeathRay", to = "/Game/UI/Textures/basic/Frames/Tex2D_Icon_Weapon_ZapOMatic01_png.Tex2D_Icon_Weapon_ZapOMatic01_png" },
+    { from = "Crosshair_UFO_Death_Ray", to = "/Game/UI/Textures/basic/Frames/Tex2D_Crosshair_GRD_Zapo_Matic_png.Tex2D_Crosshair_GRD_Zapo_Matic_png" },
+}
+state.saucerZapHud = function(e, on)
+    if CFG.SZAP_HUD == false then return end
+    e.hud = e.hud or {}
+    if not on then
+        for _, h in ipairs(e.hud) do if valid(h.im) and valid(h.was) then pcall(function() h.im:SetBrushResourceObject(h.was) end) end end
+        e.hud = {}
+        return
+    end
+    local n = 0
+    for _, im in ipairs(FindAllOf("Image") or {}) do
+        local res = nil
+        pcall(function() res = im.Brush.ResourceObject end)
+        local rn = valid(res) and (OK.shortName(res) or "") or ""
+        for _, z in ipairs(ZAP_HUD) do
+            if rn ~= "" and rn:find(z.from, 1, true) then
+                local to = StaticFindObject(z.to)
+                if not valid(to) then pcall(function() LoadAsset(z.to) end); to = StaticFindObject(z.to) end
+                if valid(to) and pcall(function() im:SetBrushResourceObject(to) end) then
+                    local known = false
+                    for _, h in ipairs(e.hud) do if keyOf(h.im) == keyOf(im) then known = true end end
+                    if not known then e.hud[#e.hud + 1] = { im = im, was = res } end
+                    n = n + 1
+                end
+            end
+        end
+    end
+    if n > 0 and not e.hudLogged then e.hudLogged = true; plog("Zap-O-Matic Storm: %d HUD picture(s) switched to the Zap-O-Matic's", n) end
+end
 state.saucerZapClear = function(e)
+    pcall(state.saucerZapHud, e, false)
     for _, a in ipairs(e.boltPool or {}) do if valid(a) then pcall(function() a:K2_DestroyActor() end) end end
     e.boltPool, e.bolts = nil, nil
 end
@@ -883,6 +921,8 @@ OK.addTickJob("saucerEmp", 0.0, function()
                 end
             elseif e.kind == "zap" then
                 if state.saucerZapDraw then pcall(state.saucerZapDraw, e) end
+                -- (the game sets its weapon pictures back now and then: kept switched)
+                if os.clock() >= (e.hudAt or 0) and state.saucerZapHud then e.hudAt = os.clock() + (CFG.SZAP_HUD_EVERY or 1.5); pcall(state.saucerZapHud, e, true) end
                 if held and state.saucerZap then
                     local ok, err = pcall(state.saucerZap, i, e, e.pc, ufo, pressed)
                     if not ok and not e.errLogged then e.errLogged = true; plog("P%d Zap-O-Matic Storm failed: %s", i, tostring(err)) end

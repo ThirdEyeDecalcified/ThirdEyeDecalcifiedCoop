@@ -4046,9 +4046,61 @@ end
                 flog("Area 42 jets: no plane model in memory - visit Area 42 once (the planes there give theirs) and they'll have one after")
             end
         end)
-        -- (no model: no jet - an invisible plane roaring overhead is worse than none)
+        -- (Area 42's own planes turned out to be plain models, not plane characters - the AVA
+        -- jets and the "49" bombers on the airfield: a jet model of those is found among what's
+        -- loaded (every plane-like name written to the log once, the pick remembered) and
+        -- rides on the jet)
         local hasModel = false
         pcall(function() hasModel = valid(a.Mesh.SkeletalMesh) end)
+        local body = nil
+        if not hasModel then
+            pcall(function()
+                local MEMS = "overkill_jet_static.txt"
+                local sm = nil
+                if CFG.JET_STATIC_MODEL then sm = obj(CFG.JET_STATIC_MODEL) end
+                if not sm then
+                    local path = nil
+                    pcall(function() local fh = io.open(MEMS, "r"); if fh then path = (fh:read("*l") or ""):gsub("%s+$", ""); fh:close() end end)
+                    if path and path ~= "" then sm = obj(path) end
+                end
+                if not sm and not J.staticScanned then
+                    J.staticScanned = true
+                    local cands, names = {}, {}
+                    local WANT = { "fighter", "f84", "f_84", "f-84", "thunderjet", "meteor", "ava", "jet", "aircraft", "airplane", "plane", "b29", "b_29", "bomber" }
+                    for _, x in ipairs(FindAllOf("StaticMesh") or {}) do
+                        local nm = (OK.nameOf(x) or "")
+                        local lo = nm:lower()
+                        if not (lo:find("jetpack", 1, true) or lo:find("jepack", 1, true) or lo:find("plane_1m", 1, true) or lo:find("water", 1, true) or lo:find("sm_plane_", 1, true) or lo:find("plane_12x2", 1, true) or lo:find("oob_", 1, true) or lo:find("planet", 1, true)) then
+                            for rank, w in ipairs(WANT) do
+                                if lo:find(w, 1, true) then cands[#cands + 1] = { x = x, rank = rank }; names[#names + 1] = nm; break end
+                            end
+                        end
+                    end
+                    flog("Area 42 jets: plane-like models in memory: %s", #names > 0 and table.concat(names, ", "):sub(1, 1500) or "none")
+                    table.sort(cands, function(p, q) return p.rank < q.rank end)
+                    if cands[1] then
+                        sm = cands[1].x
+                        pcall(function() local fh = io.open(MEMS, "w"); if fh then fh:write((sm:GetFullName():gsub("^%S+%s+", "")), "\n"); fh:close() end end)
+                    end
+                end
+                if not sm then return end
+                body = OK.getWorld():SpawnActor(StaticFindObject("/Script/Engine.StaticMeshActor"), at, { Pitch = 0, Yaw = 0, Roll = 0 })
+                if not valid(body) then body = nil; return end
+                local c = body.StaticMeshComponent
+                pcall(function() c:SetMobility(2) end)
+                c:SetStaticMesh(sm)
+                pcall(function() c:SetCollisionEnabled(0); body:SetActorEnableCollision(false) end)
+                pcall(function() c.bNeverDistanceCull = true end)
+                pcall(function() c.LDMaxDrawDistance = 0; c.CachedMaxDrawDistance = 0 end)
+                pcall(function() body:K2_AttachToActor(a, FName("None"), 0, 0, 1, false) end)
+                pcall(function() body:K2_SetActorRelativeRotation({ Pitch = CFG.JET_MODEL_PITCH or 0, Yaw = CFG.JET_MODEL_YAW or 0, Roll = 0 }, false, {}, true) end)
+                local ms = CFG.JET_MODEL_SCALE or 1.0
+                if ms ~= 1 then pcall(function() body:SetActorRelativeScale3D({ X = ms, Y = ms, Z = ms }) end) end
+                pcall(function() a.Mesh:SetVisibility(false, true) end)
+                hasModel = true
+                if not J.staticLogged then J.staticLogged = true; flog("Area 42 jet: model %s put on (CFG.JET_STATIC_MODEL to pick another)", OK.nameOf(sm) or "?") end
+            end)
+        end
         if not hasModel and CFG.JET_WITHOUT_MODEL ~= true then pcall(function() a:K2_DestroyActor() end); return nil end
         pcall(function() a:DetachFromControllerPendingDestroy() end)
         pcall(function() a.CharacterMovement:DisableMovement() end)
@@ -4066,12 +4118,13 @@ end
             local att = obj(CFG.JET_SOUND_FALLOFF or "/Game/Audio/Attenuation/SAttenuation_Explosion.SAttenuation_Explosion")
             if w then snd = StaticFindObject("/Script/Engine.Default__GameplayStatics"):SpawnSoundAttached(w, a:K2_GetRootComponent(), FName("None"), { X = 0, Y = 0, Z = 0 }, { Pitch = 0, Yaw = 0, Roll = 0 }, 0, false, CFG.JET_VOLUME or 0.6, 0.8, 0, att, nil, false) end
         end)
-        local jet = { a = a, at = at, yaw = math.deg(an) + 180, pitch = 0, roll = 0, speed = CFG.JET_SPEED or 6500, mode = "approach", target = target,
+        local jet = { a = a, body = body, at = at, yaw = math.deg(an) + 180, pitch = 0, roll = 0, speed = CFG.JET_SPEED or 6500, mode = "approach", target = target,
             fireAt = 0, t0 = os.clock(), modeAt = os.clock(), snd = snd, k = k, gearHidden = hid }
         flog("Area 42 jet %d took off (%.0f m out)%s", k, far / 100, hid > 0 and "" or " - no landing gear bones found to fold")
         return jet
     end
     local function remove(jet)
+        if valid(jet.body) then pcall(function() jet.body:K2_DestroyActor() end) end
         if valid(jet.snd) then pcall(function() jet.snd:Stop() end) end
         if valid(jet.a) then pcall(function() jet.a:K2_DestroyActor() end) end
     end
@@ -4118,7 +4171,7 @@ end
             local jet = J.jets[k]
             local dt = math.min(0.05, now - (jet.last or now))
             jet.last = now
-            if not valid(jet.a) then table.remove(J.jets, k)
+            if not valid(jet.a) then remove(jet); table.remove(J.jets, k)
             else
                 -- shot down: a burning dive into the ground
                 if jet.mode ~= "down" and state.deadChar and state.deadChar(jet.a) then
