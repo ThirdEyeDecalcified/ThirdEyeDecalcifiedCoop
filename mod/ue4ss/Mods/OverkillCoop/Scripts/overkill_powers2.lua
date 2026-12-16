@@ -734,7 +734,10 @@ local function tune(b, ufo, on, mult)
     pcall(function() mc = ufo:GetMovementComponent() end)
     if not valid(mc) then return false end
     if on then
-        if not b.saved or b.savedMc ~= mc then
+        -- (compared by address: a fresh handle each frame never matched, so the already-sped-up
+        -- values were saved and multiplied again every frame - up to infinity, and the saucer
+        -- was thrown out over the map)
+        if not b.saved or keyOf(b.savedMc) ~= keyOf(mc) then
             b.saved, b.savedMc = {}, mc
             for k in pairs(TUNE) do pcall(function() local v = mc[k]; if type(v) == "number" then b.saved[k] = v end end) end
         end
@@ -1834,6 +1837,8 @@ end)()
             if valid(pc) then pcall(function() cm = pc.PlayerCameraManager end) end
             if not inS then
                 if f.on and valid(cm) and f.saved then pcall(function() cm.ViewPitchMin, cm.ViewPitchMax = f.saved[1], f.saved[2] end) end
+                if f.on then for _, e in ipairs(f.handles or {}) do if valid(e.h) then pcall(function() e.h.m_fViewPitchMin = e.min; e.h.m_fViewPitchMax = e.max end) end end end
+                f.handles = nil
                 f.on, f.was = false, false
             else
                 local down = OK.kbDown(pc, CFG.SAUCER_FREE_LOOK_KEY or "Gamepad_LeftThumbstick")
@@ -1844,11 +1849,51 @@ end)()
                         if f.on then
                             pcall(function() f.saved = { cm.ViewPitchMin, cm.ViewPitchMax } end)
                             pcall(function() cm.ViewPitchMin, cm.ViewPitchMax = -88, 88 end)
+                            -- (the saucer's own camera holds the tilt itself - -45 to -30 - in its
+                            -- camera handle and that handle's mode overrides: those are opened up too)
+                            f.handles = {}
+                            pcall(function()
+                                local list = {}
+                                pcall(function() local h = ufo.m_pFollowCam; if valid(h) then list[#list + 1] = h end end)
+                                for _, h in ipairs(FindAllOf("BFGActorComponent_CameraHandle") or {}) do
+                                    local ow = nil
+                                    pcall(function() ow = h:GetOwner() end)
+                                    if valid(ow) and keyOf(ow) == keyOf(ufo) then list[#list + 1] = h end
+                                end
+                                for _, h in ipairs(list) do
+                                    local e = { h = h }
+                                    pcall(function() e.min, e.max, e.clamp = h.m_fViewPitchMin, h.m_fViewPitchMax, h.m_fPitchClamp end)
+                                    if e.min ~= nil then
+                                        pcall(function() h.m_fViewPitchMin = -85; h.m_fViewPitchMax = 70 end)
+                                        pcall(function() h.m_fPitchClamp = 89 end)
+                                        e.ovr = {}
+                                        pcall(function()
+                                            local arr = h.m_aCurrentModeOverrides
+                                            local n = #arr
+                                            for k = 1, n do
+                                                local o = arr[k]
+                                                e.ovr[k] = { o.m_fViewPitchMin, o.m_fViewPitchMax }
+                                                o.m_fViewPitchMin = -85; o.m_fViewPitchMax = 70
+                                            end
+                                        end)
+                                        f.handles[#f.handles + 1] = e
+                                        plog("P%d saucer free look: its camera %s tilt was %s to %s (clamp %s), %d mode override(s) opened", i, OK.shortName(h) or "?", tostring(e.min), tostring(e.max), tostring(e.clamp), #e.ovr)
+                                    end
+                                end
+                            end)
                             -- (the saucer's own limit on how far its view tilts)
                             pcall(function() ufo.bUseControllerRotationPitch = false end)
                             plog("P%d saucer free look on (the game's view tilt was %s to %s)", i, tostring(f.saved and f.saved[1]), tostring(f.saved and f.saved[2]))
                         else
                             if f.saved then pcall(function() cm.ViewPitchMin, cm.ViewPitchMax = f.saved[1], f.saved[2] end) end
+                            for _, e in ipairs(f.handles or {}) do
+                                if valid(e.h) then
+                                    pcall(function() e.h.m_fViewPitchMin = e.min; e.h.m_fViewPitchMax = e.max end)
+                                    if e.clamp then pcall(function() e.h.m_fPitchClamp = e.clamp end) end
+                                    pcall(function() local arr = e.h.m_aCurrentModeOverrides; for k, v in pairs(e.ovr or {}) do arr[k].m_fViewPitchMin = v[1]; arr[k].m_fViewPitchMax = v[2] end end)
+                                end
+                            end
+                            f.handles = nil
                             plog("P%d saucer free look off", i)
                         end
                     end
@@ -1856,6 +1901,7 @@ end)()
                 f.was = down
                 -- (kept wide: the saucer sets its own tilt limits again)
                 if f.on and valid(cm) then pcall(function() if cm.ViewPitchMax < 80 or cm.ViewPitchMin > -80 then cm.ViewPitchMin, cm.ViewPitchMax = -88, 88 end end) end
+                if f.on then for _, e in ipairs(f.handles or {}) do if valid(e.h) then pcall(function() if e.h.m_fViewPitchMin > -80 then e.h.m_fViewPitchMin = -85; e.h.m_fViewPitchMax = 70 end end) end end end
             end
         end
     end)
