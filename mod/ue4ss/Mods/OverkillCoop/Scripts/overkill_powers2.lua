@@ -1963,3 +1963,145 @@ end)()
     end)
     OK.onWorldChange(function() W = {} end)
 end)()
+
+------------------------------------------------------------------------------------------
+-- SHRINK RAY: hold LT and sweep the crosshair over people, cars and things - each one it
+-- passes is caught in the ray (up to six, marked). While still holding LT: hold R3 to shrink
+-- them all, hold L3 to grow them (L3 + R3 together: back to their own size). Let go of LT and
+-- they stay that size. Tiny cops, giant cows. Costs concentration while it resizes.
+------------------------------------------------------------------------------------------
+;(function()
+    local SR = {}            -- [slot] = { list = { {a, key, base, speed0} }, keys = {} }
+    local sizes = {}         -- [key] = { a, base scale, walk speed } for everything ever resized
+    local function wx() return state.wx or {} end
+    local function scaleOf(a) local s = 1; pcall(function() s = a:GetActorScale3D().X end); return (type(s) == "number" and s > 0) and s or 1 end
+    local function setSize(e, s)
+        local a = e.a
+        if not valid(a) then return end
+        s = math.max(CFG.SHRINK_MIN or 0.15, math.min(CFG.GROW_MAX or 4.0, s))
+        pcall(function() a:SetActorScale3D({ X = s, Y = s, Z = s }) end)
+        -- (people walk at their size: small steps for the tiny, big strides for giants)
+        if e.speed0 then pcall(function() a.CharacterMovement.MaxWalkSpeed = e.speed0 * math.sqrt(s / e.base) end) end
+        e.cur = s
+    end
+    local function pick(pc, pawn, skip)
+        local from, dir = nil, nil
+        pcall(function()
+            local cm = pc.PlayerCameraManager
+            from = cm:GetCameraLocation()
+            local r = cm:GetCameraRotation()
+            local y, pt = math.rad(r.Yaw), math.rad(r.Pitch)
+            dir = { X = math.cos(pt) * math.cos(y), Y = math.cos(pt) * math.sin(y), Z = math.sin(pt) }
+        end)
+        if not from then return nil end
+        -- (the crosshair sits a little above the middle of the view)
+        local up = CFG.SHRINK_AIM_UP or 0.06
+        dir = { X = dir.X, Y = dir.Y, Z = dir.Z + up }
+        local dl = math.sqrt(dir.X ^ 2 + dir.Y ^ 2 + dir.Z ^ 2); dir = { X = dir.X / dl, Y = dir.Y / dl, Z = dir.Z / dl }
+        local range = (CFG.SHRINK_RANGE or 3500) * (CFG.POWER_RANGE_MULT or 2.0)
+        local best, bestCos = nil, math.cos(math.rad(CFG.SHRINK_CONE or 6))
+        local function try(a)
+            local k = valid(a) and OK.keyOf(a)
+            if not k or skip[k] then return end
+            local l = locOf(a)
+            if not l then return end
+            local dx, dy, dz = l.X - from.X, l.Y - from.Y, l.Z + 40 - from.Z
+            local d = math.sqrt(dx * dx + dy * dy + dz * dz)
+            if d < 50 or d > range then return end
+            -- (a big thing is easier to hit: the cone widens by its size)
+            local c = (dx * dir.X + dy * dir.Y + dz * dir.Z) / d
+            local widen = math.min(0.08, (scaleOf(a) * 60) / d)
+            if c + widen > bestCos then bestCos, best = c + widen, a end
+        end
+        local me = valid(pawn) and OK.keyOf(pawn)
+        for _, n in ipairs(wx().npcList and wx().npcList() or {}) do if OK.keyOf(n) ~= me then try(n) end end
+        for _, v in ipairs(wx().carList and wx().carList() or {}) do try(v) end
+        -- and whatever's held with PK
+        if state.pkHeldOf then local t = state.pkHeldOf(pawn); if valid(t) then try(t) end end
+        return best
+    end
+    local function markers(i, pc, s, on)
+        for k = 1, 6 do
+            local e = s and s.list[k]
+            local l = on and e and valid(e.a) and locOf(e.a)
+            if l and state.texMarkerAt then
+                pcall(state.texMarkerAt, "shrink" .. i .. "_" .. k, pc, CFG.SHRINK_RETICLE or "Crosshair_PSI_Lock", { X = l.X, Y = l.Y, Z = l.Z + 60 * (e.cur or e.base) }, 46, nil)
+            elseif state.texMarkerHide then pcall(state.texMarkerHide, "shrink" .. i .. "_" .. k) end
+        end
+    end
+    local function cast(i, p, pc, pawn, pressed, lt, dt)
+        local s = SR[i]
+        if pressed then
+            s = { list = {}, keys = {}, scanAt = 0, fxAt = 0 }
+            SR[i] = s
+        end
+        if not s then return end
+        if not lt then
+            markers(i, pc, s, false)
+            if #s.list > 0 then plog("P%d Shrink Ray let go: %d sized", i, #s.list) end
+            SR[i] = nil
+            return
+        end
+        local now = os.clock()
+        dt = dt or 0.03
+        -- catch what the crosshair sweeps over
+        if now >= s.scanAt and #s.list < (CFG.SHRINK_MAX_TARGETS or 6) then
+            s.scanAt = now + 0.08
+            local a = pick(pc, pawn, s.keys)
+            if a then
+                local k = OK.keyOf(a)
+                local e = sizes[k]
+                if not e or not valid(e.a) then
+                    e = { a = a, base = scaleOf(a) }
+                    pcall(function() e.speed0 = a.CharacterMovement.MaxWalkSpeed end)
+                    e.cur = e.base
+                    sizes[k] = e
+                end
+                s.keys[k] = true
+                s.list[#s.list + 1] = e
+                if wx().playFx then local l = locOf(a); if l then pcall(wx().playFx, "/Game/VFX/PFX/Gameplay/MentalAbilities/BrainExtract/PFX_BrainExtract_ripple_chargeUp.PFX_BrainExtract_ripple_chargeUp", l, 0.4) end end
+                plog("P%d Shrink Ray caught %s (%d)", i, OK.shortName(a:GetClass()) or "?", #s.list)
+            end
+        end
+        markers(i, pc, s, true)
+        local l3 = OK.kbDown(pc, "Gamepad_LeftThumbstick")
+        local r3 = OK.kbDown(pc, "Gamepad_RightThumbstick")
+        if #s.list == 0 then return end
+        if l3 and r3 then
+            if not s.resetDone then
+                s.resetDone = true
+                for _, e in ipairs(s.list) do setSize(e, e.base) end
+                plog("P%d Shrink Ray: back to their own size", i)
+            end
+            return
+        end
+        s.resetDone = nil
+        local dirS = (l3 and 1 or 0) - (r3 and 1 or 0)
+        if dirS == 0 then return end
+        -- (concentration drains while it resizes)
+        if not state.endlessConc then
+            p.pool = (p.pool or 0) - dt * (CFG.SHRINK_COST or 0.12)
+            if p.pool <= 0 then p.pool = 0; return end
+        end
+        local rate = (CFG.SHRINK_RATE or 1.9) ^ (dt * dirS)
+        for _, e in ipairs(s.list) do setSize(e, (e.cur or e.base) * rate) end
+        if now >= s.fxAt and wx().playFx then
+            s.fxAt = now + 0.35
+            for _, e in ipairs(s.list) do
+                local l = valid(e.a) and locOf(e.a)
+                if l then pcall(wx().playFx, "/Game/VFX/PFX/Gameplay/Weapons/PFX_Zap-o-Matic_hit_impact_01.PFX_Zap-o-Matic_hit_impact_01", l, 0.5 * (e.cur or 1)) end
+            end
+        end
+    end
+    OK.onWorldChange(function() SR, sizes = {}, {} end)
+    pcall(function()
+        local POW, CST = state.wheelPOWERS, state.wheelCAST
+        if not (POW and CST) or CFG.SHRINK_RAY == false then return end
+        POW[#POW + 1] = { name = "Shrink Ray", cost = "drain", ready = true, beta = true, cast = "shrinkray",
+            desc = "Hold LT and sweep the crosshair over people, cars and things to catch up to six. Still holding LT: R3 shrinks them, L3 grows them, both together puts them back. Let go and they stay that size." }
+        CST.shrinkray = function(i, p, pc, pawn, pressed, lt, dt)
+            local ok, err = pcall(cast, i, p, pc, pawn, pressed, lt, dt)
+            if not ok then plog("P%d Shrink Ray failed: %s", i, tostring(err)) end
+        end
+    end)
+end)()
