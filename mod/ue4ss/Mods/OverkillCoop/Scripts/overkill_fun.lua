@@ -3907,7 +3907,9 @@ end
     local GUN = "/Game/Blueprints/Projectiles/BP_ProjectileBullet_ArmquistMachineGun.BP_ProjectileBullet_ArmquistMachineGun_C"
     local MISSILE = "/Game/Blueprints/Projectiles/BP_Projectile_HomingMissile.BP_Projectile_HomingMissile_C"
     local ENGINE = "/Game/Audio/Waves/Boss_VTS/Roboprez/Roboprez_SFX_Projectile_SAM_Jet_Loop.Roboprez_SFX_Projectile_SAM_Jet_Loop"
-    if state.bankAdd then for _, p in ipairs({ CLS, GUN, MISSILE, ENGINE }) do pcall(state.bankAdd, p) end end
+    -- (the bomber's model too, loaded in the menu: away from Area 42 it couldn't be found and
+    -- the bomber went up wearing the jet)
+    if state.bankAdd then for _, p in ipairs({ CLS, GUN, MISSILE, ENGINE, "/Game/Meshes/Vehicles/Big_Airplane.Big_Airplane", "/Game/Meshes/Vehicles/Military_Jet.Military_Jet" }) do pcall(state.bankAdd, p) end end
     local J = { mode = "Off", jets = {}, logged = false }
     local MODES = { "Off", "Wanted level 3 and up", "Saucer only", "Wanted 3+ or the saucer", "Always (test)" }
     add({ key = "c_jets", page = P_COMBAT, label = "Area 42 jets: strafing runs", options = MODES,
@@ -4092,6 +4094,18 @@ end
         pcall(function() ay = string.format("%.0f", best:K2_GetActorRotation().Yaw) end)
         pcall(function() cy = string.format("%.0f", pc.PlayerCameraManager:GetCameraRotation().Yaw) end)
         flog("  nearest plane %s %.0f m away: plane yaw %s, camera yaw %s", OK.shortName(best) or "?", math.sqrt(bd) / 100, ay, cy)
+        -- (and the nearest parked bomber: stand on one facing its nose for the bomber's turn)
+        local bb, bbd = nil, 8000 * 8000
+        for _, p in ipairs(FindAllOf("BP_Big_Airplane_C") or {}) do
+            local l = valid(p) and locOf(p)
+            if l then local d = (l.X - pl.X) ^ 2 + (l.Y - pl.Y) ^ 2; if d < bbd then bbd, bb = d, p end end
+        end
+        if bb then
+            local by, sc = "?", "?"
+            pcall(function() by = string.format("%.0f", bb:K2_GetActorRotation().Yaw) end)
+            pcall(function() local v = bb:GetActorScale3D(); sc = string.format("%.2f", v.X) end)
+            flog("  nearest bomber %s %.0f m away: bomber yaw %s, scale %s, camera yaw %s", OK.shortName(bb) or "?", math.sqrt(bbd) / 100, by, sc, cy)
+        end
     end
     -- the pieces put on one of the mod's jets, riding on it
     local function buildParts(a, at)
@@ -4298,6 +4312,10 @@ end
                 local MEMS = "overkill_jet_static2.txt"
                 local sm = nil
                 sm = obj(bomber and (CFG.BOMBER_MODEL or "/Game/Meshes/Vehicles/Big_Airplane.Big_Airplane") or CFG.JET_STATIC_MODEL or "/Game/Meshes/Vehicles/Military_Jet.Military_Jet")
+                if bomber and not sm then
+                    if not J.noBomberLogged then J.noBomberLogged = true; flog("Area 42 bomber: its model isn't loaded - no bomber this time") end
+                    return
+                end
                 if not sm then
                     local path = nil
                     pcall(function() local fh = io.open(MEMS, "r"); if fh then path = (fh:read("*l") or ""):gsub("%s+$", ""); fh:close() end end)
@@ -4430,6 +4448,9 @@ end
             if sk or st then names[#names + 1] = nm .. "=" .. (((OK.nameOf(sk or st) or "?"):match("[^%.]+$")) or "?") end
             if sk and not skel then skel = cc elseif sk or st then others[#others + 1] = cc end
         end
+        -- (the plane's own jet model turned out to be a plain one - "Area42_planes", the jet
+        -- model - not a skeleton: that is the one that showed crossed with the one the mod added,
+        -- flying wing-first. It is the model now, turned nose-first; a bomber hides it)
         pcall(function()
             local arr = a:K2_GetComponentsByClass(StaticFindObject("/Script/Engine.MeshComponent"))
             for _, c in ipairs(OK.arrayToList(arr) or {}) do local cc = c; if type(c) == "userdata" and not valid(c) then pcall(function() cc = c:get() end) end; consider(cc) end
@@ -4442,6 +4463,18 @@ end
             end)
         end
         if not skel then pcall(function() consider(a.SkeletonMesh) end) end
+        if jet.bomber then
+            if #others > 0 or skel then
+                jet.modelDone = true
+                for _, o in ipairs(others) do pcall(function() o:SetVisibility(false, true) end) end
+                if skel then pcall(function() skel:SetVisibility(false, true) end) end
+                if not J.bomberHideLogged then J.bomberHideLogged = true; flog("Area 42 bomber: the jet model it carries hidden (%s)", table.concat(names, ", ")) end
+            elseif now - jet.t0 > (CFG.JET_MODEL_WAIT or 2.5) then jet.modelDone = true end
+            return
+        end
+        if not skel and #others > 0 and CFG.JET_OWN_STATIC ~= false then
+            skel = table.remove(others, 1)
+        end
         if skel then
             jet.modelDone = true
             for _, o in ipairs(others) do pcall(function() o:SetVisibility(false, true) end) end
@@ -4451,7 +4484,8 @@ end
             pcall(function() skel:SetVisibility(true, true) end)
             J.skelOf = J.skelOf or {}
             J.skelOf[OK.keyOf(a)] = skel
-            jet.gearHidden = foldGear(a, skel)
+            jet.gearHidden = 0
+            pcall(function() if valid(skel.SkeletalMesh) then jet.gearHidden = foldGear(a, skel) end end)
             if not J.ownLogged then J.ownLogged = true; flog("Area 42 jet: its own model found after %.2f s (%s); turned %d, %d gear bone(s) folded", now - jet.t0, table.concat(names, ", "), -(CFG.JET_NOSE_YAW or 90), jet.gearHidden or 0) end
         elseif now - jet.t0 > (CFG.JET_MODEL_WAIT or 2.5) then
             jet.modelDone = true
@@ -4525,7 +4559,7 @@ end
                 local hd = math.sqrt(dx * dx + dy * dy)
                 local toT = math.deg(math.atan(dy, dx))
                 local off = math.abs(((toT - jet.yaw + 540) % 360) - 180)
-                if not jet.modelDone and not jet.bomber then pcall(ownModel, jet, now) end
+                if not jet.modelDone then pcall(ownModel, jet, now) end
                 -- (held with PK: the PK moves it; let go, it falls out of the sky)
                 local held = false
                 if state.pkHeldOf then for _, p2 in ipairs(ps) do local okH, t2 = pcall(state.pkHeldOf, p2.pawn); if okH and valid(t2) and OK.keyOf(t2) == OK.keyOf(jet.a) then held = true end end end
