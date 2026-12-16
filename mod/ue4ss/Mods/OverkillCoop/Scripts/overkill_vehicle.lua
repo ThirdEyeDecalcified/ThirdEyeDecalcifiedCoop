@@ -141,6 +141,114 @@ local function knock(v2, vx, vy, spin)
     end
 end
 -- one step of the mod's own driving: speed and heading from the inputs, onto the ground
+-- TANK TREADS THAT ROLL: the game rolls a tank's chain only from the tank's own speed, and
+-- moved by the mod that reads 0 - the treads stayed on but stood still. The tank is told its
+-- speed; if the game still doesn't roll them (checked for the first moment of driving), the
+-- mod rolls the links itself: each link slides along to where the next one sits, smoothly,
+-- forwards or back with the tank, and each side the other way when it turns on the spot.
+local function treadsRoll(car, dt)
+    if CFG.TANK_TREAD_ROLL == false or not car.tracks or #car.tracks == 0 or dt <= 0 then return end
+    local v = car.v
+    local yawNow = car.yaw or 0
+    local yawRate = math.rad((yawNow - (car.treadYaw or yawNow)) / dt)
+    car.treadYaw = yawNow
+    local ry = math.rad(yawNow)
+    pcall(function() v:K2_GetRootComponent().ComponentVelocity = { X = math.cos(ry) * car.speed, Y = math.sin(ry) * car.speed, Z = 0 } end)
+    car.treads = car.treads or {}
+    local now = os.clock()
+    for ti, c in ipairs(car.tracks) do
+        local t = car.treads[ti]
+        if t == nil then
+            t = { off = 0, moving = 0, at = 0 }
+            car.treads[ti] = t
+            pcall(function()
+                local ism = c.m_pInstanceMeshComp
+                if not valid(ism) then t.bad = "no links"; return end
+                local n = ism:GetInstanceCount()
+                if not n or n < 4 then t.bad = "only " .. tostring(n) .. " links"; return end
+                local L, W = {}, {}
+                for k = 0, n - 1 do
+                    local a, b = {}, {}
+                    ism:GetInstanceTransform(k, a, false)
+                    ism:GetInstanceTransform(k, b, true)
+                    local r, p, sc = a.Rotation, a.Translation, a.Scale3D
+                    L[k] = { px = p.X, py = p.Y, pz = p.Z, qx = r.X, qy = r.Y, qz = r.Z, qw = r.W, sx = sc.X, sy = sc.Y, sz = sc.Z }
+                    W[k] = { X = b.Translation.X, Y = b.Translation.Y, Z = b.Translation.Z }
+                end
+                -- link spacing (in the world) and where the loop jumps (not laid in order there)
+                local gaps = {}
+                for k = 0, n - 1 do local q = W[(k + 1) % n]; gaps[#gaps + 1] = math.sqrt(d2(W[k], q)) end
+                local sorted = {}
+                for k, g in ipairs(gaps) do sorted[k] = g end
+                table.sort(sorted)
+                local med = sorted[math.floor(#sorted / 2) + 1]
+                t.brk, t.breaks = {}, 0
+                for k = 0, n - 1 do if gaps[k + 1] > med * 3 then t.brk[k] = true; t.breaks = t.breaks + 1 end end
+                -- which way round the loop is "forward" on top, and which side of the tank it's on
+                local top, cx, cy = 0, 0, 0
+                for k = 0, n - 1 do if W[k].Z > W[top].Z then top = k end; cx = cx + W[k].X; cy = cy + W[k].Y end
+                cx, cy = cx / n, cy / n
+                local nx = W[(top + 1) % n]
+                local fx, fy = math.cos(ry), math.sin(ry)
+                t.dir = (((nx.X - W[top].X) * fx + (nx.Y - W[top].Y) * fy) >= 0) and 1 or -1
+                if CFG.TANK_TREAD_FLIP == true then t.dir = -t.dir end
+                local l = locOf(v) or { X = cx, Y = cy }
+                local rx, rty = -math.sin(ry), math.cos(ry)
+                local sideD = (cx - l.X) * rx + (cy - l.Y) * rty
+                t.side = sideD >= 0 and 1 or -1
+                t.halfW = math.abs(sideD)
+                t.ism, t.n, t.L, t.space, t.first = ism, n, L, math.max(1, med), L[0]
+                vlog("tank tread %d: %d links %.0f cm apart, %s side, %d break(s) in the loop", ti, n, med, t.side > 0 and "right" or "left", t.breaks)
+            end)
+        end
+        if t.bad then
+            if not t.badLogged then t.badLogged = true; vlog("tank tread %d can't roll: %s", ti, t.bad) end
+        elseif not t.native then
+            local sp = car.speed - t.side * yawRate * t.halfW
+            if math.abs(sp) > 120 then t.moving = t.moving + dt end
+            -- (the first moment of driving: does the game roll them itself now it knows the speed?)
+            if not t.decided then
+                if t.moving > 0.6 then
+                    t.decided = true
+                    local a = {}
+                    local same = true
+                    pcall(function()
+                        t.ism:GetInstanceTransform(0, a, false)
+                        local p = a.Translation
+                        same = math.abs(p.X - t.first.px) + math.abs(p.Y - t.first.py) + math.abs(p.Z - t.first.pz) < 0.5
+                    end)
+                    if not same or CFG.TANK_TREAD_ROLL == "game" then t.native = true; vlog("tank tread %d: the game rolls it now", ti)
+                    else vlog("tank tread %d: the game doesn't roll it - the mod does", ti) end
+                end
+            else
+                t.off = t.off + sp * dt / t.space * t.dir
+                if now - t.at >= (CFG.TANK_TREAD_EVERY or 0.033) and math.abs(t.off - (t.drawn or 0)) > 0.02 then
+                    t.at, t.drawn = now, t.off
+                    local n, L = t.n, t.L
+                    local base = math.floor(t.off)
+                    local f = t.off - base
+                    pcall(function()
+                        for k = 0, n - 1 do
+                            local i0 = (k + base) % n
+                            local i1 = (i0 + 1) % n
+                            local A, B = L[i0], L[i1]
+                            local g = t.brk[i0] and 0 or f
+                            local qx, qy, qz, qw = B.qx, B.qy, B.qz, B.qw
+                            if A.qx * qx + A.qy * qy + A.qz * qz + A.qw * qw < 0 then qx, qy, qz, qw = -qx, -qy, -qz, -qw end
+                            qx, qy, qz, qw = A.qx + (qx - A.qx) * g, A.qy + (qy - A.qy) * g, A.qz + (qz - A.qz) * g, A.qw + (qw - A.qw) * g
+                            local m = math.sqrt(qx * qx + qy * qy + qz * qz + qw * qw)
+                            if m > 0 then qx, qy, qz, qw = qx / m, qy / m, qz / m, qw / m end
+                            t.ism:UpdateInstanceTransform(k, {
+                                Rotation = { X = qx, Y = qy, Z = qz, W = qw },
+                                Translation = { X = A.px + (B.px - A.px) * g, Y = A.py + (B.py - A.py) * g, Z = A.pz + (B.pz - A.pz) * g },
+                                Scale3D = { X = A.sx, Y = A.sy, Z = A.sz } }, false, k == n - 1, true)
+                        end
+                    end)
+                end
+            end
+        end
+    end
+end
 local function drive(car, dt, steer, gas, brake)
     local v = car.v
     local l = locOf(v)
@@ -331,6 +439,7 @@ local function drive(car, dt, steer, gas, brake)
         local okP = pcall(function() car.poseMesh:CopyPoseFromSkeletalComponent(v.m_pMesh) end)
         if not car.poseCopyLogged then car.poseCopyLogged = true; vlog("tank treads: posed copy %s", okP and "follows the tank's model" or "couldn't copy its pose") end
     end
+    if car.tank then pcall(treadsRoll, car, dt) end
     if okM and moved == false and CFG.CAR_IGNORE_UNSEEN ~= false then
         -- (stopped by something nobody can see - a hidden car or person kept for traffic, a
         -- blocking volume - like hitting an invisible wall: it's driven through, and named)
@@ -1776,6 +1885,95 @@ OK.addTickJob("tankShells", 0.0, function()
 end)
 OK.onWorldChange(function() state.tankShells = {} end)
 
+-- ENEMY TANKS FIGHT YOUR TANK: soldiers shot at a player's tank but the game's own tanks never
+-- did (they look for the player on foot). A crewed tank near a player's tank, with a clear
+-- line to it, turns its turret onto it and fires a shell now and then - a little off at first,
+-- closer the longer it keeps shooting. A shell landing near the player's tank hurts the driver.
+state.tankFoes = state.tankFoes or { mode = "On" }
+OK.addTickJob("tankFoes", 0.1, function()
+    if state.tankFoes.mode ~= "On" then return end
+    local mine = {}
+    for i, d in pairs(driving) do
+        if d.car and d.car.tank and valid(d.car.v) then mine[#mine + 1] = { i = i, d = d, l = locOf(d.car.v) } end
+    end
+    if #mine == 0 then return end
+    state.tankFoeSeen = state.tankFoeSeen or {}
+    local now = os.clock()
+    local range = CFG.TANK_FOE_RANGE or 9000
+    for _, m in ipairs(mine) do
+        if m.l then
+            for _, e in ipairs(vehiclesNear(m.l, range)) do
+                local v = e.v
+                local k = OK.keyOf(v)
+                if isTank(v) and not carTables[k] and not isDead(v) then
+                    local f = state.tankFoeSeen[k]
+                    if not f then
+                        local crew = false
+                        pcall(function() local c = v:GetController(); crew = valid(c) end)
+                        if not crew then pcall(function() local c = v.Controller; crew = valid(c) end) end
+                        if CFG.TANK_FOE_NEEDS_CREW == false then crew = true end
+                        f = { crew = crew, fireAt = now + 2 + math.random() * 2, shots = 0 }
+                        state.tankFoeSeen[k] = f
+                        vlog("enemy tank %s %.0f m away: %s", short(v:GetClass()), math.sqrt(e.d) / 100, crew and "crewed - it fights your tank" or "no crew - left alone")
+                    end
+                    if f.crew then
+                        local aim = { X = m.l.X, Y = m.l.Y, Z = m.l.Z + 120 }
+                        pcall(function() v.m_tankInfo.m_vTargetLocation = aim end)
+                        if now >= f.fireAt then
+                            f.fireAt = now + (CFG.TANK_FOE_EVERY or 4.5) + math.random() * 2
+                            local from = nil
+                            pcall(function()
+                                local mesh = v.m_pMesh
+                                local sl = mesh:GetSocketLocation(v.m_strWeaponSocketName)
+                                if sl and (sl.X ~= 0 or sl.Y ~= 0) then from = { X = sl.X, Y = sl.Y, Z = sl.Z } end
+                            end)
+                            local vl = locOf(v)
+                            if not from and vl then from = { X = vl.X, Y = vl.Y, Z = vl.Z + 230 } end
+                            -- (only with the turret near enough on target and a clear line)
+                            local clear = false
+                            if from then
+                                local dx, dy, dz = aim.X - from.X, aim.Y - from.Y, aim.Z - from.Z
+                                local dl = math.sqrt(dx * dx + dy * dy + dz * dz)
+                                from = { X = from.X + dx / dl * 120, Y = from.Y + dy / dl * 120, Z = from.Z + dz / dl * 120 }
+                                pcall(function()
+                                    local h = {}
+                                    local hitAny = StaticFindObject("/Script/Engine.Default__KismetSystemLibrary"):LineTraceSingle(OK.getWorld(), from, aim, 0, false, { v, m.d.car.v, m.d.pawn }, 0, h, true,
+                                        { R = 0, G = 0, B = 0, A = 0 }, { R = 0, G = 0, B = 0, A = 0 }, 0)
+                                    clear = not hitAny
+                                end)
+                            end
+                            if clear and state.fireProjectile then
+                                local cls = StaticFindObject("/Game/Blueprints/Projectiles/BP_ProjectileBullet_Tank.BP_ProjectileBullet_Tank_C")
+                                if valid(cls) then
+                                    f.shots = f.shots + 1
+                                    local miss = (CFG.TANK_FOE_MISS or 450) * math.max(0.25, 1 - f.shots * 0.2)
+                                    local to = { X = aim.X + (math.random() * 2 - 1) * miss, Y = aim.Y + (math.random() * 2 - 1) * miss, Z = aim.Z - 60 }
+                                    local okF, pr = pcall(state.fireProjectile, cls, from, to, v, CFG.TANK_SHELL_SPEED or 6000, 0)
+                                    if okF and pr then
+                                        pcall(function() pr:K2_GetRootComponent():IgnoreActorWhenMoving(v, true) end)
+                                        local target, driver = m.d.car.v, m.d.pawn
+                                        local function boom(at)
+                                            local tl = valid(target) and locOf(target)
+                                            if tl and at and d2(tl, at) < (CFG.TANK_FOE_HURT_REACH or 600) ^ 2 and valid(driver) and state.gameDamage then
+                                                pcall(state.gameDamage, driver, CFG.TANK_FOE_HURT or 60, v)
+                                            end
+                                            if state.wheelBlast then pcall(state.wheelBlast, at, v, (CFG.TANK_BLAST_RADIUS or 750) * 0.6, OK.keyOf(target)) end
+                                        end
+                                        state.tankShells = state.tankShells or {}
+                                        state.tankShells[#state.tankShells + 1] = { pr = pr, last = from, t0 = now, boom = boom }
+                                        if f.shots == 1 then vlog("enemy tank fires at P%d's tank", m.i) end
+                                    end
+                                end
+                            end
+                        end
+                    end
+                end
+            end
+        end
+    end
+end)
+OK.onWorldChange(function() state.tankFoeSeen = {} end)
+
 ------------------------------------------------------------------------------------------
 -- Driving unseen: while a player drives, the people around don't count them (the game's
 -- own "invisible" state, as the trainer's "NPCs ignore you"), and the alert doesn't climb
@@ -1957,6 +2155,9 @@ add({ key = "v_pilot", page = 1, label = "Vehicle pilot (Select + A or Ctrl+Shif
 add({ key = "v_stealth", page = 1, label = "While driving, people see you", options = { "Hidden unless you run people over", "Hidden always", "Seen as normal" },
     get = function() return stealth.mode end,
     set = function(v) stealth.mode = v; vlog("while driving: %s", v) end })
+add({ key = "v_tankfoes", page = 1, label = "Enemy tanks fire at your tank", options = { "On", "Off" },
+    get = function() return state.tankFoes.mode end,
+    set = function(v) state.tankFoes.mode = v; vlog("enemy tanks vs your tank: %s", v) end })
 add({ key = "v_traffic", page = 11, label = "TEST Traffic off the rules (near the players)", options = { "Normal", "Drive anywhere (wander)", "Chase the players", "Ram the players" },
     get = function() return traffic.mode end,
     set = function(v) traffic.mode = v; traffic.logged = nil; vlog("traffic: %s", v) end })
