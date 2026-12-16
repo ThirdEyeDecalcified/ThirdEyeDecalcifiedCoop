@@ -3955,11 +3955,11 @@ end
         if J.mode == "Saucer only" then return sc end
         return w3 or sc
     end
-    local function ground(x, y, z)
+    local function ground(x, y, z, ignore)
         local gz = nil
         pcall(function()
             local hit = {}
-            if StaticFindObject("/Script/Engine.Default__KismetSystemLibrary"):LineTraceSingle(OK.getWorld(), { X = x, Y = y, Z = z + 20000 }, { X = x, Y = y, Z = z - 20000 }, 0, false, {}, 0, hit, true,
+            if StaticFindObject("/Script/Engine.Default__KismetSystemLibrary"):LineTraceSingle(OK.getWorld(), { X = x, Y = y, Z = z + 20000 }, { X = x, Y = y, Z = z - 20000 }, 0, false, ignore or {}, 0, hit, true,
                 { R = 0, G = 0, B = 0, A = 0 }, { R = 0, G = 0, B = 0, A = 0 }, 0) then
                 local p = hit.ImpactPoint or hit.Location
                 if p and type(p.Z) == "number" then gz = p.Z end
@@ -4098,7 +4098,15 @@ end
         local parts = readParts()
         if not parts then return nil end
         local out = {}
-        for _, pt in ipairs(parts) do
+        -- (the parked planes' noses point 90 degrees round from their own forward - stood on
+        -- one facing its nose: plane -89, view -5 - so the pieces are all turned that much
+        -- the other way, positions too, and the nose leads)
+        local nose = CFG.JET_NOSE_YAW or 90
+        local na = math.rad(-nose)
+        for _, pt0 in ipairs(parts) do
+            local pt = { kind = pt0.kind, path = pt0.path, sc = pt0.sc,
+                loc = { X = pt0.loc.X * math.cos(na) - pt0.loc.Y * math.sin(na), Y = pt0.loc.X * math.sin(na) + pt0.loc.Y * math.cos(na), Z = pt0.loc.Z },
+                rot = { Pitch = pt0.rot.Pitch, Yaw = pt0.rot.Yaw - nose, Roll = pt0.rot.Roll } }
             local m = obj(pt.path)
             if m then
                 local cls = StaticFindObject(pt.kind == "skel" and "/Script/Engine.SkeletalMeshActor" or "/Script/Engine.StaticMeshActor")
@@ -4271,9 +4279,9 @@ end
                 -- planes hold it turned the right way - that turn is used when written down)
                 local myaw = CFG.JET_MODEL_YAW
                 if myaw == nil then
-                    for _, pt in ipairs(readParts() or {}) do if pt.path:find("Military_Jet", 1, true) then myaw = pt.rot.Yaw end end
+                    for _, pt in ipairs(readParts() or {}) do if pt.path:find("Military_Jet", 1, true) then myaw = pt.rot.Yaw - (CFG.JET_NOSE_YAW or 90) end end
                 end
-                if myaw == nil then myaw = 90 end
+                if myaw == nil then myaw = 0 end
                 pcall(function() body:K2_SetActorRelativeRotation({ Pitch = CFG.JET_MODEL_PITCH or 0, Yaw = myaw, Roll = 0 }, false, {}, true) end)
                 local ms = CFG.JET_MODEL_SCALE or 1.0
                 if ms ~= 1 then pcall(function() body:SetActorRelativeScale3D({ X = ms, Y = ms, Z = ms }) end) end
@@ -4383,7 +4391,13 @@ end
                 end
                 local tl = valid(jet.target.pawn) and locOf(jet.target.pawn) or nil
                 if not tl then jet.target = ps[1]; tl = locOf(ps[1].pawn) end
-                local gz = ground(jet.at.X, jet.at.Y, jet.at.Z) or (tl and tl.Z - 100) or jet.at.Z - 9000
+                -- (THE CLIMB: the ground was looked for straight down through the jet itself, so it
+                -- found its own body as "the ground" and kept climbing above it - ever higher.
+                -- The jets and the players are left out of that look now)
+                local ign = { jet.a }
+                for _, j2 in ipairs(J.jets) do if valid(j2.a) then ign[#ign + 1] = j2.a end end
+                for _, p2 in ipairs(ps) do if valid(p2.pawn) then ign[#ign + 1] = p2.pawn end end
+                local gz = ground(jet.at.X, jet.at.Y, jet.at.Z, ign) or (tl and tl.Z - 100) or jet.at.Z - 9000
                 local dx, dy = tl.X - jet.at.X, tl.Y - jet.at.Y
                 local hd = math.sqrt(dx * dx + dy * dy)
                 local toT = math.deg(math.atan(dy, dx))
