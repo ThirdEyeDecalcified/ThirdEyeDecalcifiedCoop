@@ -529,7 +529,7 @@ OK.onWorldChange(function() locks = {} end)
 -- The EMP Beam as a saucer weapon: picked on the wheel (X), the saucer's own guns are locked
 -- and RT fires the EMP (again every few seconds while held); any other pick puts them back.
 local emp = {}
-local MODW = { emp = "EMP Beam", robo = "Robo-Prez Beam" }
+local MODW = { emp = "EMP Beam", robo = "Robo-Prez Beam", zap = "Zap-O-Matic Storm" }
 -- the saucer's weapon colour (the light strips that go red with the Death Ray...): for the
 -- mod's weapons its colour numbers are set - EMP yellow and purple, pulsing. Every colour
 -- number of the saucer's materials is written to the log once, to find the right ones.
@@ -631,6 +631,8 @@ local function saucerTint(i, ufo, on, kind)
             for _, w in ipairs(TINT_WORDS) do if nm:find(w, 1, true) then hit = true end end
             -- (every colour of the weapon-system material: its lights are the weapon's colour)
             local mn = OK.shortName(e.mat) or ""
+            -- (the saucer's weapon light: GlowColor of its SpaceshipGlow material - red for the Death Ray)
+            if nm == "GlowColor" and (mn:find("SpaceshipGlow", 1, true) or (CFG.SAUCER_TINT_ALL_GLOW == true)) then hit = true end
             if mn:find("WeaponSystem", 1, true) and (nm:lower():find("emis") or nm:lower():find("color") or nm:lower():find("colour") or nm:lower():find("light")) then hit = true end
             if hit then
                 local mid = e.mat
@@ -646,11 +648,13 @@ local function saucerTint(i, ufo, on, kind)
     tint[i] = t
     plog("P%d saucer colour: %d colour number(s) taken for the %s", i, #t.set, kind)
 end
-OK.addTickJob("saucerTint", 0.25, function()
+OK.addTickJob("saucerTint", 0.05, function()
     local now = os.clock()
     for _, t in pairs(tint) do
         local flip = math.floor(now * 2) % 2 == 0
         local c = (t.kind == "robo") and { R = 1.0, G = 0.15, B = 0.05, A = 1 } or (flip and { R = 1.0, G = 0.85, B = 0.05, A = 1 } or { R = 0.6, G = 0.1, B = 1.0, A = 1 })
+        -- (the Zap-O-Matic: electric blue, flickering to white)
+        if t.kind == "zap" then c = (math.random() < 0.25) and { R = 0.9, G = 0.95, B = 1.0, A = 1 } or { R = 0.1, G = 0.55, B = 1.0, A = 1 } end
         for _, e in ipairs(t.set) do
             if valid(e.mid) then
                 -- (kept as bright as the colour it replaced)
@@ -660,6 +664,95 @@ OK.addTickJob("saucerTint", 0.25, function()
         end
     end
 end)
+-- ZAP-O-MATIC STORM (the saucer's X weapon, in place of the EMP Beam): hold RT and lightning
+-- leaps from under the saucer to whoever is nearest the crosshair, then jumps from them to the
+-- next nearest and on and on - a long chain through crowds, cars and machines - each bolt a
+-- little weaker. Cars and machines it passes through are shorted out for a moment.
+state.saucerZap = function(i, e, pc, ufo, pressed)
+    local now = os.clock()
+    if now < (e.zapAt or 0) then return end
+    e.zapAt = now + (CFG.SZAP_EVERY or 0.3)
+    local at = state.aimHit and state.aimHit(pc, ufo, CFG.SZAP_RANGE or 18000)
+    if not at then return end
+    local X = state.wx or {}
+    local arc = X.arcTo
+    local cands = {}
+    local me = keyOf(ufo)
+    for _, n in ipairs(X.npcList and X.npcList() or {}) do if valid(n) and keyOf(n) ~= me and not (state.deadChar and state.deadChar(n)) then cands[#cands + 1] = { a = n, car = false } end end
+    for _, v in ipairs(X.carList and X.carList() or {}) do if valid(v) then cands[#cands + 1] = { a = v, car = true } end end
+    local skip = X.playerKeys and X.playerKeys() or {}
+    local function nearest(from, reach, used)
+        local best, bd = nil, reach * reach
+        for _, c in ipairs(cands) do
+            local k = keyOf(c.a)
+            if not used[k] and not skip[k] then
+                local l = locOf(c.a)
+                if l then
+                    local d = (l.X - from.X) ^ 2 + (l.Y - from.Y) ^ 2 + (l.Z - from.Z) ^ 2
+                    if d < bd then bd, best = d, c end
+                end
+            end
+        end
+        return best
+    end
+    local used = {}
+    local first = nearest(at, CFG.SZAP_CATCH or 1500, used)
+    local life = (CFG.SZAP_EVERY or 0.3) + 0.08
+    local col = { R = 0.25, G = 0.65, B = 1.0 }
+    local function bolt(fromA, toA, fromFn)
+        if not arc then return end
+        local a = arc(fromA, toA, life, { force = true, fromFn = fromFn })
+        if a and X.tintArc then pcall(X.tintArc, a, col) end
+    end
+    local under = function() local l = locOf(ufo); return l and { X = l.X, Y = l.Y, Z = l.Z - (CFG.SZAP_UNDER or 160) } or nil end
+    if not first then
+        -- (nothing near the crosshair: sparks where it hits)
+        if state.playFx then pcall(state.playFx, "/Game/VFX/PFX/Gameplay/Weapons/PFX_Zap-o-Matic_hit_impact_01.PFX_Zap-o-Matic_hit_impact_01", at, 1.6) end
+        return
+    end
+    local chain = { first }
+    used[keyOf(first.a)] = true
+    local jumps = CFG.SZAP_JUMPS or 14
+    while #chain < jumps + 1 do
+        local l = locOf(chain[#chain].a)
+        local nx = l and nearest(l, CFG.SZAP_HOP or 2200, used)
+        if not nx then break end
+        used[keyOf(nx.a)] = true
+        chain[#chain + 1] = nx
+    end
+    bolt(ufo, first.a, under)
+    local dmg = CFG.SZAP_DAMAGE or 30
+    for k, c in ipairs(chain) do
+        if k > 1 then bolt(chain[k - 1].a, c.a) end
+        local amount = dmg * ((CFG.SZAP_FALLOFF or 0.92) ^ (k - 1))
+        local l = locOf(c.a)
+        if c.car then
+            if state.gameDamage then pcall(state.gameDamage, c.a, amount * 2, ufo) end
+            if state.vehicleDriverOff and not (state.vehicleDrivenKey and state.vehicleDrivenKey(keyOf(c.a))) and not (e.stalled or {})[keyOf(c.a)] then
+                e.stalled = e.stalled or {}
+                e.stalled[keyOf(c.a)] = true
+                local vv, kk = c.a, keyOf(c.a)
+                pcall(state.vehicleDriverOff, vv, true)
+                OK.later(CFG.SZAP_STALL or 4, "szapCar" .. kk, function()
+                    if e.stalled then e.stalled[kk] = nil end
+                    if valid(vv) and not (state.vehicleDrivenKey and state.vehicleDrivenKey(keyOf(vv))) then pcall(state.vehicleDriverOff, vv, false) end
+                end)
+            end
+        else
+            if X.hurt then pcall(X.hurt, c.a, amount, ufo) end
+            -- (a jolt: they hop where they stand)
+            if not (state.wIsLimp and state.wIsLimp(c.a)) then pcall(function() c.a:LaunchCharacter({ X = 0, Y = 0, Z = CFG.SZAP_JOLT or 220 }, false, true) end) end
+            if isMachine(c.a) then
+                pcall(function() local b = c.a:GetController().BrainComponent; b:StopLogic("Zap") end)
+                local m = c.a
+                OK.later(CFG.SZAP_STALL or 4, "szapBot" .. (keyOf(m) or ""), function() if valid(m) then pcall(function() m:GetController().BrainComponent:RestartLogic() end) end end)
+            end
+        end
+        if l and state.playFx and (k == 1 or math.random() < 0.5) then pcall(state.playFx, "/Game/VFX/PFX/Gameplay/Weapons/PFX_Zap-o-Matic_hit_impact_01.PFX_Zap-o-Matic_hit_impact_01", l, 0.9) end
+    end
+    e.zapN = (e.zapN or 0) + 1
+    e.zapMax = math.max(e.zapMax or 0, #chain)
+end
 state.saucerEmpOn = function(i) return emp[i] and emp[i].kind or nil end
 state.saucerEmpMode = function(i, pc, ufo, on, kind)
     if on then
@@ -696,6 +789,14 @@ OK.addTickJob("saucerEmp", 0.0, function()
                     local ok, err = pcall(state.gunFire, "BP_Weapon_BossBeam_Roboprez", i, e.gunState, e.pc, ufo, true, true,
                         { aimPawn = ufo, origin = ufo, owner = ufo, clear = CFG.SAUCER_BEAM_CLEAR or 450, endHurt = true })
                     if not ok and not e.errLogged then e.errLogged = true; plog("P%d Robo-Prez Beam failed: %s", i, tostring(err)) end
+                end
+            elseif e.kind == "zap" then
+                if held and state.saucerZap then
+                    local ok, err = pcall(state.saucerZap, i, e, e.pc, ufo, pressed)
+                    if not ok and not e.errLogged then e.errLogged = true; plog("P%d Zap-O-Matic Storm failed: %s", i, tostring(err)) end
+                elseif not held and e.zapN then
+                    plog("P%d Zap-O-Matic Storm: %d bolt(s), longest chain %d", i, e.zapN, e.zapMax or 0)
+                    e.zapN, e.zapMax = nil, nil
                 end
             elseif held and (empAt[i] or 0) <= os.clock() then
                 pcall(state.saucerEMP, i, e.pc, ufo)
@@ -1902,6 +2003,31 @@ end)()
                 -- (kept wide: the saucer sets its own tilt limits again)
                 if f.on and valid(cm) then pcall(function() if cm.ViewPitchMax < 80 or cm.ViewPitchMin > -80 then cm.ViewPitchMin, cm.ViewPitchMax = -88, 88 end end) end
                 if f.on then for _, e in ipairs(f.handles or {}) do if valid(e.h) then pcall(function() if e.h.m_fViewPitchMin > -80 then e.h.m_fViewPitchMin = -85; e.h.m_fViewPitchMax = 70 end end) end end end
+                -- (opening the limits alone changed nothing: the saucer never turns the right
+                -- stick into tilt. The mod tilts the view itself from the right stick, up and
+                -- down, and writes down once a second whether the camera followed)
+                if f.on and CFG.SAUCER_FREE_LOOK_DRIVE ~= false then
+                    local now = os.clock()
+                    local dtf = math.min(0.1, now - (f.last or now))
+                    f.last = now
+                    local cr = nil
+                    pcall(function() cr = pc:GetControlRotation() end)
+                    if cr then
+                        if f.pitch == nil then f.pitch = cr.Pitch > 180 and cr.Pitch - 360 or cr.Pitch; f.diag = now + 0.5; f.diagN = 0 end
+                        local ry = stickAxis(pc, "Gamepad_RightY")
+                        if math.abs(ry) > 0.15 then f.pitch = math.max(-85, math.min(70, f.pitch + ry * (CFG.SAUCER_FREE_LOOK_SPEED or 90) * dtf * (CFG.SAUCER_FREE_LOOK_INVERT and -1 or 1))) end
+                        pcall(function() pc:SetControlRotation({ Pitch = f.pitch, Yaw = cr.Yaw, Roll = 0 }) end)
+                        for _, e in ipairs(f.handles or {}) do
+                            if valid(e.h) then pcall(function() e.h:K2_SetWorldRotation({ Pitch = f.pitch, Yaw = cr.Yaw, Roll = 0 }, false, {}, true) end) end
+                        end
+                        if now >= (f.diag or 0) and (f.diagN or 0) < 6 then
+                            f.diag, f.diagN = now + 1, (f.diagN or 0) + 1
+                            local camP = "?"
+                            pcall(function() camP = string.format("%.0f", cm:GetCameraRotation().Pitch) end)
+                            plog("P%d saucer free look: wanted tilt %.0f, control %.0f, camera shows %s", i, f.pitch, cr.Pitch > 180 and cr.Pitch - 360 or cr.Pitch, camP)
+                        end
+                    end
+                else f.pitch, f.last = nil, nil end
             end
         end
     end)
@@ -1970,7 +2096,8 @@ end)()
     local stick = {}
     OK.addTickJob("pkWhirl", 0.0, function()
         local now = os.clock()
-        for _, c in ipairs(wx().controllers and wx().controllers() or {}) do
+        -- (the shared list is of controllers, not {pc, slot}: it read nothing and never ran)
+        for _, c in ipairs(controllers()) do
             local pc, i = c.pc, c.slot
             local pawn = nil
             if valid(pc) then pcall(function() pawn = pc.Pawn end) end
@@ -2136,9 +2263,12 @@ end)()
                 end
                 if #s.list > 0 then plog("P%d Shrink Ray let go: %d held (the sticks still resize them for %d s)", i, #s.list, CFG.SHRINK_ARMED or 6) end
             end
-            if now - s.released > (CFG.SHRINK_ARMED or 6) or #s.list == 0 then markers(i, pc, s, false); SR[i] = nil; return end
-            markers(i, pc, s, true)
+            -- (LT is only for catching now: the sticks resize what was caught whenever the Shrink
+            -- Ray is the picked power, LT or not. The markers show for a few seconds after LT
+            -- or the last resize)
             s.noCatch = true
+            if #s.list == 0 then markers(i, pc, s, false); SR[i] = nil; return end
+            markers(i, pc, s, now - s.released <= (CFG.SHRINK_ARMED or 6))
         end
         -- catch what the crosshair sweeps over
         if not s.noCatch and now >= s.scanAt and #s.list < (CFG.SHRINK_MAX_TARGETS or 6) then
@@ -2159,7 +2289,7 @@ end)()
                 plog("P%d Shrink Ray caught %s (%d)", i, OK.shortName(a:GetClass()) or "?", #s.list)
             end
         end
-        markers(i, pc, s, true)
+        if lt then markers(i, pc, s, true) end
         -- (held up with PK while LT is held: everything caught floats in a ring in front of him)
         if lt and CFG.SHRINK_LIFT ~= false and #s.list > 0 then
             local me = locOf(pawn)
@@ -2207,6 +2337,7 @@ end)()
         s.resetDone = nil
         local dirS = (l3 and 1 or 0) - (r3 and 1 or 0)
         if dirS == 0 then return end
+        if s.released then s.released = now end
         -- (concentration drains while it resizes)
         if not state.endlessConc then
             p.pool = (p.pool or 0) - dt * (CFG.SHRINK_COST or 0.12)
@@ -2223,11 +2354,23 @@ end)()
         end
     end
     OK.onWorldChange(function() SR, sizes = {}, {} end)
+    -- (L3 / R3 are the Shrink Ray's and the Black Hole whirlwind's while those are picked: the
+    -- PK pull-in / push-out on the same sticks is off then)
+    state.pkSticksTaken = function(pc)
+        if CFG.PK_STICKS_YIELD == false or not valid(pc) then return false end
+        for _, c in ipairs(controllers()) do
+            if valid(c.pc) and keyOf(c.pc) == keyOf(pc) then
+                local ok, cast = pcall(function() local P, POW = state.wheelP, state.wheelPOWERS; return POW[P[c.slot].power or 1].cast end)
+                return ok and (cast == "shrinkray" or cast == "blackhole")
+            end
+        end
+        return false
+    end
     pcall(function()
         local POW, CST = state.wheelPOWERS, state.wheelCAST
         if not (POW and CST) or CFG.SHRINK_RAY == false then return end
         POW[#POW + 1] = { name = "Shrink Ray", cost = "drain", ready = true, beta = true, cast = "shrinkray",
-            desc = "Hold LT and sweep the crosshair over people, cars and things to catch up to six. Still holding LT: R3 shrinks them, L3 grows them, both together puts them back. Let go and they stay that size." }
+            desc = "Hold LT and sweep the crosshair over people, cars and things to catch up to six - they float up in front of you while LT is held. Any time this power is picked: hold R3 to shrink them, L3 to grow them, both together to put them back. The next LT starts a new catch." }
         CST.shrinkray = function(i, p, pc, pawn, pressed, lt, dt)
             local ok, err = pcall(cast, i, p, pc, pawn, pressed, lt, dt)
             if not ok then plog("P%d Shrink Ray failed: %s", i, tostring(err)) end

@@ -3924,10 +3924,12 @@ end
     local function obj(p) local o = StaticFindObject(p); if not valid(o) then pcall(function() LoadAsset(p) end); o = StaticFindObject(p) end; return valid(o) and o or nil end
     local function players()
         local out = {}
-        for _, c in ipairs(wx().controllers and wx().controllers() or {}) do
+        -- (the list is of controllers themselves: read as {pc, slot} it was always empty, so
+        -- no jet ever took off)
+        for slot, pc in ipairs(controllers()) do
             local pw = nil
-            pcall(function() pw = c.pc.Pawn end)
-            if valid(pw) then out[#out + 1] = { pc = c.pc, pawn = pw, slot = c.slot } end
+            pcall(function() pw = pc.Pawn end)
+            if valid(pw) then out[#out + 1] = { pc = pc, pawn = pw, slot = slot } end
         end
         return out
     end
@@ -4000,8 +4002,11 @@ end
         local far = CFG.JET_SPAWN_DIST or 250000
         local at = { X = tl.X + math.cos(an) * far, Y = tl.Y + math.sin(an) * far, Z = tl.Z + (CFG.JET_CRUISE or 9000) + k * 600 }
         local a = nil
-        pcall(function() a = OK.getWorld():SpawnActor(cls, at, { Pitch = 0, Yaw = math.deg(an) + 180, Roll = 0 }) end)
-        if not valid(a) then return nil end
+        local okS, errS = pcall(function() a = OK.getWorld():SpawnActor(cls, at, { Pitch = 0, Yaw = math.deg(an) + 180, Roll = 0 }) end)
+        if not valid(a) then
+            if not J.spawnFailLogged then J.spawnFailLogged = true; flog("Area 42 jets: the plane wouldn't spawn (%s)", okS and "nothing came back" or tostring(errS)) end
+            return nil
+        end
         pcall(function() a:DetachFromControllerPendingDestroy() end)
         pcall(function() a.CharacterMovement:DisableMovement() end)
         pcall(function() a.CharacterMovement.GravityScale = 0 end)

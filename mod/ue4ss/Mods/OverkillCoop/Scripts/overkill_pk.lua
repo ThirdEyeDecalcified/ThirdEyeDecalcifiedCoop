@@ -1180,6 +1180,11 @@ local function Tick(pc)
     -- Input
     local pullDown = isDown(pc, Config.Keys.PullIn) or isDown(pc, Config.Keys.PullInKB)
     local pushDown = isDown(pc, Config.Keys.PushOut) or isDown(pc, Config.Keys.PushOutKB)
+    -- (the sticks belong to the Shrink Ray / Black Hole whirlwind while one of those is picked)
+    pcall(function()
+        local st = OverkillCoop and OverkillCoop.state
+        if st and st.pkSticksTaken and st.pkSticksTaken(pc) then pullDown, pushDown = false, false end
+    end)
     local dir, justPressed = 0, false
     if pullDown and not pushDown then
         dir = -1; justPressed = not State.pullWasDown

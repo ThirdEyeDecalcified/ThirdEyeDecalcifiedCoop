@@ -1118,6 +1118,17 @@ local arcClass = nil
 local liveArcs = {}   -- { actor, untilT, target, fromPawn }
 local function getArcClass(pawn)
     if arcClass then return arcClass end
+    -- (in the saucer there's no Zap-O-Matic in hand to take its lightning from: the game's own
+    -- Zap-O-Matic lightning by name)
+    if (valid(pawn) and (OK.nameOf(pawn) or ""):find("UFO", 1, true)) or CFG.ARC_CLASS_BY_NAME == true then
+        pcall(function()
+            local p = "/Game/Blueprints/Weapon/Crypto/BP_Zapomatic_BeamEffectActor.BP_Zapomatic_BeamEffectActor_C"
+            local c = StaticFindObject(p)
+            if not valid(c) then pcall(function() LoadAsset(p) end); c = StaticFindObject(p) end
+            if valid(c) then arcClass = c end
+        end)
+        if arcClass then return arcClass end
+    end
     pcall(function()
         local eq = subObj(pawn, "m_pEquipmentManagerComponent")
         for _, w in ipairs(OK.arrayToList(eq.m_aWeaponList)) do
@@ -6849,8 +6860,11 @@ end
           icon = { { "icon", "quantum" }, { "ufo", "quantum" }, { "decon" } } },
         -- the mod's EMP beam: a saucer weapon of its own - picked, the saucer's guns are locked
         -- and RT fires the EMP (the wheel locks the saucer's own X / Y / B / A while it's open)
-        { key = "Gamepad_FaceButton_Left",   btn = "X", label = "EMP Beam", emp = true, modWeapon = "emp", match = {},
-          icon = { { "icon", "emp" }, { "ufo", "emp" } } },
+        -- (the EMP Beam barely did anything: the Zap-O-Matic Storm in its place - a chain of
+        -- lightning through a crowd. CFG.SAUCER_X_WEAPON = "emp" brings the EMP back)
+        { key = "Gamepad_FaceButton_Left",   btn = "X", label = (CFG.SAUCER_X_WEAPON == "emp") and "EMP Beam" or "Zap-O-Matic Storm", emp = true,
+          modWeapon = (CFG.SAUCER_X_WEAPON == "emp") and "emp" or "zap", match = {},
+          icon = (CFG.SAUCER_X_WEAPON == "emp") and { { "icon", "emp" }, { "ufo", "emp" } } or { { "icon", "weapon", "zap" }, { "zapomatic" }, { "zap" } } },
         -- not a weapon: out of the saucer, back on foot
         { key = "Gamepad_DPad_Down", btn = "DPad_Down", label = "Get out and walk", exit = true, match = {}, icon = {} },
     }
@@ -7131,6 +7145,7 @@ end)()
         npcList = npcList, carList = carList, locOf = locOf, spawnSphere = spawnSphere, after = after,
         moveTo = moveTo, destroy = destroy, aimedNPC = aimedNPC, isNPC = isNPC, controllers = controllers,
         getPawn = getPawn, P = P, DOT = DOT, pkAbility = pkAbility, letGo = letGo, playerKeys = playerKeys,
+        arcTo = arcTo, tintArc = tintArc,
     }
     state.pkHeldOf = function(pawn)
         local ab = pkAbility(pawn)
