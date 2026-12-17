@@ -111,8 +111,8 @@ local POWERS = {
     { name = "Lock-on",            cost = "free",      ready = true,  desc = "The game's normal LT lock-on." },
     { name = "Free Love",          cost = "free",         ready = true, beta = true, cast = "freelove",
       desc = "Hold LT: a love beam like the second game's. Keep people in it and they fall for you, then dance. Enough dancers clear the wanted level." },
-    { name = "Free Fear",          cost = "free",         ready = true, beta = true, cast = "freefear",
-      desc = "LT: instant terror. Everyone in front of you drops the fight and runs. With a dot spare, a Mind Flash too: people near you are knocked back and stunned, and drivers jump out of their cars." },
+    { name = "Free Fear",          cost = "1 per skeleton", ready = true, beta = true, cast = "freefear",
+      desc = "LT: instant terror. Everyone in front of you drops the fight and runs. Anyone close is scared to the bone: they freeze, turn into a skeleton for good (a dot each), drop their guns and flee, and their panic spreads to anyone who sees them. Before long the skeleton collapses and its brain pops out - pick it up for concentration. Robots and bosses only get scared. Raises the alert fast." },
     { name = "Riot Hysteria",     cost = "2",         ready = true, beta = true, cast = "hysteria",
       desc = "LT: drive someone berserk. They lash out at whoever is nearest, and anyone they hurt catches it too." },
     { name = "Body Snatch",        cost = "1",         ready = true, beta = true, cast = "bodysnatch",
@@ -1093,7 +1093,7 @@ local function cone(pc, pawn, range, cosMin)
                 -- (the dead check last: it's the slow one)
                 if d < range and math.abs(dz) < 400 and d > 1 and (dx * fx + dy * fy) / d >= cosMin
                    and not (state.deadChar and state.deadChar(n)) then
-                    res[#res + 1] = { n = n, fx = dx / d, fy = dy / d }
+                    res[#res + 1] = { n = n, fx = dx / d, fy = dy / d, d = d }
                 end
             end
         end
@@ -3303,6 +3303,171 @@ CAST.baller = function(i, p, pc, pawn, pressed)
 end
 
 ------------------------------------------------------------------------------------------
+-- SCARED TO THE BONE (Free Fear, close up): a person freezes in terror for a beat, then is a
+-- skeleton for good - the game's own skeleton model - drops their gun and runs. Anyone who sees
+-- a skeleton run by panics too. A dot of concentration each, and the alert jumps. Before long
+-- the skeleton falls apart, and its brain (the game's brain pickup) pops out: walk into it for
+-- concentration. Robots and bosses are never turned or killed - they're only scared.
+------------------------------------------------------------------------------------------
+;(function()
+    local MACH = { "Turret", "Robot", "PowerSuit", "Powersuit", "Mech", "Sentry", "Drone", "Tank", "Armquist", "Roboprez", "RoboPrez", "Boss", "Silhouette" }
+    local function machineOrBoss(n)
+        local nm = ""
+        pcall(function() nm = OK.nameOf(n:GetClass()) or "" end)
+        if nm == "" then nm = OK.nameOf(n) or "" end
+        for _, w in ipairs(MACH) do if nm:find(w, 1, true) then return true end end
+        return false
+    end
+    state.fearIsMachine = machineOrBoss
+    local bones, brains, panicked = {}, {}, {}
+    local BRAIN = "/Game/Meshes/Items/PickupBrain_skeletal_mesh.PickupBrain_skeletal_mesh"
+    if state.bankAdd then pcall(state.bankAdd, BRAIN) end
+    local GUNWORDS = { "Weapon", "Gun", "Rifle", "Pistol", "Shotgun", "Bazooka", "Tommy", "Launcher", "Revolver" }
+    local function dropGuns(n)
+        pcall(function()
+            local out = {}
+            n:GetAttachedActors(out)
+            for _, a in ipairs(out) do
+                local v = a
+                if type(a) == "userdata" and not valid(a) then pcall(function() v = a:get() end) end
+                if valid(v) then
+                    local an = OK.nameOf(v) or ""
+                    for _, w in ipairs(GUNWORDS) do if an:find(w, 1, true) then pcall(function() v:K2_DestroyActor() end); break end end
+                end
+            end
+        end)
+    end
+    local function alertJump(by)
+        if CFG.FEAR_BONE_ALERT == false then return end
+        pcall(function()
+            local m = FindFirstOf("GameStateBase"):GetAlertSystemManager()
+            local v = m.m_fResponseValue
+            if type(v) ~= "number" then return end
+            local nv = v + (CFG.FEAR_BONE_ALERT or 60)
+            m.m_fResponseValue = nv
+            pcall(function() local pv = m.m_fPotentialResponseValue; if type(pv) == "number" then m.m_fPotentialResponseValue = math.max(pv, nv) end end)
+            pcall(function() m:ResetDecay() end)
+        end)
+    end
+    local function scare(n, from, seconds)
+        if not valid(n) or (state.deadChar and state.deadChar(n)) or isLimp(n) then return end
+        makeCoward(n)
+        mark(n, "Free Fear", seconds)
+        if from then pcall(runAway, n, from, seconds) end
+    end
+    -- the person turns: frozen in terror for a beat, then bones
+    state.fearBone = function(n, i, p, pawn)
+        if not valid(n) or machineOrBoss(n) then return false end
+        local k = OK.keyOf(n)
+        if bones[k] then return true end
+        if not spend(p, CFG.FEAR_BONE_COST or 1) then
+            if not p.boneBrokeLogged then p.boneBrokeLogged = true; wlog("P%d Free Fear: no concentration left for skeletons - they just run", i) end
+            return false
+        end
+        local now = os.clock()
+        bones[k] = { n = n, by = pawn, t0 = now, dieAt = now + (CFG.FEAR_BONE_LIFE or 20) + math.random() * (CFG.FEAR_BONE_LIFE_EXTRA or 10), spreadAt = now + 1.5 }
+        pcall(function() n.CharacterMovement:StopMovementImmediately() end)
+        pcall(function() n.CharacterMovement:DisableMovement() end)
+        pcall(function() n:GetController().BrainComponent:StopLogic("Scared stiff") end)
+        if state.playFx then pcall(state.playFx, "/Game/VFX/PFX/Gameplay/MentalAbilities/BrainExtract/PFX_BrainExtract_ripple_chargeUp.PFX_BrainExtract_ripple_chargeUp", locOf(n), 0.8) end
+        alertJump(pawn)
+        after(CFG.FEAR_BONE_FREEZE or 0.9, function()
+            if not valid(n) or (state.deadChar and state.deadChar(n)) then bones[k] = nil; return end
+            local okS = state.glowSkeleton and state.glowSkeleton(n, CFG.FEAR_BONE_COLOR or { R = 0.95, G = 0.9, B = 0.75 }, nil)
+            if not okS then bones[k] = nil end
+            dropGuns(n)
+            pcall(function() n.CharacterMovement:SetMovementMode(1, 0) end)
+            pcall(function() n:GetController().BrainComponent:RestartLogic() end)
+            scare(n, valid(pawn) and locOf(pawn) or nil, 60)
+        end)
+        if not state.boneLogged then state.boneLogged = true; wlog("Free Fear: %s scared to the bone", OK.shortName(n) or "?") end
+        return true
+    end
+    -- the brain: the game's pickup model, popped up out of the bones; walk into it
+    local function popBrain(at, by)
+        local sk = StaticFindObject(BRAIN)
+        if not valid(sk) then pcall(function() LoadAsset(BRAIN) end); sk = StaticFindObject(BRAIN) end
+        if not valid(sk) then return end
+        local a = nil
+        pcall(function() a = OK.getWorld():SpawnActor(StaticFindObject("/Script/Engine.SkeletalMeshActor"), at, { Pitch = 0, Yaw = math.random(0, 359), Roll = 0 }) end)
+        if not valid(a) then return end
+        pcall(function()
+            local c = a.SkeletalMeshComponent
+            c:SetMobility(2)
+            c:SetSkeletalMesh(sk, true)
+            c:SetCollisionEnabled(0)
+            a:SetActorEnableCollision(false)
+            a:SetActorScale3D({ X = CFG.FEAR_BRAIN_SIZE or 1.6, Y = CFG.FEAR_BRAIN_SIZE or 1.6, Z = CFG.FEAR_BRAIN_SIZE or 1.6 })
+        end)
+        brains[#brains + 1] = { a = a, base = { X = at.X, Y = at.Y, Z = at.Z }, t0 = os.clock() }
+    end
+    OK.addTickJob("fearBones", 0.05, function()
+        local now = os.clock()
+        -- the skeletons: panic spreads; in time they fall apart
+        for k, b in pairs(bones) do
+            if not valid(b.n) then bones[k] = nil
+            elseif now >= b.dieAt or (state.deadChar and state.deadChar(b.n)) then
+                bones[k] = nil
+                local l = locOf(b.n)
+                pcall(kill, b.n, b.by)
+                pcall(goLimp, b.n)
+                if l and state.playFx then pcall(state.playFx, "/Game/VFX/CutScenes/Generic/Car/PFX_WheelFrontDust.PFX_WheelFrontDust", l, 2.5) end
+                if l then popBrain({ X = l.X, Y = l.Y, Z = l.Z + 40 }, b.by) end
+                local nn = b.n
+                after(CFG.FEAR_BONE_LINGER or 15, function() if valid(nn) then pcall(function() nn:SetActorHiddenInGame(true) end); pcall(function() nn:SetActorEnableCollision(false) end) end end)
+            elseif now >= b.spreadAt and CFG.FEAR_BONE_SPREAD ~= false then
+                b.spreadAt = now + 0.5
+                local l = locOf(b.n)
+                if l then
+                    local reach = (CFG.FEAR_BONE_SPREAD_REACH or 1200) ^ 2
+                    for _, o in ipairs(npcList()) do
+                        local ok2 = OK.keyOf(o)
+                        if valid(o) and not bones[ok2] and now >= (panicked[ok2] or 0) then
+                            local ol = locOf(o)
+                            if ol and (ol.X - l.X) ^ 2 + (ol.Y - l.Y) ^ 2 < reach and math.abs(ol.Z - l.Z) < 400 then
+                                panicked[ok2] = now + (CFG.FEAR_SECONDS or 10)
+                                local seated = false
+                                pcall(function() local par = o:GetAttachParentActor(); if valid(par) then local pn = OK.nameOf(par); seated = pn:find("Vehicle", 1, true) or pn:find("Car", 1, true) or pn:find("Truck", 1, true) end end)
+                                if not seated then scare(o, l, CFG.FEAR_SECONDS or 10) end
+                            end
+                        end
+                    end
+                end
+            end
+        end
+        -- the brains: rise, bob, and go to whoever walks into them
+        for bi = #brains, 1, -1 do
+            local br = brains[bi]
+            local t = now - br.t0
+            if not valid(br.a) or t > (CFG.FEAR_BRAIN_SECONDS or 25) then
+                if valid(br.a) then pcall(function() br.a:K2_DestroyActor() end) end
+                table.remove(brains, bi)
+            else
+                local z = br.base.Z + math.min(1, t / 0.6) * 90 + math.sin(t * 3) * 12
+                pcall(function() br.a:K2_SetActorLocationAndRotation({ X = br.base.X, Y = br.base.Y, Z = z }, { Pitch = 0, Yaw = (t * 90) % 360, Roll = 0 }, false, {}, true) end)
+                if t > 0.6 then
+                    for pi, pc in ipairs(controllers()) do
+                        local pw = nil
+                        pcall(function() pw = pc.Pawn end)
+                        local pl = valid(pw) and locOf(pw)
+                        if pl and (pl.X - br.base.X) ^ 2 + (pl.Y - br.base.Y) ^ 2 < (CFG.FEAR_BRAIN_REACH or 220) ^ 2 and math.abs(pl.Z - z) < 300 then
+                            local pp = P[pi]
+                            pp.pool = math.min(1, (pp.pool or 1) + (CFG.FEAR_BRAIN_GIVE or 1) * DOT)
+                            if state.playFx then pcall(state.playFx, "/Game/VFX/PFX/Gameplay/MentalAbilities/BrainExtract/PFX_BrainExtractPSI_Explode.PFX_BrainExtractPSI_Explode", { X = br.base.X, Y = br.base.Y, Z = z }, 0.5) end
+                            pcall(function() br.a:K2_DestroyActor() end)
+                            table.remove(brains, bi)
+                            wlog("P%d picked up a brain", pi)
+                            break
+                        end
+                    end
+                end
+            end
+        end
+    end)
+    OK.onWorldChange(function() bones, brains, panicked = {}, {}, {} end)
+end)()
+
+------------------------------------------------------------------------------------------
 -- Free Fear: everyone in front of you panics and runs, soldiers and agents included
 CAST.freefear = function(i, p, pc, pawn, pressed)
     if not pressed then return end
@@ -3320,7 +3485,13 @@ CAST.freefear = function(i, p, pc, pawn, pressed)
             local par = n:GetAttachParentActor()
             if valid(par) then local pn = OK.nameOf(par); seated = pn:find("Vehicle", 1, true) or pn:find("Car", 1, true) or pn:find("Truck", 1, true) end
         end)
-        if not seated then
+        -- (close enough and a dot to spare: scared to the bone - see below)
+        local boned = false
+        if not seated and state.fearBone and e.d and e.d <= (CFG.FEAR_BONE_RANGE or 800) then
+            local okB, r = pcall(state.fearBone, n, i, p, pawn)
+            boned = okB and r == true
+        end
+        if not seated and not boned then
         makeCoward(n)
         mark(n, "Free Fear", CFG.FEAR_SECONDS)
         -- really run: away from Crypto, with the game's own scared run (not the crouch)
@@ -6125,6 +6296,12 @@ OK.addTickJob("mindPowerTimers", 0.1, function()
             end)
             if state.gameDamage then pcall(state.gameDamage, f.n, 99999, f.by) end   -- make sure they go
             pcall(function() f.n.Mesh:AddImpulse({ X = 0, Y = 0, Z = 300 }, FName("None"), true) end)
+            -- (the body can't be broken into pieces: a shattered one is left an icy skeleton -
+            -- not robots or bosses)
+            if CFG.ICE_BONES ~= false and state.glowSkeleton and not (state.fearIsMachine and state.fearIsMachine(f.n)) then
+                local nn = f.n
+                after(0.05, function() if valid(nn) then pcall(state.glowSkeleton, nn, CFG.ICE_BONES_COLOR or { R = 0.45, G = 0.85, B = 1.0 }, CFG.ICE_BONES_SECONDS or 30) end end)
+            end
             frozen[k] = nil
             wlog("a frozen person shattered")
         elseif now >= f.untilT or not valid(f.n) then
