@@ -128,7 +128,7 @@ local POWERS = {
     { name = "Super Baller Disc",  cost = "2",         ready = true, beta = true, cast = "baller", hidden = true,
       desc = "LT: a purple disc like the second game's Dislocator. It skims to your target, latches on and drags them, bowling over anyone in the way, then bounces to the next one." },
     { name = "Black Hole PK",      cost = "3",         ready = true, beta = true, cast = "blackhole",
-      desc = "LT while holding something with PK: it becomes a black hole. Everything nearby slams into it, then it blows. L3 / R3 while holding: whirlwind - it swings round you (L3 one way, R3 the other), batting people away; same stick again lets it fly." },
+      desc = "Hold something with PK: it becomes a gravity pit, slowly drawing in people and cars from far around into a ball that follows it wherever you move it - nobody hurt. LT: the ball is crushed and blows, killing what's in it (2). LT with nothing gathered: the old black hole (3). L3 / R3 while holding: whirlwind." },
     { name = "Cloak & Deflector",  cost = "drain",     ready = true, beta = true, cast = "cloak",
       desc = "Tap LT: cloak on (uses the bar up as it goes), tap again: off. Hold LT: Crypto's shield as a dome." },
     { name = "Overload Mutation",  cost = "3/4 bar",         ready = true, beta = true, cast = "overload",
@@ -2458,6 +2458,12 @@ local function pin(t, c)
 end
 CAST.blackhole = function(i, p, pc, pawn, pressed)
     if not pressed then return end
+    -- (a gravity ball already gathered round what you hold: LT crushes and blows it - below)
+    if state.gravPitDetonate then
+        local okG, took = pcall(state.gravPitDetonate, i, p, pc, pawn)
+        if okG and took then return end
+        if not okG then wlog("P%d gravity ball failed: %s", i, tostring(took)) end
+    end
     local ab = pkAbility(pawn)
     local t = nil
     if ab then pcall(function() local h = ab.m_pActiveTarget; if valid(h) then t = h end end) end
@@ -2593,6 +2599,189 @@ CAST.blackhole = function(i, p, pc, pawn, pressed)
         return false
     end, function() end)
 end
+
+------------------------------------------------------------------------------------------
+-- THE GRAVITY BALL (Black Hole picked + holding something with PK): what you hold becomes a
+-- gravity pit. It slowly draws in people and cars from as far as it can reach and packs them
+-- into a ball that hangs round it - and goes wherever you move it with PK. Nobody's hurt by
+-- the pull. LT then crushes the ball in on itself and it blows, killing what's in it and
+-- throwing the rest. Let go of the PK and everything drops.
+------------------------------------------------------------------------------------------
+;(function()
+    local PIT = {}
+    local GOLD = math.pi * (3 - math.sqrt(5))
+    local function slotDir(j, n)
+        local y = 1 - (j - 0.5) / math.max(1, n) * 2
+        local r = math.sqrt(math.max(0, 1 - y * y))
+        local th = GOLD * j
+        return math.cos(th) * r, math.sin(th) * r, y
+    end
+    local function gravity(m, on)
+        if m.car then pcall(function() m.a:K2_GetRootComponent():SetEnableGravity(on) end)
+        else pcall(function() m.a.Mesh:SetEnableGravity(on) end) end
+    end
+    local function release(i, why)
+        local pit = PIT[i]
+        if not pit then return end
+        PIT[i] = nil
+        for _, m in pairs(pit.members) do if valid(m.a) then gravity(m, true) end end
+        destroy(pit.core)
+        wlog("P%d gravity ball let go (%s): %d dropped", i, why or "?", pit.n or 0)
+    end
+    local function seatedIn(n)
+        local s = false
+        pcall(function() local par = n:GetAttachParentActor(); if valid(par) then s = true end end)
+        return s
+    end
+    OK.addTickJob("gravPit", 0.05, function()
+        if CFG.GRAV_BALL == false then return end
+        local now = os.clock()
+        for i, pc in ipairs(controllers()) do
+            local p = P[i]
+            local pawn = valid(pc) and getPawn(pc)
+            local held = nil
+            local picked = p and (POWERS[p.power or 1] or {}).cast == "blackhole"
+            if picked and valid(pawn) and not (state.wheelInSaucer and state.wheelInSaucer(pawn)) then
+                local ab = pkAbility(pawn)
+                if ab then pcall(function() local h = ab.m_pActiveTarget; if valid(h) then held = h end end) end
+            end
+            local pit = PIT[i]
+            if held and (not pit or pit.hk ~= OK.keyOf(held)) then
+                if pit then release(i, "new hold") end
+                pit = { held = held, hk = OK.keyOf(held), members = {}, n = 0, scanAt = 0, t0 = now, arcsAt = 0 }
+                local c0 = locOf(held)
+                if c0 then pit.core = spawnSphere(c0, 0.25, BLACK) end
+                PIT[i] = pit
+                wlog("P%d gravity ball started on %s", i, OK.shortName(held) or "?")
+            elseif not held and pit then
+                release(i, "PK let go")
+                pit = nil
+            end
+            if pit and held then
+                local c = locOf(held)
+                if c then
+                    -- reach out for more, a few at a time
+                    if now >= pit.scanAt and pit.n < (CFG.GRAV_BALL_MAX or 40) then
+                        pit.scanAt = now + (CFG.GRAV_BALL_SCAN or 0.5)
+                        local R2 = (CFG.GRAV_BALL_RANGE or 9000) ^ 2
+                        local skip = playerKeys()
+                        local added = 0
+                        local function take(a, car)
+                            if added >= (CFG.GRAV_BALL_ADD or 4) or pit.n >= (CFG.GRAV_BALL_MAX or 40) then return end
+                            local k = OK.keyOf(a)
+                            if pit.members[k] or k == pit.hk or skip[k] then return end
+                            local l = locOf(a)
+                            if not l or (l.X - c.X) ^ 2 + (l.Y - c.Y) ^ 2 + (l.Z - c.Z) ^ 2 > R2 then return end
+                            if not car and (seatedIn(a) or (state.deadChar and state.deadChar(a) and not CFG.GRAV_BALL_BODIES)) then return end
+                            pit.n = pit.n + 1
+                            pit.members[k] = { a = a, car = car, j = pit.n }
+                            if not car then goLimp(a) else pcall(function() local r = a:K2_GetRootComponent(); r:SetSimulatePhysics(true); r:SetLinearDamping(0.5) end) end
+                            gravity(pit.members[k], false)
+                            added = added + 1
+                        end
+                        for _, n in ipairs(npcList()) do if valid(n) then take(n, false) end end
+                        for _, v in ipairs(carList()) do if valid(v) then take(v, true) end end
+                    end
+                    -- draw them in gently and pack them round the core
+                    local radius = (CFG.GRAV_BALL_CORE or 160) + (CFG.GRAV_BALL_GROW or 45) * math.sqrt(pit.n)
+                    local maxSp = CFG.GRAV_BALL_SPEED or 900
+                    local age = now - pit.t0
+                    for k, m in pairs(pit.members) do
+                        if not valid(m.a) then pit.members[k] = nil
+                        else
+                            local l = locOf(m.a)
+                            if l then
+                                local dx, dy, dz = slotDir(m.j, math.max(pit.n, 8))
+                                local spin = age * 0.6
+                                local rx, ry = dx * math.cos(spin) - dy * math.sin(spin), dx * math.sin(spin) + dy * math.cos(spin)
+                                local rr = radius * (m.car and 1.25 or 1)
+                                local tx, ty, tz = c.X + rx * rr, c.Y + ry * rr, c.Z + dz * rr
+                                local vx, vy, vz = (tx - l.X) * 1.8, (ty - l.Y) * 1.8, (tz - l.Z) * 1.8
+                                local sp = math.sqrt(vx * vx + vy * vy + vz * vz)
+                                if sp > maxSp then vx, vy, vz = vx / sp * maxSp, vy / sp * maxSp, vz / sp * maxSp end
+                                if m.car then pcall(function() m.a:K2_GetRootComponent():SetPhysicsLinearVelocity({ X = vx, Y = vy, Z = vz }, false, FName("None")) end)
+                                else
+                                    if not isLimp(m.a) then goLimp(m.a); gravity(m, false) end
+                                    pcall(function() m.a.Mesh:SetAllPhysicsLinearVelocity({ X = vx, Y = vy, Z = vz }, false) end)
+                                end
+                            end
+                        end
+                    end
+                    -- the core: a small dark heart, swelling with what it holds
+                    if valid(pit.core) then
+                        pcall(function() pit.core:K2_SetActorLocationAndRotation(c, { Pitch = age * 200, Yaw = age * 340, Roll = 0 }, false, {}, true) end)
+                        scaleTo(pit.core, 0.25 + 0.04 * math.sqrt(pit.n) + 0.04 * math.sin(age * 9))
+                    end
+                    if now >= pit.arcsAt and pit.n > 0 then
+                        pit.arcsAt = now + 0.6
+                        local cnt = 0
+                        for _, m in pairs(pit.members) do cnt = cnt + 1; if cnt > 3 then break end; arcTo(nil, m.a, 0.3, { fromFn = function() return locOf(held) end }) end
+                    end
+                end
+            end
+        end
+    end)
+    -- LT with a ball gathered: crush it, then blow it
+    state.gravPitDetonate = function(i, p, pc, pawn)
+        local pit = PIT[i]
+        if not pit or pit.n == 0 or not valid(pit.held) then return false end
+        if not spend(p, CFG.GRAV_BALL_COST or 2) then wlog("P%d: not enough concentration to blow the ball", i); return true end
+        local held = pit.held
+        local c = locOf(held)
+        if not c then return false end
+        PIT[i] = nil
+        local ab = pkAbility(pawn)
+        if ab then pcall(letGo, ab, held) end
+        local members = {}
+        for _, m in pairs(pit.members) do if valid(m.a) then members[#members + 1] = m end end
+        local core = pit.core
+        local t0 = os.clock()
+        local hk = pit.hk
+        wlog("P%d gravity ball crushed: %d in it", i, #members)
+        -- the crush: everything slammed into the middle
+        addJob("gravCrush", function()
+            local age = os.clock() - t0
+            for _, m in ipairs(members) do
+                local l = valid(m.a) and locOf(m.a)
+                if l then
+                    local dx, dy, dz = c.X - l.X, c.Y - l.Y, c.Z - l.Z
+                    local d = math.max(1, math.sqrt(dx * dx + dy * dy + dz * dz))
+                    local sp = CFG.GRAV_BALL_CRUSH or 2600
+                    if m.car then pcall(function() m.a:K2_GetRootComponent():SetPhysicsLinearVelocity({ X = dx / d * sp, Y = dy / d * sp, Z = dz / d * sp }, false, FName("None")) end)
+                    else pcall(function() m.a.Mesh:SetAllPhysicsLinearVelocity({ X = dx / d * sp, Y = dy / d * sp, Z = dz / d * sp }, false) end) end
+                end
+            end
+            scaleTo(core, math.max(0.08, 0.5 - age))
+            return age < (CFG.GRAV_BALL_CRUSH_TIME or 0.45)
+        end, function()
+            -- the blow: everything in it killed or wrecked, flung out hard
+            for _, m in ipairs(members) do
+                if valid(m.a) then
+                    gravity(m, true)
+                    if m.car then
+                        if state.gameDamage then pcall(state.gameDamage, m.a, CFG.GRAV_BALL_CAR_DAMAGE or 5000, pawn) end
+                    else
+                        pcall(kill, m.a, pawn)
+                    end
+                    local l = locOf(m.a) or c
+                    local dx, dy = l.X - c.X, l.Y - c.Y
+                    local d = math.sqrt(dx * dx + dy * dy)
+                    if d < 1 then local an = math.random() * math.pi * 2; dx, dy, d = math.cos(an), math.sin(an), 1 end
+                    local sp = CFG.GRAV_BALL_THROW or 3200
+                    fling(m.a, { X = dx / d * sp, Y = dy / d * sp, Z = sp * (0.4 + math.random() * 0.5) }, m.car)
+                end
+            end
+            if valid(held) then pcall(kill, held, pawn) end
+            pcall(blast, c, pawn, CFG.GRAV_BALL_BLAST or 1400, hk)
+            pcall(function() if state.wx and state.wx.gameExplosion then state.wx.gameExplosion(c, pawn) end end)
+            pcall(function() playFx("/Game/VFX/PFX/Gameplay/MentalAbilities/BrainExtract/PFX_BrainExtractPSI_Explode.PFX_BrainExtractPSI_Explode", c, CFG.GRAV_BALL_FX or 12.0) end)
+            lightningRing(function() return c end, 10, function(f) return 100 + f * 1200 end, 0.5, 0)
+            destroy(core)
+        end)
+        return true
+    end
+    OK.onWorldChange(function() PIT = {} end)
+end)()
 
 ------------------------------------------------------------------------------------------
 -- Pyrokinesis: set the person in front of you on fire; they panic and run, burn down, and
