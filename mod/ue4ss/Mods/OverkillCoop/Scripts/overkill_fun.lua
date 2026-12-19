@@ -5117,6 +5117,19 @@ end)()
         local cls = StaticFindObject("/Script/Engine.ParticleSystemComponent")
         local comps = {}
         pcall(function() comps = OK.arrayToList(p1:K2_GetComponentsByClass(cls)) or {} end)
+        -- (and on whatever is attached to him - the jetpack is its own piece; nothing on his body
+        -- itself was ever caught)
+        pcall(function()
+            local out = {}
+            p1:GetAttachedActors(out)
+            for _, a0 in ipairs(out) do
+                local a = a0
+                if type(a0) == "userdata" and not valid(a0) then pcall(function() a = a0:get() end) end
+                if valid(a) then
+                    for _, c in ipairs(OK.arrayToList(a:K2_GetComponentsByClass(cls)) or {}) do comps[#comps + 1] = c end
+                end
+            end
+        end)
         local now = os.clock()
         for _, c0 in ipairs(comps) do
             local c = c0

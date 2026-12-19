@@ -1783,13 +1783,12 @@ end
 local kbDown
 do
     local keys = {}
-    local function isDown(c, k) return c:IsInputKeyDown(k) end
     kbDown = function(controller, keyName)
-        -- (only the name is kept: the key itself is a fresh table each time - the same table
-        -- handed to the game again and again went wrong, an empty error and likely the crash)
+        -- (only the key's name is kept; the call is wrapped the way it always was - calling it
+        -- through a shared helper gave an empty error in the saucer's free look, every frame)
         local n = keys[keyName]
         if not n then n = FName(keyName); keys[keyName] = n end
-        local ok, v = pcall(isDown, controller, { KeyName = n })
+        local ok, v = pcall(function() return controller:IsInputKeyDown({ KeyName = n }) end)
         return ok and v == true
     end
 end
@@ -6458,7 +6457,10 @@ state.slotBlocks[#state.slotBlocks + 1] = function(addTickJob)
                                 -- the yellow arcs (PK) take bodies too, like Player 1's, within PK's
                                 -- reach; the Zap-O-Matic only the living, within the beam's reach
                                 local score = (1 - cosA) * 8 + dMe / CFG.P2_LOCK_RANGE
-                                if wantBest and (not bestScore or score < bestScore) and dMe <= pkRange and state.p2PKAble(c) then best, bestScore = c, score end
+                                -- (Players 3 and 4: only what sits right in the middle of the crosshair -
+                                -- that is what their PK grabs; arcs a little to the side lied)
+                                local centred = not state.inSlot or cosA > (CFG.P34_ARC_COS or 0.993)
+                                if wantBest and centred and (not bestScore or score < bestScore) and dMe <= pkRange and state.p2PKAble(c) then best, bestScore = c, score end
                                 if (not aliveScore or score < aliveScore) and dMe <= (state.p2WeaponLockRange or CFG.P2_ZAP_LOCK_RANGE) and not state.deadChar(c) then
                                     -- not through walls
                                     local okS, seen = pcall(function() return state.p2:LineOfSightTo(c, cam, false) end)
@@ -13468,6 +13470,15 @@ end
     if Key.F7 ~= nil then RegisterKeyBind(Key.F7, { ModifierKey.CONTROL }, function() start(6) end) end
 end)()
 
+-- (a trainer test switch for it: the game handing "primary player" to Player 2 is what makes
+-- Player 1's jetpack show other players' boosts, and broke Player 1's PK and lock-on while
+-- the others were in saucers - it was turned off before because crashes came back with it on)
+state.trainerExtras = state.trainerExtras or {}
+state.trainerExtras[#state.trainerExtras + 1] = { key = "x_keepprimary", page = 15,
+    label = "TEST  Keep the game's 'primary player' on Player 1 (others' boosts on P1's jetpack, P1's PK while others fly)",
+    options = { "Off", "On" },
+    get = function() return CFG.KEEP_PRIMARY_P1 and "On" or "Off" end,
+    set = function(v) CFG.KEEP_PRIMARY_P1 = (v == "On"); log("Trainer: keep primary player on Player 1 %s", v) end }
 -- The game's "primary player" must stay Player 1 (radars, and other game systems, are worked
 -- out around it). The game itself sometimes hands it to Player 2 (seen after Player 1 used the
 -- jetpack); put it back, except while Player 1 is down (then Player 2 stands in on purpose).

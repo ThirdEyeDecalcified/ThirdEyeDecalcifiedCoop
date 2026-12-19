@@ -11707,6 +11707,33 @@ end)()
                         end
                     end end
                 end)
+                -- (and every other Crypto crosshair this player owns - the copies the mod makes for
+                -- Players 2-4's lock-on brackets too: Player 3 kept the cyan corners with a human gun)
+                pcall(function()
+                    if os.clock() >= (state.xhAllAt or 0) then
+                        state.xhAllAt = os.clock() + 2
+                        local l = {}
+                        for _, uw in ipairs(FindAllOf("UserWidget") or {}) do
+                            local n = valid(uw) and OK.shortName(uw) or ""
+                            if n:find("BPW_Crosshair_", 1, true) then l[#l + 1] = uw end
+                        end
+                        state.xhAllList = l
+                    end
+                    state.xhDimmed = state.xhDimmed or {}
+                    local pk = OK.keyOf(pc)
+                    for _, cw in ipairs(state.xhAllList or {}) do if valid(cw) then
+                        local ck = OK.keyOf(cw)
+                        local mine = false
+                        pcall(function() mine = OK.keyOf(cw:GetOwningPlayer()) == pk end)
+                        if mine and hide then
+                            if state.xhDimmed[ck] == nil then state.xhDimmed[ck] = cw:GetRenderOpacity() end
+                            if cw:GetRenderOpacity() > 0 then cw:SetRenderOpacity(0) end
+                        elseif mine and state.xhDimmed[ck] ~= nil then
+                            cw:SetRenderOpacity(state.xhDimmed[ck])
+                            state.xhDimmed[ck] = nil
+                        end
+                    end end
+                end)
                 xhHidden[i] = hide or nil
             end
         end
