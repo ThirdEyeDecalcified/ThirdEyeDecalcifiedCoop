@@ -145,7 +145,7 @@ end
 -- finding things
 ------------------------------------------------------------------------------------------
 local function locOf(a)
-    local ok, l = pcall(OK.actorLocRaw, a)
+    local ok, l = pcall(function() return a:K2_GetActorLocation() end)
     if ok and l then return { x = l.X, y = l.Y, z = l.Z } end
     return nil
 end

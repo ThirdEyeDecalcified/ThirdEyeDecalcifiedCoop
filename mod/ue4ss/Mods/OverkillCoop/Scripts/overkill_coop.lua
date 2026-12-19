@@ -293,7 +293,7 @@ do
     local function isValidOf(o) return o:IsValid() end
     valid = function(obj)
         if obj == nil then return false end
-        local ok, res = pcall(isValidOf, obj)
+        local ok, res = pcall(function() return obj:IsValid() end)
         return ok and res == true
     end
 end
@@ -628,9 +628,9 @@ do
     local function pawnField(c) return c.Pawn end
     getPawn = function(controller)
         if not valid(controller) then return nil end
-        local ok, pawn = pcall(k2Pawn, controller)
+        local ok, pawn = pcall(function() return controller:K2_GetPawn() end)
         if ok and valid(pawn) then return pawn end
-        ok, pawn = pcall(pawnField, controller)
+        ok, pawn = pcall(function() return controller.Pawn end)
         if ok and valid(pawn) then return pawn end
         return nil
     end
@@ -1314,7 +1314,7 @@ local subObj
 do
     local function fieldOf(o, f) return o[f] end
     subObj = function(obj, field)
-        local ok, o = pcall(fieldOf, obj, field)
+        local ok, o = pcall(function() return obj[field] end)
         if ok and valid(o) then return o end
         return nil
     end
@@ -1798,9 +1798,7 @@ do
     kbDown = function(controller, keyName)
         -- (only the key's name is kept; the call is wrapped the way it always was - calling it
         -- through a shared helper gave an empty error in the saucer's free look, every frame)
-        local n = keys[keyName]
-        if not n then n = FName(keyName); keys[keyName] = n end
-        local ok, v = pcall(function() return controller:IsInputKeyDown({ KeyName = n }) end)
+        local ok, v = pcall(function() return controller:IsInputKeyDown({ KeyName = FName(keyName) }) end)
         return ok and v == true
     end
 end
@@ -4220,7 +4218,7 @@ local keyOf
 do
     local function addrOf(o) return o:GetAddress() end
     keyOf = function(w)
-        local ok, a = pcall(addrOf, w)
+        local ok, a = pcall(function() return w:GetAddress() end)
         return ok and tostring(a) or nil
     end
 end
@@ -6325,28 +6323,15 @@ state.slotStash = {}
 -- (the "p2..." values are noted by name as each is first made, so a swap goes through those few
 -- dozen instead of the mod's whole memory - hundreds of values - twice per run, several runs a
 -- frame with Players 3 and 4 in)
-;(function()
-    local known = {}
-    local function isP2(k) return type(k) == "string" and k:byte(1) == 112 and k:byte(2) == 50 end
-    for k in pairs(state) do if isP2(k) then known[k] = true end end
-    local mt = getmetatable(state) or {}
-    local prevNew = mt.__newindex
-    mt.__newindex = function(t, k, v)
-        if isP2(k) then known[k] = true end
-        if prevNew then return prevNew(t, k, v) end
-        rawset(t, k, v)
-    end
-    setmetatable(state, mt)
-    state.slotP2Known = known
-end)()
 state.withSlot = function(slot, fn, ...)
     local pc = state.extraPlayers and state.extraPlayers[slot]
     if not valid(pc) then return end
+    -- (the "p2..." values found by looking through the mod's state - a metatable that noted them
+    -- as they were made went out with the crash hunt of build 303)
     local saved, mine = {}, state.slotStash[slot] or {}
-    local known = state.slotP2Known
-    for k in pairs(known) do
-        local v = rawget(state, k)
-        if v ~= nil and type(v) ~= "function" then saved[k] = v end
+    local function isP2(k) return type(k) == "string" and k:byte(1) == 112 and k:byte(2) == 50 end
+    for k, v in pairs(state) do
+        if isP2(k) and type(v) ~= "function" then saved[k] = v end
     end
     for k in pairs(saved) do state[k] = nil end
     for k, v in pairs(mine) do state[k] = v end
@@ -6359,9 +6344,8 @@ state.withSlot = function(slot, fn, ...)
     local ok, err = pcall(fn, ...)
     state.inSlot = nil
     mine = { __pkAssist = state.pkAssist }
-    for k in pairs(known) do
-        local v = rawget(state, k)
-        if v ~= nil and type(v) ~= "function" then mine[k] = v end
+    for k, v in pairs(state) do
+        if isP2(k) and type(v) ~= "function" then mine[k] = v end
     end
     for k in pairs(mine) do if k ~= "__pkAssist" then state[k] = nil end end
     for k, v in pairs(saved) do state[k] = v end
@@ -6446,7 +6430,7 @@ state.slotBlocks[#state.slotBlocks + 1] = function(addTickJob)
         for _, c in ipairs(chars) do
             local near = false
             if valid(c) then
-                local okL, a = pcall(locRaw, c)
+                local okL, a = pcall(function() return c:K2_GetActorLocation() end)
                 if okL and a then
                     local ax, ay, az = a.X - me.X, a.Y - me.Y, a.Z - me.Z
                     if ax * ax + ay * ay + az * az < reach2 then
@@ -7552,7 +7536,7 @@ end
         for _, pc in ipairs({ state.p2, state.extraPlayers and state.extraPlayers[3] or false, state.extraPlayers and state.extraPlayers[4] or false }) do
             local pw = pc and valid(pc) and getPawn(pc)
             if valid(pw) then
-                local okL, l = pcall(locRaw, pw)
+                local okL, l = pcall(function() return pw:K2_GetActorLocation() end)
                 if okL and l then holders[keyOf(pw)] = { pw = pw, l = l } end
             end
         end
@@ -7590,7 +7574,7 @@ end
                 if hidden or loaded or not h then
                     P.far[k], P.near[k] = nil, nil
                 else
-                    local okL, l = pcall(locRaw, pr)
+                    local okL, l = pcall(function() return pr:K2_GetActorLocation() end)
                     if okL and l then
                         local d = math.sqrt((l.X - h.l.X) ^ 2 + (l.Y - h.l.Y) ^ 2 + (l.Z - h.l.Z) ^ 2)
                         if d > (CFG.PROBE_HOME_OUT or 800) then P.far[k] = true end
@@ -8520,7 +8504,7 @@ do
             if not k then return nil end
             local l = posOf[k]
             if l == nil then
-                local okL, v = pcall(locRaw, a)
+                local okL, v = pcall(function() return a:K2_GetActorLocation() end)
                 l = (okL and v) and { X = v.X, Y = v.Y, Z = v.Z } or false
                 posOf[k] = l
             end
@@ -10955,13 +10939,13 @@ log("Keys: Ctrl+Y add Player 2 | Ctrl+I remove Player 2 | Ctrl+T bring P2 to P1 
                     if type(a) == "userdata" and not valid(a) then pcall(function() v = a:get() end) end
                     -- (the game keeps used shots in a pool: a shot "ends" when it is hidden again;
                     -- the hidden ones are most of the pool, so they're skipped first)
-                    local okH, hid = pcall(hidOf, v)
+                    local okH, hid = pcall(function() return v.bHidden end)
                     hid = okH and hid == true
                     local k = (not hid and valid(v)) and keyOf(v) or nil
                     local beam = k and beamMemo[k]
                     if k and beam == nil then beam = nameOf(v):find("Beam") ~= nil; beamMemo[k] = beam end
                     if k and not beam then
-                        local okL, l = pcall(locRaw, v)
+                        local okL, l = pcall(function() return v:K2_GetActorLocation() end)
                         if k and okL and l then
                             seenNow[k] = true
                             local e = live[k]
@@ -13015,7 +12999,7 @@ OverkillCoop = {
     subObj = subObj, getPawn = getPawn, kbDown = kbDown, player1Controller = player1Controller,
     hudWidgetsOf = hudWidgetsOf, addTickJob = addTickJob, onWorldChange = onWorldChange,
     getWorld = getWorld, getStatics = getStatics, arrayToList = arrayToList, keyOf = keyOf, actorLocRaw = function(a) return a:K2_GetActorLocation() end,
-    axisKey = (function() local keys = {}; return function(name) local n = keys[name]; if not n then n = FName(name); keys[name] = n end; return { KeyName = n } end end)(), tagNameOf = tagNameOf,
+    axisKey = function(name) return { KeyName = FName(name) } end, tagNameOf = tagNameOf,
     runGame = runGame, later = later, stat = stat, setRatio = setRatio, healthRatio = healthRatio,
 }
 

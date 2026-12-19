@@ -49,7 +49,7 @@ local function controllers()
     return list
 end
 local function locOf(a)
-    local ok, l = pcall(OK.actorLocRaw, a)
+    local ok, l = pcall(function() return a:K2_GetActorLocation() end)
     return ok and l or nil
 end
 local function dist2(a, b) return (a.X - b.X) ^ 2 + (a.Y - b.Y) ^ 2 + (a.Z - b.Z) ^ 2 end
@@ -1697,7 +1697,7 @@ end)()
         return { X = l.X, Y = l.Y, Z = l.Z }, { X = cp * math.cos(math.rad(r.Yaw)), Y = cp * math.sin(math.rad(r.Yaw)), Z = sp }
     end
     local function locOf(a)
-        local ok, l = pcall(OK.actorLocRaw, a)
+        local ok, l = pcall(function() return a:K2_GetActorLocation() end)
         return (ok and l and type(l.X) == "number") and { X = l.X, Y = l.Y, Z = l.Z } or nil
     end
     -- the other player closest to where this one aims (within range and a narrow cone)
