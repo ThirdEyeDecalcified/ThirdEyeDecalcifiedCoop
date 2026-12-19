@@ -277,9 +277,9 @@ openInner = function()
         p.widget = dot
         counts[p.kind.key] = (counts[p.kind.key] or 0) + 1
     end
-    -- the players (yellow P1, cyan P2)
+    -- the players (yellow P1, cyan P2, red P3, blue P4 - the tag colours)
     M.players = {}
-    for slot, col in ipairs({ { R = 1, G = 0.85, B = 0.1, A = 1 }, { R = 0.3, G = 0.95, B = 1, A = 1 } }) do
+    for slot, col in ipairs({ { R = 1, G = 0.85, B = 0.1, A = 1 }, { R = 0.3, G = 0.95, B = 1, A = 1 }, { R = 1, G = 0.2, B = 0.2, A = 1 }, { R = 0.25, G = 0.5, B = 1, A = 1 } }) do
         local t = text(tree, "P" .. slot, 16, col)
         local d = box(tree, col)
         M.players[slot] = { dot = place(canvas, d, -100, -100, 14, 14, true), label = place(canvas, t, -100, -100, nil, nil, true), dw = d, tw = t }
@@ -379,7 +379,7 @@ OK.addTickJob("mapView", 0.0, function()
     pcall(function() M.curV:SetPosition({ X = sx, Y = sy }) end)
     -- players
     for slot, pl in ipairs(M.players) do
-        local cc = (slot == 1) and pc or state.p2
+        local cc = (slot == 1) and pc or (slot == 2 and state.p2) or (state.extraPlayers and state.extraPlayers[slot])
         local pw = valid(cc) and OK.getPawn(cc)
         local l = valid(pw) and locOf(pw)
         if l then

@@ -284,3 +284,78 @@ OK.addTickJob("partyPadStart", 0.25, function()
         end
     end
 end)
+
+-- PLAYERS 3 AND 4, WHAT'S GOING ON: a line per player in every Guide-button snapshot (their
+-- body, where it is, health, whether their pad is reaching them, their camera, HUD, wheel and
+-- PK), and every 20 s while they're in: how much of that time their pad was felt and how far
+-- they moved - so "Player 3 can't move" or "Player 4's screen is wrong" can be told apart.
+local PAD_KEYS = { "Gamepad_FaceButton_Bottom", "Gamepad_FaceButton_Right", "Gamepad_FaceButton_Left", "Gamepad_FaceButton_Top",
+    "Gamepad_LeftShoulder", "Gamepad_RightShoulder", "Gamepad_LeftTrigger", "Gamepad_RightTrigger", "Gamepad_Special_Right", "Gamepad_Special_Left",
+    "Gamepad_DPad_Up", "Gamepad_DPad_Down", "Gamepad_DPad_Left", "Gamepad_DPad_Right", "Gamepad_LeftThumbstick", "Gamepad_RightThumbstick" }
+local function padFelt(pc)
+    for _, k in ipairs(PAD_KEYS) do if OK.kbDown(pc, k) then return k end end
+    for _, a in ipairs({ "Gamepad_LeftX", "Gamepad_LeftY", "Gamepad_RightX", "Gamepad_RightY" }) do
+        local ok, v = pcall(function() return pc:GetInputAnalogKeyState({ KeyName = FName(a) }) end)
+        if ok and type(v) == "number" and math.abs(v) > 0.25 then return a end
+    end
+    return nil
+end
+local function slotPC(slot)
+    if slot == 1 then return OK.player1Controller() end
+    if slot == 2 then return state.p2 end
+    return state.extraPlayers and state.extraPlayers[slot]
+end
+state.partyReport = function()
+    if not (valid(state.extraPlayers[3]) or valid(state.extraPlayers[4])) then return end
+    local p1l = nil
+    pcall(function() p1l = getPawn(OK.player1Controller()):K2_GetActorLocation() end)
+    for slot = 1, 4 do
+        local pc = slotPC(slot)
+        if valid(pc) then
+            local pw = getPawn(pc)
+            local l, cl = nil, nil
+            pcall(function() l = pw:K2_GetActorLocation() end)
+            pcall(function() cl = pc.PlayerCameraManager:GetCameraLocation() end)
+            local hp = valid(pw) and OK.healthRatio(pw) or nil
+            local huds = 0
+            pcall(function() for _, w in ipairs(OK.hudWidgetsOf(pc)) do if valid(w) and w:IsInViewport() then huds = huds + 1 end end end)
+            local P = state.wheelP and state.wheelP[slot]
+            log("  Player %d: %s%s, health %s, pad %s, camera %s, HUD widgets on screen %d, concentration %s, PK %s",
+                slot, valid(pw) and OK.shortName(pw) or "NO BODY",
+                (l and p1l and slot > 1) and string.format(" %.0f m from P1", math.sqrt((l.X - p1l.X) ^ 2 + (l.Y - p1l.Y) ^ 2) / 100) or "",
+                type(hp) == "number" and string.format("%d%%", math.floor(hp * 100 + 0.5)) or "?",
+                padFelt(pc) or "idle right now",
+                (cl and l) and string.format("%.0f m from the body", math.sqrt((cl.X - l.X) ^ 2 + (cl.Y - l.Y) ^ 2 + (cl.Z - l.Z) ^ 2) / 100) or "?",
+                huds, P and string.format("%.2f", P.pool or -1) or "?",
+                (state.pkHolding and state.pkHolding[slot]) and "holding" or "-")
+        elseif slot >= 3 then
+            log("  Player %d: not in", slot)
+        end
+    end
+end
+do
+    local watch = {}
+    OK.addTickJob("partyInputWatch", 0.1, function()
+        local now = os.clock()
+        for slot = 3, 4 do
+            local pc = state.extraPlayers[slot]
+            if valid(pc) then
+                local w = watch[slot]
+                if not w then w = { t0 = now, ticks = 0, felt = 0, moved = 0, last = nil }; watch[slot] = w end
+                w.ticks = w.ticks + 1
+                if padFelt(pc) then w.felt = w.felt + 1 end
+                local l = nil
+                pcall(function() l = getPawn(pc):K2_GetActorLocation() end)
+                if l and w.last then w.moved = w.moved + math.sqrt((l.X - w.last.X) ^ 2 + (l.Y - w.last.Y) ^ 2) end
+                w.last = l
+                if now - w.t0 >= 20 then
+                    log("Player %d over the last 20 s: pad felt %d%% of the time, moved %.0f m%s", slot, math.floor(w.felt / math.max(1, w.ticks) * 100 + 0.5), w.moved / 100,
+                        (w.felt == 0) and " - NOTHING from their pad reached them" or "")
+                    watch[slot] = nil
+                end
+            else
+                watch[slot] = nil
+            end
+        end
+    end)
+end

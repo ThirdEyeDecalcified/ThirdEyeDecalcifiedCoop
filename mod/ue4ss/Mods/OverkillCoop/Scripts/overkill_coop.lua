@@ -3047,6 +3047,18 @@ local function player1Controller()
     return c
 end
 state.dropP1Cache = function() state.p1Cache = nil; state.worldCache = nil end
+-- every player in, in slot order (Players 3 and 4 only ever come in after Player 2)
+state.allPCs = function()
+    local list = { player1Controller() }
+    if valid(state.p2) then
+        list[2] = state.p2
+        for slot = 3, 4 do
+            local xp = state.extraPlayers and state.extraPlayers[slot]
+            if valid(xp) and #list == slot - 1 then list[slot] = xp end
+        end
+    end
+    return list
+end
 
 local function fixCrosshair(pc, slot)
     if not CFG.WRITE_CROSSHAIR_VALUE then return end
@@ -4288,7 +4300,7 @@ local function setAimOffset(tc, value, label)
 end
 
 local function restoreAimOffsets()
-    for _, pc in ipairs({ player1Controller(), state.p2 }) do
+    for _, pc in ipairs(state.allPCs()) do
         local tc = valid(pc) and aimTargetComp(pc)
         local key = tc and keyOf(tc)
         if key and aimOrig[key] ~= nil then
@@ -4897,7 +4909,7 @@ state.snapshot = function(why)
             end
         end
     end)
-    for _, f in ipairs({ "populationReport", "radarReport", "planeReport" }) do
+    for _, f in ipairs({ "populationReport", "radarReport", "planeReport", "partyReport" }) do
         local okR, errR = true, nil
         if state[f] then okR, errR = pcall(function() state[f]() end) end
         if not okR then log("  (%s failed: %s)", f, tostring(errR)) end
@@ -5783,7 +5795,7 @@ local function makeBars(pc, slot)
 end
 
 local function setSharedHealthVisible(visible)
-    for _, pc in ipairs({ player1Controller(), state.p2 }) do
+    for _, pc in ipairs(state.allPCs()) do
         if valid(pc) then
             for _, hud in ipairs(hudWidgetsOf(pc)) do
                 local stats = subObj(hud, "BPW_UI_HUDPlayerStats")
@@ -5982,7 +5994,7 @@ end)()
 local hudShieldParams = { FName("Percent"), FName("PercentPrevious"), FName("PercentPreviousGlow") }
 local function hudShieldTick()
     if not (CFG.OWN_HUD_SHIELD and valid(state.p2)) then return end
-    for _, pc in ipairs({ player1Controller(), state.p2 }) do
+    for _, pc in ipairs(state.allPCs()) do
         local sh = valid(pc) and shieldRatio(getPawn(pc))
         if sh then
             for _, hud in ipairs(hudWidgetsOf(pc)) do
@@ -7090,7 +7102,7 @@ end)()
 addTickJob("noWeaponWheel", 0, function()
     if not (CFG.NO_WEAPON_WHEEL_IN_SPLIT and valid(state.p2)) then return end
     if CFG.MIND_WHEEL then return end   -- the mod's own wheel takes over (it hides the game's)
-    for _, pc in ipairs({ player1Controller(), state.p2 }) do
+    for _, pc in ipairs(state.allPCs()) do
         local sel = subObj(getPawn(pc), "m_pWeaponAndAbilitySelection")
         local menu = sel and subObj(sel, "m_pMenu")
         if menu then
@@ -8023,7 +8035,7 @@ do
         end
         touched = true
         local now = os.clock()
-        for slot, pc in ipairs({ player1Controller(), state.p2 }) do
+        for slot, pc in ipairs(state.allPCs()) do
             local pawn = getPawn(pc)
             local v = (shieldRatio(pawn) or 0) + (healthRatio(pawn) or 0)
             if lastVal[slot] and v < lastVal[slot] - 0.0005 then lastHit[slot] = now end
@@ -8647,6 +8659,8 @@ do
     onWorldChange(function() last = {} end); state.onP2Leave(function() last = {} end)
     addTickJob("respawnWatch", 0.5, function()
         if not valid(state.p2) then last = {} return end
+        -- (Players 1 and 2 only: a game over replaces every body, and Players 3 and 4 get new
+        -- bodies of their own at other times - that mustn't read as a game over)
         for slot, pc in ipairs({ player1Controller(), state.p2 }) do
             local pw = getPawn(pc)
             local prev = last[slot]
@@ -9982,7 +9996,7 @@ log("Keys: Ctrl+Y add Player 2 | Ctrl+I remove Player 2 | Ctrl+T bring P2 to P1 
     local function applyIgnore(label)
         state.trIgnore = label
         local on = label == "On"
-        for _, pc in ipairs({ player1Controller(), state.p2 }) do
+        for _, pc in ipairs(state.allPCs()) do
             local pw = valid(pc) and getPawn(pc) or nil
             if valid(pw) then setInvisible(pw, on) end
         end
@@ -10109,7 +10123,7 @@ log("Keys: Ctrl+Y add Player 2 | Ctrl+I remove Player 2 | Ctrl+T bring P2 to P1 
     local AMMO_PROPS = { "m_fDischargeRate", "m_fAmmoConsumedPerShot" }
     local function playerWeapons(pcs)
         local list = {}
-        for _, pc in ipairs(pcs or { player1Controller(), state.p2 }) do
+        for _, pc in ipairs(pcs or state.allPCs()) do
             local eq = valid(pc) and subObj(getPawn(pc), "m_pEquipmentManagerComponent") or nil
             if eq then
                 pcall(function()
@@ -10911,7 +10925,7 @@ log("Keys: Ctrl+Y add Player 2 | Ctrl+I remove Player 2 | Ctrl+T bring P2 to P1 
     end
     addTickJob("trainerFuel", 0.2, function()
         if state.trFuel ~= "On" then return end
-        for _, pc in ipairs({ player1Controller(), state.p2 }) do
+        for _, pc in ipairs(state.allPCs()) do
             local pw = valid(pc) and getPawn(pc) or nil
             if valid(pw) then
                 local stats = fuelStats(pw)
@@ -11161,7 +11175,7 @@ log("Keys: Ctrl+Y add Player 2 | Ctrl+I remove Player 2 | Ctrl+T bring P2 to P1 
         return false
     end
     local function ufoTick(mode)
-        for _, pc in ipairs({ player1Controller(), state.p2 }) do
+        for _, pc in ipairs(state.allPCs()) do
             local pawn = valid(pc) and getPawn(pc) or nil
             local eq = pawn and subObj(pawn, "m_pEquipmentManagerComponent") or nil
             if eq then
@@ -11213,7 +11227,7 @@ log("Keys: Ctrl+Y add Player 2 | Ctrl+I remove Player 2 | Ctrl+T bring P2 to P1 
     local function setSaucerWeapons(on)
         if on then ufoTick(state.trUfoWeap); return 1 end
         local n = 0
-        for _, pc in ipairs({ player1Controller(), state.p2 }) do
+        for _, pc in ipairs(state.allPCs()) do
             local pawn = valid(pc) and getPawn(pc) or nil
             local eq = pawn and subObj(pawn, "m_pEquipmentManagerComponent") or nil
             local pk = pawn and keyOf(pawn) or "?"
@@ -11251,7 +11265,7 @@ log("Keys: Ctrl+Y add Player 2 | Ctrl+I remove Player 2 | Ctrl+T bring P2 to P1 
         local mode = state.trUfoWeap
         if not mode or mode == "Off" then return end
         if mode:find("^On: R3") then
-            for _, pc in ipairs({ player1Controller(), state.p2 }) do
+            for _, pc in ipairs(state.allPCs()) do
                 local pw = valid(pc) and getPawn(pc) or nil
                 if pw then
                     local pk = keyOf(pw) or "?"
@@ -12603,7 +12617,7 @@ OverkillCoop = {
     addTickJob("testRecorder", 0.25, function()
         if not CFG.TEST_RECORDER then return end
         local parts = {}
-        for i, pc in ipairs({ player1Controller(), state.p2 }) do
+        for i, pc in ipairs(state.allPCs()) do
             if valid(pc) then
                 local a, h, holding = pkOf(pc)
                 local f = subObj(getPawn(pc), "m_pFocusComponent")
@@ -13401,7 +13415,7 @@ end)()
     local beamChoice, beamOrig, beamMade = "Game default", {}, {}
     local function zaps()
         local out = {}
-        for _, pc in ipairs({ player1Controller(), state.p2 }) do
+        for _, pc in ipairs(state.allPCs()) do
             if valid(pc) then
                 local eq = subObj(getPawn(pc), "m_pEquipmentManagerComponent")
                 pcall(function()
@@ -13460,7 +13474,7 @@ end)()
         local cls = classFor(zapShot, projByName)
         if not valid(cls) then return end
         local now = os.clock()
-        for i, pc in ipairs({ player1Controller(), state.p2 }) do
+        for i, pc in ipairs(state.allPCs()) do
             if valid(pc) then
                 local pawn = getPawn(pc)
                 local eq = subObj(pawn, "m_pEquipmentManagerComponent")

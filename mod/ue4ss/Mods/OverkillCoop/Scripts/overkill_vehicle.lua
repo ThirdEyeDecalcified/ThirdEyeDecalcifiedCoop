@@ -691,7 +691,7 @@ local function lampsNight(on)
     -- (only the lamps near a player, at most 60 lit, with no shadows: 173 shadow-casting lights
     -- switched on at once is the likeliest cause of the two crashes with night on)
     local near = {}
-    for _, pc in ipairs({ OK.player1Controller(), state.p2 }) do
+    for _, pc in ipairs(state.allPCs and state.allPCs() or { OK.player1Controller(), state.p2 }) do
         local pw = valid(pc) and OK.getPawn(pc)
         local l = valid(pw) and locOf(pw)
         if l then near[#near + 1] = l end
@@ -782,7 +782,7 @@ OK.addTickJob("nightLights", CFG.CAR_LIGHTS_CHECK or 0.25, function()
     local full = now >= (state.carLightsFullAt or 0)
     if full then state.carLightsFullAt = now + 4 end
     local near = {}
-    for _, pc in ipairs({ OK.player1Controller(), state.p2 }) do
+    for _, pc in ipairs(state.allPCs and state.allPCs() or { OK.player1Controller(), state.p2 }) do
         local pw = valid(pc) and OK.getPawn(pc)
         local l = valid(pw) and locOf(pw)
         if l then near[#near + 1] = l end

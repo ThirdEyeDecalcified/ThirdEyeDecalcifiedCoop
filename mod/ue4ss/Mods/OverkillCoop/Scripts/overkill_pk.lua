@@ -128,8 +128,10 @@ local function newState()
         label = "P1",
     }
 end
-local States = { newState(), newState() }
-States[2].label = "P2"
+-- (Players 3 and 4 too: the PK overhaul - throwing, dropping, the PK words, co-op lifting -
+-- ran for Players 1 and 2 only)
+local States = { newState(), newState(), newState(), newState() }
+for i = 2, 4 do States[i].label = "P" .. i end
 local State = States[1]
 local ModEnabled = true
 
@@ -1346,6 +1348,11 @@ local function players()
         local ok, pc = pcall(function() return GS():GetPlayerController(world, i) end)
         list[i + 1] = (ok and valid(pc)) and pc or nil
     end
+    -- Players 3 and 4 by their own slot (the game's index shifts if Player 2 isn't in)
+    local ex = OverkillCoop and OverkillCoop.state and OverkillCoop.state.extraPlayers
+    if list[2] and ex and not (OverkillCoop.CFG and OverkillCoop.CFG.PK_OVERHAUL_P34 == false) then
+        for slot = 3, 4 do if valid(ex[slot]) then list[slot] = ex[slot] end end
+    end
     return list
 end
 local function runTick()
@@ -1353,7 +1360,7 @@ local function runTick()
     if (now - lastTick) * 1000 < Config.TickMs then return end
     lastTick = now
     local pcs = players()
-    for i = 1, 2 do
+    for i = 1, 4 do
         -- a different controller in this slot (Player 2 left and came back): start that player
         -- fresh, so nothing from the old body is used on the new one
         local key = nil
@@ -1363,7 +1370,7 @@ local function runTick()
                 local old = States[i]
                 if valid(old.hudActor) then pcall(function() old.hudActor:K2_DestroyActor() end) end
                 States[i] = newState()
-                States[i].label = i == 2 and "P2" or "P1"
+                States[i].label = "P" .. i
             end
             States[i].pcKey = key
         end

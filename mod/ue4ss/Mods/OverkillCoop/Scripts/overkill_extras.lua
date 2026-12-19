@@ -550,13 +550,14 @@ local function setNoclip(pc, on)
     if cm then pcall(function() cm:SetMovementMode(on and 5 or 1, 0) end) end   -- 5 = flying, 1 = walking
     noclip.on[OK.keyOf(pw)] = on or nil
 end
-add({ key = "x_noclip", page = 3, label = "No-clip (A up, B down)", options = { "Off", "Player 1", "Player 2", "Both" },
+add({ key = "x_noclip", page = 3, label = "No-clip (A up, B down)", options = { "Off", "Player 1", "Player 2", "Player 3", "Player 4", "Both", "All players" },
     get = function() return noclip.mode end,
     set = function(v)
         noclip.mode = v
-        local list = { OK.player1Controller(), state.p2 }
+        -- (Players 3 and 4 too)
+        local list = state.allPCs and state.allPCs() or { OK.player1Controller(), state.p2 }
         for i, pc in ipairs(list) do
-            if valid(pc) then setNoclip(pc, v == "Both" or v == ("Player " .. i)) end
+            if valid(pc) then setNoclip(pc, v == "All players" or (v == "Both" and i <= 2) or v == ("Player " .. i)) end
         end
         log("Trainer: no-clip %s", v)
     end,
@@ -566,8 +567,8 @@ add({ key = "x_noclip", page = 3, label = "No-clip (A up, B down)", options = { 
     end })
 OK.addTickJob("x_noclip", 0.0, function()
     if noclip.mode == "Off" then return end
-    for i, pc in ipairs({ OK.player1Controller(), state.p2 }) do
-        if valid(pc) and (noclip.mode == "Both" or noclip.mode == ("Player " .. i)) then
+    for i, pc in ipairs(state.allPCs and state.allPCs() or { OK.player1Controller(), state.p2 }) do
+        if valid(pc) and (noclip.mode == "All players" or (noclip.mode == "Both" and i <= 2) or noclip.mode == ("Player " .. i)) then
             local pw = getPawn(pc)
             local cm = subObj(pw, "CharacterMovement")
             if cm then
