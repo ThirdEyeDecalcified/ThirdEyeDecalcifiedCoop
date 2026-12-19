@@ -374,7 +374,9 @@ local function useStation(v)
 end
 -- (a song picked on a song row shows its kind here, without picking a new random song)
 state.jukeStationPickFor = function(st) for name, w in pairs(STATION_OF) do if w == st then juke.stationPick = name end end end
-add({ key = "j_station", page = 16, label = "Radio station", options = STATIONS,
+-- (the row itself is gone from the page: each kind of music has its own song row now; a pick
+-- remembered from before still works)
+add({ key = "j_station", page = 16, label = "Radio station", options = STATIONS, show = function() return false end,
     get = function() return juke.stationPick end,
     set = function(v) useStation(v) end,
     reset = function() useStation(STATIONS[1]) end })
@@ -402,7 +404,9 @@ local GAME_SONGS = {
 }
 -- the game's songs are loaded in the main menu (nothing loads from disk inside a map)
 if state.bankAdd then for _, n in ipairs(GAME_SONGS) do state.bankAdd("/Game/Audio/Waves/Music/" .. n .. "." .. n) end end
-local gameSongNames = { "Off" }
+-- (first choice: the game's own music as normal - mod music and any picked song stopped)
+local GAME_NORMAL = "Game's own music (as normal)"
+local gameSongNames = { GAME_NORMAL }
 for _, n in ipairs(GAME_SONGS) do gameSongNames[#gameSongNames + 1] = n end
 local gameSong = { name = "Off", comp = nil, all = {} }
 local function stopGameSong()
@@ -416,15 +420,21 @@ local function stopGameSong()
 end
 state.stopGameSong = function() stopGameSong(); gameSong.name = "Off" end
 OK.onWorldChange(function() gameSong.comp = nil end)
-add({ key = "j_gamesong", page = 16, label = "Game song (A: play / stop)", options = gameSongNames, nosave = true,
-    get = function() return gameSong.name end,
+add({ key = "j_gamesong", page = 16, label = "Vanilla song - the game's own music (A: play / stop)", options = gameSongNames, nosave = true,
+    get = function() return gameSong.name == "Off" and GAME_NORMAL or gameSong.name end,
     set = function(v)
         if not state.trainerOpen then return end   -- never from a remembered setting
         local again = (v == gameSong.name) and #gameSong.all > 0
         stopGameSong()
         if again then gameSong.name = "Off"; jlog("game song stopped") return end
         gameSong.name = v
-        if v == "Off" then jlog("game song off") return end
+        if v == GAME_NORMAL or v == "Off" then
+            gameSong.name = "Off"
+            -- back to the game's own music: mod music off, the radio on Vanilla
+            if juke.playing or juke.station ~= "Game music" then pcall(useStation, STATIONS[1]) end
+            jlog("the game's own music, as normal")
+            return
+        end
         local path = "/Game/Audio/Waves/Music/" .. v .. "." .. v
         local snd = StaticFindObject(path)
         if not valid(snd) then pcall(function() LoadAsset(path) end); snd = StaticFindObject(path) end

@@ -1785,9 +1785,11 @@ do
     local keys = {}
     local function isDown(c, k) return c:IsInputKeyDown(k) end
     kbDown = function(controller, keyName)
-        local k = keys[keyName]
-        if not k then k = { KeyName = FName(keyName) }; keys[keyName] = k end
-        local ok, v = pcall(isDown, controller, k)
+        -- (only the name is kept: the key itself is a fresh table each time - the same table
+        -- handed to the game again and again went wrong, an empty error and likely the crash)
+        local n = keys[keyName]
+        if not n then n = FName(keyName); keys[keyName] = n end
+        local ok, v = pcall(isDown, controller, { KeyName = n })
         return ok and v == true
     end
 end
@@ -6310,7 +6312,9 @@ state.withSlot = function(slot, fn, ...)
     state.dllAimOverride = function() return false end
     CFG.P2_PK_CAMERA_ASSIST = CFG.P34_PK_CAMERA_ASSIST ~= false
     state.pkAssist = mine.__pkAssist or {}
+    state.inSlot = slot   -- (which player a "Player 2" part is running for, 3 or 4)
     local ok, err = pcall(fn, ...)
+    state.inSlot = nil
     mine = { __pkAssist = state.pkAssist }
     for k in pairs(known) do
         local v = rawget(state, k)
@@ -6389,7 +6393,9 @@ state.slotBlocks[#state.slotBlocks + 1] = function(addTickJob)
         local pkRange = state.p2PKRange()
         -- (the arcs follow what the game's PK is aimed at: the mod's own PK pick isn't used then,
         -- and asking PK about everyone nearby was the dearest part of this, per player)
-        local wantBest = not CFG.P2_ARCS_FOLLOW_GAME
+        -- (Players 3 and 4: the game's PK often has nothing picked for them, so the mod's pick is
+        -- the fallback for their arcs)
+        local wantBest = not CFG.P2_ARCS_FOLLOW_GAME or state.inSlot ~= nil
         local function locRaw(a) return a:K2_GetActorLocation() end
         local best, bestScore, alive, aliveScore = nil, nil, nil, nil
         -- (quick first pass on the actor's position alone: with a big crowd, the full checks on
@@ -6532,7 +6538,10 @@ state.slotBlocks[#state.slotBlocks + 1] = function(addTickJob)
                    and not state.deadChar(state.p2PKLast) then
                 gamePK = state.p2PKLast
             end
-            if CFG.P2_ARCS_FOLLOW_GAME then tgt = gamePK end   -- nothing for PK = no arcs (like Player 1)
+            if CFG.P2_ARCS_FOLLOW_GAME then
+                -- nothing for PK = no arcs (like Player 1); Players 3 and 4 fall back on the mod's pick
+                if gamePK or not state.inSlot or CFG.P34_ARCS_FALLBACK == false then tgt = gamePK end
+            end
             local snap = os.clock() < (state.snapUntil or 0)
             if (snap or (CFG.P2_TARGET_REPORT and (state.p2TgtReps or 0) < 30)) and os.clock() >= (state.p2TgtRepAt or 0) then
                 state.p2TgtRepAt = os.clock() + (snap and 0.5 or 2)
@@ -7023,6 +7032,8 @@ state.slotBlocks[#state.slotBlocks + 1] = function(addTickJob)
         end
         local w = zapOf(state.p2)
         if not w then hide(); state.p2WeaponLockRange = nil return end
+        -- a human gun out: its own reticle shows, not Crypto's cyan bracket
+        if state.humanGunOutFor and state.humanGunOutFor(state.p2) then hide() return end
         local isZapGun = nameOf(w):find("Zap%-O%-Matic") ~= nil
         state.p2WeaponLockRange = isZapGun and CFG.P2_ZAP_LOCK_RANGE or CFG.P2_WEAPON_LOCK_RANGE
         local game = subObj(w, "m_CrosshairInstance")
@@ -7302,21 +7313,26 @@ do
         end
     end)
     -- Player 2's weapon slot (icon + ammo) should read Player 2's own weapons.
-    addTickJob("p2WeaponSlot", 1.0, function()
-        if not valid(state.p2) then return end
-        local eq = subObj(getPawn(state.p2), "m_pEquipmentManagerComponent")
+    -- (Players 3 and 4 too: their icon never changed when they swapped guns)
+    local function pointSlot(pc)
+        local eq = subObj(getPawn(pc), "m_pEquipmentManagerComponent")
         if not eq then return end
-        for _, hud in ipairs(hudWidgetsOf(state.p2)) do
+        for _, hud in ipairs(hudWidgetsOf(pc)) do
             local slotW = subObj(hud, "BPW_UI_Slot_Weapon")
             local cur = slotW and subObj(slotW, "m_pPlayerEquipmentManager")
             if slotW and not samePawn(cur, eq) then
                 pcall(function() slotW.m_pPlayerEquipmentManager = eq end)
-                if not state.slotLogged then
-                    state.slotLogged = true
-                    log("Player 2 weapon slot: pointed at Player 2's weapons (was %s)", cur and shortName(cur) or "nothing")
+                state.slotLoggedFor = state.slotLoggedFor or {}
+                if not state.slotLoggedFor[keyOf(pc) or "?"] then
+                    state.slotLoggedFor[keyOf(pc) or "?"] = true
+                    log("Weapon slot of %s: pointed at its own weapons (was %s)", shortName(pc), cur and shortName(cur) or "nothing")
                 end
             end
         end
+    end
+    addTickJob("p2WeaponSlot", 1.0, function()
+        if not valid(state.p2) then return end
+        for i, pc in ipairs(state.allPCs()) do if i > 1 and valid(pc) then pcall(pointSlot, pc) end end
     end)
 end
 -- Weapon icon per player. When the HUD is moved onto each player's half it is built a
@@ -7328,7 +7344,7 @@ do
     addTickJob("weaponIcons", 0.5, function()
         -- also in one player once the HUD has been moved (leaving rebuilds it the same way)
         if not (CFG.WEAPON_ICON_FIX and (valid(state.p2) or state.hudPlacedAt)) then return end
-        for i, pc in ipairs({ player1Controller(), valid(state.p2) and state.p2 or nil }) do
+        for i, pc in ipairs(state.allPCs()) do
             for _, hud in ipairs(hudWidgetsOf(pc)) do
                 local slotW = subObj(hud, "BPW_UI_Slot_Weapon")
                 local live = slotW and subObj(slotW, "m_pActiveSlot")
@@ -7971,7 +7987,9 @@ do
         local function newText(name, size)
             local t = tree and StaticConstructObject(StaticFindObject("/Script/UMG.TextBlock"), tree, FName(name))
             if not valid(t) then return nil end
-            local c = label == "P1" and CFG.P1_COLOR or CFG.P2_COLOR
+            -- (each player's own colour: P1 green, P2 orange, P3 red, P4 blue - P3 and P4 showed P2's)
+            local c = label == "P1" and CFG.P1_COLOR or label == "P2" and CFG.P2_COLOR
+                or label == "P3" and (CFG.P3_COLOR or { 1.0, 0.15, 0.15 }) or label == "P4" and (CFG.P4_COLOR or { 0.2, 0.45, 1.0 }) or CFG.P2_COLOR
             pcall(function() t:SetColorAndOpacity({ SpecifiedColor = { R = c[1], G = c[2], B = c[3], A = 1 }, ColorUseRule = 0 }) end)
             pcall(function() t:SetShadowOffset({ X = 1, Y = 1 }) end)
             pcall(function() t:SetJustification(1) end)
@@ -11621,6 +11639,53 @@ log("Keys: Ctrl+Y add Player 2 | Ctrl+I remove Player 2 | Ctrl+T bring P2 to P1 
     local applyP1Saucer
     state.trP1Saucer = function(label) return applyP1Saucer(label) end
     state.trP2Saucer = function(label) if applyP2Saucer then return applyP2Saucer(label) end end
+    -- Players 3 and 4's saucers (the wheel's Call Saucer put Player 2 in one instead)
+    state.xSaucers = state.xSaucers or {}
+    onWorldChange(function() state.xSaucers = {} end)
+    state.trXSaucer = function(slot, label)
+        local pc = state.extraPlayers and state.extraPlayers[slot]
+        if not valid(pc) then return end
+        local e = state.xSaucers[slot] or {}
+        state.xSaucers[slot] = e
+        local statics, world = getStatics(), getWorld()
+        if label == "Fly a saucer" then
+            if valid(e.ufo) then return end
+            local template = FindFirstOf("BP_PlayerUFO_C")
+            if not valid(template) then log("Trainer: no saucer on this map to copy."); return end
+            local walker = getPawn(pc)
+            local okL, loc = pcall(function() return walker:K2_GetActorLocation() end)
+            if not okL then return end
+            local xf = { Rotation = { X = 0, Y = 0, Z = 0, W = 1 }, Translation = { X = loc.X, Y = loc.Y, Z = loc.Z + 900 }, Scale3D = { X = 1, Y = 1, Z = 1 } }
+            local ok, ufo = pcall(function()
+                local d = statics:BeginDeferredActorSpawnFromClass(world, template:GetClass(), xf, 2, nil)
+                return statics:FinishSpawningActor(d, xf)
+            end)
+            if not (ok and valid(ufo)) then log("Trainer: couldn't make a saucer: %s", tostring(ufo)); return end
+            e.ufo, e.walker = ufo, walker
+            pcall(function() walker:SetActorHiddenInGame(true) end)
+            pcall(function() walker:SetActorEnableCollision(false) end)
+            local okP, err = pcall(function() pc:Possess(ufo) end)
+            log("Trainer: Player %d saucer: %s", slot, okP and "flying" or tostring(err))
+        else
+            if not valid(e.ufo) then return end
+            local okL, loc = pcall(function() return e.ufo:K2_GetActorLocation() end)
+            if valid(e.walker) then
+                pcall(function() pc:Possess(e.walker) end)
+                pcall(function() e.walker:SetActorHiddenInGame(false) end)
+                pcall(function() e.walker:SetActorEnableCollision(true) end)
+                if okL then teleportPawn(e.walker, state.exitSpot(e.ufo, e.walker, loc), { Pitch = 0, Yaw = 0, Roll = 0 }) end
+            end
+            pcall(function() e.ufo:K2_DestroyActor() end)
+            e.ufo, e.walker = nil, nil
+            log("Trainer: Player %d back on foot", slot)
+        end
+    end
+    -- the saucer call for any player by slot
+    state.saucerFor = function(slot)
+        if slot == 1 then return state.trP1Saucer end
+        if slot == 2 then return state.trP2Saucer end
+        return function(label) return state.trXSaucer(slot, label) end
+    end
     function applyP1Saucer(label)
         local pc = player1Controller()
         if not valid(pc) then return end
@@ -12415,6 +12480,19 @@ log("Keys: Ctrl+Y add Player 2 | Ctrl+I remove Player 2 | Ctrl+T bring P2 to P1 
         if menu.pending then
             local list = menu.pending
             menu.flushing = true
+            -- Skins: each player's rows together (all of Player 1's, then Player 2's...), the rest first
+            if page == 13 and CFG.SKINS_BY_PLAYER ~= false then
+                local function who(e)
+                    local l = tostring(e[2] or "")
+                    return tonumber(l:match("Player (%d)") or l:match("^P(%d)") or "") or 0
+                end
+                for idx, e in ipairs(list) do e.__i = idx end
+                table.sort(list, function(a, b)
+                    local wa, wb = who(a), who(b)
+                    if wa ~= wb then return wa < wb end
+                    return a.__i < b.__i
+                end)
+            end
             local okS, sorted = pcall(state.trSortRows, list, tostring(PAGES[page]))
             for _, e in ipairs(okS and sorted or list) do row(e[1], e[2], e[3], e[4], e[5]) end
             menu.flushing, menu.pending = false, nil
@@ -12876,7 +12954,7 @@ OverkillCoop = {
     subObj = subObj, getPawn = getPawn, kbDown = kbDown, player1Controller = player1Controller,
     hudWidgetsOf = hudWidgetsOf, addTickJob = addTickJob, onWorldChange = onWorldChange,
     getWorld = getWorld, getStatics = getStatics, arrayToList = arrayToList, keyOf = keyOf, actorLocRaw = function(a) return a:K2_GetActorLocation() end,
-    axisKey = (function() local keys = {}; return function(name) local k = keys[name]; if not k then k = { KeyName = FName(name) }; keys[name] = k end; return k end end)(), tagNameOf = tagNameOf,
+    axisKey = (function() local keys = {}; return function(name) local n = keys[name]; if not n then n = FName(name); keys[name] = n end; return { KeyName = n } end end)(), tagNameOf = tagNameOf,
     runGame = runGame, later = later, stat = stat, setRatio = setRatio, healthRatio = healthRatio,
 }
 
@@ -13119,13 +13197,21 @@ end)()
         local okT, tm = pcall(function() return gs:GetTrafficCrowdManager() end)
         if not (okT and valid(tm)) then return end
         local a1, a2 = pkAbility(getPawn(player1Controller())), pkAbility(getPawn(state.p2))
-        local want = (holding(a2) and not holding(a1)) and a2 or a1
+        local want, who = (holding(a2) and not holding(a1)) and a2 or a1, (holding(a2) and not holding(a1)) and 2 or 1
+        -- (Players 3 and 4 holding something get it too)
+        if not holding(a1) and not holding(a2) then
+            for s = 3, 4 do
+                local xp = state.extraPlayers and state.extraPlayers[s]
+                local ax = valid(xp) and pkAbility(getPawn(xp))
+                if ax and holding(ax) then want, who = ax, s; break end
+            end
+        end
         if want and keyOf(want) ~= cachedFor then
             local ok = pcall(function() tm.m_pCachedPKComponent = want end)
             cachedFor = keyOf(want)
             if (state.pkCrowdLogs or 0) < 6 then
                 state.pkCrowdLogs = (state.pkCrowdLogs or 0) + 1
-                log("Crowd system PK -> %s (%s)", want == a2 and "Player 2" or "Player 1", ok and "ok" or "failed")
+                log("Crowd system PK -> Player %d (%s)", who, ok and "ok" or "failed")
             end
         end
     end)

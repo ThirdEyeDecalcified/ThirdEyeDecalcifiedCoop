@@ -297,6 +297,9 @@ end
 -- A LoopAsync timer only runs until that hook is in place: Lua running on the timer thread
 -- at the same time as the game thread is what corrupts UE4SS ("Ref was not function").
 local hooked, lastWrite = false, -1000
+-- (a player joining or leaving: the DLL is told on the next frame, not up to a second later -
+-- Player 1's crosshair sat in the old spot for a moment when Player 3 came in)
+pcall(function() if OverkillCoop and OverkillCoop.state then OverkillCoop.state.padlinkSoon = function() lastWrite = -1000 end end end)
 local function safeWrite()
     local ok, err = pcall(writeHandshake)
     if not ok and not failedOnce then

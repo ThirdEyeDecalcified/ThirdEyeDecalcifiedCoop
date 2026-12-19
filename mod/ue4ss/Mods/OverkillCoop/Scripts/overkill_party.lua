@@ -84,6 +84,7 @@ local function addPlayer(slot)
     if not (ok and valid(pc)) then log("Player %d: couldn't be created (%s)", slot, tostring(pc)) return end
     state.extraPlayers[slot] = pc
     log("=== Player %d joined (ControllerId %d, TEST: no pad yet) ===", slot, slot - 1)
+    for _, t in ipairs({ 0.1, 0.6, 1.5 }) do OK.later(t, "padlinkSoon" .. slot .. t, function() if state.padlinkSoon then pcall(state.padlinkSoon) end end) end
     nextToP1(pc, slot)
     OK.later(0.1, "p" .. slot .. "NextToP1", function() if valid(pc) then nextToP1(pc, slot) end end)
     OK.later(1.0, "p" .. slot .. "Setup", function()
@@ -107,6 +108,8 @@ end
 
 local function removePlayer(slot)
     if slot == 3 and valid(state.extraPlayers[4]) then removePlayer(4) end
+    -- (out of their saucer first, back in their own body)
+    if state.trXSaucer then pcall(state.trXSaucer, slot, "On foot") end
     local pc = state.extraPlayers[slot]
     state.extraPlayers[slot] = nil
     if valid(tags[slot]) then pcall(function() tags[slot]:K2_DestroyActor() end) end

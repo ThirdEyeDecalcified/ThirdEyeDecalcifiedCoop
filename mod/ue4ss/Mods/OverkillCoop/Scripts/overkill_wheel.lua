@@ -721,17 +721,19 @@ local function buildOverlay(i, pc)
         local dpi = wll:GetViewportScale(OK.getWorld())
         dpi = (type(dpi) == "number" and dpi > 0) and dpi or 1
         local aw, ah = areaOf(i, { X = vs.X / dpi, Y = vs.Y / dpi })
-        local dw, dh = CFG.WHEEL_DESIGN_W or 940, CFG.WHEEL_DESIGN_H or 760
+        local dw, dh = CFG.WHEEL_DESIGN_W or 1000, CFG.WHEEL_DESIGN_H or 900
+        -- (its measured size, when bigger: before it's on screen its text measures too small,
+        -- and with three players the powers ran off the bottom of the screen)
         pcall(function()
             root:ForceLayoutPrepass()
             local ds = root:GetDesiredSize()
-            if ds and ds.X > 100 and ds.Y > 100 then dw, dh = ds.X, ds.Y end
+            if ds and ds.X > 100 and ds.Y > 100 then dw, dh = math.max(dw, ds.X), math.max(dh, ds.Y) end
         end)
-        local k = math.min(1.0, aw * 0.96 / dw, ah * 0.96 / dh)
+        local k = math.min(1.0, aw * 0.94 / dw, ah * 0.94 / dh)
         if k < 0.999 then
             pcall(function() root:SetRenderTransformPivot({ X = 0.5, Y = 0.5 }) end)
             pcall(function() root:SetRenderScale({ X = k, Y = k }) end)
-            if not state.wheelScaleLogged then state.wheelScaleLogged = true; wlog("Wheel scaled to %.0f%% to fit a %dx%d screen part (menu %dx%d)", k * 100, aw, ah, dw, dh) end
+            if not state.wheelScaleLogged then state.wheelScaleLogged = true; wlog(string.format("Wheel scaled to %.0f%% to fit a %dx%d screen part (menu %dx%d)", k * 100, aw, ah, dw, dh)) end
         end
     end)
     local okA = pcall(function() w:AddToPlayerScreen(150) end)
@@ -7491,7 +7493,7 @@ end
                     closeUfo(p)
                     if pick and UFO_WEAPONS[pick].exit then
                         OK.later(0.1, "ufoExit" .. i, function()
-                            local fn = (i == 1) and state.trP1Saucer or state.trP2Saucer
+                            local fn = state.saucerFor and state.saucerFor(i) or ((i == 1) and state.trP1Saucer or state.trP2Saucer)
                             local ok, err = false, "not available here"
                             if fn then ok, err = pcall(fn, "On foot") end
                             wlog("P%d saucer wheel: get out and walk (%s)", i, ok and "ok" or tostring(err))
@@ -7874,7 +7876,7 @@ end)()
 
     CAST.callsaucer = function(i, p, pc, pawn, pressed)
         if not pressed then return end
-        local fn = (i == 1) and state.trP1Saucer or state.trP2Saucer
+        local fn = state.saucerFor and state.saucerFor(i) or ((i == 1) and state.trP1Saucer or state.trP2Saucer)
         if not fn then wlog("P%d Call Saucer: not available here", i) return end
         local inSaucer = state.wheelInSaucer and state.wheelInSaucer(pawn)
         local ok, err = pcall(fn, inSaucer and "On foot" or "Fly a saucer")
@@ -8300,7 +8302,7 @@ end)()
     state.unstuck = function(i, pc, pawn)
         local inUfo = state.wheelInSaucer and state.wheelInSaucer(pawn)
         if inUfo then
-            local fn = (i == 1) and state.trP1Saucer or state.trP2Saucer
+            local fn = state.saucerFor and state.saucerFor(i) or ((i == 1) and state.trP1Saucer or state.trP2Saucer)
             if fn then pcall(fn, "On foot") end
             pawn = getPawn(pc)
         end
@@ -11710,6 +11712,13 @@ end)()
         end
     end)
     OK.onWorldChange(function() retShown, xhHidden = {}, {} end)
+    -- (is a human gun out for this controller? the lock-on bracket copies ask, so the cyan
+    -- Crypto reticle goes away for Players 2-4 too)
+    state.humanGunOutFor = function(pc)
+        local k = OK.keyOf(pc)
+        for i, c in ipairs(controllers()) do if OK.keyOf(c) == k then return P[i] ~= nil and P[i].gunPick ~= nil end end
+        return false
+    end
     OK.addTickJob("gunSlotHud", 0.0, function()   -- (every frame: another player's weapon switch rebuilt this HUD's icon and it blinked)
         if CFG.GUN_SLOT_HUD == false then return end
         for i, pc in ipairs(controllers()) do
