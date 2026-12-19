@@ -7364,9 +7364,10 @@ end
 -- the air for a few seconds, reload it.
 do
     local emptySince, lastLine = nil, nil
-    addTickJob("p2ProbeReload", 0.5, function()
-        if not (CFG.P2_PROBE_RELOAD and valid(state.p2)) then emptySince = nil return end
-        local pawn = getPawn(state.p2)
+    local emptyOf = {}   -- (one "empty since" per player: Players 3 and 4's guns ran dry too)
+    local function watchGun(slot, pc)
+        emptySince = emptyOf[slot]
+        local pawn = getPawn(pc)
         local eq = subObj(pawn, "m_pEquipmentManagerComponent")
         if not eq then return end
         local okW, w = pcall(function() return eq:GetCurrentWeapon() end)
@@ -7377,7 +7378,7 @@ do
         end
         if not valid(w) then return end
         if not state.probeJobLogged then state.probeJobLogged = true; log("P2 probe gun watch: running (P2 holds %s)", shortName(w)) end
-        if not nameOf(w):find("AnalProbe", 1, true) then emptySince = nil return end
+        if not nameOf(w):find("AnalProbe", 1, true) then emptyOf[slot] = nil return end
         local okS, shots = pcall(function() return w:GetAvailableShotCount() end)
         local okM, maxS = pcall(function() return w:GetAvailableMaximumShotCount() end)
         local okA, inAir = pcall(function() return w:IsShotInAir() end)
@@ -7467,13 +7468,104 @@ do
             if now - emptySince > 8.0 then
                 emptySince = nil
                 local ok, err = pcall(function() w:TriggerReload() end)
-                log("P2 probe gun: missed probes never came back, reloading: %s", ok and "ok" or tostring(err))
+                log("P%d probe gun: missed probes never came back, reloading: %s", slot, ok and "ok" or tostring(err))
             end
         else
             emptySince = nil
         end
+        emptyOf[slot] = emptySince
+    end
+    addTickJob("p2ProbeReload", 0.5, function()
+        if not (CFG.P2_PROBE_RELOAD and valid(state.p2)) then emptyOf = {} return end
+        for slot, pc in ipairs({ state.p2, state.extraPlayers and state.extraPlayers[3] or false, state.extraPlayers and state.extraPlayers[4] or false }) do
+            if pc and valid(pc) then pcall(watchGun, slot + 1, pc) end
+        end
     end)
 end
+
+-- PROBES COMING HOME to Players 2-4: a probe flies back to whoever fired it, but the game's
+-- "it's home" check is Player 1's, so for anyone else it never ends - it hangs on them as a
+-- green ring for good. A probe of theirs that went out (more than 8 m away) and has come back
+-- within reach of them is ended the game's own way (the projectile's "destroyed from outside",
+-- which puts it back in the game's pool).
+;(function()
+    local P = { list = {}, at = -10, far = {}, near = {}, logged = 0 }
+    onWorldChange(function() P.list, P.at, P.far, P.near = {}, -10, {}, {} end)
+    local function locRaw(a) return a:K2_GetActorLocation() end
+    addTickJob("probeHome", 0.15, function()
+        if CFG.PROBE_HOME == false or not valid(state.p2) then return end
+        local holders = {}
+        for _, pc in ipairs({ state.p2, state.extraPlayers and state.extraPlayers[3] or false, state.extraPlayers and state.extraPlayers[4] or false }) do
+            local pw = pc and valid(pc) and getPawn(pc)
+            if valid(pw) then
+                local okL, l = pcall(locRaw, pw)
+                if okL and l then holders[keyOf(pw)] = { pw = pw, l = l } end
+            end
+        end
+        if not next(holders) then return end
+        local now = os.clock()
+        if now - P.at > 0.5 then
+            P.at = now
+            local list = {}
+            pcall(function()
+                local cls = StaticFindObject("/Game/Blueprints/Projectiles/BP_ProjectileAnalProbe.BP_ProjectileAnalProbe_C")
+                if not valid(cls) then return end
+                local out = {}
+                getStatics():GetAllActorsOfClass(getWorld(), cls, out)
+                for _, a in ipairs(out) do
+                    local v = a
+                    if type(a) == "userdata" and not valid(a) then pcall(function() v = a:get() end) end
+                    if valid(v) then list[#list + 1] = v end
+                end
+            end)
+            P.list = list
+        end
+        local reach = CFG.PROBE_HOME_REACH or 350
+        for _, pr in ipairs(P.list) do
+            local k = valid(pr) and keyOf(pr)
+            if k then
+                local hidden, gun, holder, parent, target = false, nil, nil, nil, nil
+                pcall(function() hidden = pr.bHidden == true end)
+                pcall(function() gun = pr.m_pAnalProbe end)
+                pcall(function() holder = gun.m_pHolder end)
+                if not valid(holder) then pcall(function() holder = pr:GetInstigator() end) end
+                pcall(function() parent = pr:GetAttachParentActor() end)
+                pcall(function() target = pr.m_pTargetActor end)
+                local h = valid(holder) and holders[keyOf(holder)]
+                local loaded = valid(parent) and valid(gun) and keyOf(parent) == keyOf(gun)
+                if hidden or loaded or not h then
+                    P.far[k], P.near[k] = nil, nil
+                else
+                    local okL, l = pcall(locRaw, pr)
+                    if okL and l then
+                        local d = math.sqrt((l.X - h.l.X) ^ 2 + (l.Y - h.l.Y) ^ 2 + (l.Z - h.l.Z) ^ 2)
+                        if d > (CFG.PROBE_HOME_OUT or 800) then P.far[k] = true end
+                        -- (still busy with someone: not home yet)
+                        local busy = valid(target) and keyOf(target) ~= keyOf(h.pw)
+                        if P.far[k] and d < reach and not busy then
+                            P.near[k] = P.near[k] or now
+                            if now - P.near[k] > 0.25 then
+                                local okD, err = pcall(function() pr:DestroyFromExternalSource() end)
+                                if not okD then
+                                    -- (no such call: put away by hand)
+                                    pcall(function() pr:SetActorHiddenInGame(true) end)
+                                    pcall(function() pr:SetActorEnableCollision(false) end)
+                                end
+                                P.far[k], P.near[k] = nil, nil
+                                if P.logged < 8 then
+                                    P.logged = P.logged + 1
+                                    log("Probe home: %s's probe came back to them and was put away (%s)", shortName(h.pw), okD and "the game's own way" or ("hidden: " .. tostring(err)))
+                                end
+                            end
+                        else
+                            P.near[k] = nil
+                        end
+                    end
+                end
+            end
+        end
+    end)
+end)()
 
 -- Split screen: the bottom HUD row (D-pad hints on the left, weapon buttons on the right) is
 -- laid out for a full-width screen and overlaps the radar / weapon icon on a half screen.
