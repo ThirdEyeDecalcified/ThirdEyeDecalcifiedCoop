@@ -5082,3 +5082,87 @@ end
     end)
     OK.onWorldChange(function() J.jets = {}; J.nextSpawn = nil; J.pup = {} end)
 end)()
+
+------------------------------------------------------------------------------------------
+-- BOOST EFFECTS ON THE WRONG BODY: another player's jetpack / dash effects showed on
+-- Player 1's jetpack (the game puts some effects on "player 1" whoever made them). Each
+-- player's body is watched for jetpack / dash effects starting: one that starts on Player 1
+-- while Player 1 is standing still and another player is the one moving fast is put out on
+-- Player 1 and played on that player instead. Every start is written to the log with how
+-- fast each player was going, so the rule can be tuned.
+------------------------------------------------------------------------------------------
+;(function()
+    local W = { seen = {}, logs = 0, at = 0 }
+    OK.onWorldChange(function() W.seen = {} end)
+    local function isBoostFx(name)
+        local l = (name or ""):lower()
+        return l:find("jetpack", 1, true) or l:find("dash", 1, true) or l:find("boost", 1, true) or l:find("thruster", 1, true)
+    end
+    local function speedOf(pw)
+        local v = 0
+        pcall(function() local u = pw:GetVelocity(); v = math.sqrt(u.X * u.X + u.Y * u.Y + u.Z * u.Z) end)
+        return v
+    end
+    OK.addTickJob("boostFxOwner", 0.1, function()
+        if CFG.BOOST_FX_FIX == false or not valid(state.p2) then return end
+        local pcs = controllers()
+        if #pcs < 2 then return end
+        local pawns, speeds = {}, {}
+        for i, pc in ipairs(pcs) do
+            pawns[i] = getPawn(pc)
+            speeds[i] = valid(pawns[i]) and speedOf(pawns[i]) or 0
+        end
+        local p1 = pawns[1]
+        if not valid(p1) then return end
+        local cls = StaticFindObject("/Script/Engine.ParticleSystemComponent")
+        local comps = {}
+        pcall(function() comps = OK.arrayToList(p1:K2_GetComponentsByClass(cls)) or {} end)
+        local now = os.clock()
+        for _, c0 in ipairs(comps) do
+            local c = c0
+            if type(c0) == "userdata" and not valid(c0) then pcall(function() c = c0:get() end) end
+            local k = valid(c) and OK.keyOf(c)
+            if k then
+                local act = false
+                pcall(function() act = c:IsActive() end)
+                local was = W.seen[k]
+                W.seen[k] = act
+                if act and not was then
+                    local tn = "?"
+                    pcall(function() tn = OK.shortName(c.Template) or "?" end)
+                    if isBoostFx(tn) then
+                        -- whose is it? Player 1 nearly still while someone else is moving fast
+                        local fastest, fv = nil, 0
+                        for i = 2, #pawns do if speeds[i] > fv then fastest, fv = i, speeds[i] end end
+                        local wrong = speeds[1] < (CFG.BOOST_FX_STILL or 250) and fastest and fv > (CFG.BOOST_FX_FAST or 700)
+                        if W.logs < 30 then
+                            W.logs = W.logs + 1
+                            local parts = {}
+                            for i = 1, #pawns do parts[#parts + 1] = string.format("P%d %.0f", i, speeds[i]) end
+                            flog("Boost effect %s started on Player 1's body (speeds: %s)%s", tn, table.concat(parts, ", "),
+                                wrong and string.format(" -> it's Player %d's: moved to them", fastest) or "")
+                        end
+                        if wrong then
+                            local tpl = nil
+                            pcall(function() tpl = c.Template end)
+                            local sock = nil
+                            pcall(function() sock = c:GetAttachSocketName() end)
+                            pcall(function() c:DeactivateSystem() end)
+                            pcall(function() c:SetVisibility(false, true) end)
+                            local target = pawns[fastest]
+                            if valid(tpl) and valid(target) then
+                                pcall(function()
+                                    local mesh = target.Mesh
+                                    OK.getStatics():SpawnEmitterAttached(tpl, valid(mesh) and mesh or target:K2_GetRootComponent(), sock or FName("None"),
+                                        { X = 0, Y = 0, Z = 0 }, { Pitch = 0, Yaw = 0, Roll = 0 }, { X = 1, Y = 1, Z = 1 }, 0, true, 0)
+                                end)
+                            end
+                            -- (shown again on Player 1 the next time it really is his)
+                            OK.later(1.5, "boostFxBack" .. k, function() if valid(c) then pcall(function() c:SetVisibility(true, true) end) end end)
+                        end
+                    end
+                end
+            end
+        end
+    end)
+end)()

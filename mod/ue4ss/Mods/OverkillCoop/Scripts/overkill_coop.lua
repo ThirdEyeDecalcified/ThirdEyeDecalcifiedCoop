@@ -2659,18 +2659,26 @@ end)()
 local function makeP2ImmuneToProbe()
     local pawn = getPawn(state.p2)
     if not valid(pawn) then return end
-    local classes = {}
-    local all = FindAllOf("Class")
-    if all then
-        for _, c in ipairs(all) do
-            local n = nameOf(c)
-            if n:find("Probe", 1, true) and (n:find("Damage", 1, true) or n:find("DT_", 1, true)) then
-                classes[#classes + 1] = c
+    -- (every class in the game looked through once a session, not on every join and every
+    -- game over: it was the biggest part of the stutter when players came in)
+    if not state.probeDmgClasses then
+        local classes = {}
+        local all = FindAllOf("Class")
+        if all then
+            for _, c in ipairs(all) do
+                local n = nameOf(c)
+                if n:find("Probe", 1, true) and (n:find("Damage", 1, true) or n:find("DT_", 1, true)) then
+                    classes[#classes + 1] = c
+                end
             end
         end
+        state.probeDmgClasses = classes
+        log("Probe immunity: %d probe-related damage class(es) found", #classes)
+        for _, c in ipairs(classes) do log("    %s", nameOf(c)) end
     end
-    log("Probe immunity: %d probe-related damage class(es) found", #classes)
-    for _, c in ipairs(classes) do log("    %s", nameOf(c)) end
+    local classes = {}
+    for _, c in ipairs(state.probeDmgClasses) do if valid(c) then classes[#classes + 1] = c end end
+    if #classes == 0 then return end
     local dmg
     for _, f in ipairs({ "m_pPawnDamageComponent", "m_pDamageComponent", "m_pPawnDamage", "PawnDamageComponent" }) do
         dmg = subObj(pawn, f)
@@ -3188,16 +3196,31 @@ state.afterSpawn = function()
     if state.hookWeaponWheel then pcall(state.hookWeaponWheel) end
     pcall(applyP2Invert)
     pcall(startCrosshairFix)
-    pcall(rewireP2, "spawn")
+    -- (the rest in steps a few frames apart, not all in one frame: joining - and coming back
+    -- after a game over - stuttered for about a third of a second)
+    local stepGap = CFG.JOIN_STEP_GAP or 0.08
+    later(stepGap * 1, "joinStepRewire", function() if valid(state.p2) then pcall(rewireP2, "spawn") end end)
     -- Some parts (weapons, abilities) finish setting up a moment later; check again.
     later(2.0, "rewireP2", function() rewireP2("spawn +2s") end)
-    if CFG.FORCE_HIGH_LOD then pcall(forceHighLod) end
-    pcall(function() popGen = popGen + 1; populationTick(popGen) end)
-    pcall(makeP2ImmuneToProbe)
-    if CFG.SWAP_COMBO_ENABLED then pcall(startComboWatcher) end
-    if state.applySplit then pcall(state.applySplit) end
-    if CFG.AUTO_SYNC_PROGRESS and state.syncProgress then pcall(state.syncProgress) end
-    if CFG.AUTO_KEYBOARD and not state.kbOn then pcall(toggleKeyboardP2) end
+    later(stepGap * 2, "joinStepWorld", function()
+        if not valid(state.p2) then return end
+        if CFG.FORCE_HIGH_LOD then pcall(forceHighLod) end
+        pcall(function() popGen = popGen + 1; populationTick(popGen) end)
+    end)
+    later(stepGap * 3, "joinStepProbe", function() if valid(state.p2) then pcall(makeP2ImmuneToProbe) end end)
+    later(stepGap * 4, "joinStepSplit", function()
+        if not valid(state.p2) then return end
+        if CFG.SWAP_COMBO_ENABLED then pcall(startComboWatcher) end
+        if state.applySplit then pcall(state.applySplit) end
+    end)
+    later(stepGap * 5, "joinStepProgress", function()
+        if not valid(state.p2) then return end
+        if CFG.AUTO_SYNC_PROGRESS and state.syncProgress then pcall(state.syncProgress) end
+        if CFG.AUTO_KEYBOARD and not state.kbOn then pcall(toggleKeyboardP2) end
+    end)
+    later(stepGap * 6, "joinStepHud", function() if valid(state.p2) and state.afterSpawnHud then pcall(state.afterSpawnHud) end end)
+end
+state.afterSpawnHud = function()
     local mode = CFG.AUTO_HUD_MODE
     local function apply()
         if mode == "anchors" then
@@ -3228,12 +3251,17 @@ end
 -- the body is set up again (no new hooks: running the whole join setup again stacked hooks)
 state.afterRespawn = function()
     -- (not the look invert: InvertAxisKey flips it, and the controller keeps it)
+    -- (in steps a few frames apart, like joining)
+    local stepGap = CFG.JOIN_STEP_GAP or 0.08
     pcall(rewireP2, "respawn")
-    pcall(makeP2ImmuneToProbe)
-    if state.applySplit then pcall(state.applySplit) end
-    local mode = CFG.AUTO_HUD_MODE
-    if mode == "per_half" then pcall(placeHudPerPlayer)
-    elseif mode == "anchors" and state.placeHudByAnchors then pcall(state.placeHudByAnchors) end
+    later(stepGap, "respawnStepProbe", function() if valid(state.p2) then pcall(makeP2ImmuneToProbe) end end)
+    later(stepGap * 2, "respawnStepSplit", function() if valid(state.p2) and state.applySplit then pcall(state.applySplit) end end)
+    later(stepGap * 3, "respawnStepHud", function()
+        if not valid(state.p2) then return end
+        local mode = CFG.AUTO_HUD_MODE
+        if mode == "per_half" then pcall(placeHudPerPlayer)
+        elseif mode == "anchors" and state.placeHudByAnchors then pcall(state.placeHudByAnchors) end
+    end)
 end
 
 local function halfAnchors(slot)

@@ -101,7 +101,8 @@ local function addPlayer(slot)
         end
         log("Player %d: body %s, HUD on their own part of the screen", slot, OK.shortName(getPawn(pc)))
         -- the same pass Player 2 gets: nothing of theirs may point at Player 1's things
-        if state.rewirePlayer then pcall(state.rewirePlayer, pc, "Player " .. slot) end
+        -- (a few frames later, not in the same frame as the HUD move: joining stuttered)
+        OK.later(OK.CFG.JOIN_STEP_GAP or 0.08, "p" .. slot .. "RewireNow", function() if valid(pc) and state.rewirePlayer then pcall(state.rewirePlayer, pc, "Player " .. slot) end end)
         OK.later(2.0, "p" .. slot .. "Rewire", function() if valid(pc) and state.rewirePlayer then pcall(state.rewirePlayer, pc, "Player " .. slot .. " +2s") end end)
     end)
 end
