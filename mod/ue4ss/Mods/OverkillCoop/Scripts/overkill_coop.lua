@@ -287,10 +287,15 @@ local function log(fmt, ...)
     if LogFile then pcall(function() LogFile:write(os.date("%H:%M:%S ") .. line .. "\n"); LogFile:flush() end) end
 end
 
-local function valid(obj)
-    if obj == nil then return false end
-    local ok, res = pcall(function() return obj:IsValid() end)
-    return ok and res == true
+-- (asked thousands of times a second: no new function made per call, which fed the garbage collector)
+local valid
+do
+    local function isValidOf(o) return o:IsValid() end
+    valid = function(obj)
+        if obj == nil then return false end
+        local ok, res = pcall(isValidOf, obj)
+        return ok and res == true
+    end
 end
 
 -- full names are asked for many times a frame (is this body on foot? in a saucer?): each
@@ -497,7 +502,7 @@ local function runTickJobs(now)
             for n, c in pairs(state.fxCost) do fl[#fl + 1] = { n, c } end
             table.sort(fl, function(a, b) return a[2] > b[2] end)
             local fp = {}
-            for n = 1, math.min(6, #fl) do fp[#fp + 1] = string.format("%s %.1f", fl[n][1], fl[n][2] * 1000 / span) end
+            for n = 1, math.min(10, #fl) do fp[#fp + 1] = string.format("%s %.1f", fl[n][1], fl[n][2] * 1000 / span) end
             log("  inside (ms per second): %s", table.concat(fp, ", "))
             state.fxCost = {}
         end
@@ -605,13 +610,18 @@ do
     end
 end
 
-local function getPawn(controller)
-    if not valid(controller) then return nil end
-    local ok, pawn = pcall(function() return controller:K2_GetPawn() end)
-    if ok and valid(pawn) then return pawn end
-    ok, pawn = pcall(function() return controller.Pawn end)
-    if ok and valid(pawn) then return pawn end
-    return nil
+local getPawn
+do
+    local function k2Pawn(c) return c:K2_GetPawn() end
+    local function pawnField(c) return c.Pawn end
+    getPawn = function(controller)
+        if not valid(controller) then return nil end
+        local ok, pawn = pcall(k2Pawn, controller)
+        if ok and valid(pawn) then return pawn end
+        ok, pawn = pcall(pawnField, controller)
+        if ok and valid(pawn) then return pawn end
+        return nil
+    end
 end
 
 local function getP1(world, statics)
@@ -1288,10 +1298,14 @@ local function compareFields(prefix, objA, objB, fields)
     end
 end
 
-local function subObj(obj, field)
-    local ok, o = pcall(function() return obj[field] end)
-    if ok and valid(o) then return o end
-    return nil
+local subObj
+do
+    local function fieldOf(o, f) return o[f] end
+    subObj = function(obj, field)
+        local ok, o = pcall(fieldOf, obj, field)
+        if ok and valid(o) then return o end
+        return nil
+    end
 end
 
 -- Second level of Ctrl+G: stat objects, input internals, controller->HUD bridge, and the
@@ -4151,9 +4165,13 @@ local function setTranslation(w, x, y)
     return pcall(function() w:SetRenderTranslation({ X = x, Y = y }) end)
 end
 
-local function keyOf(w)
-    local ok, a = pcall(function() return w:GetAddress() end)
-    return ok and tostring(a) or nil
+local keyOf
+do
+    local function addrOf(o) return o:GetAddress() end
+    keyOf = function(w)
+        local ok, a = pcall(addrOf, w)
+        return ok and tostring(a) or nil
+    end
 end
 
 local function resetReticles()
@@ -7516,7 +7534,9 @@ end
 ;(function()
     local last, n = nil, 0
     addTickJob("alertCardRecorder", 0.1, function()
-        if CFG.ALERT_RECORD == false or n >= (CFG.ALERT_RECORD_LINES or 1500) then return end
+        -- (a testing recorder for the alert cards, now only when asked for in the config: it
+        -- went through every widget in the game every 20 s, and the HUD 10 times a second)
+        if CFG.ALERT_RECORD ~= true or n >= (CFG.ALERT_RECORD_LINES or 1500) then return end
         local lv = -1
         pcall(function() lv = FindFirstOf("GameStateBase"):GetAlertSystemManager():GetCurrentResponseLevelIndex() end)
         local parts = { "level " .. tostring(lv) }
@@ -10603,6 +10623,13 @@ log("Keys: Ctrl+Y add Player 2 | Ctrl+I remove Player 2 | Ctrl+T bring P2 to P1 
             local isP = {}
             for _, pw in ipairs(allP) do isP[keyOf(pw)] = pw end
             local seenNow = {}
+            -- (the shot pool is hundreds of actors, looked through 10 times a second: no new
+            -- function per shot, and whether a shot is a beam remembered by its address)
+            local function hidOf(v) return v.bHidden end
+            local function locRaw(v) return v:K2_GetActorLocation() end
+            local tnow = os.clock()
+            if not state.wreckBeam or tnow - (state.wreckBeamAt or -100) > 30 then state.wreckBeam, state.wreckBeamAt = {}, tnow end
+            local beamMemo = state.wreckBeam
             pcall(function()
                 local arr = {}
                 getStatics():GetAllActorsOfClass(getWorld(), StaticFindObject("/Script/BFGCore.BFGProjectile"), arr)
@@ -10611,11 +10638,13 @@ log("Keys: Ctrl+Y add Player 2 | Ctrl+I remove Player 2 | Ctrl+T bring P2 to P1 
                     if type(a) == "userdata" and not valid(a) then pcall(function() v = a:get() end) end
                     -- (the game keeps used shots in a pool: a shot "ends" when it is hidden again;
                     -- the hidden ones are most of the pool, so they're skipped first)
-                    local okH, hid = pcall(function() return v.bHidden end)
+                    local okH, hid = pcall(hidOf, v)
                     hid = okH and hid == true
-                    if not hid and valid(v) and not nameOf(v):find("Beam") then
-                        local k = keyOf(v)
-                        local okL, l = pcall(function() return v:K2_GetActorLocation() end)
+                    local k = (not hid and valid(v)) and keyOf(v) or nil
+                    local beam = k and beamMemo[k]
+                    if k and beam == nil then beam = nameOf(v):find("Beam") ~= nil; beamMemo[k] = beam end
+                    if k and not beam then
+                        local okL, l = pcall(locRaw, v)
                         if k and okL and l then
                             seenNow[k] = true
                             local e = live[k]
@@ -12601,7 +12630,7 @@ OverkillCoop = {
     state = state, CFG = CFG, log = log, valid = valid, nameOf = nameOf, shortName = shortName,
     subObj = subObj, getPawn = getPawn, kbDown = kbDown, player1Controller = player1Controller,
     hudWidgetsOf = hudWidgetsOf, addTickJob = addTickJob, onWorldChange = onWorldChange,
-    getWorld = getWorld, getStatics = getStatics, arrayToList = arrayToList, keyOf = keyOf, tagNameOf = tagNameOf,
+    getWorld = getWorld, getStatics = getStatics, arrayToList = arrayToList, keyOf = keyOf, actorLocRaw = function(a) return a:K2_GetActorLocation() end, tagNameOf = tagNameOf,
     runGame = runGame, later = later, stat = stat, setRatio = setRatio, healthRatio = healthRatio,
 }
 

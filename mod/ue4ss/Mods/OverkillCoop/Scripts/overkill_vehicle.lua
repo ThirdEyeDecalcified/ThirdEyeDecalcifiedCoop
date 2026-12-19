@@ -19,7 +19,7 @@ local CFG = OK.CFG or {}
 local function vlog(fmt, ...) log("Vehicles: " .. fmt, ...) end
 
 local function locOf(a)
-    local ok, l = pcall(function() return a:K2_GetActorLocation() end)
+    local ok, l = pcall(OK.actorLocRaw, a)
     return (ok and l and type(l.X) == "number") and { X = l.X, Y = l.Y, Z = l.Z } or nil
 end
 local function axis(pc, name)

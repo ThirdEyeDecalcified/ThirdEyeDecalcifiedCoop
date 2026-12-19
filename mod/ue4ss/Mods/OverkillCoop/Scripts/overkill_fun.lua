@@ -49,7 +49,7 @@ local function controllers()
     return list
 end
 local function locOf(a)
-    local ok, l = pcall(function() return a:K2_GetActorLocation() end)
+    local ok, l = pcall(OK.actorLocRaw, a)
     return ok and l or nil
 end
 local function dist2(a, b) return (a.X - b.X) ^ 2 + (a.Y - b.Y) ^ 2 + (a.Z - b.Z) ^ 2 end
@@ -1697,7 +1697,7 @@ end)()
         return { X = l.X, Y = l.Y, Z = l.Z }, { X = cp * math.cos(math.rad(r.Yaw)), Y = cp * math.sin(math.rad(r.Yaw)), Z = sp }
     end
     local function locOf(a)
-        local ok, l = pcall(function() return a:K2_GetActorLocation() end)
+        local ok, l = pcall(OK.actorLocRaw, a)
         return (ok and l and type(l.X) == "number") and { X = l.X, Y = l.Y, Z = l.Z } or nil
     end
     -- the other player closest to where this one aims (within range and a narrow cone)
@@ -3012,7 +3012,9 @@ end)()
         end)
     end
     OK.addTickJob("bossRecorder", CFG.BOSS_RECORDER_EVERY or 2.0, function()
-        if CFG.BOSS_RECORDER == false or not state.inLiveMap then return end
+        -- (a testing recorder - Robo-Prez and Silhouette's effects - now only when asked for in
+        -- the config: it went through every effect and sound in the map every 2 s)
+        if CFG.BOSS_RECORDER ~= true or not state.inLiveMap then return end
         local bosses = bossList()
         if #bosses == 0 then return end
         local keys = {}
@@ -3075,12 +3077,21 @@ end)()
 ------------------------------------------------------------------------------------------
 ;(function()
     local BOSS_WORDS = { "Boss", "Roboprez", "Silhouette", "Armquist", "Armquest" }
+    -- (asked for every person around twice a second: the answer kept by address, for 20 s)
+    local bossMemo, bossMemoAt = {}, 0
+    OK.onWorldChange(function() bossMemo = {} end)
     state.isBossActor = function(n)
         if not valid(n) then return false end
+        local now = os.clock()
+        if now - bossMemoAt > 20 then bossMemo, bossMemoAt = {}, now end
+        local k = OK.keyOf(n)
+        if k and bossMemo[k] ~= nil then return bossMemo[k] end
         local cn = ""
         pcall(function() cn = OK.shortName(n:GetClass()) or "" end)
-        for _, w in ipairs(BOSS_WORDS) do if cn:find(w, 1, true) then return true end end
-        return false
+        local res = false
+        for _, w in ipairs(BOSS_WORDS) do if cn:find(w, 1, true) then res = true; break end end
+        if k then bossMemo[k] = res end
+        return res
     end
     local CAPS = { ["Ion Detonator cap"] = 1, ["Half that"] = 0.5, ["Off (full damage)"] = false }
     local mode = "Ion Detonator cap"
@@ -4752,14 +4763,22 @@ end
             crash()
         end
     end
+    -- (the heaviest job in the cost log: its pieces are timed into the "inside" list as jets: ...)
+    local function jcost(name, t0) state.fxCost = state.fxCost or {}; state.fxCost["jets: " .. name] = (state.fxCost["jets: " .. name] or 0) + os.clock() - t0 end
     OK.addTickJob("area42Jets", 0.0, function()
         local now = os.clock()
-        local want = wantJets()
+        -- (whether jets are wanted - wanted level, anyone in a saucer - asked 4 times a second, not every frame)
+        local tW = now
+        if J.wantAt == nil or now >= J.wantAt or J.force then J.wantAt = now + 0.25; J.wantV = wantJets() end
+        local want = J.wantV
+        jcost("wanted?", tW)
         -- how many: two (or a number set in the config)
         local nWant = want and ((CFG.JET_COUNT or 2) + (CFG.BOMBER_COUNT or 1)) or 0
         local ps = players()
         if #ps == 0 then return end
-        if now >= (J.captureAt or 0) then J.captureAt = now + 5; pcall(captureParts) end
+        if now >= (J.captureAt or 0) then J.captureAt = now + 5; local tC = os.clock(); pcall(captureParts); jcost("parked parts", tC) end
+        -- (nothing flying, nothing to send, nobody flying one: nothing more to do this frame)
+        if #J.jets == 0 and nWant == 0 and not J.showNow and not (J.missiles and #J.missiles > 0) and not next(J.pup or {}) then return end
         -- incoming missiles: the rocket marker on each while it flies
         if J.missiles and #J.missiles > 0 then
             for mi = #J.missiles, 1, -1 do
@@ -4809,6 +4828,7 @@ end
         if not want then for _, jet in ipairs(J.jets) do if jet.mode ~= "leave" and jet.mode ~= "down" and jet.mode ~= "puppet" then jet.mode, jet.modeAt = "leave", now end end end
         -- (a flown jet that's gone or out of your hands: you're let go)
         for pi, pu in pairs(J.pup) do if not (pu.jet and valid(pu.jet.a) and pu.jet.mode == "puppet") then pupStop(pi, "it's gone") end end
+        local tAll = os.clock()
         for k = #J.jets, 1, -1 do
             local jet = J.jets[k]
             local dt = math.min(0.05, now - (jet.last or now))
@@ -4817,8 +4837,15 @@ end
             else
                 -- shot down: a burning dive into the ground
                 -- (a plane with no health of its own read "dead" at once: only a change counts)
-                if jet.deadStart == nil then jet.deadStart = (state.deadChar and state.deadChar(jet.a)) and true or false end
-                if jet.mode ~= "down" and jet.mode ~= "show" and jet.mode ~= "puppet" and not jet.deadStart and state.deadChar and state.deadChar(jet.a) then
+                -- (its health read 10 times a second, not every frame)
+                if jet.deadAt == nil or now >= jet.deadAt then
+                    local tD = os.clock()
+                    jet.deadAt = now + 0.1
+                    jet.deadNow = (state.deadChar and state.deadChar(jet.a)) and true or false
+                    jcost("health", tD)
+                end
+                if jet.deadStart == nil then jet.deadStart = jet.deadNow end
+                if jet.mode ~= "down" and jet.mode ~= "show" and jet.mode ~= "puppet" and not jet.deadStart and jet.deadNow then
                     jet.mode, jet.modeAt = "down", now
                     flog("Area 42 jet %d shot down!", jet.k)
                 end
@@ -4827,17 +4854,23 @@ end
                 -- (THE CLIMB: the ground was looked for straight down through the jet itself, so it
                 -- found its own body as "the ground" and kept climbing above it - ever higher.
                 -- The jets and the players are left out of that look now)
-                local ign = { jet.a }
-                for _, j2 in ipairs(J.jets) do if valid(j2.a) then ign[#ign + 1] = j2.a end end
-                for _, p2 in ipairs(ps) do if valid(p2.pawn) then ign[#ign + 1] = p2.pawn end end
-                -- (looked up a few times a second, not every frame: the jets were the heaviest job)
-                if not jet.gz or now >= (jet.gzAt or 0) then jet.gzAt = now + 0.12; jet.gz = ground(jet.at.X, jet.at.Y, jet.at.Z, ign) end
+                -- (looked up a few times a second, not every frame: the jets were the heaviest job;
+                -- the list of things the look ignores is only made when it looks)
+                if not jet.gz or now >= (jet.gzAt or 0) then
+                    local tG = os.clock()
+                    local ign = { jet.a }
+                    for _, j2 in ipairs(J.jets) do if valid(j2.a) then ign[#ign + 1] = j2.a end end
+                    for _, p2 in ipairs(ps) do if valid(p2.pawn) then ign[#ign + 1] = p2.pawn end end
+                    jet.gzAt = now + 0.12; jet.gz = ground(jet.at.X, jet.at.Y, jet.at.Z, ign)
+                    jcost("ground", tG)
+                end
                 local gz = jet.gz or (tl and tl.Z - 100) or jet.at.Z - 9000
                 local dx, dy = tl.X - jet.at.X, tl.Y - jet.at.Y
                 local hd = math.sqrt(dx * dx + dy * dy)
                 local toT = math.deg(math.atan(dy, dx))
                 local off = math.abs(((toT - jet.yaw + 540) % 360) - 180)
-                if not jet.modelDone then pcall(ownModel, jet, now) end
+                -- (its own model looked for 5 times a second until found, not every frame)
+                if not jet.modelDone and now >= (jet.modelAt or 0) then jet.modelAt = now + 0.2; local tM = os.clock(); pcall(ownModel, jet, now); jcost("model", tM) end
                 -- (the engine: louder as it comes close, nearly silent far off)
                 if valid(jet.snd) and now >= (jet.sndAt or 0) then
                     jet.sndAt = now + 0.15
@@ -4900,7 +4933,7 @@ end
                     pcall(state.fireProjectile, cls, nose, { X = tl.X + (math.random() - 0.5) * spread, Y = tl.Y + (math.random() - 0.5) * spread, Z = tl.Z + (math.random() - 0.5) * 120 }, jet.a, CFG.JET_BULLET_SPEED or 40000, 0)
                 end
                 if jet.mode == "puppet" then
-                    if jet.deadStart == false and state.deadChar and state.deadChar(jet.a) then
+                    if jet.deadStart == false and jet.deadNow then
                         local pi = jet.pup
                         pupStop(pi, "shot down")
                         jet.mode, jet.modeAt = "down", now
@@ -5036,6 +5069,7 @@ end
                 end
             end
         end
+        if #J.jets > 0 then jcost("all planes (with the above)", tAll) end
     end)
     OK.onWorldChange(function() J.jets = {}; J.nextSpawn = nil; J.pup = {} end)
 end)()

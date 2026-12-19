@@ -1691,7 +1691,7 @@ end
 -- (for code above this point: locOf through the shared table)
 state.wheelLoc = function(a) local ok, l = pcall(function() return a:K2_GetActorLocation() end); return ok and l or nil end
 local function locOf(a)
-    local ok, l = pcall(function() return a:K2_GetActorLocation() end)
+    local ok, l = pcall(OK.actorLocRaw, a)
     if ok and l then return { X = l.X, Y = l.Y, Z = l.Z } end
     return nil
 end

@@ -11,8 +11,8 @@ local OK = OverkillCoop
 if not OK then return end
 local state, CFG, log, valid = OK.state, OK.CFG, OK.log, OK.valid
 local function plog(fmt, ...) log("Powers: " .. fmt, ...) end
-local function keyOf(o) local k = nil; pcall(function() k = tostring(o:GetAddress()) end); return k end
-local function locOf(a) local l = nil; pcall(function() l = a:K2_GetActorLocation() end); return l end
+local keyOf = OK.keyOf   -- (the shared one: no new function made per call)
+local function locOf(a) local ok, l = pcall(OK.actorLocRaw, a); return ok and l or nil end
 local function dist2(a, b) local x, y = a.X - b.X, a.Y - b.Y; return math.sqrt(x * x + y * y) end
 
 local function playerPawns()

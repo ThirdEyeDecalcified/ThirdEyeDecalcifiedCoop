@@ -48,14 +48,16 @@ local function clamp(x, lo, hi) if x < lo then return lo elseif x > hi then retu
 ------------------------------------------------------------------------
 -- Safe UObject access
 ------------------------------------------------------------------------
+local function isValidOf(o) return o:IsValid() end
 local function valid(o)
     if o == nil or type(o) ~= "userdata" then return false end
-    local ok, r = pcall(function() return o:IsValid() end)
+    local ok, r = pcall(isValidOf, o)
     return ok and r
 end
 
+local function fieldOf(o, f) return o[f] end
 local function tryGet(obj, name)
-    local ok, v = pcall(function() return obj[name] end)
+    local ok, v = pcall(fieldOf, obj, name)
     if ok then return v end
     return nil
 end

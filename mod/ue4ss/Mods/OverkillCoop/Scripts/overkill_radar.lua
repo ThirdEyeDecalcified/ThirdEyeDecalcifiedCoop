@@ -15,7 +15,7 @@ if not OK then return end
 local state, CFG, log, valid = OK.state, OK.CFG, OK.log, OK.valid
 local subObj, getPawn = OK.subObj, OK.getPawn
 local function rlog(fmt, ...) log("Radar: " .. fmt, ...) end
-local function keyOf(o) local k = nil; pcall(function() k = tostring(o:GetAddress()) end); return k end
+local keyOf = OK.keyOf   -- (the shared one: no new function made per call)
 
 local R = { mode = CFG.OWN_RADARS_DEFAULT or "Off", radars = {}, objs = {}, objsAt = -10, logged = {} }
 

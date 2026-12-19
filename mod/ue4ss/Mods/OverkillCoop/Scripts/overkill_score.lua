@@ -11,8 +11,8 @@ if not OK then return end
 local state, CFG, log, valid = OK.state, OK.CFG, OK.log, OK.valid
 state.trainerExtras = state.trainerExtras or {}
 local function slog(fmt, ...) log("Score: " .. fmt, ...) end
-local function keyOf(o) local k = nil; pcall(function() k = tostring(o:GetAddress()) end); return k end
-local function locOf(a) local l = nil; pcall(function() l = a:K2_GetActorLocation() end); return l end
+local keyOf = OK.keyOf   -- (the shared one: no new function made per call)
+local function locOf(a) local ok, l = pcall(OK.actorLocRaw, a); return ok and l or nil end
 
 local ICON_DIR = "/Game/UI/Textures/basic/Frames/"
 local KINDS = {

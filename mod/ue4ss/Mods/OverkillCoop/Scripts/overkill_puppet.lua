@@ -29,7 +29,7 @@ local CAST, POWERS = state.wheelCAST, state.wheelPOWERS
 if not (CAST and POWERS) then plog("the wheel isn't loaded, so Puppet isn't on it") return end
 
 local function locOf(a)
-    local ok, l = pcall(function() return a:K2_GetActorLocation() end)
+    local ok, l = pcall(OK.actorLocRaw, a)
     return (ok and l and type(l.X) == "number") and { X = l.X, Y = l.Y, Z = l.Z } or nil
 end
 local function dist(a, b) return math.sqrt((a.X - b.X) ^ 2 + (a.Y - b.Y) ^ 2 + (a.Z - b.Z) ^ 2) end
