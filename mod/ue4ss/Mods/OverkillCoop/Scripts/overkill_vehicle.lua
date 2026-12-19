@@ -23,7 +23,7 @@ local function locOf(a)
     return (ok and l and type(l.X) == "number") and { X = l.X, Y = l.Y, Z = l.Z } or nil
 end
 local function axis(pc, name)
-    local ok, v = pcall(function() return pc:GetInputAnalogKeyState({ KeyName = FName(name) }) end)
+    local ok, v = pcall(function() return pc:GetInputAnalogKeyState(OK.axisKey(name)) end)
     return (ok and type(v) == "number") and v or 0
 end
 local function down(pc, name) return OK.kbDown(pc, name) end

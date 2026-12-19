@@ -297,32 +297,53 @@ pcall(function() local f = io.open(CMD_FILE, "w"); if f then f:write("gen=0\nsta
 ------------------------------------------------------------------------------------------
 state.trainerExtras = state.trainerExtras or {}
 local function add(e) state.trainerExtras[#state.trainerExtras + 1] = e end
-local trackNames = {}
-for _, t in ipairs(tracks) do trackNames[#trackNames + 1] = t.name end
-if #trackNames == 0 then trackNames = { "(no songs)" } end
--- Mod songs: A plays the song shown; A on the song that's playing stops it
-add({ key = "j_track", page = 16, label = "Mod song (A: play / stop)", options = trackNames, nosave = true,
-    get = function() return tracks[juke.track] and tracks[juke.track].name or trackNames[1] end,
-    set = function(v)
-        -- only a press in the open trainer plays a song (never a remembered setting at start-up)
-        if not state.trainerOpen then
-            for i, t in ipairs(tracks) do if t.name == v then juke.track = i end end
-            return
-        end
-        local was = juke.track
-        for i, t in ipairs(tracks) do if t.name == v then juke.track = i end end
-        juke.pickAt = os.clock()
-        if juke.playing and was == juke.track then
-            juke.playing = false
-            jlog("mod song stopped")
-        else
-            if state.stopGameSong then pcall(state.stopGameSong) end   -- one song at a time
-            juke.station, juke.playing = "Mod music", true
-            jlog("mod song: %s", v)
-        end
-        bump()
-    end,
-    reset = function() end })
+-- One song row per kind of music, each listing all of its own songs (the game's own songs have
+-- their row further down): A plays the song shown, A on the one playing stops it. Picking a
+-- song tunes the radio to that kind, so it carries on with that kind's songs.
+local songRowOf = {}   -- station word -> { list = tracks, names = names }
+local function songRow(key, label, st, listFn)
+    local names = {}
+    local row = { names = names, list = {} }
+    local function refresh()
+        row.list = listFn() or {}
+        for i = #names, 1, -1 do names[i] = nil end
+        for _, t in ipairs(row.list) do names[#names + 1] = t.name end
+        if #names == 0 then names[1] = "(no songs - see Music\\README.txt)" end
+    end
+    refresh()
+    row.refresh = refresh
+    songRowOf[st] = row
+    add({ key = key, page = 16, label = label, options = names, nosave = true,
+        get = function()
+            if juke.rowStation == st and tracks == row.list and tracks[juke.track] then return tracks[juke.track].name end
+            return names[1]
+        end,
+        set = function(v)
+            -- only a press in the open trainer plays a song (never a remembered setting at start-up)
+            if not state.trainerOpen then return end
+            refresh()
+            local idx = nil
+            for i, t in ipairs(row.list) do if t.name == v then idx = i end end
+            if not idx then return end
+            juke.pickAt = os.clock()
+            if juke.playing and juke.rowStation == st and tracks == row.list and juke.track == idx then
+                juke.playing = false
+                jlog("%s stopped", label:match("^(.-) %(") or label)
+            else
+                if state.stopGameSong then pcall(state.stopGameSong) end   -- one song at a time
+                tracks, juke.track, juke.rowStation = row.list, idx, st
+                if state.jukeStationPickFor then pcall(state.jukeStationPickFor, st) end
+                juke.station, juke.playing = "Mod music", true
+                jlog("%s: %s", st, v)
+            end
+            bump()
+        end,
+        reset = function() end })
+end
+juke.rowStation = "Modded"
+songRow("j_track", "Modded song (A: play / stop)", "Modded", function() return modTracks end)
+songRow("j_track2005", "2005 soundtrack song (A: play / stop)", "2005 soundtrack", function() return subTracks("2005") end)
+songRow("j_trackcustom", "Custom song (A: play / stop)", "Custom", function() return subTracks("Custom") end)
 local STATIONS = { "Vanilla (the game's own music)", "Modded (Music folder)", "2005 soundtrack (Music\\2005)", "Custom (Music\\Custom)" }
 local STATION_OF = { [STATIONS[2]] = "Modded", [STATIONS[3]] = "2005 soundtrack", [STATIONS[4]] = "Custom" }
 juke.stationPick = STATIONS[1]
@@ -336,10 +357,8 @@ local function useStation(v)
         jlog("station: Vanilla (the game's own music)")
     else
         tracks = stationTracks(st)
-        -- (the song row shows this station's songs)
-        for i = #trackNames, 1, -1 do trackNames[i] = nil end
-        for _, t in ipairs(tracks) do trackNames[#trackNames + 1] = t.name end
-        if #trackNames == 0 then trackNames[1] = "(no songs)" end
+        juke.rowStation = st
+        if songRowOf[st] then pcall(songRowOf[st].refresh) end
         if #tracks == 0 then
             jlog("station %s: no songs in its folder (see Music\\README.txt)", st)
             juke.station, juke.playing = "Game music", false
@@ -353,6 +372,8 @@ local function useStation(v)
     end
     bump()
 end
+-- (a song picked on a song row shows its kind here, without picking a new random song)
+state.jukeStationPickFor = function(st) for name, w in pairs(STATION_OF) do if w == st then juke.stationPick = name end end end
 add({ key = "j_station", page = 16, label = "Radio station", options = STATIONS,
     get = function() return juke.stationPick end,
     set = function(v) useStation(v) end,

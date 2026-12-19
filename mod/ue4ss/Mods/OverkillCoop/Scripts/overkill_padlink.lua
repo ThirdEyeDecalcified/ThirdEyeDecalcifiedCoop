@@ -239,8 +239,17 @@ local function writeHandshake()
     local o1 = playerObjects(0)
     local o2 = p2 ~= 0 and playerObjects(1) or {}
     local c2 = p2 ~= 0 and controllerAddress(1) or 0
+    -- Players 3 and 4: their aim component, their own objects and controller, so the DLL aims
+    -- each at the middle of their own view and answers "who is the player?" with them
+    local t3 = (p2 ~= 0 and p3 ~= 0) and targetComponentAddress(2) or 0
+    local t4 = (p2 ~= 0 and p4 ~= 0) and targetComponentAddress(3) or 0
+    local o3 = t3 ~= 0 and playerObjects(2) or {}
+    local o4 = t4 ~= 0 and playerObjects(3) or {}
+    local c3 = t3 ~= 0 and controllerAddress(2) or 0
+    local c4 = t4 ~= 0 and controllerAddress(3) or 0
     local function join(list) local t = {} for i, a in ipairs(list) do t[i] = string.format("%X", a) end return table.concat(t, ",") end
-    local signature = string.format("%X/%X/%X/%X/%X/%s/%X/%s/%s/%X/%X", address, p1, p2, t1, t2, layout, c2, join(o1), join(o2), p3, p4)
+    local signature = string.format("%X/%X/%X/%X/%X/%s/%X/%s/%s/%X/%X/%X/%X/%X/%X/%s/%s", address, p1, p2, t1, t2, layout, c2, join(o1), join(o2), p3, p4,
+        t3, t4, c3, c4, join(o3), join(o4))
     if signature == lastWritten then return end
 
     keyLines = keyLines or buildKeyLines()
@@ -256,9 +265,15 @@ local function writeHandshake()
         string.format("p2ctrl=0x%X", c2),
         string.format("p3input=0x%X", p3),
         string.format("p4input=0x%X", p4),
+        string.format("p3target=0x%X", t3),
+        string.format("p4target=0x%X", t4),
+        string.format("p3ctrl=0x%X", c3),
+        string.format("p4ctrl=0x%X", c4),
     }
     for _, a in ipairs(o1) do out[#out + 1] = string.format("p1obj=0x%X", a) end
     for _, a in ipairs(o2) do out[#out + 1] = string.format("p2obj=0x%X", a) end
+    for _, a in ipairs(o3) do out[#out + 1] = string.format("p3obj=0x%X", a) end
+    for _, a in ipairs(o4) do out[#out + 1] = string.format("p4obj=0x%X", a) end
     for _, l in ipairs(keyLines) do out[#out + 1] = l end
     out[#out + 1] = "end"
 
@@ -274,8 +289,8 @@ local function writeHandshake()
     os.rename(tmp, FILE)
 
     lastWritten = signature
-    log("Handshake written: viewport 0x%X, P1 input 0x%X, P2 input 0x%X, aim P1 0x%X P2 0x%X (%s), %d+%d player objects, %d key IDs",
-        address, p1, p2, t1, t2, layout, #o1, #o2, #keyLines)
+    log("Handshake written: viewport 0x%X, P1 input 0x%X, P2 input 0x%X, aim P1 0x%X P2 0x%X P3 0x%X P4 0x%X (%s), %d+%d+%d+%d player objects, %d key IDs",
+        address, p1, p2, t1, t2, t3, t4, layout, #o1, #o2, #o3, #o4, #keyLines)
 end
 
 -- The handshake is written from a game-thread hook (the character's tick), once a second.

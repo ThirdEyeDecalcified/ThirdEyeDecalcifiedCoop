@@ -24,7 +24,7 @@ local fc = { on = false, speed = 900, fov = 90, yaw = 0, pitch = 0, hidden = {},
 
 local function key(pc, name) return OK.kbDown(pc, name) end
 local function axis(pc, name)
-    local ok, v = pcall(function() return pc:GetInputAnalogKeyState({ KeyName = FName(name) }) end)
+    local ok, v = pcall(function() return pc:GetInputAnalogKeyState(OK.axisKey(name)) end)
     return (ok and type(v) == "number") and v or 0
 end
 

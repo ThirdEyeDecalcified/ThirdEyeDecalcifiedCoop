@@ -1171,6 +1171,33 @@ using GetSizeXYFn = FIntPt* (*)(void* viewport, FIntPt* out);
 
 static std::atomic<uintptr_t> g_P1Target{0};
 static std::atomic<uintptr_t> g_P2Target{0};
+static std::atomic<uintptr_t> g_P3Target{0};   // Players 3 and 4 (split screen in three / four)
+static std::atomic<uintptr_t> g_P4Target{0};
+static std::atomic<int> g_PlayerCount{1};
+
+// Each player's own view, as the engine lays out split screen: two players side by side (or
+// one above the other), three players with Player 1 across the top and 2 and 3 below,
+// four players in quarters. Origin and size in whole-screen pixels.
+static void ViewRectOf(int slot, int n, bool vertical, float w, float h, float& ox, float& oy, float& vw, float& vh)
+{
+    ox = 0.0f; oy = 0.0f; vw = w; vh = h;
+    if (n == 2)
+    {
+        if (vertical) { vw = w * 0.5f; if (slot == 2) { ox = w * 0.5f; } }
+        else { vh = h * 0.5f; if (slot == 2) { oy = h * 0.5f; } }
+    }
+    else if (n == 3)
+    {
+        vh = h * 0.5f;
+        if (slot >= 2) { vw = w * 0.5f; oy = h * 0.5f; if (slot == 3) { ox = w * 0.5f; } }
+    }
+    else if (n >= 4)
+    {
+        vw = w * 0.5f; vh = h * 0.5f;
+        if (slot == 2 || slot == 4) { ox = w * 0.5f; }
+        if (slot >= 3) { oy = h * 0.5f; }
+    }
+}
 static std::atomic<int> g_LayoutVertical{1};   // 1 = left/right, 0 = top/bottom
 static uintptr_t* g_GEnginePtr = nullptr;      // address of the GEngine global
 static int32_t g_OffGameViewport = 0, g_OffViewport = 0, g_OffAltFlag = 0, g_OffAltOffset = 0, g_OffOffset = 0;
@@ -1200,6 +1227,35 @@ static FVec2* AimCrosshairHook(uint8_t* tc, FVec2* out)
     const uintptr_t self = reinterpret_cast<uintptr_t>(tc);
     const uintptr_t p1 = g_P1Target.load(std::memory_order_relaxed);
     const uintptr_t p2 = g_P2Target.load(std::memory_order_relaxed);
+    const uintptr_t p3 = g_P3Target.load(std::memory_order_relaxed);
+    const uintptr_t p4 = g_P4Target.load(std::memory_order_relaxed);
+    const int nPlayers = g_PlayerCount.load(std::memory_order_relaxed);
+    // Three or four players: every player aims at the middle of their own view, measured from
+    // its corner (Players 2-4's screen points get their view's corner added back when the game
+    // turns them into a direction, like Player 2's always did). Player 1's corner is the top left.
+    if (nPlayers >= 3 && p2 && (self == p1 || self == p2 || (p3 && self == p3) || (p4 && self == p4)))
+    {
+        const int slot = self == p1 ? 1 : (self == p2 ? 2 : (self == p3 ? 3 : 4));
+        float ox, oy, vw, vh;
+        ViewRectOf(slot, nPlayers, g_LayoutVertical.load(std::memory_order_relaxed) != 0, w, h, ox, oy, vw, vh);
+        const float a = *reinterpret_cast<float*>(tc + g_OffOffset);
+        const float b = *reinterpret_cast<float*>(tc + g_OffAltOffset);
+        const float code = a >= 99.5f ? a : (b >= 99.5f ? b : 0.0f);
+        if (code >= 99.5f && code < 1100.5f)
+        {
+            // (the Lua mod's aim-point override, across this player's own view)
+            const float v = code - 100.0f;
+            const float xq = std::floor(v + 0.0005f);
+            const float yq = std::floor((v - xq) * 1000.0f + 0.5f);
+            out->X = vw * std::clamp(xq / 999.0f, 0.0f, 1.0f);
+            out->Y = vh * std::clamp(yq / 999.0f, 0.0f, 1.0f);
+            return out;
+        }
+        out->X = vw * 0.5f;
+        out->Y = (off + 1.0f) * vh * 0.5f;
+        g_AimCalls.fetch_add(1, std::memory_order_relaxed);
+        return out;
+    }
     // Aim-point override from the Lua mod (e.g. Player 2's PK reaching for its yellow-arc
     // target without turning the camera). The Lua mod writes a coded value into this
     // component's crosshair height: 100 + X + Y/1000, X and Y being 0..999 across the
@@ -1330,8 +1386,8 @@ static void InstallAimFix()
 // ============================================================================
 struct PlayerSets
 {
-    std::vector<uintptr_t> p1, p2;  // sorted
-    uintptr_t p2pc = 0;
+    std::vector<uintptr_t> p1, p2, p3, p4;  // sorted
+    uintptr_t p2pc = 0, p3pc = 0, p4pc = 0;
 };
 static std::atomic<const PlayerSets*> g_Sets{nullptr};
 static uintptr_t g_BfgBegin = 0, g_BfgEnd = 0;     // where the game's own code lives
@@ -1345,7 +1401,9 @@ static std::atomic<long> g_CtxP2Hits{0};
 // while Player 2 exists: for Player 2, for Player 1 (the code was busy with Player 1's things),
 // or "unknown" (nothing showed whose work it was, so it got Player 1). The "unknown" places
 // are where Player 2 can still be treated as Player 1. Written to the log every 30 s.
-enum { kCtxP2 = 0, kCtxP1 = 1, kCtxUnknown = 2 };
+enum { kCtxP2 = 0, kCtxP1 = 1, kCtxUnknown = 2, kCtxP3 = 3, kCtxP4 = 4 };
+static bool IsExtra(int o) { return o == kCtxP2 || o == kCtxP3 || o == kCtxP4; }
+static int CountKind(int o) { return (o == kCtxP3 || o == kCtxP4) ? kCtxP2 : o; }   // (the call-site log counts Players 2-4 together)
 static const int kSiteSlots = 4096;
 static std::atomic<uintptr_t> g_SiteKey[kSiteSlots];
 static std::atomic<uint32_t> g_SiteCount[kSiteSlots][3];
@@ -1409,6 +1467,8 @@ static int ResolveOwner(const PlayerSets* s, uintptr_t obj, int depth)
 {
     if (!obj || (obj & 7) || obj < 0x10000 || obj > 0x7FFFFFFFFFFFull) { return kCtxUnknown; }
     if (InSet(s->p2, obj)) { return kCtxP2; }
+    if (InSet(s->p3, obj)) { return kCtxP3; }
+    if (InSet(s->p4, obj)) { return kCtxP4; }
     if (InSet(s->p1, obj)) { return kCtxP1; }
     if (depth <= 0) { return kCtxUnknown; }
     uintptr_t vt = 0;                                   // only follow things that look like game objects
@@ -1460,6 +1520,8 @@ static int Classify(const PlayerSets* s, const uintptr_t* regs)
     for (int i = 0; i < 8; ++i)
     {
         if (InSet(s->p2, regs[i])) { return kCtxP2; }
+        if (InSet(s->p3, regs[i])) { return kCtxP3; }
+        if (InSet(s->p4, regs[i])) { return kCtxP4; }
         if (InSet(s->p1, regs[i])) { return kCtxP1; }
     }
     if (g_Cfg.OwnerChain)
@@ -1473,6 +1535,11 @@ static int Classify(const PlayerSets* s, const uintptr_t* regs)
     return ClassifyByScript(s);
 }
 
+static uintptr_t PcFor(const PlayerSets* s, int o)
+{
+    return o == kCtxP2 ? s->p2pc : (o == kCtxP3 ? s->p3pc : (o == kCtxP4 ? s->p4pc : 0));
+}
+
 // regs: rbx, rdi, rsi, r14, r15, r12, r13, rbp (in that order: most likely "this" first)
 static void* FirstPCHook(uint8_t* world, const uintptr_t* regs, uintptr_t ret)
 {
@@ -1480,8 +1547,8 @@ static void* FirstPCHook(uint8_t* world, const uintptr_t* regs, uintptr_t ret)
     if (s && s->p2pc && g_Cfg.PlayerContext && ret >= g_BfgBegin && ret < g_BfgEnd)
     {
         const int outcome = IsForcedP1(ret) ? kCtxP1 : Classify(s, regs);
-        CountSite(ret, outcome, 1);
-        if (outcome == kCtxP2) { g_CtxP2Hits.fetch_add(1, std::memory_order_relaxed); return reinterpret_cast<void*>(s->p2pc); }
+        CountSite(ret, CountKind(outcome), 1);
+        if (IsExtra(outcome) && PcFor(s, outcome)) { g_CtxP2Hits.fetch_add(1, std::memory_order_relaxed); return reinterpret_cast<void*>(PcFor(s, outcome)); }
     }
     return OriginalFirstPC(world);
 }
@@ -1497,8 +1564,8 @@ static void* FirstLocalPCHook(void* gameInstance, const uintptr_t* regs, uintptr
     if (s && s->p2pc && g_Cfg.PlayerContext && ret >= g_BfgBegin && ret < g_BfgEnd)
     {
         const int outcome = IsForcedP1(ret) ? kCtxP1 : Classify(s, regs);
-        CountSite(ret, outcome, 2);
-        if (outcome == kCtxP2) { g_CtxP2Hits.fetch_add(1, std::memory_order_relaxed); return reinterpret_cast<void*>(s->p2pc); }
+        CountSite(ret, CountKind(outcome), 2);
+        if (IsExtra(outcome) && PcFor(s, outcome)) { g_CtxP2Hits.fetch_add(1, std::memory_order_relaxed); return reinterpret_cast<void*>(PcFor(s, outcome)); }
     }
     return g_FirstLocalPCOrig(gameInstance);
 }
@@ -1524,18 +1591,25 @@ static void* StaticsPCHook(void* ctx, int index)
 #endif
             int outcome = IsForcedP1(ret) ? kCtxP1 : ResolveOwner(s, reinterpret_cast<uintptr_t>(ctx), 3);
             if (outcome == kCtxUnknown) { outcome = ClassifyByScript(s); }
-            CountSite(ret, outcome, 3);
-            if (outcome == kCtxP2) { g_CtxP2Hits.fetch_add(1, std::memory_order_relaxed); return reinterpret_cast<void*>(s->p2pc); }
+            CountSite(ret, CountKind(outcome), 3);
+            if (IsExtra(outcome) && PcFor(s, outcome)) { g_CtxP2Hits.fetch_add(1, std::memory_order_relaxed); return reinterpret_cast<void*>(PcFor(s, outcome)); }
         }
     }
     return g_StaticsPCOrig(ctx, index);
 }
 
-static bool IsP2Controller(const void* pc)
+// 2, 3 or 4 for those players' controllers, 0 otherwise
+static int ExtraSlotOf(const void* pc)
 {
     const PlayerSets* s = g_Sets.load(std::memory_order_acquire);
-    return s && s->p2pc && reinterpret_cast<uintptr_t>(pc) == s->p2pc;
+    const uintptr_t p = reinterpret_cast<uintptr_t>(pc);
+    if (!s || !s->p2pc || !p) { return 0; }
+    if (p == s->p2pc) { return 2; }
+    if (p == s->p3pc) { return 3; }
+    if (p == s->p4pc) { return 4; }
+    return 0;
 }
+static bool IsP2Controller(const void* pc) { return ExtraSlotOf(pc) != 0; }
 
 static bool ViewportSizeF(float& w, float& h)
 {
@@ -1569,13 +1643,19 @@ static bool ProjectHook(const void* pc, const FVec3* world, FVec2* screen, bool 
 // so add the corner of Player 2's view back on.
 static bool DeprojectHook(const void* pc, float x, float y, FVec3* loc, FVec3* dir)
 {
-    if (g_Cfg.PlayerContext && IsP2Controller(pc))
+    const int slot = g_Cfg.PlayerContext ? ExtraSlotOf(pc) : 0;
+    if (slot)
     {
         float w = 0, h = 0;
         if (ViewportSizeF(w, h))
         {
-            if (g_LayoutVertical.load(std::memory_order_relaxed)) { x += w * 0.5f; }
-            else { y += h * 0.5f; }
+            // (the corner of this player's view: Player 2 beside or below Player 1, Players 3
+            // and 4 in the three / four-player layouts)
+            float ox, oy, vw, vh;
+            const int n = std::max(2, g_PlayerCount.load(std::memory_order_relaxed));
+            ViewRectOf(slot, n, g_LayoutVertical.load(std::memory_order_relaxed) != 0, w, h, ox, oy, vw, vh);
+            x += ox;
+            y += oy;
         }
     }
     const FVec2 sp{x, y};
@@ -1590,10 +1670,15 @@ using GetWorldFn = void* (*)(void* component);
 static void* TargetSystemPCHook(uint8_t* tc)
 {
     const PlayerSets* s = g_Sets.load(std::memory_order_acquire);
-    if (s && s->p2pc && g_Cfg.PlayerContext && InSet(s->p2, reinterpret_cast<uintptr_t>(tc)))
+    if (s && s->p2pc && g_Cfg.PlayerContext)
     {
-        g_CtxP2Hits.fetch_add(1, std::memory_order_relaxed);
-        return reinterpret_cast<void*>(s->p2pc);
+        const uintptr_t t = reinterpret_cast<uintptr_t>(tc);
+        const uintptr_t pc = InSet(s->p2, t) ? s->p2pc : (InSet(s->p3, t) ? s->p3pc : (InSet(s->p4, t) ? s->p4pc : 0));
+        if (pc)
+        {
+            g_CtxP2Hits.fetch_add(1, std::memory_order_relaxed);
+            return reinterpret_cast<void*>(pc);
+        }
     }
     void* world = *reinterpret_cast<void**>(tc + g_OffCompWorld);
     if (!world) { world = reinterpret_cast<GetWorldFn>(g_TcGetWorldSlow)(tc); }
@@ -1940,8 +2025,9 @@ static void ApplyHandshake()
     uintptr_t viewport = 0;
     uintptr_t p1input = 0, p2input = 0;
     uintptr_t p1target = 0, p2target = 0, p2ctrl = 0;
+    uintptr_t p3target = 0, p4target = 0, p3ctrl = 0, p4ctrl = 0;
     int layoutVertical = 1;
-    std::vector<uintptr_t> p1objs, p2objs;
+    std::vector<uintptr_t> p1objs, p2objs, p3objs, p4objs;
     int found = 0;
     for (const auto& line : lines)
     {
@@ -1981,6 +2067,12 @@ static void ApplyHandshake()
         {
             p2objs.push_back(static_cast<uintptr_t>(std::strtoull(line.c_str() + 6, nullptr, 0)));
         }
+        else if (line.rfind("p3target=", 0) == 0) { p3target = static_cast<uintptr_t>(std::strtoull(line.c_str() + 9, nullptr, 0)); }
+        else if (line.rfind("p4target=", 0) == 0) { p4target = static_cast<uintptr_t>(std::strtoull(line.c_str() + 9, nullptr, 0)); }
+        else if (line.rfind("p3obj=", 0) == 0) { p3objs.push_back(static_cast<uintptr_t>(std::strtoull(line.c_str() + 6, nullptr, 0))); }
+        else if (line.rfind("p4obj=", 0) == 0) { p4objs.push_back(static_cast<uintptr_t>(std::strtoull(line.c_str() + 6, nullptr, 0))); }
+        else if (line.rfind("p3ctrl=", 0) == 0) { p3ctrl = static_cast<uintptr_t>(std::strtoull(line.c_str() + 7, nullptr, 0)); }
+        else if (line.rfind("p4ctrl=", 0) == 0) { p4ctrl = static_cast<uintptr_t>(std::strtoull(line.c_str() + 7, nullptr, 0)); }
         else if (line.rfind("p2ctrl=", 0) == 0)
         {
             p2ctrl = static_cast<uintptr_t>(std::strtoull(line.c_str() + 7, nullptr, 0));
@@ -2012,9 +2104,35 @@ static void ApplyHandshake()
         std::sort(sets->p1.begin(), sets->p1.end());
         std::sort(sets->p2.begin(), sets->p2.end());
         sets->p2pc = p2objs.empty() ? 0 : p2ctrl;
+        // Players 3 and 4: their own objects answer "who is the player?" with their controller
+        sets->p3 = p3objs;
+        sets->p4 = p4objs;
+        if (p3target) { sets->p3.push_back(p3target); }
+        if (p4target) { sets->p4.push_back(p4target); }
+        std::sort(sets->p3.begin(), sets->p3.end());
+        std::sort(sets->p4.begin(), sets->p4.end());
+        sets->p3pc = (p3objs.empty() || !sets->p2pc) ? 0 : p3ctrl;
+        sets->p4pc = (p4objs.empty() || !sets->p2pc) ? 0 : p4ctrl;
         g_Sets.store(sets, std::memory_order_release);
+        if (sets->p3pc || sets->p4pc)
+        {
+            Log("Player context: %zu Player 3 objects (controller %p), %zu Player 4 objects (controller %p)",
+                sets->p3.size(), (void*)sets->p3pc, sets->p4.size(), (void*)sets->p4pc);
+        }
         Log("Player context: %zu Player 1 objects, %zu Player 2 objects, P2 controller %p, %ld P2 answers so far",
             sets->p1.size(), sets->p2.size(), (void*)sets->p2pc, g_CtxP2Hits.load());
+    }
+    {
+        const int n = 1 + (p2target ? 1 : 0) + (p2target && p3target ? 1 : 0) + (p2target && p4target ? 1 : 0);
+        if (p3target != g_P3Target.load() || p4target != g_P4Target.load() || n != g_PlayerCount.load())
+        {
+            g_P3Target = p2target ? p3target : 0;
+            g_P4Target = p2target ? p4target : 0;
+            g_PlayerCount = n;
+            Log("Aim fix: %d player(s)%s (P3 target %p, P4 target %p)", n,
+                n >= 3 ? " -> everyone aims at the middle of their own view (three / four-player layout)" : "",
+                (void*)p3target, (void*)p4target);
+        }
     }
     if (p1target != g_P1Target.load() || p2target != g_P2Target.load() || layoutVertical != g_LayoutVertical.load())
     {

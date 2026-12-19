@@ -2730,10 +2730,14 @@ end)()
         local pcs = controllers()
         if #pcs < 2 then return end
         local now = os.clock()
-        if now - O.at > 3 then
+        -- (the list of prompts every 6 s, and each prompt's thing and where it is every 2 s:
+        -- this went through every prompt in the map twice a second)
+        if now - O.at > 6 then
             O.at = now
             O.list = FindAllOf("BP_OVerheadOpportunityWidgetComponent_C") or {}
         end
+        O.info = O.info or {}
+        if now - (O.infoReset or 0) > 30 then O.info, O.infoReset = {}, now end
         local locs = {}
         for _, pc in ipairs(pcs) do
             local pw = getPawn(pc)
@@ -2741,11 +2745,16 @@ end)()
             if l then locs[#locs + 1] = { pc = pc, l = l, k = OK.keyOf(pw) } end
         end
         for _, c in ipairs(O.list) do
-            if valid(c) then
-                local o = nil
-                pcall(function() o = c:GetOwner() end)
-                local ol = valid(o) and locOf(o)
-                local ok0 = valid(o) and OK.keyOf(o)
+            local ck = valid(c) and OK.keyOf(c)
+            if ck then
+                local inf = O.info[ck]
+                if not inf or now - inf.at > 2 then
+                    local o0 = nil
+                    pcall(function() o0 = c:GetOwner() end)
+                    inf = { at = now, o = o0, l = valid(o0) and locOf(o0) or nil, k = valid(o0) and OK.keyOf(o0) or nil }
+                    O.info[ck] = inf
+                end
+                local o, ol, ok0 = inf.o, inf.l, inf.k
                 local isPlayer = false
                 for _, e in ipairs(locs) do if e.k == ok0 then isPlayer = true end end
                 if ol and not isPlayer then

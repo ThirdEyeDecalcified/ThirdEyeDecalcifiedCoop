@@ -34,7 +34,7 @@ local function locOf(a)
 end
 local function dist(a, b) return math.sqrt((a.X - b.X) ^ 2 + (a.Y - b.Y) ^ 2 + (a.Z - b.Z) ^ 2) end
 local function axis(pc, name)
-    local ok, v = pcall(function() return pc:GetInputAnalogKeyState({ KeyName = FName(name) }) end)
+    local ok, v = pcall(function() return pc:GetInputAnalogKeyState(OK.axisKey(name)) end)
     return (ok and type(v) == "number") and v or 0
 end
 local function down(pc, name) return OK.kbDown(pc, name) end

@@ -946,7 +946,7 @@ OK.onWorldChange(function() emp = {}; locks = {} end)
 -- back every frame - so the saucer itself is moved, swept so walls still stop it)
 local boostState = {}
 local function stickAxis(pc, name)
-    local ok, v = pcall(function() return pc:GetInputAnalogKeyState({ KeyName = FName(name) }) end)
+    local ok, v = pcall(function() return pc:GetInputAnalogKeyState(OK.axisKey(name)) end)
     return (ok and type(v) == "number") and v or 0
 end
 local function shove(ufo, vx, vy, vz, dt)

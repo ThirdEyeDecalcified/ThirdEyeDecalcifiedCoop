@@ -1778,9 +1778,18 @@ local function syncMovementFromP1()
     end
 end
 
-local function kbDown(controller, keyName)
-    local ok, v = pcall(function() return controller:IsInputKeyDown({ KeyName = FName(keyName) }) end)
-    return ok and v == true
+-- (asked dozens of times a frame by every player's jobs: each key's name made once, and no
+-- new function per question)
+local kbDown
+do
+    local keys = {}
+    local function isDown(c, k) return c:IsInputKeyDown(k) end
+    kbDown = function(controller, keyName)
+        local k = keys[keyName]
+        if not k then k = { KeyName = FName(keyName) }; keys[keyName] = k end
+        local ok, v = pcall(isDown, controller, k)
+        return ok and v == true
+    end
 end
 
 local function kbTickLegacy(gen) -- old 30 Hz timer version, no longer used
@@ -2992,7 +3001,8 @@ local function rehomeReticles()
         return
     end
     local seen = {}
-    for _, pc in ipairs({ getP1(world, statics), state.p2 }) do
+    -- (Players 3 and 4 too: their weapons' reticles stayed on the whole screen)
+    for _, pc in ipairs(state.allPCs()) do
         local pawn = getPawn(pc)
         if valid(pc) and valid(pawn) then
             for _, w in ipairs(weaponsOf(pawn)) do
@@ -4204,6 +4214,12 @@ local function computeReticleShift()
         if okV and v then return readXY(v) end
         return nil, nil
     end
+    -- three or four players: the controller DLL puts each player's aim point in the middle
+    -- of their own view, measured from its corner, so each reticle is already where it belongs
+    if state.extraPlayers and (valid(state.extraPlayers[3]) or valid(state.extraPlayers[4])) and CFG.PARTY_RETICLE_SHIFT ~= true then
+        reticleShift, reticleShiftP2 = { 0, 0 }, { 0, 0 }
+        return true
+    end
     local x1, y1 = aimPoint(player1Controller())
     local x2, y2 = aimPoint(state.p2)
     if type(x1) ~= "number" then x1, y1 = w / 2, h / 2 end
@@ -4330,7 +4346,9 @@ end
 
 local function aimFixTick()
     if not CFG.SPLIT_AIM_FIX then return end
-    if not valid(state.p2) or state.splitVertical then
+    -- (three or four players: the DLL aims everyone at the middle of their own view)
+    local party = state.extraPlayers and (valid(state.extraPlayers[3]) or valid(state.extraPlayers[4]))
+    if not valid(state.p2) or state.splitVertical or party then
         if next(aimLogged) then restoreAimOffsets() end
         return
     end
@@ -5984,28 +6002,51 @@ addTickJob("playerBars", 0.1, barsTick)
         log("Player bars (game look): %s has its own shield picture now", shortName(st) or "?")
         return mid
     end
+    -- (every frame for every player: the bar's pieces found once a second, each parameter's name
+    -- made once, and the values written only when they change - or twice a second anyway)
+    local barCache, fnames = {}, {}
+    local function fn(n) local f = fnames[n]; if not f then f = FName(n); fnames[n] = f end; return f end
+    onWorldChange(function() barCache = {} end)
     addTickJob("gameLookBars", 0.0, function()
         if not (CFG.PLAYER_BARS and valid(state.p2)) or not (state.barPlace or ""):find("game look", 1, true) then return end
         local pcs = { player1Controller(), state.p2, state.extraPlayers and state.extraPlayers[3], state.extraPlayers and state.extraPlayers[4] }
+        local now = os.clock()
         for slot, pc in ipairs(pcs) do
             if valid(pc) then
                 local sh = shieldRatio(getPawn(pc))
                 local hex = findHexMaterial(pc)
                 if sh and hex then
-                    for _, hud in ipairs(hudWidgetsOf(pc)) do
-                        local st = subObj(hud, "BPW_UI_HUDPlayerStats")
-                        local live = st and subObj(st, "MatInstance_Shield")
-                        if live then
-                            live = ownMid(st, live) or live
-                            pcall(function() if not st:IsVisible() then st:SetVisibility(4) end end)
-                            local p0 = prev[slot] or sh
-                            if sh >= p0 then p0 = sh else p0 = math.max(sh, p0 - (CFG.BAR_DRAIN_PER_TICK or 0.01) / 3) end
-                            prev[slot] = p0
-                            pcall(function() live:SetScalarParameterValue(FName(hex.param), sh) end)
-                            pcall(function() live:SetScalarParameterValue(FName("PercentPrevious"), p0) end)
-                            pcall(function() live:SetScalarParameterValue(FName("PercentPreviousGlow"), p0) end)
-                            if not logged then logged = true; log("Player bars: game look, each player's own shield in the game's own bar (%s)", hex.param) end
+                    local bc = barCache[slot]
+                    if not bc or now - bc.at > 1.0 or bc.pc ~= keyOf(pc) then
+                        bc = { at = now, pc = keyOf(pc), list = {} }
+                        for _, hud in ipairs(hudWidgetsOf(pc)) do
+                            local st = subObj(hud, "BPW_UI_HUDPlayerStats")
+                            local live = st and subObj(st, "MatInstance_Shield")
+                            if live then
+                                local m = ownMid(st, live)
+                                -- (no picture of its own: the game refills its bar every frame, so it's written every frame)
+                                if not m then bc.notOwn = true end
+                                live = m or live
+                                pcall(function() if not st:IsVisible() then st:SetVisibility(4) end end)
+                                bc.list[#bc.list + 1] = live
+                            end
                         end
+                        barCache[slot] = bc
+                    end
+                    local p0 = prev[slot] or sh
+                    if sh >= p0 then p0 = sh else p0 = math.max(sh, p0 - (CFG.BAR_DRAIN_PER_TICK or 0.01) / 3) end
+                    prev[slot] = p0
+                    local force = bc.notOwn or now - (bc.wroteAt or 0) > 0.5
+                    if force or bc.sh ~= sh or bc.p0 ~= p0 then
+                        bc.sh, bc.p0, bc.wroteAt = sh, p0, now
+                        for _, live in ipairs(bc.list) do
+                            if valid(live) then
+                                pcall(function() live:SetScalarParameterValue(fn(hex.param), sh) end)
+                                pcall(function() live:SetScalarParameterValue(fn("PercentPrevious"), p0) end)
+                                pcall(function() live:SetScalarParameterValue(fn("PercentPreviousGlow"), p0) end)
+                            end
+                        end
+                        if not logged and #bc.list > 0 then logged = true; log("Player bars: game look, each player's own shield in the game's own bar (%s)", hex.param) end
                     end
                 end
             end
@@ -6346,6 +6387,10 @@ state.slotBlocks[#state.slotBlocks + 1] = function(addTickJob)
             end
         end)
         local pkRange = state.p2PKRange()
+        -- (the arcs follow what the game's PK is aimed at: the mod's own PK pick isn't used then,
+        -- and asking PK about everyone nearby was the dearest part of this, per player)
+        local wantBest = not CFG.P2_ARCS_FOLLOW_GAME
+        local function locRaw(a) return a:K2_GetActorLocation() end
         local best, bestScore, alive, aliveScore = nil, nil, nil, nil
         -- (quick first pass on the actor's position alone: with a big crowd, the full checks on
         -- everyone were the costliest part of every frame)
@@ -6354,7 +6399,7 @@ state.slotBlocks[#state.slotBlocks + 1] = function(addTickJob)
         for _, c in ipairs(chars) do
             local near = false
             if valid(c) then
-                local okL, a = pcall(function() return c:K2_GetActorLocation() end)
+                local okL, a = pcall(locRaw, c)
                 if okL and a then
                     local ax, ay, az = a.X - me.X, a.Y - me.Y, a.Z - me.Z
                     if ax * ax + ay * ay + az * az < reach2 then
@@ -6379,7 +6424,7 @@ state.slotBlocks[#state.slotBlocks + 1] = function(addTickJob)
                                 -- the yellow arcs (PK) take bodies too, like Player 1's, within PK's
                                 -- reach; the Zap-O-Matic only the living, within the beam's reach
                                 local score = (1 - cosA) * 8 + dMe / CFG.P2_LOCK_RANGE
-                                if (not bestScore or score < bestScore) and dMe <= pkRange and state.p2PKAble(c) then best, bestScore = c, score end
+                                if wantBest and (not bestScore or score < bestScore) and dMe <= pkRange and state.p2PKAble(c) then best, bestScore = c, score end
                                 if (not aliveScore or score < aliveScore) and dMe <= (state.p2WeaponLockRange or CFG.P2_ZAP_LOCK_RANGE) and not state.deadChar(c) then
                                     -- not through walls
                                     local okS, seen = pcall(function() return state.p2:LineOfSightTo(c, cam, false) end)
@@ -7989,7 +8034,7 @@ do
         for _, id in ipairs(ids) do
             local pw = getPawn(pcs[id])
             pawnOf[id] = pw
-            if valid(pw) then local okL, l = pcall(OK.actorLocRaw, pw); if okL and l then locAt[id] = { X = l.X, Y = l.Y, Z = l.Z } end end
+            if valid(pw) then local okL, l = pcall(function() return pw:K2_GetActorLocation() end); if okL and l then locAt[id] = { X = l.X, Y = l.Y, Z = l.Z } end end
         end
         for _, vi in ipairs(ids) do for _, oi in ipairs(ids) do if vi ~= oi then
             local slot = vi * 10 + oi
@@ -8314,9 +8359,44 @@ do
         local now = os.clock()
         if now - lastRefresh > 1.0 then lastRefresh = now; pcall(refresh, now) end
         local r2 = CFG.P2_PICKUP_RADIUS * CFG.P2_PICKUP_RADIUS
+        -- (every position read once per run - it was read again for every player and every
+        -- pickup, twice: the dearest part with three or four players)
+        local function locRaw(a) return a:K2_GetActorLocation() end
+        local posOf = {}
+        local function at(a)
+            local k = keyOf(a)
+            if not k then return nil end
+            local l = posOf[k]
+            if l == nil then
+                local okL, v = pcall(locRaw, a)
+                l = (okL and v) and { X = v.X, Y = v.Y, Z = v.Z } or false
+                posOf[k] = l
+            end
+            return l or nil
+        end
+        local function dist2(a, b)
+            local la, lb = at(a), at(b)
+            if not (la and lb) then return math.huge end
+            local dx, dy, dz = la.X - lb.X, la.Y - lb.Y, la.Z - lb.Z
+            return dx * dx + dy * dy + dz * dz
+        end
+        -- (anything farther than 30 m from every player is skipped at once)
+        local farR2 = 3000 * 3000
+        local nearAny = {}
+        for _, e in ipairs(cached) do
+            local a = (type(e) == "table" and e.probe) or e
+            local la = valid(a) and at(a)
+            if la then
+                for _, p in ipairs(others) do
+                    local lp = at(p)
+                    if lp and (la.X - lp.X) ^ 2 + (la.Y - lp.Y) ^ 2 + (la.Z - lp.Z) ^ 2 < farR2 then nearAny[e] = true; break end
+                end
+            end
+        end
         for oi, p2pawn in ipairs(others) do
         for _, e in ipairs(cached) do
-            if type(e) == "table" and e.probe then
+            if not nearAny[e] then
+            elseif type(e) == "table" and e.probe then
                 local pr = e.probe
                 local d2 = valid(pr) and dist2(pr, p2pawn) or math.huge
                 if CFG.P2_PROBE_DEBUG and valid(pr) and d2 < 1000 * 1000 and now - (probeLogged[keyOf(pr) or ""] or -100) > 5 then
@@ -9732,7 +9812,7 @@ log("Keys: Ctrl+Y add Player 2 | Ctrl+I remove Player 2 | Ctrl+T bring P2 to P1 
                 end
             end
             local mapN = "?"
-            pcall(function() mapN = OK.getWorld():GetFullName():match("[^%.]+$") or "?" end)
+            pcall(function() mapN = getWorld():GetFullName():match("[^%.]+$") or "?" end)
             state.skyNamesLogged = state.skyNamesLogged or {}
             if not state.skyNamesLogged[mapN] then
                 state.skyNamesLogged[mapN] = true
@@ -11743,7 +11823,7 @@ log("Keys: Ctrl+Y add Player 2 | Ctrl+I remove Player 2 | Ctrl+T bring P2 to P1 
         return TAB_ORDER[(at - 1 + dir) % #TAB_ORDER + 1]
     end
     local PAGE_OF = { time = 4, set = 4, foreign = 4, fog = 4, speed = 4, gravity = 4, bounds = 4,
-        ignore = 3, riot = 3, wanted = 3, holo = 3, ammo = 3, ufoweap = 3, p2ufo = 3, p1ufo = 3, god = 3, fuel = 3, hyp = 3, size1 = 3, size2 = 3,
+        ignore = 3, riot = 3, wanted = 3, holo = 3, ammo = 3, ufoweap = 3, p2ufo = 3, p1ufo = 3, god = 3, fuel = 3, hyp = 3, size1 = 3, size2 = 3, size3 = 3, size4 = 3,
         spawncount = 5, spawnscale = 5, spawn = 5, despawn = 5, tp = 5, start = 5, save = 1 }
     -- the pages sorted by what they're for (every option kept): rows moved off the old pages
     local PAGE_REMAP = {
@@ -11754,6 +11834,9 @@ log("Keys: Ctrl+Y add Player 2 | Ctrl+I remove Player 2 | Ctrl+T bring P2 to P1 
         p1look = 13, x_aura1 = 13, x_aura2 = 13, x_aura3 = 13, x_aura4 = 13,
         p_skinstyle1 = 13, p_skinstyle2 = 13, p_skinbody1 = 13, p_skinbody2 = 13,
         p_skinhead1 = 13, p_skinhead2 = 13, p_skinjetpack1 = 13, p_skinjetpack2 = 13,
+        -- (Players 3 and 4's colour rows showed on Combat & Powers)
+        p_skinstyle3 = 13, p_skinstyle4 = 13, p_skinbody3 = 13, p_skinbody4 = 13,
+        p_skinhead3 = 13, p_skinhead4 = 13, p_skinjetpack3 = 13, p_skinjetpack4 = 13,
         -- Combat & Powers
         x_conc = 10, x_chain = 10, x_pkblue = 10, x_pkfloat = 10, holo = 10, hyp = 10, ufoweap = 10,
         x_wreck = 10, x_ff = 10, ammo = 10,
@@ -11868,8 +11951,9 @@ log("Keys: Ctrl+Y add Player 2 | Ctrl+I remove Player 2 | Ctrl+T bring P2 to P1 
                 local sb = U("SizeBox", tree, "DAH2P_TrainerListSize")
                 local sc = U("ScrollBox", tree, "DAH2P_TrainerList")
                 if valid(sb) and valid(sc) then
-                    -- 1-2 players: the long list; 3-4 players (smaller screens): the short one
-                    local party = state.extraPlayers and (valid(state.extraPlayers[3]) or valid(state.extraPlayers[4]))
+                    -- the long list with 3-4 players too (the menu covers the whole screen, as with
+                    -- 1-2); CFG.TRAINER_SHORT_IN_PARTY = true brings back the short one
+                    local party = CFG.TRAINER_SHORT_IN_PARTY == true and state.extraPlayers and (valid(state.extraPlayers[3]) or valid(state.extraPlayers[4]))
                     local h = party and (CFG.TRAINER_LIST_HEIGHT_SPLIT or 430) or (CFG.TRAINER_LIST_HEIGHT or 640)
                     -- fill the menu: as tall as the screen allows (minus the title, tabs and hint)
                     pcall(function()
@@ -12699,7 +12783,8 @@ OverkillCoop = {
     state = state, CFG = CFG, log = log, valid = valid, nameOf = nameOf, shortName = shortName,
     subObj = subObj, getPawn = getPawn, kbDown = kbDown, player1Controller = player1Controller,
     hudWidgetsOf = hudWidgetsOf, addTickJob = addTickJob, onWorldChange = onWorldChange,
-    getWorld = getWorld, getStatics = getStatics, arrayToList = arrayToList, keyOf = keyOf, actorLocRaw = function(a) return a:K2_GetActorLocation() end, tagNameOf = tagNameOf,
+    getWorld = getWorld, getStatics = getStatics, arrayToList = arrayToList, keyOf = keyOf, actorLocRaw = function(a) return a:K2_GetActorLocation() end,
+    axisKey = (function() local keys = {}; return function(name) local k = keys[name]; if not k then k = { KeyName = FName(name) }; keys[name] = k end; return k end end)(), tagNameOf = tagNameOf,
     runGame = runGame, later = later, stat = stat, setRatio = setRatio, healthRatio = healthRatio,
 }
 
