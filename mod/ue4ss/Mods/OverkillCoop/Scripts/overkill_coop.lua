@@ -5595,8 +5595,7 @@ local function downedTick()
         local pawn = pawns[slot]
         local entry = down[slot]
         -- god mode: this player can't be downed at all (it used to end in a game over)
-        local godOn = g == "On" or g == "Both players" or g == "All players"
-            or (slot == 1 and g == "Player 1 only") or (slot == 2 and g == "Player 2 only")
+        local godOn = g == "On" or g == "Both players" or g == "All players" or g == ("Player " .. slot .. " only")
         if godOn and not entry then
             fillStat(stat(pawn, "m_pShieldStat"), 1.0)
             fillStat(stat(pawn, "m_pHealthStat"), 1.0)
@@ -6237,12 +6236,31 @@ end
 -- channel is Player 2's alone, so for 3 and 4 the PK reach turns the camera instead.
 state.slotBlocks = {}
 state.slotStash = {}
+-- (the "p2..." values are noted by name as each is first made, so a swap goes through those few
+-- dozen instead of the mod's whole memory - hundreds of values - twice per run, several runs a
+-- frame with Players 3 and 4 in)
+;(function()
+    local known = {}
+    local function isP2(k) return type(k) == "string" and k:byte(1) == 112 and k:byte(2) == 50 end
+    for k in pairs(state) do if isP2(k) then known[k] = true end end
+    local mt = getmetatable(state) or {}
+    local prevNew = mt.__newindex
+    mt.__newindex = function(t, k, v)
+        if isP2(k) then known[k] = true end
+        if prevNew then return prevNew(t, k, v) end
+        rawset(t, k, v)
+    end
+    setmetatable(state, mt)
+    state.slotP2Known = known
+end)()
 state.withSlot = function(slot, fn, ...)
     local pc = state.extraPlayers and state.extraPlayers[slot]
     if not valid(pc) then return end
     local saved, mine = {}, state.slotStash[slot] or {}
-    for k, v in pairs(state) do
-        if type(k) == "string" and k:sub(1, 2) == "p2" and type(v) ~= "function" then saved[k] = v end
+    local known = state.slotP2Known
+    for k in pairs(known) do
+        local v = rawget(state, k)
+        if v ~= nil and type(v) ~= "function" then saved[k] = v end
     end
     for k in pairs(saved) do state[k] = nil end
     for k, v in pairs(mine) do state[k] = v end
@@ -6253,8 +6271,9 @@ state.withSlot = function(slot, fn, ...)
     state.pkAssist = mine.__pkAssist or {}
     local ok, err = pcall(fn, ...)
     mine = { __pkAssist = state.pkAssist }
-    for k, v in pairs(state) do
-        if type(k) == "string" and k:sub(1, 2) == "p2" and type(v) ~= "function" then mine[k] = v end
+    for k in pairs(known) do
+        local v = rawget(state, k)
+        if v ~= nil and type(v) ~= "function" then mine[k] = v end
     end
     for k in pairs(mine) do if k ~= "__pkAssist" then state[k] = nil end end
     for k, v in pairs(saved) do state[k] = v end
@@ -7614,7 +7633,9 @@ end)()
 -- (and while the wanted level they were seen in is still up). The game's alert manager is
 -- no longer written to every frame (that made the flipping worse).
 do
-    local seen = { { st = 0, last = -100, hunted = false }, { st = 0, last = -100, hunted = false } }
+    -- (one per player: Players 3 and 4 have their own seen card too)
+    local seen = {}
+    for s = 1, 4 do seen[s] = { st = 0, last = -100, hunted = false } end
     state.coopSeen = seen
     local npcAt, npcs = -10, {}
     local function hunters()
@@ -7656,12 +7677,16 @@ do
         if level == 0 then state.wantedSince = nil end
         state.alertLevelNow = level
         local pawns = { getPawn(player1Controller()), getPawn(state.p2) }
-        local found = { 0, 0 }
+        for s = 3, 4 do local xp = state.extraPlayers and state.extraPlayers[s]; pawns[s] = valid(xp) and getPawn(xp) or false end
+        local pkeys = {}
+        for s = 1, 4 do pkeys[s] = valid(pawns[s]) and keyOf(pawns[s]) or false end
+        local found = { 0, 0, 0, 0 }
         for _, n in ipairs(hunters()) do
             local okT, t = pcall(function() return n.m_pCurrentTarget end)
             if okT and valid(t) then
-                for slot = 1, 2 do
-                    if valid(pawns[slot]) and keyOf(t) == keyOf(pawns[slot]) then
+                local tk = keyOf(t)
+                for slot = 1, 4 do
+                    if pkeys[slot] and tk == pkeys[slot] then
                         local okP, ps = pcall(function() return n.m_ePlayerSeenState end)
                         local v = (okP and type(ps) == "number" and ps > 0) and ps or (mgrSeen > 0 and mgrSeen or 0)
                         if v > found[slot] then found[slot] = v end
@@ -7670,11 +7695,13 @@ do
             end
         end
         -- the game says someone's seen but nobody's hunting either player: both count
-        if mgrSeen > 0 and found[1] == 0 and found[2] == 0 then found = { mgrSeen, mgrSeen } end
-        for slot = 1, 2 do
+        if mgrSeen > 0 and found[1] == 0 and found[2] == 0 and found[3] == 0 and found[4] == 0 then found = { mgrSeen, mgrSeen, mgrSeen, mgrSeen } end
+        local active = false
+        for slot = 1, 4 do
             if found[slot] > 0 then seen[slot].st, seen[slot].last = found[slot], now end
+            if (slot <= 2 or pkeys[slot]) and (state.coopSeenFor(slot) or 0) > 0 then active = true end
         end
-        state.seenHoldActive = (state.coopSeenFor(1) or 0) > 0 or (state.coopSeenFor(2) or 0) > 0
+        state.seenHoldActive = active
         if CFG.ALERT_WATCH and now >= logAt then
             logAt = now + 1
             log("Seen: game %d, P1 %d (held %d), P2 %d (held %d), wanted %d", mgrSeen, found[1], state.coopSeenFor(1), found[2], state.coopSeenFor(2), level)
@@ -7699,7 +7726,11 @@ do
                 local slot = 1
                 pcall(function()
                     local owner = self:get():GetOwningPlayer()
-                    if valid(owner) and keyOf(owner) == keyOf(state.p2) then slot = 2 end
+                    if valid(owner) then
+                        local ok2 = keyOf(owner)
+                        if ok2 == keyOf(state.p2) then slot = 2 end
+                        for s = 3, 4 do if state.extraPlayers and valid(state.extraPlayers[s]) and ok2 == keyOf(state.extraPlayers[s]) then slot = s end end
+                    end
                 end)
                 local want = state.coopSeenFor(slot) or v
                 if want ~= v then
@@ -7952,13 +7983,21 @@ do
                 dots[k] = nil
             end
         end
+        -- (each body and where it is, read once per run - with four players every pair of them
+        -- read both again: 12 pairs, 30 times a second)
+        local pawnOf, locAt, yawOf = {}, {}, {}
+        for _, id in ipairs(ids) do
+            local pw = getPawn(pcs[id])
+            pawnOf[id] = pw
+            if valid(pw) then local okL, l = pcall(OK.actorLocRaw, pw); if okL and l then locAt[id] = { X = l.X, Y = l.Y, Z = l.Z } end end
+        end
         for _, vi in ipairs(ids) do for _, oi in ipairs(ids) do if vi ~= oi then
             local slot = vi * 10 + oi
             local viewer, other = pcs[vi], pcs[oi]
-            local vp, op = getPawn(viewer), getPawn(other)
+            local vp, op = pawnOf[vi], pawnOf[oi]
             if valid(vp) and valid(op) then
-                local okA, a = pcall(function() return vp:K2_GetActorLocation() end)
-                local okB, b = pcall(function() return op:K2_GetActorLocation() end)
+                local a, b = locAt[vi], locAt[oi]
+                local okA, okB = a ~= nil, b ~= nil
                 if okA and okB and a and b then
                     local dx, dy, dz = b.X - a.X, b.Y - a.Y, b.Z - a.Z
                     local dist = math.sqrt(dx * dx + dy * dy + dz * dz)
@@ -8011,13 +8050,21 @@ do
                         if not dotLogged then dotLogged = true; log("Partner radar dot: %s", d and "on" or ("not available: " .. tostring(m))) end
                     end
                     if d then
-                        local okR, cr = pcall(function() return d.radar.m_fCanvasRadius end)
-                        local okW, wr = pcall(function() return d.radar.m_fWorldRadius end)
-                        cr = (okR and type(cr) == "number" and cr > 0) and cr or 100
-                        wr = (okW and type(wr) == "number" and wr > 0) and wr or 5000
+                        -- (the radar's size read every 2 s, not 30 times a second per dot)
+                        if not d.crAt or os.clock() >= d.crAt then
+                            d.crAt = os.clock() + 2.0
+                            local okR, cr0 = pcall(function() return d.radar.m_fCanvasRadius end)
+                            local okW, wr0 = pcall(function() return d.radar.m_fWorldRadius end)
+                            d.cr = (okR and type(cr0) == "number" and cr0 > 0) and cr0 or 100
+                            d.wr = (okW and type(wr0) == "number" and wr0 > 0) and wr0 or 5000
+                        end
+                        local cr, wr = d.cr, d.wr
                         local scale = cr / wr
-                        local okY, rot = pcall(function() return viewer:GetControlRotation() end)
-                        local yaw = (okY and rot and rot.Yaw or 0) * math.pi / 180
+                        if yawOf[vi] == nil then
+                            local okY, rot = pcall(function() return viewer:GetControlRotation() end)
+                            yawOf[vi] = (okY and rot and rot.Yaw or 0) * math.pi / 180
+                        end
+                        local yaw = yawOf[vi]
                         local okAng, ang = pcall(function() return d.canvas.RenderTransform.Angle end)
                         local x, y
                         if okAng and type(ang) == "number" and math.abs(ang) > 0.01 then
@@ -8033,9 +8080,16 @@ do
                         local len = math.sqrt(x * x + y * y)
                         local lim = cr * 0.92
                         if len > lim then x, y = x * lim / len, y * lim / len end
-                        pcall(function() d.slot:SetPosition({ X = x, Y = y }) end)
-                        local c = colorFor(oi)
-                        pcall(function() d.img:SetColorAndOpacity({ R = c[1], G = c[2], B = c[3], A = 1 }) end)
+                        -- (moved only when it has moved a little; coloured once)
+                        if not d.px or math.abs(x - d.px) + math.abs(y - d.py) > 0.3 then
+                            d.px, d.py = x, y
+                            pcall(function() d.slot:SetPosition({ X = x, Y = y }) end)
+                        end
+                        if d.colFor ~= oi then
+                            d.colFor = oi
+                            local c = colorFor(oi)
+                            pcall(function() d.img:SetColorAndOpacity({ R = c[1], G = c[2], B = c[3], A = 1 }) end)
+                        end
                     end
                 end
             end
@@ -10133,15 +10187,23 @@ log("Keys: Ctrl+Y add Player 2 | Ctrl+I remove Player 2 | Ctrl+T bring P2 to P1 
 
     -- Infinite ammo: ray weapons stop draining, projectile weapons stop using ammo (both players).
     local WHO = { "Off", "Both players", "Player 1 only", "Player 2 only" }
+    -- (with Players 3 and 4 in: "All players" and a "Player 3 only" / "Player 4 only" choice too)
+    state.trWhoChoices = function()
+        local l = { "Off", "Both players", "Player 1 only", "Player 2 only" }
+        local x3, x4 = state.extraPlayers and valid(state.extraPlayers[3]), state.extraPlayers and valid(state.extraPlayers[4])
+        if x3 or x4 then l[2] = "All players" end
+        if x3 then l[#l + 1] = "Player 3 only" end
+        if x4 then l[#l + 1] = "Player 4 only" end
+        return l
+    end
     local function whoList(choice)
         local r = {}
-        if choice == "Both players" or choice == "Player 1 only" or choice == "On" then r[#r + 1] = player1Controller() end
-        if (choice == "Both players" or choice == "Player 2 only" or choice == "On") and valid(state.p2) then r[#r + 1] = state.p2 end
-        if choice == "Both players" or choice == "On" then   -- "Both players" = everyone, Players 3 and 4 too
-            for slot = 3, 4 do
-                local xp = state.extraPlayers and state.extraPlayers[slot]
-                if valid(xp) then r[#r + 1] = xp end
-            end
+        local all = choice == "Both players" or choice == "All players" or choice == "On"   -- (everyone, Players 3 and 4 too)
+        if all or choice == "Player 1 only" then r[#r + 1] = player1Controller() end
+        if (all or choice == "Player 2 only") and valid(state.p2) then r[#r + 1] = state.p2 end
+        for slot = 3, 4 do
+            local xp = state.extraPlayers and state.extraPlayers[slot]
+            if (all or choice == ("Player " .. slot .. " only")) and valid(xp) then r[#r + 1] = xp end
         end
         return r
     end
@@ -10208,12 +10270,12 @@ log("Keys: Ctrl+Y add Player 2 | Ctrl+I remove Player 2 | Ctrl+T bring P2 to P1 
     for _, e in ipairs(SIZES) do SIZE_NAMES[#SIZE_NAMES + 1] = e[1] end
     onWorldChange(function() state.sizeSpeed = {} end)
     function applySize(who, label)
-        local pc = who == 1 and player1Controller() or state.p2
+        local pc = who == 1 and player1Controller() or who == 2 and state.p2 or (state.extraPlayers and state.extraPlayers[who])
         local pw = valid(pc) and getPawn(pc) or nil
         if not valid(pw) then return end
         local f = 1.0
         for _, e in ipairs(SIZES) do if e[1] == label then f = e[2] end end
-        if who == 1 then state.trSize1 = label else state.trSize2 = label end
+        state["trSize" .. who] = label
         -- growing: lift first by the extra height, so a giant doesn't end up in the ground
         pcall(function()
             local old = pw:GetActorScale3D().Z or 1
@@ -10515,16 +10577,20 @@ log("Keys: Ctrl+Y add Player 2 | Ctrl+I remove Player 2 | Ctrl+T bring P2 to P1 
         end)
     end
     addTickJob("trainerGiantSmash", 0.25, function()
-        local who = {}
-        if isGiant(state.trSize1) then who[#who + 1] = player1Controller() end
-        if isGiant(state.trSize2) and valid(state.p2) then who[#who + 1] = state.p2 end
+        local who, whoSize = {}, {}
+        for n, pc in ipairs(state.allPCs()) do
+            local slot = (n <= 2) and n or nil
+            if not slot then for s = 3, 4 do if state.extraPlayers and keyOf(state.extraPlayers[s]) == keyOf(pc) then slot = s end end end
+            local l = slot and state["trSize" .. slot]
+            if isGiant(l) and valid(pc) then who[#who + 1] = pc; whoSize[#who] = l end
+        end
         if #who == 0 then return end
         local now = os.clock()
-        for _, pc in ipairs(who) do
+        for wi, pc in ipairs(who) do
             local pw = getPawn(pc)
             local okL, loc = pcall(function() return pw:K2_GetActorLocation() end)
             if okL then
-                local sz = sizeOf(pc == player1Controller() and state.trSize1 or state.trSize2)
+                local sz = sizeOf(whoSize[wi])
                 smashAround(pw, loc, sz)
                 smashProps(pw, loc, 350 * sz / 4.0)
                 for _, b in ipairs(buildingList()) do
@@ -12077,11 +12143,14 @@ log("Keys: Ctrl+Y add Player 2 | Ctrl+I remove Player 2 | Ctrl+T bring P2 to P1 
         row("wanted", "Wanted level", wantedOptions(), state.trWanted or "Game decides", applyWanted)
         row("bounds", "Map limits / Pox's 'turn around' (until the map reloads)", { "Normal", "No out-of-bounds death",
             "No limits, no edge walls (can fall off the map)" }, state.trBounds or "Normal", applyBounds)
-        local who = valid(state.p2) and WHO or { "Off", "On" }
+        local who = valid(state.p2) and (state.trWhoChoices and state.trWhoChoices() or WHO) or { "Off", "On" }
         row("ammo", "Infinite ammo", who, state.trAmmo or "Off", applyAmmo)
         row("god", "God mode (shield and health stay full)", who, state.trGod or "Off", applyGod)
         row("size1", "Player 1 size", SIZE_NAMES, state.trSize1 or "Normal", function(v) applySize(1, v) end)
         if valid(state.p2) then row("size2", "Player 2 size", SIZE_NAMES, state.trSize2 or "Normal", function(v) applySize(2, v) end) end
+        for s = 3, 4 do
+            if state.extraPlayers and valid(state.extraPlayers[s]) then row("size" .. s, "Player " .. s .. " size", SIZE_NAMES, state["trSize" .. s] or "Normal", function(v) applySize(s, v) end) end
+        end
         row("fuel", "Endless jetpack boost (fly)", { "Off", "On" }, state.trFuel or "Off", applyFuel)
         row("hyp", "Permanent bodyguards (hypnotized people stay on your side)", { "Off", "On" }, state.trHyp or "Off", applyHyp)
         pcall(dumpAbilities)
@@ -12250,9 +12319,9 @@ log("Keys: Ctrl+Y add Player 2 | Ctrl+I remove Player 2 | Ctrl+T bring P2 to P1 
     end
     -- re-apply sizes to a new body after a respawn (the game swaps the character)
     addTickJob("trainerSizeKeep", 1.0, function()
-        for who = 1, 2 do
-            local label = who == 1 and state.trSize1 or state.trSize2
-            local pc = who == 1 and player1Controller() or state.p2
+        for who = 1, 4 do
+            local label = state["trSize" .. who]
+            local pc = who == 1 and player1Controller() or who == 2 and state.p2 or (state.extraPlayers and state.extraPlayers[who])
             local pw = valid(pc) and getPawn(pc) or nil
             if label and label ~= "Normal" and valid(pw) then
                 local k = keyOf(pw)
@@ -12274,9 +12343,9 @@ log("Keys: Ctrl+Y add Player 2 | Ctrl+I remove Player 2 | Ctrl+T bring P2 to P1 
         try("riot", function() if state.trRiot and state.trRiot ~= "Off" then applyRiot("Off") end end)
         try("wanted", function() if state.trWanted and state.trWanted ~= "Game decides" then applyWanted("Game decides") end end)
         try("size", function()
-            if state.trSize1 and state.trSize1 ~= "Normal" then applySize(1, "Normal") end
-            if state.trSize2 and state.trSize2 ~= "Normal" then applySize(2, "Normal") end
+            for s = 1, 4 do if state["trSize" .. s] and state["trSize" .. s] ~= "Normal" then applySize(s, "Normal") end end
         end)
+        state.trSize3, state.trSize4 = nil, nil
         state.trAmmo, state.trGod, state.trFuel, state.trHolo, state.trHyp, state.trUfoWeap = nil, nil, nil, nil, nil, nil
         state.trBounds, state.trIgnore, state.trWanted, state.trSize1, state.trSize2, state.trRiot = nil, nil, nil, nil, nil, nil
         state.trTime, state.trFog, state.trSpeed, state.trGravity = nil, nil, nil, nil

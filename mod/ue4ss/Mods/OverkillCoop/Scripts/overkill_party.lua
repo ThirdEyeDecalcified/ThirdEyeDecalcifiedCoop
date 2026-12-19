@@ -177,8 +177,8 @@ end)
 OK.addTickJob("partyKnockout", 0.0, function()   -- every frame: one big hit must not get through
     if OK.CFG.DOWNED_SYSTEM then return end   -- the downed / revive system looks after Players 3 and 4 now
     local g = state.trGod
-    local god = g == "On" or g == "Both players" or g == "All players"
     for slot = 3, 4 do
+        local god = g == "On" or g == "Both players" or g == "All players" or g == ("Player " .. slot .. " only")
         local pc = state.extraPlayers[slot]
         local pw = valid(pc) and getPawn(pc) or nil
         if valid(pw) then

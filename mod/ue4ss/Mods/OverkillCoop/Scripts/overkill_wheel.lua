@@ -10754,7 +10754,7 @@ end)()
         if not W.logged then W.logged = true; wlog("P%d %s: %d of %d shot(s) out (speed %.0f)", i, label, fired, pellets, spd) end
         -- (the trainer's infinite ammo: a bottomless clip for Crypto's human guns)
         local ia = state.trAmmo or "Off"
-        local bottomless = not opt and (ia == "On" or ia == "Both players" or (ia == "Player 1 only" and i == 1) or (ia == "Player 2 only" and i == 2))
+        local bottomless = not opt and (ia == "On" or ia == "Both players" or ia == "All players" or ia == ("Player " .. i .. " only"))
         if not bottomless then W.shots = W.shots + 1 end
         if state.handGunAnim then pcall(state.handGunAnim, i, "shoot") end
         W.burstLeft = W.burstLeft - 1
