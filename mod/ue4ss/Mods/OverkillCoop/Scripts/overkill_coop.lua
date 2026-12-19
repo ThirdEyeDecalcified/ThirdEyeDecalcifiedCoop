@@ -378,6 +378,18 @@ local tickJobs = {}
 local function addTickJob(name, seconds, fn)
     tickJobs[#tickJobs + 1] = { name = name, interval = seconds, fn = fn, last = -1000 }
 end
+-- A Player 2 job also run for Players 3 and 4, each with their own "p2..." values (state.withSlot):
+-- the parts Player 2 got over time, so Players 3 and 4 never fall behind it
+state.forP34 = function(name, every, fn)
+    for slot = 3, 4 do
+        addTickJob(name .. "_P" .. slot, every, function(...)
+            if CFG.P34_P2_JOBS == false or state.p34Jobs == false then return end
+            if state.hudAllHidden and state.HUD_JOBS[name] then return end
+            return state.withSlot(slot, fn, ...)
+        end)
+    end
+end
+
 -- Each player's character ticks, so with two players this gets called twice a frame: the
 -- second call in the same frame (under 4 ms later) is skipped. A job that keeps failing
 -- writes its error once every 10 seconds, not every frame (a log write each frame stutters).
@@ -6279,10 +6291,12 @@ end
 -- component's m_pTargetMarker), but Player 2's is put on Player 1's screen. Move it to
 -- Player 2's half.
 do
-    local moved = nil
-    onWorldChange(function() moved = nil end); state.onP2Leave(function() moved = nil end)
-    addTickJob("p2TargetMarker", 1.0, function()
-        if not (CFG.P2_GAME_TARGET_MARKER and valid(state.p2)) then moved = nil return end
+    -- (the game's own yellow lock-on marker, moved to its player's screen: Players 3 and 4's too -
+    -- what was moved kept as a "p2..." value, so each player has their own)
+    onWorldChange(function() state.p2MarkerMoved = nil end); state.onP2Leave(function() state.p2MarkerMoved = nil end)
+    local function targetMarkerTick()
+        local moved = state.p2MarkerMoved
+        if not (CFG.P2_GAME_TARGET_MARKER and valid(state.p2)) then state.p2MarkerMoved = nil return end
         local mental = subObj(getPawn(state.p2), "m_pMentalAbilityComponent")
         local mk = mental and subObj(mental, "m_pTargetMarker")
         local key = mk and keyOf(mk)
@@ -6291,10 +6305,12 @@ do
         pcall(function() mk:RemoveFromParent() end)
         pcall(function() mk:SetOwningPlayer(state.p2) end)
         local okA, added = pcall(function() return mk:AddToPlayerScreen(5) end)
-        moved = key
-        log("Player 2's lock-on marker %s: was owned by %s, moved to Player 2's screen: %s", shortName(mk),
+        state.p2MarkerMoved = key
+        log("%s's lock-on marker %s: was owned by %s, moved to their screen: %s", state.inSlot and ("Player " .. state.inSlot) or "Player 2", shortName(mk),
             okO and valid(owner) and shortName(owner) or "?", okA and tostring(added) or "failed")
-    end)
+    end
+    addTickJob("p2TargetMarker", 1.0, targetMarkerTick)
+    state.forP34("p2TargetMarker", 1.0, targetMarkerTick)
 end
 
 -- Player 2's lock-on marker, placed by the mod: the game positions it with Player 1's camera
@@ -7944,9 +7960,11 @@ end
 -- Player 2's own crosshair gets the game's "locked on" signal (the yellow arcs), which the
 -- game only sends for Player 1.
 do
-    local last = nil
-    addTickJob("p2LockSignal", 0.1, function()
-        if not (CFG.P2_LOCK_SIGNAL and valid(state.p2)) then last = nil; state.p2CrossCache = nil return end
+    -- (Players 3 and 4 too - their crosshair's locked-on part never lit; each player's own last
+    -- state kept as a "p2..." value)
+    local function lockSignalTick()
+        local last = state.p2LockLast
+        if not (CFG.P2_LOCK_SIGNAL and valid(state.p2)) then state.p2LockLast = nil; state.p2CrossCache = nil return end
         local pawn = getPawn(state.p2)
         local mental = subObj(pawn, "m_pMentalAbilityComponent")
         local has = (mental and subObj(mental, "m_pCurrentAimTarget")) ~= nil
@@ -7960,7 +7978,7 @@ do
         -- and a new one never heard the first signal)
         if has == last and not (has and os.clock() >= (state.p2LockResendAt or 0)) then return end
         state.p2LockResendAt = os.clock() + 1.0
-        last = has
+        state.p2LockLast = has
         local g = subObj(state.p2, "m_pGameplayToHud")
         if g then pcall(function() g.m_bWeaponAndAbilitySharedTarget = has end) end
         -- P2's crosshairs, found with one full widget search only when the cached ones are gone
@@ -7983,7 +8001,9 @@ do
         for _, w in ipairs(cache) do
             if valid(w) then pcall(function() w:WeaponAndAbilitySharedTargetChanged(has) end) end
         end
-    end)
+    end
+    addTickJob("p2LockSignal", 0.1, lockSignalTick)
+    state.forP34("p2LockSignal", 0.1, lockSignalTick)
 end
 
 ------------------------------------------------------------------------------------------
@@ -13092,7 +13112,8 @@ end)()
     -- Each person's health bar is a screen widget on that person, drawn for one player only
     -- (Player 1 by default), so Player 2 never saw one. While Player 2's gun is locked on to
     -- someone Player 1 isn't, their bar is handed to Player 2's screen, and back afterwards.
-    local cur, curComp, wcClass = nil, nil, nil
+    local wcClass = nil
+    -- (whose bar is shown kept as "p2..." values: Players 3 and 4 get their own)
     local function healthComp(actor)
         local hb = subObj(actor, "m_pHealthBarComponent")
         if hb then return hb end
@@ -13109,14 +13130,16 @@ end)()
         return found
     end
     local function giveBack()
+        local curComp = state.p2HealthComp
         if curComp and valid(curComp) then
             pcall(function() curComp:DisableWidget() end)
             pcall(function() curComp:SetOwnerPlayer(player1Controller().Player) end)
         end
-        cur, curComp = nil, nil
+        state.p2HealthCur, state.p2HealthComp = nil, nil
     end
-    onWorldChange(function() cur, curComp = nil, nil end); state.onP2Leave(giveBack)
-    addTickJob("p2TargetHealth", 0.1, function()
+    onWorldChange(function() state.p2HealthCur, state.p2HealthComp = nil, nil end); state.onP2Leave(giveBack)
+    local function targetHealthTick()
+        local cur, curComp = state.p2HealthCur, state.p2HealthComp
         if not (CFG.P2_TARGET_HEALTH and valid(state.p2)) then if cur then giveBack() end return end
         local t = state.p2BracketOn
         if not (valid(t) and not state.deadChar(t)) then if cur then giveBack() end return end
@@ -13133,11 +13156,11 @@ end)()
             giveBack()
             local c = healthComp(t)
             if not c then
-                cur = keyOf(t)
+                state.p2HealthCur = keyOf(t)
                 if (state.p2HealthLogs or 0) < 3 then state.p2HealthLogs = (state.p2HealthLogs or 0) + 1; log("P2 target health bar: %s has none", shortName(t)) end
                 return
             end
-            cur, curComp = keyOf(t), c
+            state.p2HealthCur, state.p2HealthComp = keyOf(t), c
             pcall(function() c:DisableWidget() end)
             local okO = pcall(function() c:SetOwnerPlayer(state.p2.Player) end)
             pcall(function() c:EnsureWidgetInitialized() end)
@@ -13152,7 +13175,9 @@ end)()
         elseif curComp and valid(curComp) then
             pcall(function() curComp:SetVisibility(true, false) end)
         end
-    end)
+    end
+    addTickJob("p2TargetHealth", 0.1, targetHealthTick)
+    state.forP34("p2TargetHealth", 0.1, targetHealthTick)
 end)()
 
 -- Two players: a detail profile for the smaller half-screen views (on join, off on leave)
@@ -13275,7 +13300,7 @@ end)()
     -- Player 2's gun and mind powers share one aim target; when that is a prop (what PK is
     -- aimed at), the Zap-O-Matic went for it. Clear it for the zap while it's not a person.
     local charCls = nil
-    addTickJob("p2ZapNoProps", 0.05, function()
+    local function zapNoPropsTick()
         if not (CFG.P2_ZAP_NO_PROPS and valid(state.p2)) then return end
         local pawn = getPawn(state.p2)
         local eq = subObj(pawn, "m_pEquipmentManagerComponent")
@@ -13312,7 +13337,9 @@ end)()
             state.zapIgnored = (state.zapIgnored or 0) + 1
             if state.zapIgnored <= 5 then log("P2 zap: ignored %s as the zap's target (%s)", shortName(t), tooWide and "too far to the side" or "a prop") end
         end
-    end)
+    end
+    addTickJob("p2ZapNoProps", 0.05, zapNoPropsTick)
+    state.forP34("p2ZapNoProps", 0.05, zapNoPropsTick)
 end)()
 
 -- Snapshot extras: who and what is around each player (for the LOD / spawning tests), and
