@@ -78,6 +78,12 @@ local function targetComponentAddress(index)
         local pawn = pc.Pawn
         if not (pawn and pawn:IsValid()) then return 0 end
         local tc = pawn.m_pTargetComponent
+        -- (a saucer keeps its aiming component under another name: found by its kind, or the
+        -- saucer's aim was never moved to the middle of that player's view - its crosshair
+        -- middle was missing for Players 2 and 3)
+        if not (tc and tc:IsValid()) then
+            pcall(function() tc = pawn:GetComponentByClass(StaticFindObject("/Script/BFGCore.BFGActorComponent_TargetSystem")) end)
+        end
         if not (tc and tc:IsValid()) then return 0 end
         return tc:GetAddress()
     end)
@@ -243,10 +249,10 @@ local function writeHandshake()
     -- each at the middle of their own view and answers "who is the player?" with them
     local t3 = (p2 ~= 0 and p3 ~= 0) and targetComponentAddress(2) or 0
     local t4 = (p2 ~= 0 and p4 ~= 0) and targetComponentAddress(3) or 0
-    local o3 = t3 ~= 0 and playerObjects(2) or {}
-    local o4 = t4 ~= 0 and playerObjects(3) or {}
-    local c3 = t3 ~= 0 and controllerAddress(2) or 0
-    local c4 = t4 ~= 0 and controllerAddress(3) or 0
+    local o3 = (p2 ~= 0 and p3 ~= 0) and playerObjects(2) or {}
+    local o4 = (p2 ~= 0 and p4 ~= 0) and playerObjects(3) or {}
+    local c3 = (p2 ~= 0 and p3 ~= 0) and controllerAddress(2) or 0
+    local c4 = (p2 ~= 0 and p4 ~= 0) and controllerAddress(3) or 0
     local function join(list) local t = {} for i, a in ipairs(list) do t[i] = string.format("%X", a) end return table.concat(t, ",") end
     local signature = string.format("%X/%X/%X/%X/%X/%s/%X/%s/%s/%X/%X/%X/%X/%X/%X/%s/%s", address, p1, p2, t1, t2, layout, c2, join(o1), join(o2), p3, p4,
         t3, t4, c3, c4, join(o3), join(o4))
@@ -265,6 +271,7 @@ local function writeHandshake()
         string.format("p2ctrl=0x%X", c2),
         string.format("p3input=0x%X", p3),
         string.format("p4input=0x%X", p4),
+        string.format("players=%d", 1 + (p2 ~= 0 and 1 or 0) + ((p2 ~= 0 and p3 ~= 0) and 1 or 0) + ((p2 ~= 0 and p4 ~= 0) and 1 or 0)),
         string.format("p3target=0x%X", t3),
         string.format("p4target=0x%X", t4),
         string.format("p3ctrl=0x%X", c3),

@@ -1233,7 +1233,7 @@ static FVec2* AimCrosshairHook(uint8_t* tc, FVec2* out)
     // Three or four players: every player aims at the middle of their own view, measured from
     // its corner (Players 2-4's screen points get their view's corner added back when the game
     // turns them into a direction, like Player 2's always did). Player 1's corner is the top left.
-    if (nPlayers >= 3 && p2 && (self == p1 || self == p2 || (p3 && self == p3) || (p4 && self == p4)))
+    if (nPlayers >= 3 && self && (self == p1 || self == p2 || self == p3 || self == p4))
     {
         const int slot = self == p1 ? 1 : (self == p2 ? 2 : (self == p3 ? 3 : 4));
         float ox, oy, vw, vh;
@@ -2026,6 +2026,7 @@ static void ApplyHandshake()
     uintptr_t p1input = 0, p2input = 0;
     uintptr_t p1target = 0, p2target = 0, p2ctrl = 0;
     uintptr_t p3target = 0, p4target = 0, p3ctrl = 0, p4ctrl = 0;
+    int playersLine = 0;   // "players=N" from the Lua mod (the count of local players), 0 = not sent
     int layoutVertical = 1;
     std::vector<uintptr_t> p1objs, p2objs, p3objs, p4objs;
     int found = 0;
@@ -2067,6 +2068,7 @@ static void ApplyHandshake()
         {
             p2objs.push_back(static_cast<uintptr_t>(std::strtoull(line.c_str() + 6, nullptr, 0)));
         }
+        else if (line.rfind("players=", 0) == 0) { playersLine = std::atoi(line.c_str() + 8); }
         else if (line.rfind("p3target=", 0) == 0) { p3target = static_cast<uintptr_t>(std::strtoull(line.c_str() + 9, nullptr, 0)); }
         else if (line.rfind("p4target=", 0) == 0) { p4target = static_cast<uintptr_t>(std::strtoull(line.c_str() + 9, nullptr, 0)); }
         else if (line.rfind("p3obj=", 0) == 0) { p3objs.push_back(static_cast<uintptr_t>(std::strtoull(line.c_str() + 6, nullptr, 0))); }
@@ -2123,11 +2125,14 @@ static void ApplyHandshake()
             sets->p1.size(), sets->p2.size(), (void*)sets->p2pc, g_CtxP2Hits.load());
     }
     {
-        const int n = 1 + (p2target ? 1 : 0) + (p2target && p3target ? 1 : 0) + (p2target && p4target ? 1 : 0);
+        // (the player count from the Lua mod: a player in a saucer whose aim component isn't
+        // known yet still counts, so the screen layout stays right for everyone)
+        const int n = playersLine > 0 ? std::clamp(playersLine, 1, 4)
+                                      : 1 + (p2target ? 1 : 0) + (p2target && p3target ? 1 : 0) + (p2target && p4target ? 1 : 0);
         if (p3target != g_P3Target.load() || p4target != g_P4Target.load() || n != g_PlayerCount.load())
         {
-            g_P3Target = p2target ? p3target : 0;
-            g_P4Target = p2target ? p4target : 0;
+            g_P3Target = n >= 3 ? p3target : 0;
+            g_P4Target = n >= 4 ? p4target : 0;
             g_PlayerCount = n;
             Log("Aim fix: %d player(s)%s (P3 target %p, P4 target %p)", n,
                 n >= 3 ? " -> everyone aims at the middle of their own view (three / four-player layout)" : "",

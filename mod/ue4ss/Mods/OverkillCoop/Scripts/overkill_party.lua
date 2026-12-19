@@ -104,6 +104,7 @@ local function addPlayer(slot)
         -- (a few frames later, not in the same frame as the HUD move: joining stuttered)
         OK.later(OK.CFG.JOIN_STEP_GAP or 0.08, "p" .. slot .. "RewireNow", function() if valid(pc) and state.rewirePlayer then pcall(state.rewirePlayer, pc, "Player " .. slot) end end)
         OK.later(2.0, "p" .. slot .. "Rewire", function() if valid(pc) and state.rewirePlayer then pcall(state.rewirePlayer, pc, "Player " .. slot .. " +2s") end end)
+        OK.later(0.3, "p" .. slot .. "Upgrades", function() if valid(pc) and state.syncProgressTo then pcall(state.syncProgressTo, pc, "Player " .. slot) end end)
     end)
 end
 

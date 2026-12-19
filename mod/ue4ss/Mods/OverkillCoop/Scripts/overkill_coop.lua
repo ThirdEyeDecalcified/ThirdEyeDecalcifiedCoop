@@ -6336,8 +6336,17 @@ state.withSlot = function(slot, fn, ...)
     for k, v in pairs(mine) do state[k] = v end
     state.p2 = pc
     local dllWas, assistWas, pkaWas = state.dllAimOverride, CFG.P2_PK_CAMERA_ASSIST, state.pkAssist
-    state.dllAimOverride = function() return false end
-    CFG.P2_PK_CAMERA_ASSIST = CFG.P34_PK_CAMERA_ASSIST ~= false
+    -- Players 3 and 4 get Player 2's PK reach: the controller DLL now takes an aim-point override
+    -- for them too (three / four-player layouts), so RB with the yellow arcs on something off to
+    -- the side moves their aim onto it for a moment and PK grabs it, like Player 1 and 2.
+    -- (the old fallback, turning their camera onto it, if the DLL can't)
+    local dllOk = CFG.P34_DLL_AIM ~= false and dllWas and dllWas() == true
+    if dllOk then
+        CFG.P2_PK_CAMERA_ASSIST = false
+    else
+        state.dllAimOverride = function() return false end
+        CFG.P2_PK_CAMERA_ASSIST = CFG.P34_PK_CAMERA_ASSIST ~= false
+    end
     state.pkAssist = mine.__pkAssist or {}
     state.inSlot = slot   -- (which player a "Player 2" part is running for, 3 or 4)
     local ok, err = pcall(fn, ...)
@@ -6459,7 +6468,9 @@ state.slotBlocks[#state.slotBlocks + 1] = function(addTickJob)
                                 local score = (1 - cosA) * 8 + dMe / CFG.P2_LOCK_RANGE
                                 -- (Players 3 and 4: only what sits right in the middle of the crosshair -
                                 -- that is what their PK grabs; arcs a little to the side lied)
-                                local centred = not state.inSlot or cosA > (CFG.P34_ARC_COS or 0.993)
+                                -- (Players 3 and 4: the same reach as Player 2 - close and to the side too; RB then
+                -- moves their aim onto it, so PK grabs what the arcs are on)
+                local centred = not state.inSlot or CFG.P34_ARC_COS == nil or cosA > CFG.P34_ARC_COS
                                 if wantBest and centred and (not bestScore or score < bestScore) and dMe <= pkRange and state.p2PKAble(c) then best, bestScore = c, score end
                                 if (not aliveScore or score < aliveScore) and dMe <= (state.p2WeaponLockRange or CFG.P2_ZAP_LOCK_RANGE) and not state.deadChar(c) then
                                     -- not through walls
@@ -8769,6 +8780,25 @@ local function syncProgressToP2()
     log("          P2 %s", unlockSummary(p2pawn))
 end
 state.syncProgress = syncProgressToP2
+-- Players 3 and 4 get Player 1's upgrades too (their saucer had fewer health bars than
+-- Player 2's: no armour upgrades), the same way
+state.syncProgressTo = function(pc, label)
+    if not valid(pc) then return end
+    local p1ps, ps = subObj(player1Controller(), "PlayerState"), subObj(pc, "PlayerState")
+    if not (p1ps and ps) then return end
+    local n = 0
+    for _, f in ipairs({ "m_pUpgradesTable", "m_pUpgrades", "m_pUnlocks" }) do
+        local ok, v = pcall(function() return p1ps[f] end)
+        if ok and valid(v) and pcall(function() ps[f] = v end) then n = n + 1 end
+    end
+    pcall(function() ps.m_iDNA = p1ps.m_iDNA end)
+    local pawn = getPawn(pc)
+    local jp = subObj(pawn, "m_pJetpackPilotComponent")
+    if jp then pcall(function() jp:EnableJetpack() end); pcall(function() jp:EnableSkate() end) end
+    local dc = subObj(pawn, "m_pDashComponent")
+    if dc then pcall(function() dc:EnableDash() end) end
+    log("%s: Player 1's upgrades and unlocks given (%d of 3)", label or shortName(pc), n)
+end
 
 ------------------------------------------------------------------------------------------
 -- Split-screen layout: top/bottom <-> left/right (Ctrl+O)
