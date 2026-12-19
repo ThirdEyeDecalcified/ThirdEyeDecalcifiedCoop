@@ -6336,17 +6336,8 @@ state.withSlot = function(slot, fn, ...)
     for k, v in pairs(mine) do state[k] = v end
     state.p2 = pc
     local dllWas, assistWas, pkaWas = state.dllAimOverride, CFG.P2_PK_CAMERA_ASSIST, state.pkAssist
-    -- Players 3 and 4 get Player 2's PK reach: the controller DLL now takes an aim-point override
-    -- for them too (three / four-player layouts), so RB with the yellow arcs on something off to
-    -- the side moves their aim onto it for a moment and PK grabs it, like Player 1 and 2.
-    -- (the old fallback, turning their camera onto it, if the DLL can't)
-    local dllOk = CFG.P34_DLL_AIM ~= false and dllWas and dllWas() == true
-    if dllOk then
-        CFG.P2_PK_CAMERA_ASSIST = false
-    else
-        state.dllAimOverride = function() return false end
-        CFG.P2_PK_CAMERA_ASSIST = CFG.P34_PK_CAMERA_ASSIST ~= false
-    end
+    state.dllAimOverride = function() return false end
+    CFG.P2_PK_CAMERA_ASSIST = CFG.P34_PK_CAMERA_ASSIST ~= false
     state.pkAssist = mine.__pkAssist or {}
     state.inSlot = slot   -- (which player a "Player 2" part is running for, 3 or 4)
     local ok, err = pcall(fn, ...)
@@ -6429,9 +6420,7 @@ state.slotBlocks[#state.slotBlocks + 1] = function(addTickJob)
         local pkRange = state.p2PKRange()
         -- (the arcs follow what the game's PK is aimed at: the mod's own PK pick isn't used then,
         -- and asking PK about everyone nearby was the dearest part of this, per player)
-        -- (Players 3 and 4: the game's PK often has nothing picked for them, so the mod's pick is
-        -- the fallback for their arcs)
-        local wantBest = not CFG.P2_ARCS_FOLLOW_GAME or state.inSlot ~= nil
+        local wantBest = not CFG.P2_ARCS_FOLLOW_GAME
         local function locRaw(a) return a:K2_GetActorLocation() end
         local best, bestScore, alive, aliveScore = nil, nil, nil, nil
         -- (quick first pass on the actor's position alone: with a big crowd, the full checks on
@@ -6466,12 +6455,7 @@ state.slotBlocks[#state.slotBlocks + 1] = function(addTickJob)
                                 -- the yellow arcs (PK) take bodies too, like Player 1's, within PK's
                                 -- reach; the Zap-O-Matic only the living, within the beam's reach
                                 local score = (1 - cosA) * 8 + dMe / CFG.P2_LOCK_RANGE
-                                -- (Players 3 and 4: only what sits right in the middle of the crosshair -
-                                -- that is what their PK grabs; arcs a little to the side lied)
-                                -- (Players 3 and 4: the same reach as Player 2 - close and to the side too; RB then
-                -- moves their aim onto it, so PK grabs what the arcs are on)
-                local centred = not state.inSlot or CFG.P34_ARC_COS == nil or cosA > CFG.P34_ARC_COS
-                                if wantBest and centred and (not bestScore or score < bestScore) and dMe <= pkRange and state.p2PKAble(c) then best, bestScore = c, score end
+                                if wantBest and (not bestScore or score < bestScore) and dMe <= pkRange and state.p2PKAble(c) then best, bestScore = c, score end
                                 if (not aliveScore or score < aliveScore) and dMe <= (state.p2WeaponLockRange or CFG.P2_ZAP_LOCK_RANGE) and not state.deadChar(c) then
                                     -- not through walls
                                     local okS, seen = pcall(function() return state.p2:LineOfSightTo(c, cam, false) end)
@@ -6579,10 +6563,7 @@ state.slotBlocks[#state.slotBlocks + 1] = function(addTickJob)
                    and not state.deadChar(state.p2PKLast) then
                 gamePK = state.p2PKLast
             end
-            if CFG.P2_ARCS_FOLLOW_GAME then
-                -- nothing for PK = no arcs (like Player 1); Players 3 and 4 fall back on the mod's pick
-                if gamePK or not state.inSlot or CFG.P34_ARCS_FALLBACK == false then tgt = gamePK end
-            end
+            if CFG.P2_ARCS_FOLLOW_GAME then tgt = gamePK end   -- nothing for PK = no arcs (like Player 1)
             local snap = os.clock() < (state.snapUntil or 0)
             if (snap or (CFG.P2_TARGET_REPORT and (state.p2TgtReps or 0) < 30)) and os.clock() >= (state.p2TgtRepAt or 0) then
                 state.p2TgtRepAt = os.clock() + (snap and 0.5 or 2)
@@ -13087,17 +13068,24 @@ end)()
 ;(function()
     local widened = {}
     onWorldChange(function() widened = {} end)
+    -- (Players 3 and 4 too: the game's own PK picks what's near the crosshair within this share of
+    -- the view - on their smaller screens it only took what sat dead centre, as Player 2's did
+    -- before this was widened for them. The game's own PK, the same as Player 1's.)
     addTickJob("p2PKWiden", 2.0, function()
         if not valid(state.p2) then return end
-        local mental = subObj(getPawn(state.p2), "m_pMentalAbilityComponent")
-        local k = mental and keyOf(mental)
-        if not k or widened[k] then return end
-        local ok, v = pcall(function() return mental.m_fMaxRangeAutoTargetPercent2D end)
-        if ok and type(v) == "number" and v > 0 then
-            widened[k] = true
-            local nv = v * CFG.P2_PK_AIM_WIDEN
-            pcall(function() mental.m_fMaxRangeAutoTargetPercent2D = nv end)
-            log("P2 PK reach to the sides: %.3f -> %.3f", v, nv)
+        for slot, pc in ipairs({ false, state.p2, state.extraPlayers and state.extraPlayers[3] or false, state.extraPlayers and state.extraPlayers[4] or false }) do
+            local mental = pc and valid(pc) and subObj(getPawn(pc), "m_pMentalAbilityComponent")
+            local k = mental and keyOf(mental)
+            if k and not widened[k] then
+                local ok, v = pcall(function() return mental.m_fMaxRangeAutoTargetPercent2D end)
+                if ok and type(v) == "number" and v > 0 then
+                    widened[k] = true
+                    local mult = slot == 2 and CFG.P2_PK_AIM_WIDEN or (CFG.P34_PK_AIM_WIDEN or CFG.P2_PK_AIM_WIDEN)
+                    local nv = v * mult
+                    pcall(function() mental.m_fMaxRangeAutoTargetPercent2D = nv end)
+                    log("P%d PK reach to the sides: %.3f -> %.3f", slot, v, nv)
+                end
+            end
         end
     end)
 
