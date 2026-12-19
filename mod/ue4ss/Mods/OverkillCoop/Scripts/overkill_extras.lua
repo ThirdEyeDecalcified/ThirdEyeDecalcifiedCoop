@@ -1140,13 +1140,14 @@ feature("f_coop", "Co-op extras (revive, shared pickups, tags, own shield bars, 
         get = function() return state.noWords and "None" or "Shown" end,
         set = function(v) state.noWords = (v == "None") or nil; log("Trainer: words over people's heads %s", v) end })
     add({ key = "x_look_font", page = 14, label = "Font for the words over people's heads (FROZEN, BURNING, PK) and name tags",
-        options = { "Game HUD font", "Dusk Demon (logo style)", "Wensley (world words)", "License plate (world words)", "Exo", "Gruppo", "Alien lines",
+        options = { "Game HUD font", "Dusk Demon (logo style)", "Godzilla (logo style)", "Wensley (world words)", "License plate (world words)", "Exo", "Gruppo", "Alien lines",
             "EB Garamond", "IM Fell English", "Lato Black", "League Gothic" },
         get = function() return state.modFont or "Game HUD font" end,
         set = function(v)
             state.modFont = (v ~= "Game HUD font") and v or nil
             state.modFontMissLogged = nil
             state.worldFontLogged = nil
+            state.deadTexLogged = nil
             log("Trainer: world words font %s (new words use it)", v)
         end })
     add({ key = "x_look_op", page = 14, label = "Background see-through", options = { "Standard", "Solid", "See-through", "Very see-through", "Transparent" },

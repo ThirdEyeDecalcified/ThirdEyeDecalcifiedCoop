@@ -792,7 +792,16 @@ do
         end
     end
 end
-local function glyphDir() return (logoPath():gsub("logo%.png$", "")) .. "Glyphs\\" end
+local function glyphDir()
+    -- (Glyphs for Dusk Demon, GlyphsGodzilla for Godzilla: the trainer's word font; missing -> Dusk Demon's)
+    local base = logoPath():gsub("logo%.png$", "")
+    local sub = state.wordStyleDir and state.wordStyleDir("Glyphs") or "Glyphs\\"
+    if sub ~= "Glyphs\\" then
+        local f = io.open(base .. sub .. "glyphs.txt", "r")
+        if f then f:close() else sub = "Glyphs\\" end
+    end
+    return base .. sub
+end
 local function glyphsLoad()
     local G = { size = {}, tex = {}, rows = {} }
     local f = io.open(glyphDir() .. "glyphs.txt", "r")
@@ -955,7 +964,7 @@ local function buildLoadScreen()
         t2:SetColorAndOpacity({ SpecifiedColor = { R = 1, G = 1, B = 1, A = 1 }, ColorUseRule = 0 })
         state.loadLoveTb, state.loadTb2 = lt, t2
     end) end
-    log("Loading screen: words %s", G and "in the Dusk Demon letters" or "as plain text")
+    log("Loading screen: words %s", G and ("in the letters from " .. glyphDir():match("([^\\]+)\\$")) or "as plain text")
     -- the credit, small, in the bottom-right corner (over the black: an overlay holds both)
     local rooted = false
     pcall(function()

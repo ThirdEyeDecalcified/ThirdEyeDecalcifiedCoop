@@ -5056,7 +5056,12 @@ state.MOD_FONTS = {
     ["Wensley (world words)"] = "/Game/UI/Fonts/WensleyDemo_Font.WensleyDemo_Font",
     -- (not a game font: the words drawn as pictures, Mods/OverkillCoop/Words, logo colours)
     ["Dusk Demon (logo style)"] = false,
+    ["Godzilla (logo style)"] = false,
 }
+-- the fonts drawn as pictures: their folders' endings (Words<x>, Glyphs<x>; Dusk Demon's have none)
+state.WORD_STYLES = { ["Dusk Demon (logo style)"] = "", ["Godzilla (logo style)"] = "Godzilla" }
+-- (the picture style in use: the font picked, or Dusk Demon for any font that isn't drawn as pictures)
+state.wordStyleDir = function(kind) return kind .. ((state.modFont and state.WORD_STYLES[state.modFont]) or "") .. "\\" end
 -- (loaded in the main menu: the Menu look page's code banks them)
 -- the words floating in the world (FROZEN, BURNING, the PK labels: TextRender, not UMG)
 state.applyWorldFont = function(tr)
@@ -5202,13 +5207,15 @@ local function overlayFor(pc, opacity, valign)
 end
 onWorldChange(function() later(3.0, "preloadDeadPic", function() pcall(function() if state.deadPicture then state.deadTex = nil; state.deadPicture() end end) end) end)
 state.deadPicture = function()
-    if state.deadTex and valid(state.deadTex) then return state.deadTex end
-    local dir = ((debug.getinfo(1, "S").source or ""):gsub("^@", ""):gsub("/", "\\"):match("^(.*\\)Scripts\\[^\\]*$") or "") .. "Words\\"
+    local sub = state.wordStyleDir and state.wordStyleDir("Words") or "Words\\"
+    if state.deadTex and valid(state.deadTex) and state.deadTexDir == sub then return state.deadTex end
+    state.deadTex, state.deadTexDir = nil, sub
+    local dir = ((debug.getinfo(1, "S").source or ""):gsub("^@", ""):gsub("/", "\\"):match("^(.*\\)Scripts\\[^\\]*$") or "") .. sub
     pcall(function()
         local t = StaticFindObject("/Script/Engine.Default__KismetRenderingLibrary"):ImportFileAsTexture2D(getWorld(), dir .. "DEAD.png")
         if valid(t) then state.deadTex = t; if state.keepObj then pcall(state.keepObj, t) end end
     end)
-    if not state.deadTexLogged then state.deadTexLogged = true; log("Down screen: DEAD! picture %s", state.deadTex and "loaded" or "not found (Words\\DEAD.png)") end
+    if not state.deadTexLogged then state.deadTexLogged = true; log("Down screen: DEAD! picture %s", state.deadTex and "loaded" or ("not found (" .. sub .. "DEAD.png)")) end
     return state.deadTex
 end
 local function setText(entry, msg)

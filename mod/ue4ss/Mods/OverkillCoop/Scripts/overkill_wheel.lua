@@ -2265,15 +2265,20 @@ local MARK_TEXT = {
     ["Smitten"] = "SMITTEN", ["Mind Flash"] = "STUNNED", ["Psychic Shove"] = "SHOVED", ["Puppet"] = "PUPPET", ["Super Baller Disc"] = "DISLOCATED", ["Furon Sentry Probe"] = "MARKED",
 }
 local marks = {}       -- npc key -> { n, power, untilT, labels = { [slot] = textActor } }
--- the words as pictures (Mods/OverkillCoop/Words/<WORD>.png, drawn in the Dusk Demon font in
+-- the words as pictures (Mods/OverkillCoop/Words/<WORD>.png, drawn in the Dusk Demon font, or WordsGodzilla, in
 -- the Destroy All Humans! logo's colours): when the trainer's font is "Dusk Demon (logo
 -- style)", the words over people's heads are these instead of plain text
 -- (all in one table: this file's main part is at its limit of named values)
 local WORDS = { style = "Dusk Demon (logo style)", texs = {} }
-WORDS.dir = ((debug.getinfo(1, "S").source or ""):gsub("^@", ""):gsub("/", "\\"):match("^(.*\\)Scripts\\[^\\]*$") or "") .. "Words\\"
+WORDS.root = ((debug.getinfo(1, "S").source or ""):gsub("^@", ""):gsub("/", "\\"):match("^(.*\\)Scripts\\[^\\]*$") or "")
+WORDS.dir = WORDS.root .. "Words\\"
+-- (Dusk Demon: Words; Godzilla: WordsGodzilla - state.WORD_STYLES; each style its own sizes and pictures)
 function WORDS.picture(word)
-    local WORD_STYLE, wordDir = WORDS.style, WORDS.dir
-    if state.modFont ~= WORD_STYLE then return nil end
+    local styles = state.WORD_STYLES or { [WORDS.style] = "" }
+    local sfx = state.modFont and styles[state.modFont]
+    if not sfx then return nil end
+    local wordDir = WORDS.root .. "Words" .. sfx .. "\\"
+    if WORDS.dirNow ~= wordDir then WORDS.dirNow, WORDS.size, WORDS.texs, WORDS.world = wordDir, nil, {}, nil end
     if not WORDS.size then
         WORDS.size = {}
         local f = io.open(wordDir .. "words.txt", "r")
