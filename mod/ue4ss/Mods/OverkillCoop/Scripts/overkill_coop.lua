@@ -444,6 +444,29 @@ state.HUD_JOBS = { playerBars = true, hudShield = true, p2Marker = true, p2Targe
         f:close()
     end
 end)()
+-- Crash crumb: before every job (and every delayed task) runs, its name goes into
+-- last_job.txt, and "idle" once all jobs are done. The file stays open and each line is
+-- flushed straight to Windows, so it survives the game going down: after a crash the file
+-- names the job that was running (or "idle" if the crash came from outside our jobs).
+-- CFG.JOB_CRUMBS = false turns it off. Its cost shows as "(crumbs)" in the job cost line.
+state.jobCrumb = function(text)
+    if CFG.JOB_CRUMBS == false then return end
+    local t0 = os.clock()
+    pcall(function()
+        local f = state.crumbFile
+        if not f then
+            f = io.open("ue4ss/Mods/OverkillCoop/last_job.txt", "w")
+            if not f then state.jobCrumb = function() end return end
+            state.crumbFile = f
+        end
+        local line = string.format("%.3f %s", t0, text)
+        if #line < 160 then line = line .. string.rep(" ", 160 - #line) end
+        f:seek("set", 0)
+        f:write(line, "\n")
+        f:flush()
+    end)
+    state.crumbCost = (state.crumbCost or 0) + (os.clock() - t0)
+end
 local function runTickJobs(now)
     if now - (state.lastJobsAt or -1) < 0.004 then return end
     state.lastJobsAt = now
@@ -464,21 +487,11 @@ local function runTickJobs(now)
             if state.crumbUntil and now < state.crumbUntil and j.crumb ~= state.crumbGen then
                 j.crumb = state.crumbGen
                 log("start-up: %s", j.name)
-                -- (also in a little file, written through at once: the log can lose its last
-                -- lines when the game goes down)
-                pcall(function()
-                    local cf = io.open("ue4ss/Mods/OverkillCoop/last_job.txt", "w")
-                    if cf then cf:write(j.name .. "\n"); cf:close() end
-                end)
             end
             j.last = now
             state.curJob = j.name
-            if state.crumbAllUntil and now < state.crumbAllUntil then
-                pcall(function()
-                    local cf = io.open("ue4ss/Mods/OverkillCoop/last_job.txt", "w")
-                    if cf then cf:write(string.format("%.2f %s (game over reload)\n", now, j.name)); cf:close() end
-                end)
-            end
+            state.lastRanJob = j.name
+            state.jobCrumb((state.crumbAllUntil and now < state.crumbAllUntil) and (j.name .. " (game over reload)") or j.name)
             local t0 = os.clock()
             local ok, err = pcall(j.fn)
             state.curJob = nil
@@ -495,6 +508,7 @@ local function runTickJobs(now)
         end
         ::skip::
     end
+    state.jobCrumb("idle (after " .. tostring(state.lastRanJob) .. ")")
     -- once a minute: the jobs that took the most time (for performance work)
     if CFG.JOB_COSTS ~= false and now - (state.costAt or now) >= 60 then
         local span = now - state.costAt
@@ -507,6 +521,8 @@ local function runTickJobs(now)
         for n = 1, math.min(8, #list) do
             parts[#parts + 1] = string.format("%s %.1f", list[n].name, list[n].cost * 1000 / span)
         end
+        if (state.crumbCost or 0) > 0 then parts[#parts + 1] = string.format("(crumbs) %.1f", state.crumbCost * 1000 / span) end
+        state.crumbCost = 0
         if #parts > 0 then log("job cost (ms per second): %s", table.concat(parts, ", ")) end
         -- inside mindPowerFx: each power effect's share
         if state.fxCost and next(state.fxCost) then
@@ -539,14 +555,10 @@ addTickJob("later", 0, function()
     laterQueue = keep
     for _, e in ipairs(due) do
         state.curJob = "later: " .. tostring(e.label)
-        if state.crumbAllUntil and now < state.crumbAllUntil then
-            pcall(function()
-                local cf = io.open("ue4ss/Mods/OverkillCoop/last_job.txt", "w")
-                if cf then cf:write(string.format("%.2f later: %s (game over reload)\n", now, tostring(e.label))); cf:close() end
-            end)
-        end
+        state.jobCrumb("later: " .. tostring(e.label))
         local ok, err = pcall(e.fn)
         state.curJob = "later"
+        state.jobCrumb("later (done: " .. tostring(e.label) .. ")")
         if not ok then log("%s: LUA ERROR: %s", e.label, tostring(err)) end
     end
 end)

@@ -46,6 +46,8 @@ When adding anything for Player 2, add it for 3/4 the same way.
 1. Edit; for coop.lua and wheel.lua stay at <= 200 main-body locals (add `state.*` fields, IIFEs
    `;(function() ... end)()`, or code inside functions — never new main-body locals).
 2. `texluac -p <file>`, `python3 tools/check_lua_blocks.py <file>` (empty = pass), `check_lua_locals.py`.
+   On the user's Windows PC there is no texluac and Python is `python`: use
+   `python tools/check_lua_syntax.py <file>` (Lua 5.4 compile check via `pip install --user lupa`; empty = pass).
 3. `sh tools/bump_build.sh`; deploy to `K:\SteamLibrary\steamapps\common\Destroy All Humans!\DH\Binaries\Win64\ue4ss\Mods\OverkillCoop\`.
 4. Commit as "Third Eye Decalcified Co-op" <thirdeye-coop@users.noreply.github.com>, push.
 5. Add a row to the change review sheet (build, title, plain description, user verdict column).
