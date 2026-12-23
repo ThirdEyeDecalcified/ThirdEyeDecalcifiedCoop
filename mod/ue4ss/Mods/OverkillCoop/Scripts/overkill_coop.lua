@@ -12149,7 +12149,7 @@ log("Keys: Ctrl+Y add Player 2 | Ctrl+I remove Player 2 | Ctrl+T bring P2 to P1 
         { "Pad 2 Select + D-pad left/right: Player 2 skin       Keyboard skins: Delete = P2, End = P3, Insert = P4" },
         { "Partner down: stand next to them for 3 s to revive (they get up on their own after 45 s)" },
         { "TRAINER MENU", true },
-        { "Pad 1 Select + R3 (or F1): open / close" },
+        { "Pad 1 Select + R3 or Ctrl+Shift+M: open / close (pick another pad pair or key on the Welcome page)" },
         { "D-pad up/down: pick   left/right: change   A: apply   Y: back to default   X: save / forget   B: close   LB/RB: page" },
         { "Saved rows are green and come back every time you play (per map for time, lighting and pad)" },
         { "PK", true },
@@ -12845,6 +12845,61 @@ log("Keys: Ctrl+Y add Player 2 | Ctrl+I remove Player 2 | Ctrl+T bring P2 to P1 
     end
     RegisterKeyBind(Key.M, { ModifierKey.CONTROL, ModifierKey.SHIFT }, function() state.trainerToggle() end)
 
+    -- The shortcut that opens the trainer can be chosen (Welcome page): two of Player 1's pad
+    -- buttons, and/or one keyboard key. Ctrl+Shift+M always works too, so a bad pick can't lock
+    -- anyone out. Kept in trainer_keys.txt, so it holds from launch to launch.
+    local PAD_OPEN = {
+        { "Select + R3 (default)", { "Gamepad_Special_Left", "Gamepad_RightThumbstick" } },
+        { "L3 + R3 (careful: L3 / R3 also pull / push while PK holds something)", { "Gamepad_LeftThumbstick", "Gamepad_RightThumbstick" } },
+        { "Select + Y", { "Gamepad_Special_Left", "Gamepad_FaceButton_Top" } },
+        { "Select + RB (careful: RB is PK, it turns on too)", { "Gamepad_Special_Left", "Gamepad_RightShoulder" } },
+        { "Off: keyboard only", nil },
+    }
+    local KEY_OPEN = {
+        { "Ctrl+Shift+M only (default)", nil },
+        { "F1 (Ctrl+F1 is the aim report)", "F1" },
+        { "Home", "Home" },
+        { "~ (the key under Esc)", "Tilde" },
+        { "\\ (backslash)", "Backslash" },
+    }
+    local KEYS_FILE = "ue4ss/Mods/OverkillCoop/trainer_keys.txt"
+    local function saveOpenKeys()
+        local f = io.open(KEYS_FILE, "w")
+        if f then f:write("pad=", state.trainerPadPick or PAD_OPEN[1][1], "\n", "key=", state.trainerKeyPick or KEY_OPEN[1][1], "\n"); f:close() end
+    end
+    local function usePad(label)
+        for _, e in ipairs(PAD_OPEN) do
+            if e[1] == label then state.trainerPadPick = label; CFG.TRAINER_PAD_COMBO = e[2] or false; return true end
+        end
+        return false
+    end
+    local function useKey(label)
+        for _, e in ipairs(KEY_OPEN) do
+            if e[1] == label then state.trainerKeyPick = label; state.trainerOpenKey = e[2]; return true end
+        end
+        return false
+    end
+    pcall(function()
+        local f = io.open(KEYS_FILE, "r")
+        if not f then return end
+        for line in f:lines() do
+            local k, v = line:match("^(%a+)=(.-)%s*$")
+            if k == "pad" then usePad(v) elseif k == "key" then useKey(v) end
+        end
+        f:close()
+        log("Trainer opens with: pad %s, keyboard %s (and Ctrl+Shift+M)", state.trainerPadPick or PAD_OPEN[1][1], state.trainerKeyPick or KEY_OPEN[1][1])
+    end)
+    local function labels(l) local r = {} for _, e in ipairs(l) do r[#r + 1] = e[1] end return r end
+    state.trainerExtras = state.trainerExtras or {}
+    state.trainerExtras[#state.trainerExtras + 1] = { key = "x_openpad", page = 1,
+        label = "Open the trainer with (Player 1's pad)", options = labels(PAD_OPEN),
+        get = function() return state.trainerPadPick or PAD_OPEN[1][1] end,
+        set = function(v) if usePad(v) then saveOpenKeys(); log("Trainer: opens with pad %s", v) end end }
+    state.trainerExtras[#state.trainerExtras + 1] = { key = "x_openkey", page = 1,
+        label = "Open the trainer with (keyboard; Ctrl+Shift+M always works)", options = labels(KEY_OPEN),
+        get = function() return state.trainerKeyPick or KEY_OPEN[1][1] end,
+        set = function(v) if useKey(v) then saveOpenKeys(); log("Trainer: opens with key %s", v) end end }
+
     -- Player 1's controller: Select + R3 together opens/closes; D-pad + A drives it.
     local held = {}
     -- rows where "default" makes no sense (actions, not settings)
@@ -12908,7 +12963,9 @@ log("Keys: Ctrl+Y add Player 2 | Ctrl+I remove Player 2 | Ctrl+T bring P2 to P1 
         local pc = player1Controller()
         if not valid(pc) then return end
         local combo = CFG.TRAINER_PAD_COMBO
-        local both = kbDown(pc, combo[1]) and kbDown(pc, combo[2])
+        local both = (combo and kbDown(pc, combo[1]) and kbDown(pc, combo[2])) or false
+        -- (the keyboard key picked on the Welcome page, if any)
+        if not both and state.trainerOpenKey and not menu then both = padDown(pc, state.trainerOpenKey) == true end
         if both and not held.combo then
             held.combo = true
             -- (what's held right now is noted only as it opens - it used to be read every frame
