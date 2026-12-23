@@ -450,22 +450,23 @@ end)()
 -- flushed straight to Windows, so it survives the game going down: after a crash the file
 -- names the job that was running (or "idle" if the crash came from outside our jobs).
 -- CFG.JOB_CRUMBS = false turns it off. Its cost shows as "(crumbs)" in the job cost line.
+-- (build 317: lighter - it was the dearest thing in the mod, ~47 ms a second. The file is
+-- unbuffered now, so each crumb is one seek and one write with no separate flush, and no
+-- closure, format or padding string is made per call; a fixed run of spaces overwrites the
+-- longer line before)
+state.CRUMB_PAD = string.rep(" ", 96) .. "\n"
 state.jobCrumb = function(text)
     if CFG.JOB_CRUMBS == false then return end
     local t0 = os.clock()
-    pcall(function()
-        local f = state.crumbFile
-        if not f then
-            f = io.open("ue4ss/Mods/OverkillCoop/last_job.txt", "w")
-            if not f then state.jobCrumb = function() end return end
-            state.crumbFile = f
-        end
-        local line = string.format("%.3f %s", t0, text)
-        if #line < 160 then line = line .. string.rep(" ", 160 - #line) end
-        f:seek("set", 0)
-        f:write(line, "\n")
-        f:flush()
-    end)
+    local f = state.crumbFile
+    if not f then
+        f = io.open("ue4ss/Mods/OverkillCoop/last_job.txt", "w")
+        if not f then state.jobCrumb = function() end return end
+        pcall(function() f:setvbuf("no") end)
+        state.crumbFile = f
+    end
+    f:seek("set", 0)
+    f:write(t0, " ", text, state.CRUMB_PAD)
     state.crumbCost = (state.crumbCost or 0) + (os.clock() - t0)
 end
 local function runTickJobs(now)

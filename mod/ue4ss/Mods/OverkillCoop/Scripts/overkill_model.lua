@@ -28,8 +28,15 @@ local TEMPLATE = "TE_ShapeTemplate"
 local made, shape, turn = nil, nil, 0
 
 -- the saucer's own metal, from its body (the saucer's mesh asset)
+local asked = false
 local function metal()
     local m, n = nil, nil
+    -- (on foot the saucer isn't in memory: asked for once, it's loaded at the next visit to the
+    -- main menu and kept, so the metal is there from then on)
+    if not asked and not valid(StaticFindObject("/Game/Meshes/Vehicles/UFO.UFO")) then
+        asked = true
+        if type(LoadAsset) == "function" then pcall(LoadAsset, "/Game/Meshes/Vehicles/UFO.UFO") end
+    end
     pcall(function()
         local sm = StaticFindObject("/Game/Meshes/Vehicles/UFO.UFO")
         if valid(sm) then
