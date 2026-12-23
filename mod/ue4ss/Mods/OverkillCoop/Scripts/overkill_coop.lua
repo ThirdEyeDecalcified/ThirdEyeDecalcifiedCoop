@@ -4991,7 +4991,18 @@ state.snapshot = function(why)
                         pcall(function() po = e.im:GetRenderOpacity() end)
                         pcall(function() res = shortName(e.im.Brush.ResourceObject) or "-" end)
                         pcall(function() local t = e.im.RenderTransform.Translation; tx, ty = t.X, t.Y end)
-                        parts[#parts + 1] = string.format("%s v%d a%.2f (%.0f,%.0f) %s", shortName(e.im) or "?", pv, po, tx, ty, res)
+                        -- (where its middle was last drawn, in whole-screen pixels: a reticle
+                        -- that is there but off its player's screen shows up here)
+                        local at = "at ?"
+                        pcall(function()
+                            local sbl = StaticFindObject("/Script/UMG.Default__SlateBlueprintLibrary")
+                            local geo = e.im:GetCachedGeometry()
+                            local size = sbl:GetLocalSize(geo)
+                            local pix, vp = {}, {}
+                            sbl:LocalToViewport(getWorld(), geo, { X = size.X / 2, Y = size.Y / 2 }, pix, vp)
+                            at = string.format("at %.0f,%.0f size %.0fx%.0f", pix.X, pix.Y, size.X, size.Y)
+                        end)
+                        parts[#parts + 1] = string.format("%s v%d a%.2f (%.0f,%.0f) %s %s", shortName(e.im) or "?", pv, po, tx, ty, res, at)
                     end
                 end
                 log("  crosshair parts %s: owner %s, visibility %s, opacity %.2f, on screen %s | %s", n, valid(own) and shortName(own) or "-",

@@ -182,9 +182,14 @@ if origSnap then
                 local pc = pcs[i]
                 if OK.valid(pc) then
                     local pawn = OK.getPawn(pc)
-                    local tc = OK.subObj(pawn, "TargetComponent") or OK.subObj(pawn, "m_pTargetComponent") or OK.subObj(pawn, "m_pTargetSystemComponent")
+                    local tc = OK.subObj(pawn, "m_pTargetComponent") or OK.subObj(pawn, "TargetComponent") or OK.subObj(pawn, "m_pTargetSystemComponent")
                     local cx, cy, off, vx, vy, tgt = "?", "?", "?", "?", "?", "-"
                     pcall(function() local v = tc.m_vCrosshairScreenLocation; cx, cy = string.format("%.0f", v.X), string.format("%.0f", v.Y) end)
+                    -- (that read gave ?: the HUD's own copy of the spot, which the reticles are drawn at)
+                    if cx == "?" and OK.readXY then pcall(function()
+                        local x, y = OK.readXY(OK.subObj(pc, "m_pGameplayToHud").m_vCrosshairScreenLocation)
+                        if type(x) == "number" then cx, cy = string.format("%.0f", x), string.format("%.0f", y) end
+                    end) end
                     pcall(function() off = string.format("%.3f", tc.m_fCrosshairOffsetY) end)
                     pcall(function() local a, b = pc:GetViewportSize(); vx, vy = tostring(a), tostring(b) end)
                     pcall(function() tgt = OK.shortName(tc.m_pCurrentTarget) or "-" end)

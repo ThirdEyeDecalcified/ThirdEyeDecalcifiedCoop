@@ -269,6 +269,126 @@ OK.addTickJob("partyLockMarker", 1.0, function()
     end
 end)
 
+-- Crosshair middle (the game's three-star crosshair) for Players 2-4 with three or four in.
+-- With three players, Player 3's middle went missing on the bottom-right screen (the hexagon
+-- around it was in place); with four, everyone's was fine. Twice a second each player's middle
+-- is found where it was last drawn: if it is outside that player's own part of the screen, it is
+-- slid to where it belongs there (the middle across, the game's crosshair height down - the same
+-- spot the controller DLL aims them at). One drawn inside its own view is never touched.
+-- CFG.PARTY_STAR_FIX = false: off.
+;(function()
+    local S = { imgs = {}, imgsAt = -10, moved = {}, logged = {} }
+    OK.onWorldChange(function() S.imgs, S.imgsAt, S.moved, S.logged = {}, -10, {}, {} end)
+    local function centreOf(im)
+        local out = nil
+        pcall(function()
+            local sbl = StaticFindObject("/Script/UMG.Default__SlateBlueprintLibrary")
+            local geo = im:GetCachedGeometry()
+            local size = sbl:GetLocalSize(geo)
+            if not (size and size.X > 0) then return end
+            local pix, vp = {}, {}
+            sbl:LocalToViewport(OK.getWorld(), geo, { X = size.X / 2, Y = size.Y / 2 }, pix, vp)
+            if type(pix.X) == "number" then out = { X = pix.X, Y = pix.Y } end
+        end)
+        return out
+    end
+    -- each player's own part of the screen, as the engine lays it out (Player 1 across the top
+    -- with three; quarters with four) - the same as the controller DLL's
+    local function viewOf(slot, n, w, h)
+        if n == 3 then
+            if slot == 1 then return 0, 0, w, h / 2 end
+            return (slot == 3) and w / 2 or 0, h / 2, w / 2, h / 2
+        end
+        return (slot == 2 or slot == 4) and w / 2 or 0, slot >= 3 and h / 2 or 0, w / 2, h / 2
+    end
+    OK.addTickJob("partyStarFix", 0.5, function()
+        local n = 1 + (valid(state.p2) and 1 or 0) + (valid(state.extraPlayers[3]) and 1 or 0) + (valid(state.extraPlayers[4]) and 1 or 0)
+        if CFG.PARTY_STAR_FIX == false or n < 3 then
+            -- (back to one or two players: the game's own place again)
+            for k, e in pairs(S.moved) do
+                if valid(e.w) then pcall(function() e.w:SetRenderTranslation({ X = e.baseX, Y = e.baseY }) end) end
+                S.moved[k] = nil
+            end
+            return
+        end
+        local now = os.clock()
+        if now - S.imgsAt > 2 then
+            -- (the middles' pictures, looked up every 2 s: looking every time cost a lot)
+            S.imgsAt = now
+            local l = {}
+            for _, im in ipairs(FindAllOf("Image") or {}) do
+                local okF, full = pcall(function() return im:GetFullName() end)
+                full = okF and tostring(full) or ""
+                if not full:find("Default__", 1, true) and full:find("BPW_UI_3StarCrosshair_C_", 1, true) then l[#l + 1] = im end
+            end
+            S.imgs = l
+        end
+        local lib = StaticFindObject("/Script/UMG.Default__WidgetLayoutLibrary")
+        local w, h, scale = nil, nil, 1
+        pcall(function() local v = lib:GetViewportSize(OK.getWorld()); w, h = v.X, v.Y end)
+        pcall(function() local v = lib:GetViewportScale(OK.getWorld()); if type(v) == "number" and v > 0 then scale = v end end)
+        if type(w) ~= "number" or w <= 0 then return end
+        -- each middle widget's owner, and where its shown pictures are on the screen
+        local byOwner = {}
+        for _, im in ipairs(S.imgs) do
+            local shown = false
+            pcall(function() shown = im:IsVisible() and im:GetRenderOpacity() > 0.01 end)
+            if valid(im) and shown then
+                local wd = nil
+                pcall(function() wd = im:GetOuter(); while valid(wd) and not OK.shortName(wd):find("3StarCrosshair", 1, true) do wd = wd:GetOuter() end end)
+                local own = nil
+                pcall(function() own = OK.keyOf(wd:GetOwningPlayer()) end)
+                local c = own and centreOf(im)
+                if c then
+                    local o = byOwner[own] or { pts = {} }
+                    byOwner[own] = o
+                    o.w = o.w or wd
+                    o.pts[#o.pts + 1] = c
+                end
+            end
+        end
+        for slot = 2, 4 do
+            local pc = slot == 2 and state.p2 or state.extraPlayers[slot]
+            local o = valid(pc) and byOwner[OK.keyOf(pc)]
+            if o and o.w and #o.pts > 0 then
+                local sx, sy = 0, 0
+                for _, c in ipairs(o.pts) do sx, sy = sx + c.X, sy + c.Y end
+                sx, sy = sx / #o.pts, sy / #o.pts
+                local ox, oy, vw, vh = viewOf(slot, n, w, h)
+                local inside = sx >= ox and sx <= ox + vw and sy >= oy and sy <= oy + vh
+                local e = S.moved[OK.keyOf(o.w)]
+                if not inside or e then
+                    local off = -0.3
+                    pcall(function() local v = OK.subObj(getPawn(pc), "m_pTargetComponent").m_fCrosshairOffsetY; if type(v) == "number" and v > -1 and v < 1 then off = v end end)
+                    local tx, ty = ox + vw / 2, oy + (off + 1) * vh / 2
+                    local dx, dy = tx - sx, ty - sy
+                    -- (once moved, kept on that spot: only a big change is followed)
+                    -- (and never twice on the same reading: where it was drawn is only known again
+                    -- once it has been drawn after the last move)
+                    local fresh = not (e and e.sx and math.abs(e.sx - sx) < 0.5 and math.abs(e.sy - sy) < 0.5)
+                    if fresh and (not inside or dx * dx + dy * dy > 30 * 30) then
+                        if not e then
+                            local bx, by = 0, 0
+                            pcall(function() local t = o.w.RenderTransform.Translation; bx, by = t.X, t.Y end)
+                            e = { w = o.w, baseX = bx, baseY = by, x = bx, y = by }
+                            S.moved[OK.keyOf(o.w)] = e
+                        end
+                        e.x, e.y = e.x + dx / scale, e.y + dy / scale
+                        e.sx, e.sy = sx, sy
+                        pcall(function() o.w:SetRenderTranslation({ X = e.x, Y = e.y }) end)
+                        local tag = slot .. ":" .. n .. ":" .. math.floor(dx / 100) .. ":" .. math.floor(dy / 100)
+                        if not S.logged[tag] then
+                            S.logged[tag] = true
+                            log("Crosshair middle P%d (%d players): was drawn at %.0f,%.0f, %s their view -> moved to %.0f,%.0f",
+                                slot, n, sx, sy, inside and "inside" or "OUTSIDE", tx, ty)
+                        end
+                    end
+                end
+            end
+        end
+    end)
+end)()
+
 -- Start on pad 3 / 4 (from the DLL): join, or hold it 2 s to drop out, like Player 2
 OK.addTickJob("partyPadStart", 0.25, function()
     local f = io.open("padrouter_party_request.txt", "r")
