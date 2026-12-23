@@ -4,9 +4,10 @@
     from Player 1 the streets are empty. Each person on the crowd manager's list
     (TrafficCrowdManager.m_apAgents) carries the distance the game last measured for them
     (m_pAttachedEntity.m_fLastViewDistance). This compares that number with the real distance
-    to Player 1 and to the nearest other player, for people near Players 2-4.
-    If people standing beside Player 2 carry Player 1's distance, the crowd is worked out
-    from Player 1 alone.
+    to every player. Build 316: for EVERY player (Player 1 too), how many people are within
+    60 m, how many have a body / are asleep / have none, and whose distance they carry; and
+    which player the game treats as "primary" (Keaton: the crowd seems to follow the newest
+    player and leave Player 1's streets when Player 1 is no longer primary).
 
     Only with 2+ players, once every CROWD_LOG_EVERY seconds (default 30), reading the list in
     small chunks (40 people a step) so no single frame pays for it. One "crowd:" line per pass.
@@ -38,10 +39,31 @@ end
 local function dist(a, x, y, z) local dx, dy, dz = a.x - x, a.y - y, a.z - z; return math.sqrt(dx * dx + dy * dy + dz * dz) end
 
 local function finish(p)
-    local r = p.r
-    log("crowd: %d people on the list; %d near Players 2-4 and over 150 m from Player 1: game distance matches Player 1 for %d, the nearer player for %d, neither for %d (no distance: %d). Hibernated near others: %d, near Player 1: %d%s",
-        p.n, r.near, r.p1, r.mine, r.neither, r.none, r.hibOther, r.hibP1,
-        #r.samples > 0 and (". e.g. " .. table.concat(r.samples, "; ")) or "")
+    local parts = {}
+    for _, q in ipairs(p.pl) do
+        local c = p.per[q.i]
+        local match = {}
+        for j, n in pairs(c.from) do match[#match + 1] = string.format("P%d %d", j, n) end
+        table.sort(match)
+        parts[#parts + 1] = string.format("P%d: %d near (%d with a body, %d asleep, %d no body), distance from [%s], unclear %d",
+            q.i, c.near, c.body, c.hib, c.none, table.concat(match, ", "), c.unclear)
+    end
+    log("crowd: %d on the list, primary player P%s. Within 60 m of each: %s%s", p.n, tostring(p.primary or "?"),
+        table.concat(parts, " | "), #p.samples > 0 and (". e.g. " .. table.concat(p.samples, "; ")) or "")
+end
+
+local function primaryOf(pl)
+    local who = nil
+    pcall(function()
+        local pp = FindFirstOf("GameStateBase").m_pLastKnownPrimaryPlayerPawn
+        if not valid(pp) then return end
+        local k = OK.keyOf(pp)
+        for i, pc in ipairs(state.allPCs()) do
+            local pw = valid(pc) and OK.getPawn(pc) or nil
+            if valid(pw) and OK.keyOf(pw) == k then who = i end
+        end
+    end)
+    return who
 end
 
 OK.addTickJob("crowdViewLog", 0.1, function()
@@ -57,8 +79,9 @@ OK.addTickJob("crowdViewLog", 0.1, function()
         if not (okT and valid(tm)) then return end
         local okN, n = pcall(function() return tm.m_apAgents:GetArrayNum() end)
         if not (okN and n and n > 0) then return end
-        pass = { tm = tm, n = n, at = 1, pl = pl,
-            r = { near = 0, p1 = 0, mine = 0, neither = 0, none = 0, hibOther = 0, hibP1 = 0, samples = {} } }
+        local per = {}
+        for _, q in ipairs(pl) do per[q.i] = { near = 0, body = 0, hib = 0, none = 0, from = {}, unclear = 0 } end
+        pass = { tm = tm, n = n, at = 1, pl = pl, per = per, samples = {}, primary = primaryOf(pl) }
         return
     end
     local p = pass
@@ -66,44 +89,44 @@ OK.addTickJob("crowdViewLog", 0.1, function()
     local okN, n = pcall(function() return p.tm.m_apAgents:GetArrayNum() end)
     if not okN or not n then pass = nil return end
     local last = math.min(n, p.at + CHUNK - 1)
-    local r, pl = p.r, p.pl
+    local pl = p.pl
     for k = p.at, last do
         pcall(function()
             local ag = p.tm.m_apAgents[k]
             if not valid(ag) or ag.m_bBeingDestroyed == true then return end
             local l = ag.m_vAgentLocation
             local x, y, z = l.X, l.Y, l.Z
-            local d1 = dist(pl[1], x, y, z)
-            local dO, who = nil, nil
-            for j = 2, #pl do
-                local d = dist(pl[j], x, y, z)
-                if not dO or d < dO then dO, who = d, pl[j].i end
+            local d = {}
+            local nearest, nd = nil, nil
+            for _, q in ipairs(pl) do
+                d[q.i] = dist(q, x, y, z)
+                if not nd or d[q.i] < nd then nearest, nd = q.i, d[q.i] end
             end
+            if nd >= NEAR then return end
+            local c = p.per[nearest]
+            c.near = c.near + 1
             local ent = ag.m_pAttachedEntity
-            local hib = false
+            local body, hib = false, false
             if valid(ent) then
-                local okH, h = pcall(function() return ent.m_pHibernatedActor end)
-                hib = okH and valid(h) or false
+                pcall(function() body = valid(ent.m_pAttachedActor) end)
+                pcall(function() hib = valid(ent.m_pHibernatedActor) end)
             end
-            if dO and dO < NEAR and d1 > FAR_FROM_P1 then
-                r.near = r.near + 1
-                if hib then r.hibOther = r.hibOther + 1 end
-                local okV, v = false, nil
-                if valid(ent) then okV, v = pcall(function() return ent.m_fLastViewDistance end) end
-                if not (okV and type(v) == "number" and v > 0) then
-                    r.none = r.none + 1
-                else
-                    local e1, eO = math.abs(v - d1), math.abs(v - dO)
-                    local tol = math.max(1000, v * 0.1)
-                    if e1 < eO and e1 < tol then r.p1 = r.p1 + 1
-                    elseif eO <= e1 and eO < tol then r.mine = r.mine + 1
-                    else r.neither = r.neither + 1 end
-                    if #r.samples < 4 then
-                        r.samples[#r.samples + 1] = string.format("game %.0f m, to P1 %.0f m, to P%d %.0f m", v / 100, d1 / 100, who, dO / 100)
-                    end
+            if body then c.body = c.body + 1 elseif hib then c.hib = c.hib + 1 else c.none = c.none + 1 end
+            -- whose distance the game measured this person by: the player it matches best
+            local okV, v = false, nil
+            if valid(ent) then okV, v = pcall(function() return ent.m_fLastViewDistance end) end
+            if okV and type(v) == "number" and v > 0 then
+                local best, be = nil, nil
+                for i, di in pairs(d) do
+                    local e = math.abs(v - di)
+                    if not be or e < be then best, be = i, e end
                 end
-            elseif d1 < NEAR and hib then
-                r.hibP1 = r.hibP1 + 1
+                if be < math.max(1000, v * 0.1) then c.from[best] = (c.from[best] or 0) + 1 else c.unclear = c.unclear + 1 end
+                if #p.samples < 4 and nearest ~= 1 then
+                    p.samples[#p.samples + 1] = string.format("by P%d: game %.0f m, to P1 %.0f m, to P%d %.0f m", nearest, v / 100, d[1] / 100, nearest, nd / 100)
+                end
+            else
+                c.unclear = c.unclear + 1
             end
         end)
     end
