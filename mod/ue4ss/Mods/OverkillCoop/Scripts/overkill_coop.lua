@@ -12040,11 +12040,11 @@ log("Keys: Ctrl+Y add Player 2 | Ctrl+I remove Player 2 | Ctrl+T bring P2 to P1 
     end
 
     local PAGES = { "Welcome", "Controls", "Display & camera", "World", "Spawn", "Active", "Known issues", "Projectiles", "Upgrades",
-        "Combat & Powers", "Fun", "Co-op", "Skins", "Menu look", "Test run", "Music" }
+        "Combat & Powers", "Fun", "Co-op", "Skins", "Menu look", "Test run", "Music", "Dev cheats" }
     -- the order the tabs are shown and stepped through (page numbers stay as they are)
     -- (build 222: the Players page's game rows went to Combat & Powers, its HUD and free-camera
     -- rows plus Menu look's became Display & camera; page 14 is left empty and out of the tabs)
-    local TAB_ORDER = { 1, 15, 6, 10, 13, 4, 11, 5, 16, 12, 8, 9, 3, 2, 7 }   -- (Test run: copies of this round's test rows, second)   -- (Spawn & travel's rows went to World and Fun; Menu look last)
+    local TAB_ORDER = { 1, 15, 6, 10, 13, 4, 11, 5, 16, 12, 8, 9, 3, 17, 2, 7 }   -- (17: the game's developer cheats, untested)   -- (Test run: copies of this round's test rows, second)   -- (Spawn & travel's rows went to World and Fun; Menu look last)
     local function tabStep(page, dir)
         local at = 1
         for k, pg in ipairs(TAB_ORDER) do if pg == page then at = k end end
@@ -12298,7 +12298,7 @@ log("Keys: Ctrl+Y add Player 2 | Ctrl+I remove Player 2 | Ctrl+T bring P2 to P1 
             if padMode then pcall(function() local sl = tabs:AddChildToHorizontalBox(chip("OK_TabLB", "LB")); sl:SetVerticalAlignment(2) end) end
             for _, pi in ipairs(TAB_ORDER) do
                 local TAB_SHORT = { ["Spawn & travel"] = "Travel", ["Known issues"] = "Issues", ["Projectiles"] = "Shots", ["Combat & Powers"] = "Combat",
-                    ["Welcome"] = "Home", ["Controls"] = "Keys", ["Upgrades"] = "Upgr", ["Test run"] = "Test", ["Menu look"] = "Look", ["Display & camera"] = "Display" }
+                    ["Welcome"] = "Home", ["Controls"] = "Keys", ["Upgrades"] = "Upgr", ["Test run"] = "Test", ["Dev cheats"] = "Dev", ["Menu look"] = "Look", ["Display & camera"] = "Display" }
                 local pn = TAB_SHORT[PAGES[pi]] or PAGES[pi]
                 local t
                 if pi == page then
