@@ -475,6 +475,7 @@ local function runTickJobs(now)
     -- the new map is there) only the map-change watcher runs: the rest touched things that
     -- were being torn down (crashes going to the mothership right after loading in)
     local quiet = state.mapQuietUntil and (state.mapQuietUntil == math.huge or now < state.mapQuietUntil)
+    state.jobsRanThisPass = false
     for _, j in ipairs(tickJobs) do
         if quiet and not state.QUIET_OK[j.name] then goto skip end
         if state.SKIP_JOBS[j.name] then goto skip end
@@ -491,6 +492,7 @@ local function runTickJobs(now)
             j.last = now
             state.curJob = j.name
             state.lastRanJob = j.name
+            state.jobsRanThisPass = true
             state.jobCrumb((state.crumbAllUntil and now < state.crumbAllUntil) and (j.name .. " (game over reload)") or j.name)
             local t0 = os.clock()
             local ok, err = pcall(j.fn)
@@ -508,7 +510,8 @@ local function runTickJobs(now)
         end
         ::skip::
     end
-    state.jobCrumb("idle (after " .. tostring(state.lastRanJob) .. ")")
+    -- ("idle" only after a pass that ran something: the file already says idle otherwise)
+    if state.jobsRanThisPass then state.jobCrumb("idle (after " .. tostring(state.lastRanJob) .. ")") end
     -- once a minute: the jobs that took the most time (for performance work)
     if CFG.JOB_COSTS ~= false and now - (state.costAt or now) >= 60 then
         local span = now - state.costAt

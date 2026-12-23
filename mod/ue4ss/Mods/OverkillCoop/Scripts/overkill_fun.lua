@@ -1986,7 +1986,11 @@ end)()
                 end
             end)
         end
-        return comps[OK.keyOf(n)]
+        -- (the list is up to 2 s old: a part whose person was removed since is not handed out,
+        -- calling into it took the game down - build 305's crash, last job wakeNear)
+        local c = comps[OK.keyOf(n)]
+        if c and valid(c) then return c end
+        return nil
     end
     OK.addTickJob("wakeNear", 1.5, function()
         if W.mode ~= "On" then
@@ -2037,12 +2041,15 @@ end)()
                 end
             end
         end
-        -- let go of the ones no player is near any more
+        -- let go of the ones no player is near any more (or whose person is gone: a kept part
+        -- is checked before anything is asked of it, it may have been removed with its person)
         local far2 = R2 * 1.7
         for k, c in pairs(locked) do
-            local o = nil
-            pcall(function() o = c:GetOwner() end)
-            local l = valid(o) and locOf(o)
+            local o, l = nil, nil
+            if valid(c) then
+                pcall(function() o = c:GetOwner() end)
+                l = valid(o) and locOf(o)
+            end
             if not (l and nearAny(l, far2)) then
                 if valid(c) then pcall(function() c:SetLODEnabled(true) end) end
                 locked[k] = nil
