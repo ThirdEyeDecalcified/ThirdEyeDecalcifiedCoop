@@ -9255,34 +9255,32 @@ end)
     end)
     onWorldChange(function() state.bankFilled = false; reported = false end)
 
-    -- Quick loading (test, Trainer > Test run, off unless switched on; takes effect next launch):
+    -- Quick loading (Trainer > Test run, on by default from build 314; takes effect next launch):
     -- the warm-up makes only the bosses, the power suit and what Matrix mode asks for, not
     -- every person and animal kind seen so far (about 10 of the loading screen's 26 s on Dec 21).
     -- The price: the first time a kind that wasn't warmed is made on a map, it may stutter
     -- while its body loads (that's why every kind was warmed). Stored in quick_loading.txt.
+    -- (build 314: ON by default. On Dec 23 the game went down in the menu while making the
+    -- ordinary people in one batch of 8 - inside the game's own scripts - and that part was
+    -- the slow part too. full_loading.txt, or Off in the trainer, brings the full warm-up back)
+    local FULL = "ue4ss/Mods/OverkillCoop/full_loading.txt"
+    pcall(os.remove, "ue4ss/Mods/OverkillCoop/quick_loading.txt")   -- (the old off-by-default switch)
+    local function fullOn() local f = io.open(FULL, "r"); if f then f:close() return true end return false end
     state.quickLoading = function()
-        if state.quickLoadingOn == nil then
-            local f = io.open("ue4ss/Mods/OverkillCoop/quick_loading.txt", "r")
-            state.quickLoadingOn = f ~= nil
-            if f then f:close() end
-        end
+        if state.quickLoadingOn == nil then state.quickLoadingOn = not fullOn() end
         return state.quickLoadingOn
     end
     state.trainerExtras = state.trainerExtras or {}
     state.trainerExtras[#state.trainerExtras + 1] = { key = "x_quickload", page = 15,
-        label = "TEST  Quick loading screen, from the next launch: warm up only the bosses and power suit, not every person and animal",
-        options = { "Off", "On" },
-        get = function()
-            local f = io.open("ue4ss/Mods/OverkillCoop/quick_loading.txt", "r")
-            if f then f:close() return "On" end
-            return "Off"
-        end,
+        label = "Quick loading screen (from the next launch): warm up only the bosses and power suit, not every person and animal",
+        options = { "On", "Off" },
+        get = function() return fullOn() and "Off" or "On" end,
         set = function(v)
-            if v == "On" then
-                local f = io.open("ue4ss/Mods/OverkillCoop/quick_loading.txt", "w")
-                if f then f:write("quick loading: on (delete this file or switch it off in the trainer)\n"); f:close() end
+            if v == "Off" then
+                local f = io.open(FULL, "w")
+                if f then f:write("full warm-up: on (delete this file or switch quick loading on in the trainer)\n"); f:close() end
             else
-                pcall(os.remove, "ue4ss/Mods/OverkillCoop/quick_loading.txt")
+                pcall(os.remove, FULL)
             end
             log("Trainer: quick loading screen %s (from the next launch)", v)
         end }
@@ -9380,7 +9378,22 @@ end)
     end
     -- in batches (the bosses and the power suit first, on their own), each given a few seconds
     -- to set itself up before what it uses is kept: all at once was one long freeze
+    local function loadShallow()
+        if state.warmShallow ~= nil then return end
+        state.warmShallow = {}
+        pcall(function()
+            local fh = io.open("overkill_warm_crash.txt", "r")
+            if fh then
+                for line in fh:lines() do
+                    local p = line:gsub("%s+$", "")
+                    if p ~= "" then state.warmShallow[p] = true; log("Warm-up: the game went down last time while looking through %s: it gets the light look now", p:match("%.([^%.]+)$") or p) end
+                end
+                fh:close()
+            end
+        end)
+    end
     local function warmBatch(list, from)
+        loadShallow()
         if from > #list then state.bankWarming = false; state.warmMark(nil); pcall(os.remove, "ue4ss/Mods/OverkillCoop/warm_suspect.txt"); log("Warm-up: all %d kinds ready", #list) return end
         if state.inLiveMap then state.bankWarming = false; log("Warm-up: stopped (a map started) at %d of %d", from - 1, #list) return end
         local heavy = list[from]:find("Boss", 1, true) or list[from]:find("PowerSuit", 1, true) or list[from]:find("Armquist", 1, true)
@@ -9393,25 +9406,20 @@ end)
             if okW and a then made[#made + 1] = { a = a, path = list[k] } end
         end
         state.warmProgress = { done = last, total = #list }
-        later(heavy and (CFG.WARM_SECONDS or 4) or (CFG.WARM_SECONDS_LIGHT or 2.0), "warmKeep", function()
+        -- (a boss that only gets the light look - its body, animation and materials, which are
+        -- there as soon as it's made - doesn't need the 4 s the deep look waits for: build 314)
+        local wait = CFG.WARM_SECONDS_LIGHT or 2.0
+        if heavy then
+            local deep = CFG.WARM_DEEP_ALL == true or not state.warmShallow[list[from]]
+            wait = deep and (CFG.WARM_SECONDS or 4) or (CFG.WARM_SECONDS_SHALLOW or 1.0)
+        end
+        later(wait, "warmKeep", function()
             ExecuteInGameThread(function()
                 -- (crash memory: the deep look through everything a boss links to went down
                 -- inside UE4SS once on Robo-Prez. The kind being looked through is written to a
                 -- file first; if the game goes down there, next start that kind gets only the
                 -- light look - its body, animation and materials)
-                if state.warmShallow == nil then
-                    state.warmShallow = {}
-                    pcall(function()
-                        local fh = io.open("overkill_warm_crash.txt", "r")
-                        if fh then
-                            for line in fh:lines() do
-                                local p = line:gsub("%s+$", "")
-                                if p ~= "" then state.warmShallow[p] = true; log("Warm-up: the game went down last time while looking through %s: it gets the light look now", p:match("%.([^%.]+)$") or p) end
-                            end
-                            fh:close()
-                        end
-                    end)
-                end
+                loadShallow()
                 for _, m in ipairs(made) do
                   log("Warm-up: keeping what %s uses ...", m.path:match("%.([^%.]+)$") or m.path)   -- (the last line if it goes down)
                   state.warmMark(m.path)
