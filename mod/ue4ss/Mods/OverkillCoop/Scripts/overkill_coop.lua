@@ -238,6 +238,7 @@ local CFG = {
     FORCE_HIGH_LOD = true,            -- (on: Ctrl+F3's full detail from the start) after spawning P2, force full mesh detail for all NPCs/cars (Ctrl+F3 re-applies)
     LOD_COMMANDS = { "r.ForceLOD 0", "r.SkeletalMeshLODBias -4", "r.StaticMeshLODDistanceScale 0.2" },
     SKIN_MARK_USER_CHANGED = false,   -- false = preview the skin without recording it as a player choice (safer for saves)
+    CROWD_ADD_P2 = false,             -- try to put Player 2 on the crowd manager's player list: off (build 309) - that list (m_pPlayers) isn't in the game, it never worked ("couldn't be added") and was retried every second
     POP_PREPOP_EVERY = 0,             -- seconds between "fill in the area around P2" calls while apart (0 = off; froze the game at ~90 m apart and caused the flashing cars)
     ALT_PRIMARY_MS = 500,             -- Ctrl+P (experimental): how often the game's "primary player" alternates
 }
@@ -9254,6 +9255,37 @@ end)
     end)
     onWorldChange(function() state.bankFilled = false; reported = false end)
 
+    -- Quick loading (test, Trainer > Test run, off unless switched on; takes effect next launch):
+    -- the warm-up makes only the bosses, the power suit and what Matrix mode asks for, not
+    -- every person and animal kind seen so far (about 10 of the loading screen's 26 s on Dec 21).
+    -- The price: the first time a kind that wasn't warmed is made on a map, it may stutter
+    -- while its body loads (that's why every kind was warmed). Stored in quick_loading.txt.
+    state.quickLoading = function()
+        if state.quickLoadingOn == nil then
+            local f = io.open("ue4ss/Mods/OverkillCoop/quick_loading.txt", "r")
+            state.quickLoadingOn = f ~= nil
+            if f then f:close() end
+        end
+        return state.quickLoadingOn
+    end
+    state.trainerExtras = state.trainerExtras or {}
+    state.trainerExtras[#state.trainerExtras + 1] = { key = "x_quickload", page = 15,
+        label = "TEST  Quick loading screen, from the next launch: warm up only the bosses and power suit, not every person and animal",
+        options = { "Off", "On" },
+        get = function()
+            local f = io.open("ue4ss/Mods/OverkillCoop/quick_loading.txt", "r")
+            if f then f:close() return "On" end
+            return "Off"
+        end,
+        set = function(v)
+            if v == "On" then
+                local f = io.open("ue4ss/Mods/OverkillCoop/quick_loading.txt", "w")
+                if f then f:write("quick loading: on (delete this file or switch it off in the trainer)\n"); f:close() end
+            else
+                pcall(os.remove, "ue4ss/Mods/OverkillCoop/quick_loading.txt")
+            end
+            log("Trainer: quick loading screen %s (from the next launch)", v)
+        end }
     -- the warm-up: make one, wait for it to finish setting itself up, keep every asset it
     -- uses (its meshes, animations, materials, effects, sounds, data, AI, weapons), remove it
     state.warmed = state.warmed or {}
@@ -9274,7 +9306,7 @@ end)
             -- was only loaded, not made once, still pulled the rest of its body off the disk
             -- the first time it was made on a map, and Matrix mode's swap hung the game)
             local heavy = pth and (pth:find("Armquist", 1, true) or pth:find("Armquest", 1, true) or pth:find("_Boss", 1, true) or pth:find("Boss_", 1, true))
-            local any = pth and CFG.WARM_ALL ~= false and (pth:find("/Character/Humanoids/", 1, true) or pth:find("/Character/Animals/", 1, true))
+            local any = pth and CFG.WARM_ALL ~= false and not state.quickLoading() and (pth:find("/Character/Humanoids/", 1, true) or pth:find("/Character/Animals/", 1, true))
             if pth and not have[pth] and ((heavy and pth:find("/Character/Humanoids/", 1, true)) or any) and #WARM < (CFG.WARM_MAX or 90) then
                 have[pth] = true
                 WARM[#WARM + 1] = pth
@@ -9510,7 +9542,7 @@ end)
         local list = {}
         for _, p0 in ipairs(WARM) do if not warmSkip[p0] and (p0:find("Boss", 1, true) or p0:find("PowerSuit", 1, true) or p0:find("Armquist", 1, true)) then list[#list + 1] = p0 end end
         for _, p0 in ipairs(WARM) do if not warmSkip[p0] and not (p0:find("Boss", 1, true) or p0:find("PowerSuit", 1, true) or p0:find("Armquist", 1, true)) then list[#list + 1] = p0 end end
-        log("Warm-up: %d kinds to make once in the menu", #list)
+        log("Warm-up: %d kinds to make once in the menu%s", #list, state.quickLoading() and " (quick loading: bosses and power suit only)" or "")
         warmBatch(list, 1)
     end
 end)()
