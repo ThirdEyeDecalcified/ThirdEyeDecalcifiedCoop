@@ -149,6 +149,39 @@ local function addShape(a, ctx)
     return nil
 end
 
+-- For other parts of the mod (the Spider Legs' 3D look): one shape on its own stand, far below
+-- the map, ready to be placed. d = { pos, nor, tri } as in the model files; mat = a material or
+-- nil (the saucer's). Returns the stand, or nil and why.
+local legCache = nil
+state.modelLeg = function()
+    if legCache == nil then
+        local okL, leg = pcall(dofile, "ue4ss/Mods/OverkillCoop/Scripts/model_spider_leg.lua")
+        legCache = (okL and type(leg) == "table") and leg or false
+    end
+    return legCache or nil
+end
+state.modelPart = function(d, what, mat)
+    local me = OK.getPawn(OK.player1Controller())
+    local cls = StaticFindObject("/Script/Engine.StaticMeshActor")
+    if not (valid(me) and valid(cls)) then return nil, "not in a level" end
+    local xf = { Rotation = { X = 0, Y = 0, Z = 0, W = 1 }, Translation = { X = 0, Y = 0, Z = -100000 }, Scale3D = { X = 1, Y = 1, Z = 1 } }
+    local gs = OK.getStatics()
+    local a = gs:BeginDeferredActorSpawnFromClass(OK.getWorld(), cls, xf, 1, nil)
+    if not valid(a) then return nil, "no stand" end
+    pcall(function() a.StaticMeshComponent:SetMobility(2) end)
+    a = gs:FinishSpawningActor(a, xf)
+    if not valid(a) then return nil, "stand not finished" end
+    pcall(function() a:SetActorEnableCollision(false) end)
+    local c = addShape(a, me)
+    if not c then pcall(function() a:K2_DestroyActor() end); return nil, "no shape part" end
+    local okD, drawn = pcall(draw, c, 0, what, d, { X = 0, Y = 0, Z = 0 }, { X = 0, Y = 0, Z = 0, W = 1 }, mat ~= nil)
+    if not (okD and drawn) then pcall(function() a:K2_DestroyActor() end); return nil, okD and "nothing drawn" or tostring(drawn) end
+    if mat then pcall(function() c:SetMaterial(0, mat) end) end
+    pcall(function() c:SetCollisionEnabled(0) end)
+    pcall(function() c:SetCastShadow(true) end)
+    return a
+end
+
 local function clear()
     turn = turn + 1
     if made and valid(made) then log("model: taking it away"); pcall(function() made:K2_DestroyActor() end) end

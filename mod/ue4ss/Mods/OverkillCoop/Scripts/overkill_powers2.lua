@@ -1379,6 +1379,29 @@ end
 -- four legs: front-left, front-right, back-left, back-right (forward, side); diagonal pairs step together
 local LEGS = { { 0.75, -1 }, { 0.75, 1 }, { -0.75, -1 }, { -0.75, 1 } }
 local PAIR = { 1, 2, 2, 1 }
+-- The legs' look (Trainer > Test run): the plain metal pieces (default), or the new 3D leg
+-- (model_spider_leg.lua, our own design, the same one Reprobed uses), drawn a part at a time
+-- after the legs come out; until a part is drawn, and if drawing fails, the plain pieces stay.
+local LOOKS = { "Plain metal (default)", "New 3D legs (test)" }
+state.spiderLook = state.spiderLook or LOOKS[1]
+state.trainerExtras = state.trainerExtras or {}
+state.trainerExtras[#state.trainerExtras + 1] = { key = "x_spiderlook", page = 15,
+    label = "TEST  Spider Legs look (takes effect the next time they come out)", options = LOOKS,
+    get = function() return state.spiderLook end,
+    set = function(v) state.spiderLook = v; plog("Spider Legs look: %s", v) end }
+-- a rotation whose X runs along x and whose Z faces z (the 3D leg runs along its X from its joint)
+local function turn(x, z)
+    local l = math.max(1e-6, math.sqrt(x.X ^ 2 + x.Y ^ 2 + x.Z ^ 2))
+    x = { X = x.X / l, Y = x.Y / l, Z = x.Z / l }
+    local d = x.X * z.X + x.Y * z.Y + x.Z * z.Z
+    z = { X = z.X - x.X * d, Y = z.Y - x.Y * d, Z = z.Z - x.Z * d }
+    l = math.max(1e-6, math.sqrt(z.X ^ 2 + z.Y ^ 2 + z.Z ^ 2))
+    z = { X = z.X / l, Y = z.Y / l, Z = z.Z / l }
+    local y = { X = z.Y * x.Z - z.Z * x.Y, Y = z.Z * x.X - z.X * x.Z }
+    local yaw = math.atan(x.Y, x.X)
+    local sx, sy = -math.sin(yaw), math.cos(yaw)
+    return { Pitch = math.deg(math.atan(x.Z, math.sqrt(x.X ^ 2 + x.Y ^ 2))), Yaw = math.deg(yaw), Roll = math.deg(math.atan(z.X * sx + z.Y * sy, y.X * sx + y.Y * sy)) }
+end
 local function spiderOff(i)
     local s = spider[i]
     spider[i] = nil
@@ -1436,8 +1459,37 @@ local function spiderOn(i, pawn)
         pcall(function() s.speed = s.cm.MaxWalkSpeed; s.cm.MaxWalkSpeed = s.speed * (CFG.SPIDER_SPEED or 2.0) end)
     end
     spider[i] = s
+    if state.spiderLook == LOOKS[2] then
+        if state.modelPart and state.modelLeg and state.modelLeg() then
+            s.todo, s.mat = {}, mat
+            for k = 1, 4 do s.todo[#s.todo + 1] = { k, "upper" }; s.todo[#s.todo + 1] = { k, "lower" } end
+        else plog("P%d Spider Legs: the 3D leg isn't available, plain legs", i) end
+    end
     plog("P%d Spider Legs on (%d parts, saucer metal %s, walk speed %s)", i, #s.parts, mat and "yes" or "no", tostring(s.speed))
 end
+OK.addTickJob("spiderLook", 0.25, function()
+    for i, s in pairs(spider) do
+        local t = s.todo and table.remove(s.todo, 1)
+        if t then
+            local leg, what = s.legs[t[1]], t[2]
+            local a, why = nil, nil
+            local okM, r1, r2 = pcall(state.modelPart, state.modelLeg()[what], what .. " leg " .. t[1], s.mat)
+            if okM then a, why = r1, r2 else why = tostring(r1) end
+            if valid(a) and valid(s.cap) then
+                pcall(function() a:K2_AttachToComponent(s.cap, FName("None"), 1, 1, 1, false) end)
+                s.parts[#s.parts + 1] = a
+                leg[what .. "M"] = a
+                -- the plain pieces it stands in for go away
+                local old = what == "upper" and { leg.thigh, leg.knee } or { leg.shin, leg.shin2, leg.pad }
+                for _, o in ipairs(old) do if valid(o) then pcall(function() o:SetActorHiddenInGame(true) end) end end
+                if #s.todo == 0 then plog("P%d Spider Legs: 3D legs drawn", i) end
+            else
+                plog("P%d Spider Legs: the 3D leg couldn't be drawn (%s): plain legs", i, tostring(why))
+                s.todo = nil
+            end
+        end
+    end
+end)
 state.spiderToggle = function(i, pawn)
     if spider[i] then spiderOff(i) else spiderOn(i, pawn) end
 end
@@ -1657,6 +1709,16 @@ OK.addTickJob("spiderLegs", CFG.SPIDER_TICK or 0.03, function()   -- (30 times a
                 local nx, ny, nz = ox - ux * dot, oy - uy * dot, oz - uz * dot
                 local nl = math.max(0.001, math.sqrt(nx * nx + ny * ny + nz * nz))
                 local knee = { X = hip.X + ux * a + nx / nl * h, Y = hip.Y + uy * a + ny / nl * h, Z = hip.Z + uz * a + nz / nl * h }
+                -- (the 3D leg: from its joint, along to the next, its outer side to the outside of the
+                -- bend; it's drawn 140 / 230 long, the same as these joints)
+                if valid(leg.upperM) then
+                    local o = { X = nx / nl, Y = ny / nl, Z = nz / nl }
+                    pcall(function() leg.upperM:K2_SetActorLocationAndRotation(hip, turn({ X = knee.X - hip.X, Y = knee.Y - hip.Y, Z = knee.Z - hip.Z }, o), false, {}, true) end)
+                end
+                if valid(leg.lowerM) then
+                    local o = { X = nx / nl, Y = ny / nl, Z = nz / nl }
+                    pcall(function() leg.lowerM:K2_SetActorLocationAndRotation(knee, turn({ X = leg.foot.X - knee.X, Y = leg.foot.Y - knee.Y, Z = leg.foot.Z - knee.Z }, o), false, {}, true) end)
+                end
                 lay(leg.thigh, hip, knee, CFG.SPIDER_THIGH_W or 0.065)
                 local mid = { X = knee.X + (leg.foot.X - knee.X) * 0.45, Y = knee.Y + (leg.foot.Y - knee.Y) * 0.45, Z = knee.Z + (leg.foot.Z - knee.Z) * 0.45 }
                 lay(leg.shin, knee, mid, CFG.SPIDER_SHIN_W or 0.05)
