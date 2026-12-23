@@ -182,12 +182,52 @@ state.modelPart = function(d, what, mat)
     return a
 end
 
+-- the helicopter's rotors (each on its own stand, riding on the body) and its flight
+local rig = { fly = false }
 local function clear()
     turn = turn + 1
+    for _, a in ipairs({ rig.rotor, rig.tail }) do if valid(a) then pcall(function() a:K2_DestroyActor() end) end end
+    rig = { fly = false }
     if made and valid(made) then log("model: taking it away"); pcall(function() made:K2_DestroyActor() end) end
     made, shape = nil, nil
 end
-OK.onWorldChange(function() made, shape = nil, nil; turn = turn + 1 end)
+OK.onWorldChange(function() made, shape = nil, nil; rig = { fly = false }; turn = turn + 1 end)
+
+-- rotors spin (they come up to speed over 3 s); with the flying test it lifts off after 3 s,
+-- climbs 20 m over 6 s, then circles Player 1 30 m out, nose along the way it's going, banked
+OK.addTickJob("heliFly", 0.02, function()
+    if not (made and valid(made)) or not rig.t0 then return end
+    local now = os.clock()
+    local dt = math.min(0.1, now - (rig.last or now))
+    rig.last = now
+    local age = now - rig.t0
+    local rpm = math.min(1, age / 3)
+    if valid(rig.rotor) then pcall(function() rig.rotor:K2_AddActorLocalRotation({ Pitch = 0, Yaw = 1400 * rpm * dt, Roll = 0 }, false, {}, true) end) end
+    if valid(rig.tail) then pcall(function() rig.tail:K2_AddActorLocalRotation({ Pitch = 2600 * rpm * dt, Yaw = 0, Roll = 0 }, false, {}, true) end) end
+    if not rig.fly or age < 3 then return end
+    local me = OK.getPawn(OK.player1Controller())
+    if not valid(me) then return end
+    local okP, P = pcall(function() return me:K2_GetActorLocation() end)
+    if not okP then return end
+    local cur = rig.pos
+    if not cur then local okC, c = pcall(function() return made:K2_GetActorLocation() end); if not okC then return end; cur = { X = c.X, Y = c.Y, Z = c.Z }; rig.ground = c.Z end
+    local up = math.min(1, (age - 3) / 6)
+    local want
+    if up < 1 then
+        want = { X = cur.X, Y = cur.Y, Z = rig.ground + 2000 * (0.5 - 0.5 * math.cos(up * math.pi)) }
+    else
+        rig.ang = rig.ang or math.atan(cur.Y - P.Y, cur.X - P.X)
+        rig.ang = rig.ang + dt * 800 / 3000
+        want = { X = P.X + math.cos(rig.ang) * 3000, Y = P.Y + math.sin(rig.ang) * 3000, Z = P.Z + 2000 }
+    end
+    local k = up < 1 and 1 or math.min(1, dt * 1.5)
+    local nxt = { X = cur.X + (want.X - cur.X) * k, Y = cur.Y + (want.Y - cur.Y) * k, Z = cur.Z + (want.Z - cur.Z) * k }
+    local vx, vy = nxt.X - cur.X, nxt.Y - cur.Y
+    if vx * vx + vy * vy > 1 then rig.yaw = math.deg(math.atan(vy, vx)) end
+    rig.pos = nxt
+    local bank = up < 1 and 0 or 12
+    pcall(function() made:K2_SetActorLocationAndRotation(nxt, { Pitch = up < 1 and 0 or -6, Yaw = rig.yaw or 0, Roll = bank }, false, {}, true) end)
+end)
 
 local function make(v)
     local me = OK.getPawn(OK.player1Controller())
@@ -248,6 +288,37 @@ local function make(v)
             end
             OK.later(0.2, "modelHeli", function() OK.runGame("modelHeli", function() step(i + 1) end) end)
         end
+        -- (build 320: the rotors on stands of their own, so they can turn; the body takes the
+        -- other six parts)
+        local nParts = #PARTS
+        PARTS = { "body", "glass", "dark", "metal", "markings", "canvas" }
+        local function rotors()
+            if mine ~= turn or not (made and valid(made)) then return end
+            for _, r in ipairs({ { "rotor", "rotor" }, { "tail_rotor", "tail" } }) do
+                local d = h[r[1]]
+                local hub = hubs[r[1]] or { X = 0, Y = 0, Z = 0 }
+                if type(d) == "table" and d.pos and state.modelPart then
+                    local okR, a = pcall(state.modelPart, d, r[1], nil)
+                    if okR and valid(a) then
+                        pcall(function() a:K2_AttachToComponent(made:K2_GetRootComponent(), FName("None"), 0, 0, 0, false) end)
+                        pcall(function() a:K2_SetActorRelativeLocation({ X = hub.X, Y = hub.Y, Z = hub.Z }, false, {}, true) end)
+                        pcall(function() a:K2_SetActorRelativeRotation({ Pitch = 0, Yaw = 0, Roll = 0 }, false, {}, true) end)
+                        rig[r[2]] = a
+                        log("model: %s on its own stand, at its hub", r[1])
+                    else
+                        log("model: %s couldn't get its own stand", r[1])
+                    end
+                end
+            end
+            rig.fly = v:find("flying", 1, true) ~= nil
+            rig.t0 = os.clock()
+            log("model: helicopter rotors %s%s", (rig.rotor or rig.tail) and "turning" or "missing", rig.fly and ", flying test: lifting off in 3 s" or "")
+        end
+        local stepRaw = step
+        step = function(i)
+            if i > #PARTS then if mine == turn then OK.later(0.2, "modelHeliRotors", function() OK.runGame("modelHeliRotors", rotors) end) end; return stepRaw(nParts + 1) end
+            return stepRaw(i)
+        end
         step(1)
         return
     end
@@ -271,7 +342,7 @@ local current = "Off"
 state.trainerExtras = state.trainerExtras or {}
 state.trainerExtras[#state.trainerExtras + 1] = { key = "x_model", page = PAGE,
     label = "TEST  Test model: our own 3D shape in front of Player 1 (may crash the game)",
-    options = { "Off", "Small box", "Spider leg", "Helicopter (test)" },
+    options = { "Off", "Small box", "Spider leg", "Helicopter (test)", "Helicopter (flying test)" },
     get = function() return current end,
     set = function(v)
         current = v
