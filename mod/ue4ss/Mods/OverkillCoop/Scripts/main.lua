@@ -20,6 +20,7 @@
       overkill_freecam.lua   free camera for filming (Ctrl+Shift+F12)
       overkill_vehicle.lua   vehicle pilot and traffic off the rules (Trainer > Fun, tests)
       overkill_devcheats.lua the game's own developer cheats (Trainer > Dev cheats, untested)
+      overkill_model.lua     test: a 3D model of our own (Trainer > Test run, off, may crash)
 ]]
 
 local failed = {}
@@ -54,6 +55,7 @@ load("overkill_puppet")
 load("overkill_vehicle")
 load("overkill_testplan")
 load("overkill_devcheats")
+load("overkill_model")
 
 -- A part that didn't load is said on screen (red, 12 s) once the game is up, so it can't go unseen
 if #failed > 0 and OverkillCoop and OverkillCoop.addTickJob then
