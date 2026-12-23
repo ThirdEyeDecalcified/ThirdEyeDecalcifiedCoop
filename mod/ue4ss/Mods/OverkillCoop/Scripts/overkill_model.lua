@@ -4,11 +4,13 @@
 
     Reprobed draws its own spider legs with Unreal's shape-building part (ProceduralMeshComponent).
     This game has that part too, but its older engine has no way for a script to add one to an
-    actor (Actor.AddComponentByClass came later). So this borrows an actor that already has one:
-    the game's own custom-shape mission zone (BP_MissionTriggerZone_CustomShape, used on maps).
-    A copy is made in front of Player 1 with its touching, ticking and mission side switched off,
-    and the model is drawn into its shape part. If the game hasn't got that zone loaded on this
-    map, the log says so and nothing is made.
+    actor (Actor.AddComponentByClass came later).
+    Build 311 borrowed the game's custom-shape mission zone, which has one in the editor, but
+    on Dec 23 its copy had none: the game ships that zone without it ("the stand has no shape
+    part"). Build 315 uses the older engine's own way instead: Actor.AddComponent makes a part
+    from a template a blueprint class holds by name. The mod makes one shape-part template,
+    adds it to Player 1's blueprint class's template list under its own name, and asks a plain
+    stand (StaticMeshActor) in front of Player 1 to add a part from it. Each step is logged.
 
     Steps are written to the log first ("model: ..."), so if it takes the game down, the last
     line says where. The model is taken away on "Off" and before a map change.
@@ -22,8 +24,8 @@ local OK = OverkillCoop
 if not OK then return end
 local state, log, valid = OK.state, OK.log, OK.valid
 local PAGE = 15
-local ZONE = "/Game/Blueprints/Missions/Triggers/BP_MissionTriggerZone_CustomShape.BP_MissionTriggerZone_CustomShape_C"
-local made, turn = nil, 0
+local TEMPLATE = "TE_ShapeTemplate"
+local made, shape, turn = nil, nil, 0
 
 -- the saucer's own metal, from its body (the saucer's mesh asset)
 local function metal()
@@ -88,18 +90,70 @@ local function draw(c, section, what, d, at, rot, plain)
     return got ~= 0
 end
 
+-- a shape part for the stand: AddComponentByClass where the engine has it, else the template way
+local PMC = "/Script/ProceduralMeshComponent.ProceduralMeshComponent"
+local IDENT = { Rotation = { X = 0, Y = 0, Z = 0, W = 1 }, Translation = { X = 0, Y = 0, Z = 0 }, Scale3D = { X = 1, Y = 1, Z = 1 } }
+local function hasTemplate(bp)
+    local found = false
+    pcall(function()
+        local arr = bp.ComponentTemplates
+        for i = 1, arr:GetArrayNum() do
+            local t = arr[i]
+            if valid(t) and t:GetFName():ToString() == TEMPLATE then found = true end
+        end
+    end)
+    return found
+end
+local function addShape(a, ctx)
+    local cls = StaticFindObject(PMC)
+    if not valid(cls) then log("model: the shape-building kind isn't loaded"); return nil end
+    local okN, c = pcall(function() return a:AddComponentByClass(cls, false, IDENT, false) end)
+    if okN and valid(c) then return c, "AddComponentByClass" end
+    local bp = nil
+    pcall(function() bp = ctx:GetClass() end)
+    if not valid(bp) then log("model: no blueprint class to hold the template"); return nil end
+    log("model: template list on %s", OK.shortName(bp))
+    if not hasTemplate(bp) then
+        local okT, t = pcall(function() return StaticConstructObject(cls, bp, FName(TEMPLATE)) end)
+        if not (okT and valid(t)) then log("model: couldn't make the template (%s)", tostring(t)); return nil end
+        log("model: template made (%s)", OK.shortName(t))
+        local tries = {
+            { "add at the end", function() local arr = bp.ComponentTemplates; arr[arr:GetArrayNum() + 1] = t end },
+            { "whole list", function()
+                local list = {}
+                local arr = bp.ComponentTemplates
+                for i = 1, arr:GetArrayNum() do list[#list + 1] = arr[i] end
+                list[#list + 1] = t
+                bp.ComponentTemplates = list
+            end },
+        }
+        for _, tr in ipairs(tries) do
+            if not hasTemplate(bp) then
+                local okA, err = pcall(tr[2])
+                log("model: template on the list (%s): %s", tr[1], okA and (hasTemplate(bp) and "yes" or "no") or tostring(err))
+            end
+        end
+        if not hasTemplate(bp) then log("model: the template couldn't be put on the list"); return nil end
+    end
+    log("model: asking the stand to add a part from the template")
+    local okC, c2 = pcall(function() return a:AddComponent(FName(TEMPLATE), false, IDENT, ctx) end)
+    if okC and valid(c2) then return c2, "AddComponent from a template" end
+    log("model: the stand gave no part (%s)", tostring(c2))
+    return nil
+end
+
 local function clear()
     turn = turn + 1
     if made and valid(made) then log("model: taking it away"); pcall(function() made:K2_DestroyActor() end) end
-    made = nil
+    made, shape = nil, nil
 end
-OK.onWorldChange(function() made = nil; turn = turn + 1 end)
+OK.onWorldChange(function() made, shape = nil, nil; turn = turn + 1 end)
 
 local function make(v)
     local me = OK.getPawn(OK.player1Controller())
     if not valid(me) then log("model: not in a level yet"); return end
-    local cls = StaticFindObject(ZONE)
-    if not valid(cls) then log("model: this map hasn't loaded the game's custom-shape zone, so there's nothing to draw into"); return end
+    local cls = StaticFindObject("/Script/Engine.StaticMeshActor")
+    if not valid(cls) then log("model: no stand kind"); return end
     local l, f, half = me:K2_GetActorLocation(), me:GetActorForwardVector(), 90
     pcall(function() half = me.CapsuleComponent:GetUnscaledCapsuleHalfHeight() end)
     local heli = v:find("Helicopter", 1, true) ~= nil
@@ -108,21 +162,19 @@ local function make(v)
     local yaw = math.atan(f.X, -f.Y)
     local xf = { Rotation = { X = 0, Y = 0, Z = math.sin(yaw / 2), W = math.cos(yaw / 2) },
         Translation = { X = l.X + f.X * ahead, Y = l.Y + f.Y * ahead, Z = l.Z - half }, Scale3D = { X = 1, Y = 1, Z = 1 } }
-    log("model: making a stand for: %s (a copy of the game's custom-shape zone)", v)
+    log("model: making a stand for: %s", v)
     local gs = OK.getStatics()
     local a = gs:BeginDeferredActorSpawnFromClass(OK.getWorld(), cls, xf, 1, nil)
     if not valid(a) then log("model: the game wouldn't make the stand"); return end
-    -- (no touching, so it can never set off anything as a mission zone)
-    pcall(function() a:SetActorEnableCollision(false) end)
+    pcall(function() a.StaticMeshComponent:SetMobility(2) end)
     a = gs:FinishSpawningActor(a, xf)
     if not valid(a) then log("model: the stand wasn't finished"); return end
     made = a
     pcall(function() a:SetActorEnableCollision(false) end)
-    pcall(function() a:SetActorTickEnabled(false) end)
-    pcall(function() a:SetActorHiddenInGame(false) end)
-    local c = OK.subObj(a, "ProceduralMesh")
-    if not c then log("model: the stand has no shape part"); clear(); return end
-    log("model: shape part found (%s)", OK.shortName(c))
+    local c, how = addShape(a, me)
+    if not c then log("model: no shape part, nothing drawn"); clear(); return end
+    shape = c
+    log("model: shape part made with %s (%s)", how, OK.shortName(c))
     pcall(function() c:ClearAllMeshSections() end)
     pcall(function() c:SetCollisionEnabled(0) end)
     pcall(function() c:SetHiddenInGame(false, false) end)
@@ -146,7 +198,7 @@ local function make(v)
             end
             local nm = PARTS[i]
             local d = h[nm]
-            local c2 = OK.subObj(made, "ProceduralMesh")
+            local c2 = valid(shape) and shape or nil
             if type(d) == "table" and d.pos and c2 then
                 local at = hubs[nm] or { X = 0, Y = 0, Z = 0 }
                 local okD, err = pcall(draw, c2, i - 1, nm, d, { X = at.X, Y = at.Y, Z = at.Z }, pitched(0), not METAL[nm])
@@ -169,7 +221,7 @@ local function make(v)
     local mine = turn
     OK.later(0.5, "modelLowerLeg", function()
         if mine == turn and made and valid(made) then
-            local c2 = OK.subObj(made, "ProceduralMesh")
+            local c2 = valid(shape) and shape or nil
             if c2 then pcall(draw, c2, 1, "lower leg", leg.lower, knee, pitched(L)) end
         end
     end)
