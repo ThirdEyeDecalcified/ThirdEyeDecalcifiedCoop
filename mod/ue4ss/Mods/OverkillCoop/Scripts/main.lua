@@ -22,6 +22,7 @@
       overkill_devcheats.lua the game's own developer cheats (Trainer > Dev cheats, untested)
       overkill_model.lua     test: a 3D model of our own (Trainer > Test run, off, may crash)
       overkill_crowdlog.lua  logging only: is the crowd measured from Player 1 alone? ("crowd:" lines)
+      overkill_crowdfill.lua test: a real crowd for players the crowd skips (Trainer > Test run, off)
 ]]
 
 local failed = {}
@@ -58,6 +59,7 @@ load("overkill_testplan")
 load("overkill_devcheats")
 load("overkill_model")
 load("overkill_crowdlog")
+load("overkill_crowdfill")
 
 -- A part that didn't load is said on screen (red, 12 s) once the game is up, so it can't go unseen
 if #failed > 0 and OverkillCoop and OverkillCoop.addTickJob then
