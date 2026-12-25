@@ -619,7 +619,7 @@ local function aimThem(pp, pc, n)
     if not valid(tgt) then tgt = aimMark(pp, at) end
     pcall(function()
         local c = n:GetController()
-        local bb = c:GetBlackboardComponent()
+        local bb = state.bbOf(c)
         if valid(tgt) then bb:SetValueAsObject(FName("AttackTarget"), tgt) end
         if at then bb:SetValueAsVector(FName("AttackTargetLocation"), at) end
         if at then c:K2_SetFocalPoint(at) end
@@ -671,7 +671,7 @@ local function ownAttack(i, pp, pc, n, which)
     if not valid(c) then plog("own attack: no AI controller") return end
     local okR = pcall(function() c:RunBehaviorTree(tree) end)
     pcall(function()
-        local bb = c:GetBlackboardComponent()
+        local bb = state.bbOf(c)
         bb:SetValueAsObject(FName("AttackTarget"), target)
         bb:SetValueAsVector(FName("AttackTargetLocation"), target:K2_GetActorLocation())
         bb:SetValueAsObject(FName("SelfActor"), n)
@@ -1078,7 +1078,7 @@ OK.addTickJob("puppet", 0.0, function()
                     -- couldn't be turned)
                     pcall(function() local c = n:GetController(); c:StopMovement(); c:K2_ClearFocus() end)
                     pcall(function() n:SetCurrentTarget(nil) end)
-                    pcall(function() n:GetController():GetBlackboardComponent():ClearValue(FName("AttackTarget")) end)
+                    pcall(function() state.bbOf(n:GetController()):ClearValue(FName("AttackTarget")) end)
                     -- (their own attack can leave its pace and turning behind: Armquist's charge
                     -- left him very fast and slow to turn) back to the puppet's own
                     pp.running = nil
@@ -1096,7 +1096,7 @@ OK.addTickJob("puppet", 0.0, function()
                     pp.calmAt = now + 0.5
                     pcall(function() n:GetController():K2_ClearFocus() end)
                     pcall(function() n:SetCurrentTarget(nil) end)
-                    pcall(function() n:GetController():GetBlackboardComponent():ClearValue(FName("AttackTarget")) end)
+                    pcall(function() state.bbOf(n:GetController()):ClearValue(FName("AttackTarget")) end)
                 end
                 if not pp.aiUntil and not pp.cruise and now >= (pp.paceAt or 0) then
                     pp.paceAt = now + 1
@@ -1283,7 +1283,7 @@ OK.addTickJob("puppet", 0.0, function()
                     end
                     if valid(best) then
                         pcall(function()
-                            local bb = n:GetController():GetBlackboardComponent()
+                            local bb = state.bbOf(n:GetController())
                             bb:SetValueAsObject(FName("AttackTarget"), best)
                             bb:SetValueAsVector(FName("AttackTargetLocation"), best:K2_GetActorLocation())
                             bb:SetValueAsObject(FName("SelfActor"), n)

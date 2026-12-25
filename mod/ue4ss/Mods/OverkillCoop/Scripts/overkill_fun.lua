@@ -1513,7 +1513,7 @@ log("Update 3 trainer options loaded (Combat & Powers, Fun, World, Players)")
             if k and not mine and not mx.done[k] and not nm:find("Majestic", 1, true) and not nm:find("Boss", 1, true) and not nm:find("PowerSuit", 1, true)
                 and nm:find("Humanoids", 1, true) and not (state.deadChar and state.deadChar(n)) then
                 local tgt, st = nil, nil
-                pcall(function() tgt = n:GetController():GetBlackboardComponent():GetValueAsObject(FName("AttackTarget")) end)
+                pcall(function() tgt = state.bbOf(n:GetController()):GetValueAsObject(FName("AttackTarget")) end)
                 -- (the NPC's own state: the voice component keeps m_currentAIState; 3 = Alert, 7 = Coward/panicking)
                 pcall(function()
                     local c = n:GetComponentByClass(StaticFindObject("/Script/BFGCore.BFGActorComponent_NPCBehaviorVO"))
@@ -3414,7 +3414,7 @@ end)()
                             local c = n:GetController()
                             if valid(tree) and valid(c) then
                                 c:RunBehaviorTree(tree)
-                                local bb = c:GetBlackboardComponent()
+                                local bb = state.bbOf(c)
                                 bb:SetValueAsObject(FName("AttackTarget"), target)
                                 bb:SetValueAsVector(FName("AttackTargetLocation"), target:K2_GetActorLocation())
                                 bb:SetValueAsObject(FName("SelfActor"), n)
@@ -3588,7 +3588,7 @@ end)()
                     flog("Spawned Robo-Prez: his own boss fight %s", okB and "running" or "not loaded yet")
                 end
                 local bbs = {}
-                pcall(function() bbs[#bbs + 1] = ctl:GetBlackboardComponent() end)
+                pcall(function() bbs[#bbs + 1] = state.bbOf(ctl) end)
                 pcall(function() bbs[#bbs + 1] = b.m_BlackBoardComponent end)
                 for _, bb in ipairs(bbs) do
                     for _, key in ipairs({ "TargetActor", "AttackTarget", "Target", "EnemyActor", "PlayerActor", "Player" }) do

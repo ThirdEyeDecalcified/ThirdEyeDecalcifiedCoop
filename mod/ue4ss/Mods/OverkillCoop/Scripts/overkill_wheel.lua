@@ -3985,7 +3985,7 @@ local function goBerserk(n, by, depth)
                         local c = n:GetController()
                         if valid(tree) and valid(c) then
                             c:RunBehaviorTree(tree)
-                            local bb = c:GetBlackboardComponent()
+                            local bb = state.bbOf(c)
                             for _, k2 in ipairs({ "AttackTarget", "Target", "TargetActor", "EnemyActor" }) do pcall(function() bb:SetValueAsObject(FName(k2), v) end) end
                             pcall(function() bb:SetValueAsObject(FName("SelfActor"), n) end)
                             if not state.hystOwnLogged then state.hystOwnLogged = true; wlog("Riot Hysteria: the civilians' own attack routine on %s", OK.shortName(n:GetClass()) or "?") end

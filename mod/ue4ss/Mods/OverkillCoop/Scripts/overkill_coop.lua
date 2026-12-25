@@ -469,7 +469,22 @@ state.jobCrumb = function(text)
     f:write(t0, " ", text, state.CRUMB_PAD)
     state.crumbCost = (state.crumbCost or 0) + (os.clock() - t0)
 end
+-- an AI controller's blackboard (Trainer > Test run, from Reprobed): this engine has no
+-- GetBlackboardComponent function, only the plain Blackboard field, so with the test off the
+-- old call still fails as it always did (the callers sit in pcall)
+state.bbOf = function(c)
+    if state.bbFix then return c.Blackboard end
+    return c:GetBlackboardComponent()
+end
 local function runTickJobs(now)
+    -- (Test run "Name every stall": the game stood still between two passes, not in a job of ours)
+    if state.stallLog and state.lastJobsAt and now - state.lastJobsAt > 0.3 and (state.stallSaid or 0) < 150
+        and not (state.mapQuietUntil and (state.mapQuietUntil == math.huge or now < state.mapQuietUntil)) then
+        state.stallSaid = (state.stallSaid or 0) + 1
+        log("stall: the game stood still %d ms (not in a job of ours; the last one to run was %s)%s",
+            math.floor((now - state.lastJobsAt) * 1000 + 0.5), tostring(state.lastRanJob),
+            state.trainerOpen and (" (trainer open on page " .. tostring(state.trPage or "?") .. ")") or "")
+    end
     if now - (state.lastJobsAt or -1) < 0.004 then return end
     state.lastJobsAt = now
     state.lastTickAt = now
@@ -501,7 +516,11 @@ local function runTickJobs(now)
             state.curJob = nil
             local took = os.clock() - t0
             j.cost = (j.cost or 0) + took
-            if took > 0.25 then log("slow job: %s took %.2f s", j.name, took) end
+            if took > 0.25 or (state.stallLog and took > 0.08 and (state.stallSaid or 0) < 150) then
+                if took <= 0.25 then state.stallSaid = (state.stallSaid or 0) + 1 end
+                log("slow job: %s took %d ms%s", j.name, math.floor(took * 1000 + 0.5),
+                    state.trainerOpen and (" (trainer open on page " .. tostring(state.trPage or "?") .. ")") or "")
+            end
             if not ok then
                 j.errors = (j.errors or 0) + 1
                 if now - (j.errAt or -100) >= 10 then
@@ -3879,7 +3898,7 @@ state.makeGuard = function(a, owner)
     if valid(tree) and valid(c) then
         pcall(function() c:RunBehaviorTree(tree) end)
         pcall(function()
-            local bb = c:GetBlackboardComponent()
+            local bb = state.bbOf(c)
             bb:SetValueAsObject(FName("DefendTarget"), owner)
             bb:SetValueAsObject(FName("SelfActor"), a)
             bb:SetValueAsBool(FName("ShouldAttack"), true)
