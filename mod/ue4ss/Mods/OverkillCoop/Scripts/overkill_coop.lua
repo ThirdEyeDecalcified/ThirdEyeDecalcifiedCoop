@@ -10897,6 +10897,7 @@ log("Keys: Ctrl+Y add Player 2 | Ctrl+I remove Player 2 | Ctrl+T bring P2 to P1 
             end
         end)
     end
+    state.smashAround = smashAround
     addTickJob("trainerGiantSmash", 0.25, function()
         local who, whoSize = {}, {}
         for n, pc in ipairs(state.allPCs()) do
@@ -11004,7 +11005,9 @@ log("Keys: Ctrl+Y add Player 2 | Ctrl+I remove Player 2 | Ctrl+T bring P2 to P1 
         addTickJob("footWreck", 0.1, function()
             local wreckOn = state.trWreck and state.trWreck ~= "Off"
             local pvpOn = state.trPVP and state.trPVP ~= "Off"
-            if not wreckOn and state.trFF ~= "On" and not pvpOn then return end
+            -- (state.shotWatch: other parts of the mod that want to know where shots ended,
+            -- the helicopter's hits)
+            if not wreckOn and state.trFF ~= "On" and not pvpOn and not (state.shotWatch and next(state.shotWatch)) then return end
             local p1, p2 = getPawn(player1Controller()), valid(state.p2) and getPawn(state.p2) or nil
             local allP = playerPawnsAll()
             local isP = {}
@@ -11101,6 +11104,7 @@ log("Keys: Ctrl+Y add Player 2 | Ctrl+I remove Player 2 | Ctrl+T bring P2 to P1 
                     if e.at and e.prev then
                         e.at = { X = e.at.X + (e.at.X - e.prev.X), Y = e.at.Y + (e.at.Y - e.prev.Y), Z = e.at.Z + (e.at.Z - e.prev.Z) }
                     end
+                    if e.at and state.shotWatch then for _, fn in pairs(state.shotWatch) do pcall(fn, e, powerOf) end end
                     -- PVP: a player's shot that ended at another player
                     if pvpOn and e.at and e.mine and valid(e.shooter) then
                         for _, pw in ipairs(allP) do

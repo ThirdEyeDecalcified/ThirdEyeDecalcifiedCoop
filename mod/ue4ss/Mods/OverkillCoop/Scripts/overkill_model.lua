@@ -23,9 +23,11 @@
 local OK = OverkillCoop
 if not OK then return end
 local state, log, valid = OK.state, OK.log, OK.valid
+local CFG = OK.CFG or {}
 local PAGE = 15
 local TEMPLATE = "TE_ShapeTemplate"
 local made, shape, turn = nil, nil, 0
+state.shotWatch = state.shotWatch or {}
 
 -- the saucer's own metal, from its body (the saucer's mesh asset)
 local asked = false
@@ -72,6 +74,7 @@ local function rotate(q, x, y, z)
 end
 
 -- one section per part (the zone's shape part takes several sections)
+local solidNext = false   -- (the next section drawn gets collision: the helicopter's body)
 local function draw(c, section, what, d, at, rot, plain)
     local P, N, U, T = {}, {}, {}, {}
     for i = 1, #d.pos, 3 do
@@ -85,7 +88,14 @@ local function draw(c, section, what, d, at, rot, plain)
     for i = 1, #d.tri, 3 do T[i], T[i + 1], T[i + 2] = d.tri[i], d.tri[i + 1], d.tri[i + 2] end
     log("model: %s: drawing %d points, %d triangles", what, #P, #T // 3)
     -- (this engine's version has no colour-conversion flag at the end: 11 values, not 12)
-    c:CreateMeshSection_LinearColor(section, P, T, N, U, {}, {}, {}, {}, {}, false)
+    local solid = solidNext
+    solidNext = false
+    c:CreateMeshSection_LinearColor(section, P, T, N, U, {}, {}, {}, {}, {}, solid)
+    if solid then
+        pcall(function() c:SetCollisionProfileName(FName("BlockAllDynamic"), true) end)
+        pcall(function() c:SetCollisionEnabled(3) end)
+        log("model: %s: solid (shots and people bump into it)", what)
+    end
     local got = -1
     pcall(function() got = c.ProcMeshSections[section + 1].ProcVertexBuffer:GetArrayNum() end)
     log("model: %s: the game holds %d of %d points", what, got, #P)
@@ -188,13 +198,67 @@ local function clear()
     turn = turn + 1
     for _, a in ipairs({ rig.rotor, rig.tail }) do if valid(a) then pcall(function() a:K2_DestroyActor() end) end end
     rig = { fly = false }
+    state.shotWatch.heli = nil
     if made and valid(made) then log("model: taking it away"); pcall(function() made:K2_DestroyActor() end) end
     made, shape = nil, nil
 end
-OK.onWorldChange(function() made, shape = nil, nil; rig = { fly = false }; turn = turn + 1 end)
+OK.onWorldChange(function() made, shape = nil, nil; rig = { fly = false }; state.shotWatch.heli = nil; turn = turn + 1 end)
 
 -- rotors spin (they come up to speed over 3 s); with the flying test it lifts off after 3 s,
 -- climbs 20 m over 6 s, then circles Player 1 30 m out, nose along the way it's going, banked
+-- Build 324: it's a target. Health CFG.HELI_HP (150); each player's shot that ends on it takes
+-- off what the Wreck job counts for a building hit (a stronger gun more). Smoke under half
+-- health; at nothing it blows up, its rotors wind down, and it falls spinning; on the ground
+-- a second blast, fire, and the wreck stays CFG.HELI_WRECK_SECONDS (45) before it's taken away.
+local HFX = {
+    hit   = "/Game/VFX/PFX/Destructions/Vehicle/PFX_Grenade_Explosion.PFX_Grenade_Explosion",
+    smoke = "/Game/VFX/PFX/Destructions/Vehicle/PFX_afterburn_car_01.PFX_afterburn_car_01",
+    boom  = "/Game/VFX/PFX/Destructions/Vehicle/PFX_explosion_military_truck_01.PFX_explosion_military_truck_01",
+    fire  = "/Game/VFX/PFX/Destructions/Vehicle/PFX_afterburn_military_truck_01.PFX_afterburn_military_truck_01",
+    sound = "/Game/Audio/Cues/Weapon/NPC/s_weap_explosion_cue.s_weap_explosion_cue",
+}
+if state.bankAdd then for _, p in pairs(HFX) do pcall(state.bankAdd, p) end end
+local function hfx(key, at, scale, attach)
+    if not state.playFx then return nil end
+    local tpl = StaticFindObject(HFX[key])
+    if not valid(tpl) then
+        if not rig["miss" .. key] then rig["miss" .. key] = true; log("model: helicopter %s effect isn't loaded yet (it loads at the next main menu visit)", key) end
+        return nil
+    end
+    local okF, c = pcall(state.playFx, tpl, at, scale, attach)
+    return okF and c or nil
+end
+local function heliHit(e, powerOf)
+    if not (rig.hp and rig.hp > 0 and e.mine and made and valid(made)) then return end
+    local okC, c = pcall(function() return made:K2_GetActorLocation() end)
+    if not okC then return end
+    local yaw = math.rad(rig.yaw or 0)
+    local dx, dy, dz = e.at.X - c.X, e.at.Y - c.Y, e.at.Z - c.Z
+    local lx, ly = dx * math.cos(yaw) + dy * math.sin(yaw), -dx * math.sin(yaw) + dy * math.cos(yaw)
+    -- (its body runs about 9.5 m back and 4.5 m forward of its middle, 2.5 m to each side, and
+    -- 5 m up; the main rotor's disc is 5.5 m round its hub: a little to spare on each)
+    local m = CFG.HELI_HIT_MARGIN or 150
+    local body = lx > -950 - m and lx < 450 + m and math.abs(ly) < 250 + m and dz > -m and dz < 500 + m
+    local rx, ry = lx + 105, ly
+    local disc = dz > 350 and dz < 550 and rx * rx + ry * ry < (550 + m) ^ 2
+    if not (body or disc) then return end
+    local dmg = (powerOf and powerOf(e.n) or 1) * (CFG.HELI_DAMAGE or 1.0)
+    rig.hp = rig.hp - dmg
+    rig.hits = (rig.hits or 0) + 1
+    if rig.hits <= 8 or rig.hp <= 0 then log("model: helicopter hit by %s (-%.1f, %.0f of %.0f left)", e.n, dmg, math.max(0, rig.hp), rig.hpMax) end
+    if rig.hits % 3 == 1 then hfx("hit", e.at, 0.4) end
+    if rig.hp < rig.hpMax / 2 and not rig.smoke then
+        rig.smoke = hfx("smoke", nil, 1.0, made:K2_GetRootComponent()) or true
+        log("model: helicopter smoking")
+    end
+    if rig.hp <= 0 then
+        rig.down = { at = os.clock(), vz = 0, spin = 0, by = e.by }
+        hfx("boom", { X = c.X, Y = c.Y, Z = c.Z + 250 }, 1.3)
+        pcall(state.playSound, HFX.sound, c, 1.0)
+        log("model: helicopter shot down")
+    end
+end
+
 OK.addTickJob("heliFly", 0.02, function()
     if not (made and valid(made)) or not rig.t0 then return end
     local now = os.clock()
@@ -202,6 +266,52 @@ OK.addTickJob("heliFly", 0.02, function()
     rig.last = now
     local age = now - rig.t0
     local rpm = math.min(1, age / 3)
+    if rig.down then
+        -- shot down: rotors wind down, it falls spinning until it hits the ground
+        local d = rig.down
+        rpm = math.max(0, 1 - (now - d.at) / 4)
+        if valid(rig.rotor) then pcall(function() rig.rotor:K2_AddActorLocalRotation({ Pitch = 0, Yaw = 1400 * rpm * dt, Roll = 0 }, false, {}, true) end) end
+        if d.landed then
+            if now - d.landed > (CFG.HELI_WRECK_SECONDS or 45) then
+                log("model: helicopter wreck taken away")
+                state.shotWatch.heli = nil
+                pcall(function() made:K2_DestroyActor() end)
+                for _, a in ipairs({ rig.rotor, rig.tail }) do if valid(a) then pcall(function() a:K2_DestroyActor() end) end end
+                made, shape = nil, nil
+                rig = { fly = false }
+            end
+            return
+        end
+        local okC, c = pcall(function() return made:K2_GetActorLocation() end)
+        if not okC then return end
+        d.vz = d.vz - 980 * dt
+        d.spin = math.min(220, d.spin + 160 * dt)
+        rig.yaw = (rig.yaw or 0) + d.spin * dt
+        local nxt = { X = c.X, Y = c.Y, Z = c.Z + d.vz * dt }
+        -- the ground under it
+        if not d.groundZ or now >= (d.traceAt or 0) then
+            d.traceAt = now + 0.1
+            pcall(function()
+                local hit = {}
+                local ks = StaticFindObject("/Script/Engine.Default__KismetSystemLibrary")
+                local ok = ks:LineTraceSingle(OK.getWorld(), { X = c.X, Y = c.Y, Z = c.Z - 50 }, { X = c.X, Y = c.Y, Z = c.Z - 50000 }, 0, false, { made, rig.rotor, rig.tail }, 0, hit, true, { R = 0, G = 0, B = 0, A = 0 }, { R = 0, G = 0, B = 0, A = 0 }, 0)
+                local hp = ok and (hit.ImpactPoint or hit.Location)
+                if hp and type(hp.Z) == "number" then d.groundZ = hp.Z end
+            end)
+        end
+        if d.groundZ and nxt.Z <= d.groundZ then
+            nxt.Z = d.groundZ
+            d.landed = now
+            hfx("boom", { X = nxt.X, Y = nxt.Y, Z = nxt.Z + 150 }, 1.6)
+            pcall(state.playSound, HFX.sound, nxt, 1.0)
+            hfx("fire", nil, 1.2, made:K2_GetRootComponent())
+            -- (the people and things where it comes down get the blast, as a smashed building does)
+            if state.smashAround then pcall(state.smashAround, valid(d.by) and d.by or OK.getPawn(OK.player1Controller()), nxt, 1.0) end
+            log("model: helicopter crashed")
+        end
+        pcall(function() made:K2_SetActorLocationAndRotation(nxt, { Pitch = -10, Yaw = rig.yaw or 0, Roll = d.landed and 18 or 25 }, false, {}, true) end)
+        return
+    end
     if valid(rig.rotor) then pcall(function() rig.rotor:K2_AddActorLocalRotation({ Pitch = 0, Yaw = 1400 * rpm * dt, Roll = 0 }, false, {}, true) end) end
     if valid(rig.tail) then pcall(function() rig.tail:K2_AddActorLocalRotation({ Pitch = 2600 * rpm * dt, Yaw = 0, Roll = 0 }, false, {}, true) end) end
     if not rig.fly or age < 3 then return end
@@ -214,11 +324,13 @@ OK.addTickJob("heliFly", 0.02, function()
     local up = math.min(1, (age - 3) / 6)
     local want
     if up < 1 then
-        want = { X = cur.X, Y = cur.Y, Z = rig.ground + 2000 * (0.5 - 0.5 * math.cos(up * math.pi)) }
+        want = { X = cur.X, Y = cur.Y, Z = rig.ground + (CFG.HELI_HEIGHT or 900) * (0.5 - 0.5 * math.cos(up * math.pi)) }
     else
         rig.ang = rig.ang or math.atan(cur.Y - P.Y, cur.X - P.X)
-        rig.ang = rig.ang + dt * 800 / 3000
-        want = { X = P.X + math.cos(rig.ang) * 3000, Y = P.Y + math.sin(rig.ang) * 3000, Z = P.Z + 2000 }
+        -- (build 324: closer and lower, in reach of Crypto's weapons: 18 m out, 9 m up)
+        local R, H = CFG.HELI_ORBIT or 1800, CFG.HELI_HEIGHT or 900
+        rig.ang = rig.ang + dt * 800 / R
+        want = { X = P.X + math.cos(rig.ang) * R, Y = P.Y + math.sin(rig.ang) * R, Z = P.Z + H }
     end
     local k = up < 1 and 1 or math.min(1, dt * 1.5)
     local nxt = { X = cur.X + (want.X - cur.X) * k, Y = cur.Y + (want.Y - cur.Y) * k, Z = cur.Z + (want.Z - cur.Z) * k }
@@ -281,6 +393,7 @@ local function make(v)
             local c2 = valid(shape) and shape or nil
             if type(d) == "table" and d.pos and c2 then
                 local at = hubs[nm] or { X = 0, Y = 0, Z = 0 }
+                if nm == "body" and CFG.HELI_SOLID ~= false then solidNext = true end
                 local okD, err = pcall(draw, c2, i - 1, nm, d, { X = at.X, Y = at.Y, Z = at.Z }, pitched(0), not METAL[nm])
                 if not okD then log("model: %s: %s", nm, tostring(err)) end
             else
@@ -312,6 +425,9 @@ local function make(v)
             end
             rig.fly = v:find("flying", 1, true) ~= nil
             rig.t0 = os.clock()
+            rig.hpMax = CFG.HELI_HP or 150
+            rig.hp = rig.hpMax
+            state.shotWatch.heli = heliHit
             log("model: helicopter rotors %s%s", (rig.rotor or rig.tail) and "turning" or "missing", rig.fly and ", flying test: lifting off in 3 s" or "")
         end
         local stepRaw = step
