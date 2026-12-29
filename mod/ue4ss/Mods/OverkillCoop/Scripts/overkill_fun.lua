@@ -3938,6 +3938,7 @@ end
     -- the bomber went up wearing the jet)
     if state.bankAdd then for _, p in ipairs({ CLS, GUN, MISSILE, ENGINE, "/Game/Meshes/Vehicles/Big_Airplane.Big_Airplane", "/Game/Meshes/Vehicles/Military_Jet.Military_Jet" }) do pcall(state.bankAdd, p) end end
     local J = { mode = "Off", jets = {}, logged = false }
+    state.area42J = J   -- (build 336: overkill_planes.lua puts our own jet and bomber on them)
     -- (the enemy clock: stops while the trainer is open or people are frozen - build 327)
     local function clk() return state.enemyNow and state.enemyNow() or os.clock() end
     local GUNSND = "/Game/Audio/Cues/Weapon/NPC/s_weap_armquist_machinegun_shoot_cue.s_weap_armquist_machinegun_shoot_cue"
