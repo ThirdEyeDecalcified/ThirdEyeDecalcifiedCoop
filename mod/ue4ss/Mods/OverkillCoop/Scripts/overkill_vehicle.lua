@@ -1010,10 +1010,10 @@ local function coastStep(dt)
         end
     end
 end
-local function enter(i, pc, pawn)
+local function enter(i, pc, pawn, picked)
     local me = locOf(pawn)
     if not me then return end
-    local near = vehiclesNear(me, CFG.PILOT_REACH or 900)
+    local near = picked and { { v = picked } } or vehiclesNear(me, CFG.PILOT_REACH or 900)
     if #near == 0 then
         if state.toast then pcall(state.toast, "Vehicle pilot: no car or tank close by", 2) end
         return
@@ -1335,6 +1335,48 @@ local pressed = {}
 local function toggle(i, pc, pawn)
     if driving[i] then leave(i) else enter(i, pc, pawn) end
 end
+-- (build 353, Keaton: "difficult to puppet vehicles ... a way to designate only vehicles like
+-- L3 or R3 on puppet". Puppet with L3 or R3 held takes the car, truck or tank nearest your aim
+-- line within CFG.PUPPET_CAR_RANGE (60 m), and you drive it as the vehicle pilot does - the
+-- pilot row needn't be on. True if one was taken)
+state.vehiclePuppet = function(i, pc, pawn)
+    if driving[i] then leave(i) return true end
+    local cm, eye, f = nil, nil, nil
+    pcall(function()
+        cm = pc.PlayerCameraManager
+        eye = cm:GetCameraLocation()
+        local r = cm:GetCameraRotation()
+        local cp = math.cos(math.rad(r.Pitch))
+        f = { X = cp * math.cos(math.rad(r.Yaw)), Y = cp * math.sin(math.rad(r.Yaw)), Z = math.sin(math.rad(r.Pitch)) }
+    end)
+    if not (eye and f) then return false end
+    local R = CFG.PUPPET_CAR_RANGE or 6000
+    local best, bs = nil, nil
+    for _, e in ipairs(vehiclesNear(eye, R)) do
+        local l = locOf(e.v)
+        if l and not isDead(e.v) then
+            local wx, wy, wz = l.X - eye.X, l.Y - eye.Y, l.Z - eye.Z
+            local t = wx * f.X + wy * f.Y + wz * f.Z
+            if t > 0 then
+                local px, py, pz = wx - f.X * t, wy - f.Y * t, wz - f.Z * t
+                local off = math.sqrt(px * px + py * py + pz * pz)
+                -- (within a cone: up to 6 m off the line close by, wider far off)
+                local score = off / math.max(600, t * 0.25)
+                if score < 1 and (not bs or score < bs) then best, bs = e.v, score end
+            end
+        end
+    end
+    if not best then
+        if state.toast then pcall(state.toast, "Puppet: no vehicle where you're aiming", 2) end
+        return true
+    end
+    enter(i, pc, pawn, best)
+    if driving[i] then
+        driving[i].byPuppet = true
+        vlog("P%d took %s with Puppet (L3/R3)", i, short(best:GetClass()))
+    end
+    return true
+end
 if Key and Key.V then
     pcall(state.realBind or RegisterKeyBind, Key.V, { ModifierKey.CONTROL, ModifierKey.SHIFT }, function()
         ExecuteInGameThread(function()
@@ -1352,8 +1394,9 @@ OK.addTickJob("vehiclePilot", 0.0, function()
     lastT = now
     if #coasting > 0 then pcall(coastStep, dt) end
     if pilot.mode == "Off" then
-        for i in pairs(driving) do leave(i) end
-        return
+        local any = false
+        for i, d in pairs(driving) do if d.byPuppet then any = true else leave(i) end end
+        if not any then return end
     end
     for i, pc in ipairs(controllers()) do
         if valid(pc) then

@@ -78,6 +78,9 @@ load("overkill_drivein")  -- the drive-in film by day (build 341)
 load("overkill_bossshots") -- boss projectiles for our enemies (build 343)
 load("overkill_majestic") -- the Majestic saucer (build 342)
 load("overkill_enemybars") -- the modded enemies' health bar (build 352)
+load("overkill_icesurf") -- Cryokinesis + L3: ride a path of ice (build 353)
+load("overkill_transmog") -- Transmogrify turns our vehicles into ammo (build 353)
+load("overkill_wheelorder") -- the power wheel in groups, simplest first (build 353)
 
 -- A part that didn't load is said on screen (red, 12 s) once the game is up, so it can't go unseen
 if #failed > 0 and OverkillCoop and OverkillCoop.addTickJob then

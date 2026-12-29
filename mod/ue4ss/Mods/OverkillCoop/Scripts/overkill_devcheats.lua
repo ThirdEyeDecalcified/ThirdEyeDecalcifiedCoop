@@ -67,7 +67,8 @@ local TOGGLES = {
     { "ToggleCrossHairHUDHidden", "Crosshair hidden" },
     { "ToggleInformativeHUDHidden", "Information HUD hidden" },
     { "ToggleWorldHelpersHUDHidden", "World helper markers hidden" },
-    { "FlyMode", "Fly mode" },
+    -- (build 353: FlyMode removed - Keaton: "dev fly mode did not really do anything"; the
+    -- game's own cheat is empty in the released game)
 }
 for _, t in ipairs(TOGGLES) do
     local fn, label = t[1], t[2]

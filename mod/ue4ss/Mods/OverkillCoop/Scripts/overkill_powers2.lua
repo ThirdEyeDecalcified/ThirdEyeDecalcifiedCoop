@@ -1146,6 +1146,18 @@ local function letGo(i, throw, pc)
     if throw and valid(h.t) and valid(pc) then
         local f = nil
         pcall(function() f = pc.PlayerCameraManager:GetActorForwardVector() end)
+        -- (build 353, Keaton: "pk as puppets is buggy not like crypto pk": it flew along the
+        -- camera's line, not at what the crosshair is on - Crypto's goes where he aims)
+        pcall(function()
+            local src = h.src
+            local at = state.aimHit and valid(src) and state.aimHit(pc, src, CFG.BODY_PK_THROW_RANGE or 8000)
+            local l = h.t:K2_GetActorLocation()
+            if at and l then
+                local dx, dy, dz = at.X - l.X, at.Y - l.Y, at.Z - l.Z
+                local d = math.max(1, math.sqrt(dx * dx + dy * dy + dz * dz))
+                if d > 150 then f = { X = dx / d, Y = dy / d, Z = dz / d } end
+            end
+        end)
         if f and state.wheelFling then
             local sp = CFG.BODY_PK_THROW or 3200
             pcall(state.wheelFling, h.t, { X = f.X * sp, Y = f.Y * sp, Z = f.Z * sp + 300 }, h.car)
@@ -1194,7 +1206,7 @@ OK.addTickJob("bodyPK", 0.0, function()
                         end
                     end
                     if valid(t) then
-                        local h = { t = t, car = isCar, from = from }
+                        local h = { t = t, car = isCar, from = from, src = src }
                         if not isCar then
                             pcall(function() h.cm = t.CharacterMovement end)
                             pcall(function() h.g = h.cm.GravityScale; h.cm.GravityScale = 0; h.cm:SetMovementMode(5, 0) end)
@@ -1225,7 +1237,15 @@ OK.addTickJob("bodyPK", 0.0, function()
                             h.t:K2_SetActorLocation({ X = l.X + dx * k, Y = l.Y + dy * k, Z = l.Z + dz * k }, false, {}, true)
                             pcall(function() h.t.RootComponent:SetPhysicsLinearVelocity({ X = 0, Y = 0, Z = 0 }, false, FName("None")) end)
                         elseif valid(h.cm) then
-                            h.cm.Velocity = { X = dx * 6, Y = dy * 6, Z = dz * 6 }
+                            -- (held steady where you look, as Crypto's PK holds: no overshoot,
+                            -- a top speed, and kept turning slowly)
+                            local k = CFG.BODY_PK_FOLLOW or 8
+                            local vx, vy, vz = dx * k, dy * k, dz * k
+                            local vm = math.sqrt(vx * vx + vy * vy + vz * vz)
+                            local top = CFG.BODY_PK_TOP_SPEED or 2500
+                            if vm > top then vx, vy, vz = vx / vm * top, vy / vm * top, vz / vm * top end
+                            h.cm.Velocity = { X = vx, Y = vy, Z = vz }
+                            pcall(function() h.t:K2_AddActorWorldRotation({ Pitch = 0, Yaw = 90 * (now - (h.at or now)), Roll = 0 }, false, {}, true) end)
                         end
                     end)
                     h.at = now
@@ -2200,6 +2220,21 @@ end)()
                 -- (kept wide: the saucer sets its own tilt limits again)
                 if f.on and valid(cm) then pcall(function() if cm.ViewPitchMax < 80 or cm.ViewPitchMin > -80 then cm.ViewPitchMin, cm.ViewPitchMax = -88, 88 end end) end
                 if f.on then for _, e in ipairs(f.handles or {}) do if valid(e.h) then pcall(function() if e.h.m_fViewPitchMin > -80 then e.h.m_fViewPitchMin = -85; e.h.m_fViewPitchMax = 70 end end) end end end
+                -- (build 353, Keaton: "holding LT aims down". Holding LT puts the saucer's camera
+                -- in its aiming mode, a mode override added then - not opened at the click - with
+                -- its own fixed downward tilt. Every override is kept open while free look is on,
+                -- new ones too; what each was is kept to give back)
+                if f.on then for _, e in ipairs(f.handles or {}) do if valid(e.h) then pcall(function()
+                    local arr = e.h.m_aCurrentModeOverrides
+                    for k = 1, #arr do
+                        local o = arr[k]
+                        if o.m_fViewPitchMin > -80 or o.m_fViewPitchMax < 60 then
+                            e.ovr = e.ovr or {}
+                            if not e.ovr[k] then e.ovr[k] = { o.m_fViewPitchMin, o.m_fViewPitchMax } end
+                            o.m_fViewPitchMin = -85; o.m_fViewPitchMax = 70
+                        end
+                    end
+                end) end end end
                 -- (opening the limits alone changed nothing: the saucer never turns the right
                 -- stick into tilt. The mod tilts the view itself from the right stick, up and
                 -- down, and writes down once a second whether the camera followed)
@@ -2210,10 +2245,20 @@ end)()
                     local cr = nil
                     pcall(function() cr = pc:GetControlRotation() end)
                     if cr then
-                        if f.pitch == nil then f.pitch = cr.Pitch > 180 and cr.Pitch - 360 or cr.Pitch; f.diag = now + 0.5; f.diagN = 0 end
+                        -- (build 353, Keaton: "free aim is jittery when it turns on": it started from
+                        -- the control tilt while the view showed the saucer's own; now from what
+                        -- the camera shows, so nothing jumps)
+                        if f.pitch == nil then
+                            local cp = nil
+                            pcall(function() cp = cm:GetCameraRotation().Pitch end)
+                            local p0 = type(cp) == "number" and cp or cr.Pitch
+                            f.pitch = p0 > 180 and p0 - 360 or p0
+                            f.diag = now + 0.5; f.diagN = 0
+                        end
                         local ry = stickAxis(pc, "Gamepad_RightY")
                         if math.abs(ry) > 0.15 then f.pitch = math.max(-85, math.min(70, f.pitch - ry * (CFG.SAUCER_FREE_LOOK_SPEED or 90) * dtf * (CFG.SAUCER_FREE_LOOK_INVERT and -1 or 1))) end
-                        pcall(function() pc:SetControlRotation({ Pitch = f.pitch, Yaw = cr.Yaw, Roll = 0 }) end)
+                        local cur = cr.Pitch > 180 and cr.Pitch - 360 or cr.Pitch
+                        if math.abs(cur - f.pitch) > 0.3 then pcall(function() pc:SetControlRotation({ Pitch = f.pitch, Yaw = cr.Yaw, Roll = 0 }) end) end
                         -- (the camera follows the control tilt by itself - the log showed it - so its
                         -- handle isn't turned as well: the two fought and it juddered)
                         if CFG.SAUCER_FREE_LOOK_TURN_HANDLE == true then

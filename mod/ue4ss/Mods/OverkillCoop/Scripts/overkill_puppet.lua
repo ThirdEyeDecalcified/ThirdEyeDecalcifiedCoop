@@ -840,6 +840,12 @@ end
 
 CAST.puppet = function(i, p, pc, pawn, pressed)
     if not pressed then return end
+    -- (build 353: L3 or R3 held - vehicles only: the one nearest your aim, driven by you)
+    if state.vehiclePuppet and not active[i] and (OK.kbDown(pc, "Gamepad_LeftThumbstick") or OK.kbDown(pc, "Gamepad_RightThumbstick")) then
+        local okV, took = pcall(state.vehiclePuppet, i, pc, pawn)
+        if okV and took then return end
+        if not okV then plog("P%d vehicle puppet failed: %s", i, tostring(took)) end
+    end
     -- (a jet in the sky in front of you: you fly it - see the jets in overkill_fun.lua)
     if state.jetPuppet and not active[i] then
         local okJ, took = pcall(state.jetPuppet, i, p, pc, pawn)
