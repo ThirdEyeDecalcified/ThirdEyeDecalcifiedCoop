@@ -4451,6 +4451,13 @@ end
         pcall(function() a:DetachFromControllerPendingDestroy() end)
         pcall(function() a.CharacterMovement:DisableMovement() end)
         pcall(function() a.CharacterMovement.GravityScale = 0 end)
+        -- (build 351, Keaton: "plane movement looks low frame rate". The plane is one of the
+        -- game's characters: far off, the engine updates such a body less often, and smooths
+        -- it as if it came over a network. Both off: it's drawn where it is, every frame)
+        pcall(function() a.CharacterMovement.NetworkSmoothingMode = 0 end)
+        pcall(function() a.Mesh.bEnableUpdateRateOptimizations = false end)
+        pcall(function() a.Mesh.VisibilityBasedAnimTickOption = 0 end)
+        pcall(function() a:SetActorTickEnabled(true) end)
         local sc = CFG.JET_SCALE or 1.0
         if sc ~= 1 then pcall(function() a:SetActorScale3D({ X = sc, Y = sc, Z = sc }) end) end
         local hid = foldGear(a, (skelHas and not bomber) and skel or nil)
