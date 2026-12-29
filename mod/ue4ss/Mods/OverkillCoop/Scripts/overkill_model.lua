@@ -435,6 +435,9 @@ function state.paintMat(c, glow)
         end
         local smc = pot.StaticMeshComponent
         if not valid(base) then pcall(function() base = smc:GetMaterial(0) end) end
+        -- (build 364: the Test page's vehicle paint - one of the game's own vehicle materials)
+        local game = state.paintBase and valid(state.paintBase) and not glow
+        if game then base = state.paintBase end
         -- (build 337: 335 logged "couldn't be made" - each way is tried now and the first
         -- time each step is written down, so the log says which one works)
         local tries = {
@@ -454,7 +457,14 @@ function state.paintMat(c, glow)
                 valid(smc.StaticMesh) and "on" or "missing", table.concat(said, " | "))
         end
         local k = 1 + (tonumber(glow) or 0) * (CFG.PAINT_GLOW or 4)
-        if valid(mid) then mid:SetVectorParameterValue(FName("Color"), { R = (c[1] or 0) ^ 2.2 * k, G = (c[2] or 0) ^ 2.2 * k, B = (c[3] or 0) ^ 2.2 * k, A = 1 }) end
+        if valid(mid) then
+            local col = { R = (c[1] or 0) ^ 2.2 * k, G = (c[2] or 0) ^ 2.2 * k, B = (c[3] or 0) ^ 2.2 * k, A = 1 }
+            if game then
+                for _, n in ipairs(state.paintColourParams or {}) do pcall(function() mid:SetVectorParameterValue(FName(n), col) end) end
+            else
+                mid:SetVectorParameterValue(FName("Color"), col)
+            end
+        end
     end)
     if not potLogged then potLogged = true; log("model: paint %s%s", valid(mid) and "made (the paint pot works)" or "couldn't be made: parts stay plain", okAll and "" or (" (" .. tostring(errAll) .. ")")) end
     return valid(mid) and mid or nil
@@ -470,6 +480,7 @@ local function heliPaint(part)
     return heliMats[part]
 end
 OK.onWorldChange(function() heliMats = {} end)
+state.paintReset = function() heliMats = {} end
 local HGUN = "/Game/Blueprints/Projectiles/BP_ProjectileBullet_ArmquistMachineGun.BP_ProjectileBullet_ArmquistMachineGun_C"
 local HMIS = "/Game/Blueprints/Projectiles/BP_Projectile_HomingMissile.BP_Projectile_HomingMissile_C"
 local HGUNSND = "/Game/Audio/Cues/Weapon/NPC/s_weap_armquist_machinegun_shoot_cue.s_weap_armquist_machinegun_shoot_cue"
