@@ -181,7 +181,7 @@ end
 
 local function clear(why)
     if not S then return end
-    for _, a in ipairs(S.parts) do if valid(a) then pcall(function() a:K2_DestroyActor() end) end end
+    for _, a in ipairs(S.parts) do (state.modelRelease or function(x) if valid(x) then pcall(function() x:K2_DestroyActor() end) end end)(a) end
     if state.shotWatch then state.shotWatch.majestic = nil end
     mlog("taken away (%s)", why)
     S = nil

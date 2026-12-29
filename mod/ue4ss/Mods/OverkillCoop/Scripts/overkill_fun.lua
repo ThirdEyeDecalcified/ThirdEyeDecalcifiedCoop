@@ -1721,6 +1721,7 @@ end)()
         return best
     end
     local function hurt(victim, amount, by)
+        if state.cantHurt and state.cantHurt(victim) then return end
         local hs = OK.stat(victim, "m_pHealthStat")
         local r0 = hs and OK.healthRatio(victim)
         if state.gameDamage then pcall(state.gameDamage, victim, amount, by) end
@@ -4447,7 +4448,7 @@ end
     end
     local function remove(jet)
         if valid(jet.body) then pcall(function() jet.body:K2_DestroyActor() end) end
-        for _, b in ipairs(jet.parts or {}) do if valid(b) then pcall(function() b:K2_DestroyActor() end) end end
+        for _, b in ipairs(jet.parts or {}) do if state.modelRelease then state.modelRelease(b) elseif valid(b) then pcall(function() b:K2_DestroyActor() end) end end
         if valid(jet.snd) then pcall(function() jet.snd:Stop() end) end
         if valid(jet.a) then pcall(function() jet.a:K2_DestroyActor() end) end
     end

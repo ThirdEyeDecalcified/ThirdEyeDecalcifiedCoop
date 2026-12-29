@@ -476,6 +476,11 @@ state.bbOf = function(c)
     if state.bbFix then return c.Blackboard end
     return c:GetBlackboardComponent()
 end
+state.RISKY = { "^heli", "^majestic", "^area42", "^dragon", "^our", "^water", "^bossShot", "^deathWatch", "^model", "^jet", "^bomber", "^drive", "^enemy", "^wheelGun", "^gun" }
+state.riskyJob = function(n)
+    for _, p in ipairs(state.RISKY) do if n:find(p) then return true end end
+    return false
+end
 local function runTickJobs(now)
     -- (Test run "Name every stall": the game stood still between two passes, not in a job of ours)
     if state.stallLog and state.lastJobsAt and now - state.lastJobsAt > 0.3 and (state.stallSaid or 0) < 150
@@ -510,7 +515,17 @@ local function runTickJobs(now)
             state.curJob = j.name
             state.lastRanJob = j.name
             state.jobsRanThisPass = true
-            state.jobCrumb((state.crumbAllUntil and now < state.crumbAllUntil) and (j.name .. " (game over reload)") or j.name)
+            -- (build 345: the crumbs cost 100-160 ms a second in Keaton's session. Only the jobs
+            -- that touch the mod's enemies and models write their name now; the rest write
+            -- "other jobs" once. CFG.CRUMB_ALL_JOBS = true: every job as before)
+            if j.risky == nil then j.risky = state.riskyJob(j.name) end
+            if j.risky or CFG.CRUMB_ALL_JOBS or (state.crumbAllUntil and now < state.crumbAllUntil) then
+                state.crumbMark = true
+                state.jobCrumb((state.crumbAllUntil and now < state.crumbAllUntil) and (j.name .. " (game over reload)") or j.name)
+            elseif state.crumbMark ~= false then
+                state.crumbMark = false
+                state.jobCrumb("other jobs (not the enemies' or models')")
+            end
             local t0 = os.clock()
             local ok, err = pcall(j.fn)
             state.curJob = nil
@@ -532,7 +547,7 @@ local function runTickJobs(now)
         ::skip::
     end
     -- ("idle" only after a pass that ran something: the file already says idle otherwise)
-    if state.jobsRanThisPass then state.jobCrumb("idle (after " .. tostring(state.lastRanJob) .. ")") end
+    if state.jobsRanThisPass and state.crumbMark ~= nil then state.crumbMark = nil; state.jobCrumb("idle (after " .. tostring(state.lastRanJob) .. ")") end
     -- once a minute: the jobs that took the most time (for performance work)
     if CFG.JOB_COSTS ~= false and now - (state.costAt or now) >= 60 then
         local span = now - state.costAt
@@ -10723,7 +10738,45 @@ log("Keys: Ctrl+Y add Player 2 | Ctrl+I remove Player 2 | Ctrl+T bring P2 to P1 
     end
     -- Damage something the way the game does (its own damage component), falling back to
     -- Unreal's damage. Returns how it was done.
+    -- (build 345) Keaton died with the mod's god mode on (the dev one held): the mod's own
+    -- damage set health straight to 0 through the stat, which goes round the game's "can't be
+    -- damaged" switch. Every damage of the mod now asks this first: a player (or the body a
+    -- player is in) who can't be damaged, or has the mod's god mode, takes nothing from us.
+    state.cantHurt = function(victim)
+        if not valid(victim) then return false end
+        local off = false
+        pcall(function() off = victim.bCanBeDamaged == false end)
+        local godPCs = {}
+        if state.trGod and state.trGod ~= "Off" then for _, pc in ipairs(whoList(state.trGod)) do godPCs[pc] = true end end
+        for _, pc in ipairs(state.allPCs()) do
+            local pw = valid(pc) and getPawn(pc) or nil
+            if pw and valid(pw) and keyOf(pw) == keyOf(victim) then
+                if off or godPCs[pc] then return true end
+                if state.puppetGod == "On" and not nameOf(victim):find("CharacterPlayer", 1, true) then return true end
+                return false
+            end
+        end
+        return false
+    end
+    -- (build 345) a clear line from a shot's start to someone: nothing solid in between (the mod's
+    -- own hits on players - the helicopter's, the armed people's - need it now; a player on a
+    -- roof or behind a wall was being hit through it). ignore = actors the line passes through.
+    state.clearShot = function(from, victim, ignore)
+        if not (from and valid(victim)) then return false end
+        local ok, clear = pcall(function()
+            local to = victim:K2_GetActorLocation()
+            local list = { victim }
+            for _, a in ipairs(ignore or {}) do if valid(a) then list[#list + 1] = a end end
+            local hit = {}
+            local blocked = StaticFindObject("/Script/Engine.Default__KismetSystemLibrary"):LineTraceSingle(getWorld(),
+                { X = from.X, Y = from.Y, Z = from.Z }, { X = to.X, Y = to.Y, Z = to.Z + 40 }, 0, false, list, 0, hit, true,
+                { R = 0, G = 0, B = 0, A = 0 }, { R = 0, G = 0, B = 0, A = 0 }, 0)
+            return not blocked
+        end)
+        return ok and clear
+    end
     local function gameDamage(victim, amount, pw)
+        if state.cantHurt(victim) then return "can't be hurt (god mode)" end
         local dt = StaticFindObject("/Script/Engine.DamageType")
         local exPart = subObj(victim, "m_pExplosiveComponent")
         if exPart then pcall(function() local d = exPart.m_pDamageType; if valid(d) then dt = d end end) end

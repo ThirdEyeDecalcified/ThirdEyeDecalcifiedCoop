@@ -315,7 +315,7 @@ local function drawPiece(name, collide)
     if valid(a) then DR.parts[#DR.parts + 1] = a end
     return a, why
 end
-local function gone(a) if valid(a) then pcall(function() a:K2_DestroyActor() end) end end
+local function gone(a) if valid(a) then (state.modelRelease or function(x) if valid(x) then pcall(function() x:K2_DestroyActor() end) end end)(a) end end
 OK.addTickJob("dragonDraw", 0.1, function()
     if not (DR and DR.todo and #DR.todo > 0) or DR.dying then return end
     local t = table.remove(DR.todo, 1)
@@ -500,7 +500,7 @@ end
 
 local function clear(why)
     if not DR then return end
-    for _, a in ipairs(DR.parts) do if valid(a) then pcall(function() a:K2_DestroyActor() end) end end
+    for _, a in ipairs(DR.parts) do (state.modelRelease or function(x) if valid(x) then pcall(function() x:K2_DestroyActor() end) end end)(a) end
     if state.shotWatch then state.shotWatch.dragon = nil end
     dlog("taken away (%s)", why)
     DR = nil

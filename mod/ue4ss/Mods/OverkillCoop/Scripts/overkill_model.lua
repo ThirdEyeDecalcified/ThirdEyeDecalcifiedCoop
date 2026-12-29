@@ -160,6 +160,57 @@ local function addShape(a, ctx)
     return nil
 end
 
+-- (build 345) STANDS ARE KEPT AND USED AGAIN. Three crashes (05:29, 05:44, 06:06) came from inside
+-- the game while it made a shape part from the template - the helicopter, its rotors, the
+-- planes and the saucer made dozens a session, all over again each time one came back. Now a
+-- stand that's done with is hidden under the map with its shape cleared, and the next model
+-- takes it: after the first of each, almost no new parts are made. state.modelRelease(a) for
+-- any stand (anything else is simply destroyed).
+local pool = { free = {}, comp = {} }
+OK.onWorldChange(function() pool = { free = {}, comp = {} } end)
+local function newStand(me, xf)
+    while #pool.free > 0 do
+        local e = table.remove(pool.free)
+        if valid(e.a) and valid(e.c) then
+            pcall(function() e.a:K2_SetActorLocationAndRotation(xf.Translation, { Pitch = 0, Yaw = 0, Roll = 0 }, false, {}, true) end)
+            pcall(function() e.a:SetActorHiddenInGame(false) end)
+            pool.reused = (pool.reused or 0) + 1
+            return e.a, e.c, "a kept stand"
+        end
+    end
+    local cls = StaticFindObject("/Script/Engine.StaticMeshActor")
+    local gs = OK.getStatics()
+    local a = gs:BeginDeferredActorSpawnFromClass(OK.getWorld(), cls, xf, 1, nil)
+    if not valid(a) then return nil, nil, "no stand" end
+    pcall(function() a.StaticMeshComponent:SetMobility(2) end)
+    a = gs:FinishSpawningActor(a, xf)
+    if not valid(a) then return nil, nil, "stand not finished" end
+    local c, how = addShape(a, me)
+    if not c then pcall(function() a:K2_DestroyActor() end); return nil, nil, "no shape part" end
+    pool.comp[OK.keyOf(a)] = c
+    pool.made = (pool.made or 0) + 1
+    return a, c, how
+end
+function state.modelRelease(a)
+    if not valid(a) then return end
+    local c = pool.comp[OK.keyOf(a)]
+    if not (c and valid(c)) or #pool.free >= (CFG.MODEL_POOL_MAX or 120) then
+        pool.comp[OK.keyOf(a)] = nil
+        pcall(function() a:K2_DestroyActor() end)
+        return
+    end
+    for _, e in ipairs(pool.free) do if e.a == a then return end end
+    pcall(function() a:K2_DetachFromActor(1, 1, 1) end)
+    pcall(function() a:SetActorHiddenInGame(true) end)
+    pcall(function() a:SetActorEnableCollision(false) end)
+    pcall(function() c:SetCollisionEnabled(0) end)
+    pcall(function() c:ClearAllMeshSections() end)
+    pcall(function() a:SetActorScale3D({ X = 1, Y = 1, Z = 1 }) end)
+    pcall(function() a:K2_SetActorLocationAndRotation({ X = 0, Y = 0, Z = -100000 }, { Pitch = 0, Yaw = 0, Roll = 0 }, false, {}, true) end)
+    pool.free[#pool.free + 1] = { a = a, c = c }
+end
+function state.modelPoolSays() return string.format("%d made, %d used again, %d waiting", pool.made or 0, pool.reused or 0, #pool.free) end
+
 -- For other parts of the mod (the Spider Legs' 3D look): one shape on its own stand, far below
 -- the map, ready to be placed. d = { pos, nor, tri } as in the model files; mat = a material or
 -- nil (the saucer's). Returns the stand, or nil and why.
@@ -173,20 +224,13 @@ state.modelLeg = function()
 end
 state.modelPart = function(d, what, mat)
     local me = OK.getPawn(OK.player1Controller())
-    local cls = StaticFindObject("/Script/Engine.StaticMeshActor")
-    if not (valid(me) and valid(cls)) then return nil, "not in a level" end
+    if not valid(me) then return nil, "not in a level" end
     local xf = { Rotation = { X = 0, Y = 0, Z = 0, W = 1 }, Translation = { X = 0, Y = 0, Z = -100000 }, Scale3D = { X = 1, Y = 1, Z = 1 } }
-    local gs = OK.getStatics()
-    local a = gs:BeginDeferredActorSpawnFromClass(OK.getWorld(), cls, xf, 1, nil)
-    if not valid(a) then return nil, "no stand" end
-    pcall(function() a.StaticMeshComponent:SetMobility(2) end)
-    a = gs:FinishSpawningActor(a, xf)
-    if not valid(a) then return nil, "stand not finished" end
+    local a, c, why = newStand(me, xf)
+    if not c then return nil, why end
     pcall(function() a:SetActorEnableCollision(false) end)
-    local c = addShape(a, me)
-    if not c then pcall(function() a:K2_DestroyActor() end); return nil, "no shape part" end
     local okD, drawn = pcall(draw, c, 0, what, d, { X = 0, Y = 0, Z = 0 }, { X = 0, Y = 0, Z = 0, W = 1 }, mat ~= nil)
-    if not (okD and drawn) then pcall(function() a:K2_DestroyActor() end); return nil, okD and "nothing drawn" or tostring(drawn) end
+    if not (okD and drawn) then state.modelRelease(a); return nil, okD and "nothing drawn" or tostring(drawn) end
     if mat then pcall(function() c:SetMaterial(0, mat) end) end
     pcall(function() c:SetCollisionEnabled(0) end)
     pcall(function() c:SetCastShadow(true) end)
@@ -199,18 +243,11 @@ local rig = { fly = false }
 -- own section with its own material; with collide, the "red" section (the main surface) is solid
 state.modelParts = function(list, what, collide)
     local me = OK.getPawn(OK.player1Controller())
-    local cls = StaticFindObject("/Script/Engine.StaticMeshActor")
-    if not (valid(me) and valid(cls)) then return nil, "not in a level" end
+    if not valid(me) then return nil, "not in a level" end
     local xf = { Rotation = { X = 0, Y = 0, Z = 0, W = 1 }, Translation = { X = 0, Y = 0, Z = -100000 }, Scale3D = { X = 1, Y = 1, Z = 1 } }
-    local gs = OK.getStatics()
-    local a = gs:BeginDeferredActorSpawnFromClass(OK.getWorld(), cls, xf, 1, nil)
-    if not valid(a) then return nil, "no stand" end
-    pcall(function() a.StaticMeshComponent:SetMobility(2) end)
-    a = gs:FinishSpawningActor(a, xf)
-    if not valid(a) then return nil, "stand not finished" end
+    local a, c, why = newStand(me, xf)
+    if not c then return nil, why end
     pcall(function() a:SetActorEnableCollision(collide == true) end)
-    local c = addShape(a, me)
-    if not c then pcall(function() a:K2_DestroyActor() end); return nil, "no shape part" end
     pcall(function() c:SetCollisionEnabled(collide and 3 or 0) end)
     quiet = true
     local drawn = 0
@@ -223,17 +260,17 @@ state.modelParts = function(list, what, collide)
     quiet = false
     solidNext = false
     pcall(function() c:SetCastShadow(true) end)
-    if drawn == 0 then pcall(function() a:K2_DestroyActor() end); return nil, "nothing drawn" end
+    if drawn == 0 then state.modelRelease(a); return nil, "nothing drawn" end
     return a
 end
 
 local function clear()
     turn = turn + 1
     if rig.drop then for _, c in pairs(rig.drop.cables or {}) do if valid(c) then pcall(function() c:K2_DestroyActor() end) end end end
-    for _, a in ipairs({ rig.rotor, rig.tail }) do if valid(a) then pcall(function() a:K2_DestroyActor() end) end end
+    for _, a in ipairs({ rig.rotor, rig.tail }) do state.modelRelease(a) end
     rig = { fly = false }
     state.shotWatch.heli = nil
-    if made and valid(made) then log("model: taking it away"); pcall(function() made:K2_DestroyActor() end) end
+    if made and valid(made) then log("model: taking it away"); state.modelRelease(made) end
     made, shape = nil, nil
 end
 OK.onWorldChange(function() made, shape = nil, nil; rig = { fly = false }; state.shotWatch.heli = nil; turn = turn + 1 end)
@@ -560,7 +597,10 @@ local function enemyStep(cur, dt, now)
                 -- They have no shooter now, and the hits on the player are the mod's own)
                 local okF, pr = pcall(state.fireProjectile, g, nose, { X = T.X + (math.random() - 0.5) * sp, Y = T.Y + (math.random() - 0.5) * sp, Z = T.Z + (math.random() - 0.5) * 120 }, nil, CFG.HELI_BULLET_SPEED or 30000, 0, { ignore = made })
                 if okF and pr then pcall(function() pr:K2_GetRootComponent():IgnoreActorWhenMoving(made, true) end) end
-                if math.random() < (CFG.HELI_HIT_CHANCE or 0.3) and state.gameDamage and CFG.HELI_OWN_HITS ~= false then
+                -- (build 345: only with a clear line from the nose to them - Keaton was dying on
+                -- roofs and behind walls with nothing reaching him)
+                if math.random() < (CFG.HELI_HIT_CHANCE or 0.3) and state.gameDamage and CFG.HELI_OWN_HITS ~= false
+                    and (not state.clearShot or state.clearShot(nose, rig.tgt.pawn, { made, rig.rotor, rig.tail })) then
                     pcall(state.gameDamage, rig.tgt.pawn, CFG.HELI_GUN_DAMAGE or 2, nil)
                 end
             end
@@ -634,6 +674,10 @@ OK.addTickJob("heliThreats", 0.1, function()
         end
     end
     -- beams, five times a second: a player's beam pointing through it burns it
+    -- (build 345: OFF. Four crashes - 04:38, 04:40, 05:31, 05:49 - all in the same spot, Lua
+    -- calling into a game object: this scan walked every projectile in the world five times a
+    -- second and called on ones the game was recycling. CFG.HELI_BEAM_SCAN = true brings it back)
+    if CFG.HELI_BEAM_SCAN ~= true then return end
     rig.beamTick = (rig.beamTick or 0) + 1
     if rig.beamTick % 2 ~= 0 then return end
     local isP = {}
@@ -689,8 +733,8 @@ OK.addTickJob("heliFly", 0.02, function()
                 log("model: helicopter wreck taken away")
                 heliNextAt = clk() + (CFG.HELI_RESPAWN or 60)
                 state.shotWatch.heli = nil
-                pcall(function() made:K2_DestroyActor() end)
-                for _, a in ipairs({ rig.rotor, rig.tail }) do if valid(a) then pcall(function() a:K2_DestroyActor() end) end end
+                state.modelRelease(made)
+                for _, a in ipairs({ rig.rotor, rig.tail }) do state.modelRelease(a) end
                 made, shape = nil, nil
                 rig = { fly = false }
             end
@@ -812,16 +856,11 @@ local function make(v)
     local xf = { Rotation = { X = 0, Y = 0, Z = math.sin(yaw / 2), W = math.cos(yaw / 2) },
         Translation = { X = l.X + f.X * ahead, Y = l.Y + f.Y * ahead, Z = l.Z - half + up }, Scale3D = { X = 1, Y = 1, Z = 1 } }
     log("model: making a stand for: %s", v)
-    local gs = OK.getStatics()
-    local a = gs:BeginDeferredActorSpawnFromClass(OK.getWorld(), cls, xf, 1, nil)
-    if not valid(a) then log("model: the game wouldn't make the stand"); return end
-    pcall(function() a.StaticMeshComponent:SetMobility(2) end)
-    a = gs:FinishSpawningActor(a, xf)
-    if not valid(a) then log("model: the stand wasn't finished"); return end
+    local a, c, how = newStand(me, xf)
+    if not c then log("model: no stand or shape part (%s), nothing drawn", tostring(how)); return end
     made = a
+    pcall(function() a:K2_SetActorLocationAndRotation(xf.Translation, { Pitch = 0, Yaw = math.deg(yaw), Roll = 0 }, false, {}, true) end)
     pcall(function() a:SetActorEnableCollision(false) end)
-    local c, how = addShape(a, me)
-    if not c then log("model: no shape part, nothing drawn"); clear(); return end
     shape = c
     log("model: shape part made with %s (%s)", how, OK.shortName(c))
     pcall(function() c:ClearAllMeshSections() end)

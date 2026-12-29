@@ -14,6 +14,9 @@
     - the propellers turn
     - if ours can't be drawn the game's model stays, as before
 
+  (build 345: OFF unless CFG.OUR_PLANES = true. The last three crashes of Keaton's session -
+  06:06, 06:13, 06:20 - each came seconds after "fitting ours on the game's model". Back on once
+  the kept-stand change has been tried.)
   CFG.OUR_PLANES = false: the game's planes. CFG.OUR_PLANE_SCALE: a size of our own instead of
   the game model's wingspan. CFG.PROP_SPIN: propeller turns a second (default 6).
 ]]
@@ -105,7 +108,7 @@ end
 
 local function giveUp(jet, s, why)
     plog("%s: ours couldn't be drawn (%s): the game's plane stays", jet.bomber and "bomber" or "jet", tostring(why))
-    for _, a in ipairs(s.mine) do if valid(a) then pcall(function() a:K2_DestroyActor() end) end end
+    for _, a in ipairs(s.mine) do (state.modelRelease or function(x) if valid(x) then pcall(function() x:K2_DestroyActor() end) end end)(a) end
     pcall(function() s.comp:SetVisibility(true, false) end)
     s.todo, s.failed = {}, true
 end
@@ -143,7 +146,7 @@ local function drawNext(jet, s)
 end
 
 OK.addTickJob("ourPlanes", 0.15, function()
-    if CFG.OUR_PLANES == false or not state.modelParts then return end
+    if CFG.OUR_PLANES ~= true or not state.modelParts then return end
     local J = state.area42J
     if not J or not J.jets then return end
     local alive = {}

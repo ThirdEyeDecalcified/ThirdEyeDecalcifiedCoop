@@ -1699,11 +1699,13 @@ local function locOf(a)
 end
 local function isNPC(a) return valid(a) and OK.nameOf(a):find("NPC") ~= nil end
 local function kill(n, pawn)
+    if state.cantHurt and state.cantHurt(n) then return end
     if state.bossGuard and state.bossGuard(n, 100000, pawn) then return end
     if state.gameDamage then pcall(state.gameDamage, n, 100000, pawn) return end
     pcall(function() OK.getStatics():ApplyDamage(n, 100000, pawn:GetController(), pawn, StaticFindObject("/Script/Engine.DamageType")) end)
 end
 local function hurt(n, amount, pawn)
+    if state.cantHurt and state.cantHurt(n) then return end
     if state.bossGuard and state.bossGuard(n, amount, pawn) then return end
     local before = (amount < 10000) and OK.healthRatio(n) or nil
     if state.gameDamage then pcall(state.gameDamage, n, amount, pawn) end
@@ -1720,6 +1722,7 @@ local function hurt(n, amount, pawn)
 end
 -- damage that always shows: take a share of their health; the last share kills through the game
 local function sliceHurt(n, frac, pawn)
+    if state.cantHurt and state.cantHurt(n) then return end
     if state.bossGuard and state.bossGuard(n, frac * (CFG.HURT_FULL_HEALTH or 120), pawn) then return end
     local hp = OK.healthRatio(n)
     if type(hp) == "number" and hp - frac > 0.02 then
@@ -10400,6 +10403,22 @@ end)()
             u = { X = dx / len, Y = dy / len, Z = dz / len }
             local kl = known and valid(known) and locOf(known)
             if kl then target, tHit = known, math.max(1, math.sqrt((kl.X - start.X) ^ 2 + (kl.Y - start.Y) ^ 2 + (kl.Z - start.Z) ^ 2)) else tHit = len end
+            -- (build 345: "Tommy gun marines are broken" / dying with nothing reaching him: the
+            -- shot at someone known hit them wherever they were, through walls and roofs. Now a
+            -- wall or roof on the line stops it there: no hit on them, and it lands on the wall)
+            if target and CFG.GUN_NEEDS_CLEAR ~= false then pcall(function()
+                local hit = {}
+                local blocked = StaticFindObject("/Script/Engine.Default__KismetSystemLibrary"):LineTraceSingle(OK.getWorld(),
+                    { X = start.X, Y = start.Y, Z = start.Z }, { X = kl.X, Y = kl.Y, Z = kl.Z + 40 }, 0, false, { known, pawn }, 0, hit, true,
+                    { R = 0, G = 0, B = 0, A = 0 }, { R = 0, G = 0, B = 0, A = 0 }, 0)
+                local hp = hit.ImpactPoint or hit.Location
+                if blocked and hp and type(hp.X) == "number" then
+                    target = nil
+                    to = { X = hp.X, Y = hp.Y, Z = hp.Z }
+                    tHit = math.max(1, math.sqrt((hp.X - start.X) ^ 2 + (hp.Y - start.Y) ^ 2 + (hp.Z - start.Z) ^ 2))
+                    if not flightLogged.wallStop then flightLogged.wallStop = true; wlog("Guns for people: a shot at %s stopped on a wall (no hit through it)", OK.shortName(known) or "?") end
+                end
+            end) end
         else
             target, tHit, u = firstOnLine(start, to, pawn)
         end

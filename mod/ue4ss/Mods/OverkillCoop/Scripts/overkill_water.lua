@@ -152,7 +152,7 @@ OK.addTickJob("waterLevel", 0.1, function()
     for i, pl in ipairs(players()) do
         local feet = pl.l.Z - 90
         pcall(function() feet = pl.l.Z - pl.p.CapsuleComponent:GetScaledCapsuleHalfHeight() end)
-        if feet < z - 30 then
+        if feet < z - 30 and not (state.cantHurt and state.cantHurt(pl.p)) then
             if not W.toldIn then W.toldIn = true; log("Water level: P%d is in the water", i) end
             local amt = CFG.WATER_DAMAGE or 8
             local done = false
