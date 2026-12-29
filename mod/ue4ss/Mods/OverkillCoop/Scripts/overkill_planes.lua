@@ -185,6 +185,7 @@ local MODDED = {
     { "Area 42 jet", function() return state.spawnPlaneNow and state.spawnPlaneNow("jet") end },
     { "Area 42 bomber", function() return state.spawnPlaneNow and state.spawnPlaneNow("bomber") end },
     { "Seven-headed dragon", function() return state.trainerSetRow and state.trainerSetRow("x_dragon", "Dragon") end },
+    { "Majestic saucer", function() return state.spawnMajestic and state.spawnMajestic() end },
     { "Seven-headed dragon + flood", function() return state.trainerSetRow and state.trainerSetRow("x_dragon", "Dragon + flood") end },
 }
 local PICK = "Pick one to send"
@@ -198,7 +199,7 @@ function state.trainerSetRow(key, v)
 end
 state.trainerExtras = state.trainerExtras or {}
 state.trainerExtras[#state.trainerExtras + 1] = { key = "s_modded", page = 5,
-    label = "Modded enemies: send one of our own (helicopter, jet, bomber, dragon)",
+    label = "Modded enemies: send one of our own (helicopter, jet, bomber, Majestic saucer, dragon)",
     options = opts,
     get = function() return PICK end,
     set = function(v)
