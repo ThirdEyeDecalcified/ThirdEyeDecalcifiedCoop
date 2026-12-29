@@ -194,6 +194,7 @@ local MODDED = {
     { "M50 Ontos (six-gun tank)", function() return state.spawnOntos and state.spawnOntos() end },
     { "Mothman", function() return state.spawnMothman and state.spawnMothman() end },
     { "Rocket belt soldiers (three)", function() return state.spawnRocketBelts and state.spawnRocketBelts() end },
+    { "Avrocar (Army test saucer)", function() return state.spawnAvrocar and state.spawnAvrocar() end },
     { "Seven-headed dragon + flood", function() return state.trainerSetRow and state.trainerSetRow("x_dragon", "Dragon + flood") end },
 }
 local PICK = "Pick one to send"
