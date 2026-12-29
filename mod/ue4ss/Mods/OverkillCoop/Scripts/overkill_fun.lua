@@ -5061,7 +5061,7 @@ end
                                 pcall(function() pr:K2_GetRootComponent():IgnoreActorWhenMoving(jet.a, true) end)
                                 J.missiles = J.missiles or {}
                                 J.missiles[#J.missiles + 1] = { pr = pr, pc = jet.target.pc, t0 = now, id = "jetMissile" .. tostring(now) }
-                                if state.toast and CFG.JET_MISSILE_TOAST ~= false then pcall(state.toast, "Incoming missile!", 1.2) end
+                                if state.toast and CFG.JET_MISSILE_TOAST == true then pcall(state.toast, "Incoming missile!", 1.2) end
                             end
                             flog("Area 42 jet %d: missile away", jet.k)
                         end

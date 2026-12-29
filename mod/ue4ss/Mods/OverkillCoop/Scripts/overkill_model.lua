@@ -417,7 +417,7 @@ local function enemyStep(cur, dt, now)
             if m and d > 800 then
                 local okM, pr = pcall(state.fireProjectile, m, { X = nose.X, Y = nose.Y, Z = nose.Z - 120 }, { X = T.X, Y = T.Y, Z = T.Z + 60 }, nil, CFG.HELI_MISSILE_SPEED or 4000, 0, { homingTarget = rig.tgt.pawn, ignore = made })
                 if okM and pr then pcall(function() pr:K2_GetRootComponent():IgnoreActorWhenMoving(made, true) end) end
-                if state.toast and CFG.JET_MISSILE_TOAST ~= false then pcall(state.toast, "Incoming missile!", 1.2) end
+                if state.toast and CFG.JET_MISSILE_TOAST == true then pcall(state.toast, "Incoming missile!", 1.2) end
                 log("model: helicopter missile away")
             end
         end
@@ -747,8 +747,9 @@ end
 local current = "Off"
 state.trainerExtras = state.trainerExtras or {}
 state.trainerExtras[#state.trainerExtras + 1] = { key = "x_model", page = PAGE,
-    label = "TEST  Test model: our own 3D shape in front of Player 1 (may crash the game)",
-    options = { "Off", "Small box", "Spider leg", "Helicopter (test)", "Helicopter (flying test)", "Helicopter (enemy test)" },
+    label = "TEST  Helicopter test (our own model, in front of Player 1; may crash the game)",
+    -- (build 333: the box and spider leg tests are gone - the 3D legs are the Tether's own now)
+    options = { "Off", "Helicopter (test)", "Helicopter (flying test)", "Helicopter (enemy test)" },
     get = function() return current end,
     set = function(v)
         current = v

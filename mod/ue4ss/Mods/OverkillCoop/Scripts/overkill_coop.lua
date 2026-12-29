@@ -9293,6 +9293,9 @@ end)
     state.trainerExtras = state.trainerExtras or {}
     state.trainerExtras[#state.trainerExtras + 1] = { key = "x_quickload", page = 15,
         label = "Quick loading screen (from the next launch): warm up only the bosses and power suit, not every person and animal",
+        -- (build 333: always on - no spawning trouble in the logs since 314, and Keaton found it
+        -- fine. full_loading.txt next to this mod brings the full warm-up back; CFG.QUICKLOAD_ROW shows the row)
+        show = function() return CFG.QUICKLOAD_ROW == true end,
         options = { "On", "Off" },
         get = function() return fullOn() and "Off" or "On" end,
         set = function(v)

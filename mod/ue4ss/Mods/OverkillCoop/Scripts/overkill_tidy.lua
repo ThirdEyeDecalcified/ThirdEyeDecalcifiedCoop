@@ -22,10 +22,11 @@ local P = {}
 local function plan(tag, keys) for _, k in ipairs(keys) do P[k] = tag end end
 
 -- Test run
-plan("always on?", { "x_quickload", "x_vibesplit" })
-plan("bundle: fixes", { "x_bbfix", "x_turnguard" })
-plan("still testing", { "x_keepprimary", "x_crowdfill", "x_dragon", "x_hystgun", "x_spiderlook", "x_gcfrozen", "x_stalllog" })
-plan("remove? (box / leg tests; the helicopter has its own Enemies row)", { "x_model" })
+-- (build 333, Keaton's answers: quick loading always on, the Fixes row, the 3D spider legs the
+-- normal look, the box / leg test models and Test run's copies gone; vibration waits for a test)
+plan("always on once tested", { "x_vibesplit" })
+plan("still testing: the AI part", { "x_fixes" })
+plan("still testing", { "x_keepprimary", "x_crowdfill", "x_dragon", "x_hystgun", "x_gcfrozen", "x_stalllog", "x_model" })
 plan("move: Tuning", { "t_chainthin", "t_chainbend", "t_chainspeed", "t_chainsecs", "t_ringcount", "t_ringsmall", "t_ringbig",
     "t_ringlife", "t_ringgrow", "t_chainend", "t_chainlay", "t_chainkind", "x_testkill", "x_stalllog" })
 -- Combat & Powers: the wanted level and the enemies the mod adds go to their own page
@@ -75,3 +76,20 @@ if CFG.TRAINER_MOVES ~= false then
         end
     end
 end
+
+-- THE FIXES ROW (build 333): the turning fix and the AI attack-target (blackboard) fix behind
+-- one row on Welcome. "Turning fix only" is how it was (the blackboard fix was off).
+state.trainerExtras = state.trainerExtras or {}
+state.trainerExtras[#state.trainerExtras + 1] = { key = "x_fixes", page = 1,
+    label = "Fixes: turning (face where you walk after aiming) and AI attack targets (puppets, bodyguards, brawlers)",
+    options = { "Turning fix only (as before)", "Both on", "Both off" },
+    get = function()
+        local t, b = not state.turnGuardOff, state.bbFix == true
+        if t and b then return "Both on" elseif not t and not b then return "Both off" end
+        return "Turning fix only (as before)"
+    end,
+    set = function(v)
+        state.turnGuardOff = (v == "Both off")
+        state.bbFix = (v == "Both on")
+        OK.log("Trainer: fixes %s", v)
+    end }

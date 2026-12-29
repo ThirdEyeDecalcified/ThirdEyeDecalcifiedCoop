@@ -41,6 +41,8 @@ end)
 state.trainerExtras = state.trainerExtras or {}
 local function row(key, label, get, set)
     state.trainerExtras[#state.trainerExtras + 1] = { key = key, page = 15, label = label, options = { "Off", "On" },
+        -- (build 333: the blackboard fix is on the Fixes row now)
+        show = key == "x_bbfix" and function() return CFG.TRAINER_SPLIT_FIXES == true end or nil,
         get = function() return get() and "On" or "Off" end,
         set = function(v) set(v == "On"); log("Test run: %s %s", label, v) end }
 end
