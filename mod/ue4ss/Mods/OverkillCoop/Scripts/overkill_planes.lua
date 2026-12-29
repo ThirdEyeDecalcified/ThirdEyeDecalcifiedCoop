@@ -195,6 +195,7 @@ local MODDED = {
     { "Mothman", function() return state.spawnMothman and state.spawnMothman() end },
     { "Rocket belt soldiers (three)", function() return state.spawnRocketBelts and state.spawnRocketBelts() end },
     { "Avrocar (Army test saucer)", function() return state.spawnAvrocar and state.spawnAvrocar() end },
+    { "Flying jeep", function() return state.spawnAirJeep and state.spawnAirJeep() end },
     { "Seven-headed dragon + flood", function() return state.trainerSetRow and state.trainerSetRow("x_dragon", "Dragon + flood") end },
 }
 local PICK = "Pick one to send"
