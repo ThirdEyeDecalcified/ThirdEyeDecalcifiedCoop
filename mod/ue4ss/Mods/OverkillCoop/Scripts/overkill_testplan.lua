@@ -105,6 +105,9 @@ local copied = false
 local function buildCopies()
     if copied then return end
     copied = true
+    -- (build 333: Test run's copies of other pages' rows are gone - Keaton: "sounds good".
+    -- CFG.TEST_RUN_COPIES = true brings them back)
+    if CFG.TEST_RUN_COPIES ~= true then return end
     local list = {}
     for _, p in ipairs(PLAN) do list[#list + 1] = { p[1], p[2] } end
     for _, k in ipairs(EXTRA) do list[#list + 1] = { k, nil } end
@@ -141,6 +144,7 @@ state.trainerExtras = state.trainerExtras or {}
 state.trainerExtras[#state.trainerExtras + 1] = { key = "x_turnguard", page = 3,
     label = "Turning fix (puts 'face where you walk' back after aiming)",
     options = { "On", "Off" },
+    show = function() return CFG.TRAINER_SPLIT_FIXES == true end,   -- (build 333: on the Fixes row now)
     get = function() return state.turnGuardOff and "Off" or "On" end,
     set = function(v) state.turnGuardOff = (v == "Off"); log("Trainer: turning fix %s", v) end }
 state.trainerExtras[#state.trainerExtras + 1] = { key = "x_testplan", page = 15,

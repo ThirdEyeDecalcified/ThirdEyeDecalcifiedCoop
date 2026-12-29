@@ -775,6 +775,7 @@ local SLOWS = { ["Off"] = 1.0, ["Half speed"] = 0.5, ["Slow"] = 0.25, ["Crawl"] 
 local slow = { mode = "Off", touched = {} }
 local function applySlow()
     local f = SLOWS[slow.mode] or 1.0
+    state.aiTimeScale = f   -- (the mod's own enemies - planes, helicopter, dragon - go at this speed too)
     local seen = {}
     -- (frozen: everyone on the map, not only the people near Player 1)
     for _, n in ipairs(npcs(f == 0.0 and (CFG.FREEZE_RANGE or nil) or 8000)) do
@@ -804,6 +805,7 @@ pcall(state.realBind or RegisterKeyBind, Key.MULTIPLY, function()
     OK.runGame("freezeKey", function()
         if slow.mode == "Frozen (filming)" then
             slow.mode = "Off"
+            state.aiTimeScale = 1
             for _, n in pairs(slow.touched) do if valid(n) then pcall(function() n.CustomTimeDilation = 1.0 end) end end
             slow.touched = {}
         else slow.mode = "Frozen (filming)"; applySlow() end
@@ -815,11 +817,12 @@ add({ key = "x_slow", page = 4, label = "Bullet time for people near you (NumPad
     set = function(v) slow.mode = v; applySlow(); log("Trainer: bullet time %s", v) end,
     reset = function()
         slow.mode = "Off"
+        state.aiTimeScale = 1
         for _, n in pairs(slow.touched) do if valid(n) then pcall(function() n.CustomTimeDilation = 1.0 end) end end
         slow.touched = {}
     end })
 OK.addTickJob("x_slowKeep", 1.0, function() if slow.mode ~= "Off" then applySlow() end end)
-OK.onWorldChange(function() slow.mode, slow.touched = "Off", {} end)
+OK.onWorldChange(function() slow.mode, slow.touched = "Off", {}; state.aiTimeScale = 1 end)
 
 ------------------------------------------------------------------------------------------
 -- TEST Bouncing traffic: cars near you hop into the air now and then
@@ -1187,7 +1190,7 @@ OK.addTickJob("guardKeep", 0.5, function()
             end
             pcall(function()
                 local c = g.a:GetController()
-                local bb = c:GetBlackboardComponent()
+                local bb = state.bbOf(c)
                 local t = bb:GetValueAsObject(FName("AttackTarget"))
                 if t and valid(t) and isP[OK.keyOf(t)] then
                     bb:ClearValue(FName("AttackTarget"))
@@ -1205,11 +1208,11 @@ OK.addTickJob("guardKeep", 0.5, function()
                 pcall(function()
                     local tree = StaticFindObject(state.guardRoutine)
                     local c = g.a:GetController()
-                    local bb = c:GetBlackboardComponent()
+                    local bb = state.bbOf(c)
                     local def = bb:GetValueAsObject(FName("DefendTarget"))
                     if not (def and valid(def)) and valid(tree) then
                         c:RunBehaviorTree(tree)
-                        bb = c:GetBlackboardComponent()
+                        bb = state.bbOf(c)
                         bb:SetValueAsObject(FName("DefendTarget"), g.owner)
                         bb:SetValueAsObject(FName("SelfActor"), g.a)
                         bb:SetValueAsBool(FName("ShouldAttack"), true)

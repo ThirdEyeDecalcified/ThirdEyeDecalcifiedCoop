@@ -3985,7 +3985,7 @@ local function goBerserk(n, by, depth)
                         local c = n:GetController()
                         if valid(tree) and valid(c) then
                             c:RunBehaviorTree(tree)
-                            local bb = c:GetBlackboardComponent()
+                            local bb = state.bbOf(c)
                             for _, k2 in ipairs({ "AttackTarget", "Target", "TargetActor", "EnemyActor" }) do pcall(function() bb:SetValueAsObject(FName(k2), v) end) end
                             pcall(function() bb:SetValueAsObject(FName("SelfActor"), n) end)
                             if not state.hystOwnLogged then state.hystOwnLogged = true; wlog("Riot Hysteria: the civilians' own attack routine on %s", OK.shortName(n:GetClass()) or "?") end
@@ -10416,7 +10416,7 @@ end)()
         if lethal and target and tHit and onBody then
             local at = { X = start.X + u.X * tHit, Y = start.Y + u.Y * tHit, Z = start.Z + u.Z * tHit }
             local who = target
-            OK.later(math.min(1.5, tHit / math.max(300, spd)), "lethal" .. tostring(OK.keyOf(pr)), function() lethalHit(who, at, lethal, pawn, n and niceName(n) or "gun") end)
+            OK.later(math.min(1.5, tHit / math.max(300, spd)), "lethal" .. tostring(OK.keyOf(pr)), function() lethalHit(who, at, lethal, pawn, n and niceName(n) or "gun") end, true)
         end
         local land = to
         -- (a little past the person on the line, so the sweep goes through them)

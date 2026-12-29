@@ -450,25 +450,41 @@ end)()
 -- flushed straight to Windows, so it survives the game going down: after a crash the file
 -- names the job that was running (or "idle" if the crash came from outside our jobs).
 -- CFG.JOB_CRUMBS = false turns it off. Its cost shows as "(crumbs)" in the job cost line.
+-- (build 317: lighter - it was the dearest thing in the mod, ~47 ms a second. The file is
+-- unbuffered now, so each crumb is one seek and one write with no separate flush, and no
+-- closure, format or padding string is made per call; a fixed run of spaces overwrites the
+-- longer line before)
+state.CRUMB_PAD = string.rep(" ", 96) .. "\n"
 state.jobCrumb = function(text)
     if CFG.JOB_CRUMBS == false then return end
     local t0 = os.clock()
-    pcall(function()
-        local f = state.crumbFile
-        if not f then
-            f = io.open("ue4ss/Mods/OverkillCoop/last_job.txt", "w")
-            if not f then state.jobCrumb = function() end return end
-            state.crumbFile = f
-        end
-        local line = string.format("%.3f %s", t0, text)
-        if #line < 160 then line = line .. string.rep(" ", 160 - #line) end
-        f:seek("set", 0)
-        f:write(line, "\n")
-        f:flush()
-    end)
+    local f = state.crumbFile
+    if not f then
+        f = io.open("ue4ss/Mods/OverkillCoop/last_job.txt", "w")
+        if not f then state.jobCrumb = function() end return end
+        pcall(function() f:setvbuf("no") end)
+        state.crumbFile = f
+    end
+    f:seek("set", 0)
+    f:write(t0, " ", text, state.CRUMB_PAD)
     state.crumbCost = (state.crumbCost or 0) + (os.clock() - t0)
 end
+-- an AI controller's blackboard (Trainer > Test run, from Reprobed): this engine has no
+-- GetBlackboardComponent function, only the plain Blackboard field, so with the test off the
+-- old call still fails as it always did (the callers sit in pcall)
+state.bbOf = function(c)
+    if state.bbFix then return c.Blackboard end
+    return c:GetBlackboardComponent()
+end
 local function runTickJobs(now)
+    -- (Test run "Name every stall": the game stood still between two passes, not in a job of ours)
+    if state.stallLog and state.lastJobsAt and now - state.lastJobsAt > 0.3 and (state.stallSaid or 0) < 150
+        and not (state.mapQuietUntil and (state.mapQuietUntil == math.huge or now < state.mapQuietUntil)) then
+        state.stallSaid = (state.stallSaid or 0) + 1
+        log("stall: the game stood still %d ms (not in a job of ours; the last one to run was %s)%s",
+            math.floor((now - state.lastJobsAt) * 1000 + 0.5), tostring(state.lastRanJob),
+            state.trainerOpen and (" (trainer open on page " .. tostring(state.trPage or "?") .. ")") or "")
+    end
     if now - (state.lastJobsAt or -1) < 0.004 then return end
     state.lastJobsAt = now
     state.lastTickAt = now
@@ -500,7 +516,11 @@ local function runTickJobs(now)
             state.curJob = nil
             local took = os.clock() - t0
             j.cost = (j.cost or 0) + took
-            if took > 0.25 then log("slow job: %s took %.2f s", j.name, took) end
+            if took > 0.25 or (state.stallLog and took > 0.08 and (state.stallSaid or 0) < 150) then
+                if took <= 0.25 then state.stallSaid = (state.stallSaid or 0) + 1 end
+                log("slow job: %s took %d ms%s", j.name, math.floor(took * 1000 + 0.5),
+                    state.trainerOpen and (" (trainer open on page " .. tostring(state.trPage or "?") .. ")") or "")
+            end
             if not ok then
                 j.errors = (j.errors or 0) + 1
                 if now - (j.errAt or -100) >= 10 then
@@ -546,15 +566,22 @@ end
 state.runTickJobs = runTickJobs
 
 -- "Do this in N seconds", run from the same game-thread hook (never from a timer thread).
+-- (build 334: sameWorld = true drops it if the map changes first. THE CRASH at 04:05: a
+-- soldier's shot was due to land on Crypto 0.x s later; he died, the map reloaded, and the
+-- shot then landed on the old map's Crypto - gone - and the game crashed)
 local laterQueue = {}
-local function later(seconds, label, fn)
-    laterQueue[#laterQueue + 1] = { at = os.clock() + seconds, label = label, fn = fn }
+state.worldGen = state.worldGen or 0
+onWorldChange(function() state.worldGen = (state.worldGen or 0) + 1 end)
+local function later(seconds, label, fn, sameWorld)
+    laterQueue[#laterQueue + 1] = { at = os.clock() + seconds, label = label, fn = fn, gen = sameWorld and state.worldGen or nil }
 end
 addTickJob("later", 0, function()
     if #laterQueue == 0 then return end
     local now, due, keep = os.clock(), {}, {}
     for _, e in ipairs(laterQueue) do
-        if now >= e.at then due[#due + 1] = e else keep[#keep + 1] = e end
+        if e.gen and e.gen ~= state.worldGen then
+            -- (from a map that's gone: dropped)
+        elseif now >= e.at then due[#due + 1] = e else keep[#keep + 1] = e end
     end
     laterQueue = keep
     for _, e in ipairs(due) do
@@ -3878,7 +3905,7 @@ state.makeGuard = function(a, owner)
     if valid(tree) and valid(c) then
         pcall(function() c:RunBehaviorTree(tree) end)
         pcall(function()
-            local bb = c:GetBlackboardComponent()
+            local bb = state.bbOf(c)
             bb:SetValueAsObject(FName("DefendTarget"), owner)
             bb:SetValueAsObject(FName("SelfActor"), a)
             bb:SetValueAsBool(FName("ShouldAttack"), true)
@@ -9255,34 +9282,35 @@ end)
     end)
     onWorldChange(function() state.bankFilled = false; reported = false end)
 
-    -- Quick loading (test, Trainer > Test run, off unless switched on; takes effect next launch):
+    -- Quick loading (Trainer > Test run, on by default from build 314; takes effect next launch):
     -- the warm-up makes only the bosses, the power suit and what Matrix mode asks for, not
     -- every person and animal kind seen so far (about 10 of the loading screen's 26 s on Dec 21).
     -- The price: the first time a kind that wasn't warmed is made on a map, it may stutter
     -- while its body loads (that's why every kind was warmed). Stored in quick_loading.txt.
+    -- (build 314: ON by default. On Dec 23 the game went down in the menu while making the
+    -- ordinary people in one batch of 8 - inside the game's own scripts - and that part was
+    -- the slow part too. full_loading.txt, or Off in the trainer, brings the full warm-up back)
+    local FULL = "ue4ss/Mods/OverkillCoop/full_loading.txt"
+    pcall(os.remove, "ue4ss/Mods/OverkillCoop/quick_loading.txt")   -- (the old off-by-default switch)
+    local function fullOn() local f = io.open(FULL, "r"); if f then f:close() return true end return false end
     state.quickLoading = function()
-        if state.quickLoadingOn == nil then
-            local f = io.open("ue4ss/Mods/OverkillCoop/quick_loading.txt", "r")
-            state.quickLoadingOn = f ~= nil
-            if f then f:close() end
-        end
+        if state.quickLoadingOn == nil then state.quickLoadingOn = not fullOn() end
         return state.quickLoadingOn
     end
     state.trainerExtras = state.trainerExtras or {}
     state.trainerExtras[#state.trainerExtras + 1] = { key = "x_quickload", page = 15,
-        label = "TEST  Quick loading screen, from the next launch: warm up only the bosses and power suit, not every person and animal",
-        options = { "Off", "On" },
-        get = function()
-            local f = io.open("ue4ss/Mods/OverkillCoop/quick_loading.txt", "r")
-            if f then f:close() return "On" end
-            return "Off"
-        end,
+        label = "Quick loading screen (from the next launch): warm up only the bosses and power suit, not every person and animal",
+        -- (build 333: always on - no spawning trouble in the logs since 314, and Keaton found it
+        -- fine. full_loading.txt next to this mod brings the full warm-up back; CFG.QUICKLOAD_ROW shows the row)
+        show = function() return CFG.QUICKLOAD_ROW == true end,
+        options = { "On", "Off" },
+        get = function() return fullOn() and "Off" or "On" end,
         set = function(v)
-            if v == "On" then
-                local f = io.open("ue4ss/Mods/OverkillCoop/quick_loading.txt", "w")
-                if f then f:write("quick loading: on (delete this file or switch it off in the trainer)\n"); f:close() end
+            if v == "Off" then
+                local f = io.open(FULL, "w")
+                if f then f:write("full warm-up: on (delete this file or switch quick loading on in the trainer)\n"); f:close() end
             else
-                pcall(os.remove, "ue4ss/Mods/OverkillCoop/quick_loading.txt")
+                pcall(os.remove, FULL)
             end
             log("Trainer: quick loading screen %s (from the next launch)", v)
         end }
@@ -9380,7 +9408,22 @@ end)
     end
     -- in batches (the bosses and the power suit first, on their own), each given a few seconds
     -- to set itself up before what it uses is kept: all at once was one long freeze
+    local function loadShallow()
+        if state.warmShallow ~= nil then return end
+        state.warmShallow = {}
+        pcall(function()
+            local fh = io.open("overkill_warm_crash.txt", "r")
+            if fh then
+                for line in fh:lines() do
+                    local p = line:gsub("%s+$", "")
+                    if p ~= "" then state.warmShallow[p] = true; log("Warm-up: the game went down last time while looking through %s: it gets the light look now", p:match("%.([^%.]+)$") or p) end
+                end
+                fh:close()
+            end
+        end)
+    end
     local function warmBatch(list, from)
+        loadShallow()
         if from > #list then state.bankWarming = false; state.warmMark(nil); pcall(os.remove, "ue4ss/Mods/OverkillCoop/warm_suspect.txt"); log("Warm-up: all %d kinds ready", #list) return end
         if state.inLiveMap then state.bankWarming = false; log("Warm-up: stopped (a map started) at %d of %d", from - 1, #list) return end
         local heavy = list[from]:find("Boss", 1, true) or list[from]:find("PowerSuit", 1, true) or list[from]:find("Armquist", 1, true)
@@ -9393,25 +9436,20 @@ end)
             if okW and a then made[#made + 1] = { a = a, path = list[k] } end
         end
         state.warmProgress = { done = last, total = #list }
-        later(heavy and (CFG.WARM_SECONDS or 4) or (CFG.WARM_SECONDS_LIGHT or 2.0), "warmKeep", function()
+        -- (a boss that only gets the light look - its body, animation and materials, which are
+        -- there as soon as it's made - doesn't need the 4 s the deep look waits for: build 314)
+        local wait = CFG.WARM_SECONDS_LIGHT or 2.0
+        if heavy then
+            local deep = CFG.WARM_DEEP_ALL == true or not state.warmShallow[list[from]]
+            wait = deep and (CFG.WARM_SECONDS or 4) or (CFG.WARM_SECONDS_SHALLOW or 1.0)
+        end
+        later(wait, "warmKeep", function()
             ExecuteInGameThread(function()
                 -- (crash memory: the deep look through everything a boss links to went down
                 -- inside UE4SS once on Robo-Prez. The kind being looked through is written to a
                 -- file first; if the game goes down there, next start that kind gets only the
                 -- light look - its body, animation and materials)
-                if state.warmShallow == nil then
-                    state.warmShallow = {}
-                    pcall(function()
-                        local fh = io.open("overkill_warm_crash.txt", "r")
-                        if fh then
-                            for line in fh:lines() do
-                                local p = line:gsub("%s+$", "")
-                                if p ~= "" then state.warmShallow[p] = true; log("Warm-up: the game went down last time while looking through %s: it gets the light look now", p:match("%.([^%.]+)$") or p) end
-                            end
-                            fh:close()
-                        end
-                    end)
-                end
+                loadShallow()
                 for _, m in ipairs(made) do
                   log("Warm-up: keeping what %s uses ...", m.path:match("%.([^%.]+)$") or m.path)   -- (the last line if it goes down)
                   state.warmMark(m.path)
@@ -10353,6 +10391,9 @@ log("Keys: Ctrl+Y add Player 2 | Ctrl+I remove Player 2 | Ctrl+T bring P2 to P1 
         log("Trainer: removed %d spawned NPC(s)", n)
         later(0.5, "bossBarAway", function() if state.hideBossBarIfNone then pcall(state.hideBossBarIfNone) end end)
     end
+    -- (build 339: for the clean-up when every player is down - 337 only set this once the
+    -- trainer's remove had been used, so spawned people weren't taken away)
+    state.despawnSpawned = function() despawnAll("Remove the ones I spawned") end
 
     -- NPCs ignore both players: the game's own "invisible" state on each player, kept on.
     local function setInvisible(pawn, on)
@@ -10869,6 +10910,7 @@ log("Keys: Ctrl+Y add Player 2 | Ctrl+I remove Player 2 | Ctrl+T bring P2 to P1 
             end
         end)
     end
+    state.smashAround = smashAround
     addTickJob("trainerGiantSmash", 0.25, function()
         local who, whoSize = {}, {}
         for n, pc in ipairs(state.allPCs()) do
@@ -10976,7 +11018,9 @@ log("Keys: Ctrl+Y add Player 2 | Ctrl+I remove Player 2 | Ctrl+T bring P2 to P1 
         addTickJob("footWreck", 0.1, function()
             local wreckOn = state.trWreck and state.trWreck ~= "Off"
             local pvpOn = state.trPVP and state.trPVP ~= "Off"
-            if not wreckOn and state.trFF ~= "On" and not pvpOn then return end
+            -- (state.shotWatch: other parts of the mod that want to know where shots ended,
+            -- the helicopter's hits)
+            if not wreckOn and state.trFF ~= "On" and not pvpOn and not (state.shotWatch and next(state.shotWatch)) then return end
             local p1, p2 = getPawn(player1Controller()), valid(state.p2) and getPawn(state.p2) or nil
             local allP = playerPawnsAll()
             local isP = {}
@@ -11073,6 +11117,7 @@ log("Keys: Ctrl+Y add Player 2 | Ctrl+I remove Player 2 | Ctrl+T bring P2 to P1 
                     if e.at and e.prev then
                         e.at = { X = e.at.X + (e.at.X - e.prev.X), Y = e.at.Y + (e.at.Y - e.prev.Y), Z = e.at.Z + (e.at.Z - e.prev.Z) }
                     end
+                    if e.at and state.shotWatch then for _, fn in pairs(state.shotWatch) do pcall(fn, e, powerOf) end end
                     -- PVP: a player's shot that ended at another player
                     if pvpOn and e.at and e.mine and valid(e.shooter) then
                         for _, pw in ipairs(allP) do
@@ -12072,11 +12117,11 @@ log("Keys: Ctrl+Y add Player 2 | Ctrl+I remove Player 2 | Ctrl+T bring P2 to P1 
     end
 
     local PAGES = { "Welcome", "Controls", "Display & camera", "World", "Spawn", "Active", "Known issues", "Projectiles", "Upgrades",
-        "Combat & Powers", "Fun", "Co-op", "Skins", "Menu look", "Test run", "Music", "Dev cheats" }
+        "Combat & Powers", "Fun", "Co-op", "Skins", "Menu look", "Test run", "Music", "Dev cheats", "Enemies", "Tuning" }
     -- the order the tabs are shown and stepped through (page numbers stay as they are)
     -- (build 222: the Players page's game rows went to Combat & Powers, its HUD and free-camera
     -- rows plus Menu look's became Display & camera; page 14 is left empty and out of the tabs)
-    local TAB_ORDER = { 1, 15, 6, 10, 13, 4, 11, 5, 16, 12, 8, 9, 3, 17, 2, 7 }   -- (17: the game's developer cheats, untested)   -- (Test run: copies of this round's test rows, second)   -- (Spawn & travel's rows went to World and Fun; Menu look last)
+    local TAB_ORDER = { 1, 15, 6, 10, 18, 13, 4, 11, 5, 16, 12, 8, 9, 3, 19, 17, 2, 7 }   -- (build 331: 18 Enemies after Combat, 19 Tuning)   -- (17: the game's developer cheats, untested)   -- (Test run: copies of this round's test rows, second)   -- (Spawn & travel's rows went to World and Fun; Menu look last)
     local function tabStep(page, dir)
         local at = 1
         for k, pg in ipairs(TAB_ORDER) do if pg == page then at = k end end
@@ -12111,6 +12156,8 @@ log("Keys: Ctrl+Y add Player 2 | Ctrl+I remove Player 2 | Ctrl+T bring P2 to P1 
     local DISPLAY_KEYS = { x_hud = true, x_hudoffall = true, x_freecamlook = true, x_freecamev = true, x_freecamcolour = true,
         x_freecammode = true, x_meter = true, page = true }
     PAGE_REMAP.x_arrows, PAGE_REMAP.act_dna, PAGE_REMAP.x_turnguard = 2, 9, 1   -- (the turning fix with the mod's main switches on Welcome)
+    -- (build 331: the tidy-up's moves - overkill_tidy.lua; a row moved to Display & camera stays there)
+    for k, pg in pairs(state.rowMove or {}) do PAGE_REMAP[k] = pg; if pg == 3 then DISPLAY_KEYS[k] = true end end
     for k, pg in pairs(PAGE_REMAP) do PAGE_OF[k] = pg end   -- (every remapped row: "guards" had no page and showed on all of them)
     for k, pg in pairs(PAGE_OF) do if pg == 3 and not DISPLAY_KEYS[k] then PAGE_OF[k] = 10 end end
     local WELCOME = {
@@ -12379,10 +12426,16 @@ log("Keys: Ctrl+Y add Player 2 | Ctrl+I remove Player 2 | Ctrl+T bring P2 to P1 
             pcall(function() bar:SetBrushColor({ R = 0, G = 0, B = 0, A = 0 }) end)
             pcall(function() bar:SetPadding({ Left = 10, Top = 4, Right = 10, Bottom = 4 }) end)
             local hb = U("HorizontalBox", tree, "DAH2P_TrainerRow_" .. key)
+            -- (build 330: each row's plan - keep, move, still testing... - shown after its name)
+            if state.rowPlanTag then local okT, tag = pcall(state.rowPlanTag, key); if okT and type(tag) == "string" then label = label .. tag end end
             local lt = text("DAH2P_TrainerL_" .. key, label, 14, CY)
             pcall(function() lt:SetJustification(0) end)
+            -- (build 335: a long name wraps onto a second line in its own space; it ran on under
+            -- the yellow value and the two overlapped - "white and yellow text on the same line")
+            pcall(function() lt:SetAutoWrapText(true) end)
             local vt = text("DAH2P_TrainerV_" .. key, "", 14, YE)
-            pcall(function() local sl = hb:AddChildToHorizontalBox(lt); sl:SetSize({ SizeRule = 1, Value = 1 }); sl:SetVerticalAlignment(2) end)
+            pcall(function() vt:SetWrapTextAt(CFG.TRAINER_VALUE_WRAP or 380) end)
+            pcall(function() local sl = hb:AddChildToHorizontalBox(lt); sl:SetSize({ SizeRule = 1, Value = 1 }); sl:SetVerticalAlignment(2); sl:SetPadding({ Left = 0, Top = 0, Right = 16, Bottom = 0 }) end)
             if padMode then pcall(function() local sl = hb:AddChildToHorizontalBox(vt); sl:SetVerticalAlignment(2) end) end
             pcall(function() bar:SetContent(hb) end)
             pcall(function() local sl = addToList(bar); sl:SetPadding({ Left = 0, Top = 1, Right = 0, Bottom = 1 }) end)
@@ -12537,7 +12590,7 @@ log("Keys: Ctrl+Y add Player 2 | Ctrl+I remove Player 2 | Ctrl+T bring P2 to P1 
         end)
         -- Active page: everything that's switched on, each with a quick way back to normal
         if PAGES[page] == "Active" and not collect then
-            local SKIP = { page = true, spawn = true, despawn = true, tp = true, save = true, spawncount = true, x_p2skin = true }
+            local SKIP = { page = true, spawn = true, despawn = true, tp = true, save = true, spawncount = true, x_p2skin = true, s_modded = true }
             local keys = {}
             for k, v in pairs(state.trNow or {}) do
                 local opts = state.trOpts and state.trOpts[k]
@@ -12719,7 +12772,7 @@ log("Keys: Ctrl+Y add Player 2 | Ctrl+I remove Player 2 | Ctrl+T bring P2 to P1 
     do
         local FILE = "overkill_coop_settings.txt"
         local PER_MAP = { time = true, set = true, fog = true, start = true }
-        local NOT_SAVED = { page = true, spawn = true, despawn = true, tp = true, foreign = true, save = true, p1ufo = true, p2ufo = true,
+        local NOT_SAVED = { page = true, spawn = true, despawn = true, tp = true, foreign = true, save = true, p1ufo = true, p2ufo = true, s_modded = true,
             j_play = true, j_station = true, j_track = true, j_gamesong = true }   -- songs are never remembered
         local settings = {}
         local function load()
@@ -12903,7 +12956,7 @@ log("Keys: Ctrl+Y add Player 2 | Ctrl+I remove Player 2 | Ctrl+T bring P2 to P1 
     -- Player 1's controller: Select + R3 together opens/closes; D-pad + A drives it.
     local held = {}
     -- rows where "default" makes no sense (actions, not settings)
-    local NO_DEFAULT = { page = true, spawn = true, despawn = true, tp = true, spawncount = true, save = true }
+    local NO_DEFAULT = { page = true, spawn = true, despawn = true, tp = true, spawncount = true, save = true, s_modded = true }
     -- a short green flash on the row that was just switched on / changed
     local function flashRow(key)
         local bar = menu and menu.bars and menu.bars[key]
