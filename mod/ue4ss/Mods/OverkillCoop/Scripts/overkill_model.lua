@@ -243,6 +243,16 @@ OK.onWorldChange(function() made, shape = nil, nil; rig = { fly = false }; state
 -- off what the Wreck job counts for a building hit (a stronger gun more). Smoke under half
 -- health; at nothing it blows up, its rotors wind down, and it falls spinning; on the ground
 -- a second blast, fire, and the wreck stays CFG.HELI_WRECK_SECONDS (45) before it's taken away.
+-- (the enemy clock - stops while the trainer is open or people are frozen - and its sounds)
+local function clk() return state.enemyNow and state.enemyNow() or os.clock() end
+local HSND = {
+    thump = "/Game/Audio/Cues/Destruction/Impact/s_pk_impact_earth_cue.s_pk_impact_earth_cue",
+    hum = "/Game/Audio/Cues/Vehicle/s_vehicle_basic_cue.s_vehicle_basic_cue",
+    hit = "/Game/Audio/Cues/Vehicle/s_vehicle_tank_damage_hull_cue.s_vehicle_tank_damage_hull_cue",
+    die = "/Game/Audio/Cues/Vehicle/s_vehicle_tank_destroy_cue.s_vehicle_tank_destroy_cue",
+}
+if state.bankAdd then for _, p in pairs(HSND) do pcall(state.bankAdd, p) end end
+local function hsnd(k, at, v, p) if state.enemySound and at then pcall(state.enemySound, HSND[k], at, v, p) end end
 local HFX = {
     hit   = "/Game/VFX/PFX/Destructions/Vehicle/PFX_Grenade_Explosion.PFX_Grenade_Explosion",
     smoke = "/Game/VFX/PFX/Destructions/Vehicle/PFX_afterburn_car_01.PFX_afterburn_car_01",
@@ -280,12 +290,14 @@ local function heliHit(e, powerOf)
     rig.hits = (rig.hits or 0) + 1
     if rig.hits <= 8 or rig.hp <= 0 then log("model: helicopter hit by %s (-%.1f, %.0f of %.0f left)", e.n, dmg, math.max(0, rig.hp), rig.hpMax) end
     if rig.hits % 3 == 1 then hfx("hit", e.at, 0.4) end
+    if clk() >= (rig.hitSndAt or 0) then rig.hitSndAt = clk() + 0.3; hsnd("hit", e.at, 0.8) end
     if rig.hp < rig.hpMax / 2 and not rig.smoke then
         rig.smoke = hfx("smoke", nil, 1.0, made:K2_GetRootComponent()) or true
         log("model: helicopter smoking")
     end
     if rig.hp <= 0 then
-        rig.down = { at = os.clock(), vz = 0, spin = 0, by = e.by }
+        rig.down = { at = clk(), vz = 0, spin = 0, by = e.by }
+        hsnd("die", c, 1.0)
         hfx("boom", { X = c.X, Y = c.Y, Z = c.Z + 250 }, 1.3)
         pcall(state.playSound, HFX.sound, c, 1.0)
         log("model: helicopter shot down")
@@ -294,7 +306,9 @@ end
 
 OK.addTickJob("heliFly", 0.02, function()
     if not (made and valid(made)) or not rig.t0 then return end
-    local now = os.clock()
+    local now = clk()
+    -- (paused: it hangs where it is, rotors still and quiet)
+    if state.enemyPaused and state.enemyPaused() then rig.last = now; return end
     local dt = math.min(0.1, now - (rig.last or now))
     rig.last = now
     local age = now - rig.t0
@@ -346,6 +360,16 @@ OK.addTickJob("heliFly", 0.02, function()
         return
     end
     if valid(rig.rotor) then pcall(function() rig.rotor:K2_AddActorLocalRotation({ Pitch = 0, Yaw = 1400 * rpm * dt, Roll = 0 }, false, {}, true) end) end
+    -- (its sound: an engine hum riding on it, and the blades' beat - a low thud each pass,
+    -- faster as they spin up; only played when a player is within earshot)
+    if not rig.hum and state.enemyLoop then rig.hum = state.enemyLoop(HSND.hum, made, CFG.HELI_HUM_VOLUME or 0.6, 0.55) or false end
+    if rpm > 0.2 and now >= (rig.beatAt or 0) then
+        rig.beatAt = now + (CFG.HELI_BEAT or 0.12) / rpm
+        local okC, c = pcall(function() return made:K2_GetActorLocation() end)
+        local me = OK.getPawn(OK.player1Controller())
+        local okP, P = pcall(function() return me:K2_GetActorLocation() end)
+        if okC and okP and (c.X - P.X) ^ 2 + (c.Y - P.Y) ^ 2 < (CFG.HELI_HEAR or 12000) ^ 2 then hsnd("thump", { X = c.X, Y = c.Y, Z = c.Z + 400 }, (CFG.HELI_BEAT_VOLUME or 0.45) * rpm, 0.45) end
+    end
     if valid(rig.tail) then pcall(function() rig.tail:K2_AddActorLocalRotation({ Pitch = 2600 * rpm * dt, Yaw = 0, Roll = 0 }, false, {}, true) end) end
     if not rig.fly or age < 3 then return end
     local me = OK.getPawn(OK.player1Controller())
@@ -457,7 +481,7 @@ local function make(v)
                 end
             end
             rig.fly = v:find("flying", 1, true) ~= nil
-            rig.t0 = os.clock()
+            rig.t0 = clk()
             rig.hpMax = CFG.HELI_HP or 150
             rig.hp = rig.hpMax
             state.shotWatch.heli = heliHit

@@ -3938,16 +3938,24 @@ end
     -- the bomber went up wearing the jet)
     if state.bankAdd then for _, p in ipairs({ CLS, GUN, MISSILE, ENGINE, "/Game/Meshes/Vehicles/Big_Airplane.Big_Airplane", "/Game/Meshes/Vehicles/Military_Jet.Military_Jet" }) do pcall(state.bankAdd, p) end end
     local J = { mode = "Off", jets = {}, logged = false }
+    -- (the enemy clock: stops while the trainer is open or people are frozen - build 327)
+    local function clk() return state.enemyNow and state.enemyNow() or os.clock() end
+    local GUNSND = "/Game/Audio/Cues/Weapon/NPC/s_weap_armquist_machinegun_shoot_cue.s_weap_armquist_machinegun_shoot_cue"
+    local PASSSND = "/Game/Audio/Cues/Weapon/NPC/s_weap_armquist_rocket_pass_cue.s_weap_armquist_rocket_pass_cue"
+    local DIESND = "/Game/Audio/Cues/Vehicle/s_vehicle_tank_destroy_cue.s_vehicle_tank_destroy_cue"
+    local HITSND = "/Game/Audio/Cues/Vehicle/s_vehicle_tank_damage_hull_cue.s_vehicle_tank_damage_hull_cue"
+    if state.bankAdd then for _, p in ipairs({ GUNSND, PASSSND, DIESND, HITSND }) do pcall(state.bankAdd, p) end end
+    local function esnd(p, at, v, pitch) if state.enemySound and at then pcall(state.enemySound, p, at, v, pitch) end end
     local MODES = { "Off", "Wanted level 3 and up", "Saucer only", "Wanted 3+ or the saucer", "Always (test)" }
     add({ key = "c_jets", page = P_COMBAT, label = "Area 42 jets: strafing runs", options = MODES,
         get = function() return J.mode end, set = function(v) J.mode = v; flog("Area 42 jets: %s", v) end })
     -- (for testing: two jets sent straight at Player 1, whatever the wanted level)
     J.force = "Off"
-    add({ key = "c_jetsnow", page = P_COMBAT, label = "Area 42 jets: send two at me now (test)", options = { "Off", "Send them", "One circling right above me" },
+    add({ key = "c_jetsnow", page = P_COMBAT, label = "Area 42 jets: send two at me now (test)", options = { "Off", "Send them", "One circling right above me", "Three bombers only" },
         get = function() return J.force end,
         set = function(v)
             J.force = v
-            if v == "Send them" then J.nextSpawn = 0 end
+            if v == "Send them" or v == "Three bombers only" then J.nextSpawn = 0 end
             if v == "One circling right above me" then J.showNow = true end
             flog("Area 42 jets test: %s (plane %s)", v, valid(StaticFindObject(CLS)) and "loaded" or "NOT loaded yet")
         end })
@@ -3976,7 +3984,7 @@ end
     end
     local function wantJets()
         if not state.inLiveMap then return false end
-        if J.force == "Send them" or J.force == "One circling right above me" then return true end
+        if J.force == "Send them" or J.force == "One circling right above me" or J.force == "Three bombers only" then return true end
         if J.mode == "Off" then return false end
         if J.mode == "Always (test)" then return true end
         local w3, sc = wanted() >= 3, anyInSaucer()
@@ -4377,7 +4385,10 @@ end
                 pcall(function() c:SetCollisionEnabled(0); body:SetActorEnableCollision(false) end)
                 pcall(function() c.bNeverDistanceCull = true end)
                 pcall(function() c.LDMaxDrawDistance = 0; c.CachedMaxDrawDistance = 0 end)
-                pcall(function() body:K2_AttachToActor(a, FName("None"), 0, 0, 1, false) end)
+                -- (THE INVISIBLE BOMBER: attached "keeping relative", the spot it was made at was
+                -- kept as its offset - it flew 974 m from its plane, out of sight. Snapped on now)
+                pcall(function() body:K2_AttachToActor(a, FName("None"), 2, 2, 1, false) end)
+                pcall(function() body:K2_SetActorRelativeLocation({ X = 0, Y = 0, Z = 0 }, false, {}, true) end)
                 -- (it flew sideways: the model's nose isn't along its own forward. The parked
                 -- planes hold it turned the right way - that turn is used when written down)
                 local myaw = CFG.JET_MODEL_YAW
@@ -4424,11 +4435,11 @@ end
             -- (it played flat at full volume wherever the jet was: now it fades with distance,
             -- by the game's explosion falloff, and is quieter)
             local att = obj(CFG.JET_SOUND_FALLOFF or "/Game/Audio/Attenuation/SAttenuation_Explosion.SAttenuation_Explosion")
-            if w then snd = StaticFindObject("/Script/Engine.Default__GameplayStatics"):SpawnSoundAttached(w, a:K2_GetRootComponent(), FName("None"), { X = 0, Y = 0, Z = 0 }, { Pitch = 0, Yaw = 0, Roll = 0 }, 0, false, CFG.JET_VOLUME or 1.0, 0.8, 0, (CFG.JET_SOUND_FALLOFF and att) or nil, nil, false) end
+            if w then snd = StaticFindObject("/Script/Engine.Default__GameplayStatics"):SpawnSoundAttached(w, a:K2_GetRootComponent(), FName("None"), { X = 0, Y = 0, Z = 0 }, { Pitch = 0, Yaw = 0, Roll = 0 }, 0, false, CFG.JET_VOLUME or 1.0, bomber and (CFG.BOMBER_ENGINE_PITCH or 0.45) or 0.8, 0, (CFG.JET_SOUND_FALLOFF and att) or nil, nil, false) end
         end)
         flog("Area 42 %s engine sound %s", bomber and "bomber" or "jet", valid(snd) and "on" or "missing")
         local jet = { a = a, body = body, parts = parts, bomber = bomber, at = at, yaw = math.deg(an) + 180, pitch = 0, roll = 0, spin = 0, speed = bomber and (CFG.BOMBER_SPEED or 2800) or (CFG.JET_SPEED or 4200), mode = "inbound", target = target,
-            fireAt = 0, t0 = os.clock(), modeAt = os.clock(), snd = snd, k = k, gearHidden = hid }
+            fireAt = 0, t0 = clk(), modeAt = clk(), snd = snd, k = k, gearHidden = hid }
         flog("Area 42 %s %d took off (%.0f m out)%s", bomber and "bomber" or "jet", k, far / 100, (bomber or hid > 0) and "" or " - no landing gear bones found to fold")
         return jet
     end
@@ -4559,7 +4570,7 @@ end
         if valid(pu.cam) then pcall(function() pu.cam:K2_DestroyActor() end) end
         pcall(pupThrust, pu, false)
         if pu.hud and valid(pu.hud.w) then pcall(function() pu.hud.w:RemoveFromParent() end) end
-        if pu.jet and pu.jet.mode == "puppet" then pu.jet.mode, pu.jet.modeAt, pu.jet.spin = "outbound", os.clock(), 0; pu.jet.outFrom = { X = pu.jet.at.X, Y = pu.jet.at.Y } end
+        if pu.jet and pu.jet.mode == "puppet" then pu.jet.mode, pu.jet.modeAt, pu.jet.spin = "outbound", clk(), 0; pu.jet.outFrom = { X = pu.jet.at.X, Y = pu.jet.at.Y } end
         if pu.jet then pu.jet.pup = nil end
         flog("P%d let go of the %s (%s)", i, pu.jet and pu.jet.bomber and "bomber" or "jet", why or "?")
     end
@@ -4671,8 +4682,8 @@ end
         pcall(function() pawn:DisableInput(pc) end)
         local hp = nil
         pcall(function() hp = OK.healthRatio(pawn) end)
-        best.mode, best.modeAt, best.pup, best.spin = "puppet", os.clock(), i, 0
-        J.pup[i] = { jet = best, pc = pc, pawn = pawn, cam = cam, hp = hp, was = {}, fireAt = 0, missileAt = 0, speed = best.speed, at0 = os.clock() }
+        best.mode, best.modeAt, best.pup, best.spin = "puppet", clk(), i, 0
+        J.pup[i] = { jet = best, pc = pc, pawn = pawn, cam = cam, hp = hp, was = {}, fireAt = 0, missileAt = 0, speed = best.speed, at0 = clk() }
         pcall(pupHudOpen, i, J.pup[i])
         pcall(pupThrust, J.pup[i], true)
         if state.playFx then pcall(state.playFx, "/Game/VFX/PFX/Gameplay/MentalAbilities/BrainExtract/PFX_BrainExtract_ripple_chargeUp.PFX_BrainExtract_ripple_chargeUp", best.at, 1.5) end
@@ -4781,8 +4792,35 @@ end
     end
     -- (the heaviest job in the cost log: its pieces are timed into the "inside" list as jets: ...)
     local function jcost(name, t0) state.fxCost = state.fxCost or {}; state.fxCost["jets: " .. name] = (state.fxCost["jets: " .. name] or 0) + os.clock() - t0 end
+    -- (bombers: their big model can't be hit - only the little plane it rides on can. A
+    -- player's shot that ends on a bomber's body hurts it)
+    state.shotWatch = state.shotWatch or {}
+    state.shotWatch.bombers = function(e, powerOf)
+        if not (e.mine and e.at) then return end
+        for _, jet in ipairs(J.jets) do
+            if jet.bomber and valid(jet.a) and jet.mode ~= "down" then
+                local R = CFG.BOMBER_HIT_REACH or 1600
+                if math.abs(e.at.X - jet.at.X) < R and math.abs(e.at.Y - jet.at.Y) < R and math.abs(e.at.Z - jet.at.Z) < 600 then
+                    local dmg = (powerOf and powerOf(e.n) or 10) * (CFG.BOMBER_DAMAGE or 1)
+                    if state.gameDamage then pcall(state.gameDamage, jet.a, dmg, e.by or e.shooter) end
+                    if clk() >= (jet.hitSndAt or 0) then jet.hitSndAt = clk() + 0.4; esnd(HITSND, e.at, 0.8) end
+                    jet.hits = (jet.hits or 0) + 1
+                    if jet.hits <= 3 then flog("Area 42 bomber %d hit by %s (-%.0f)", jet.k, tostring(e.n), dmg) end
+                    return
+                end
+            end
+        end
+    end
     OK.addTickJob("area42Jets", 0.0, function()
-        local now = os.clock()
+        local now = clk()
+        -- (paused - the trainer open, people frozen: they hang where they are, engines quiet)
+        if state.enemyPaused and state.enemyPaused() then
+            if not J.wasPaused then J.wasPaused = true; for _, jet in ipairs(J.jets) do if valid(jet.snd) then pcall(function() jet.snd:SetPaused(true) end) end end end
+            return
+        elseif J.wasPaused then
+            J.wasPaused = false
+            for _, jet in ipairs(J.jets) do if valid(jet.snd) then pcall(function() jet.snd:SetPaused(false) end) end end
+        end
         -- (whether jets are wanted - wanted level, anyone in a saucer - asked 4 times a second, not every frame)
         local tW = now
         if J.wantAt == nil or now >= J.wantAt or J.force then J.wantAt = now + 0.25; J.wantV = wantJets() end
@@ -4790,6 +4828,11 @@ end
         jcost("wanted?", tW)
         -- how many: two (or a number set in the config)
         local nWant = want and ((CFG.JET_COUNT or 2) + (CFG.BOMBER_COUNT or 1)) or 0
+        -- (wanted level 3: one plane at a time, a rest after each is brought down, every third
+        -- one a bomber. The test: three bombers only)
+        J.oneAtATime = J.mode == "Wanted level 3 and up" and J.force == "Off" and CFG.JET_ALERT_ONE_AT_A_TIME ~= false
+        if want and J.oneAtATime then nWant = 1 end
+        if want and J.force == "Three bombers only" then nWant = 3 end
         local ps = players()
         if #ps == 0 then return end
         if now >= (J.captureAt or 0) then J.captureAt = now + 5; local tC = os.clock(); pcall(captureParts); jcost("parked parts", tC) end
@@ -4834,12 +4877,17 @@ end
             local nj, nb = 0, 0
             for _, j2 in ipairs(J.jets) do if valid(j2.a) and j2.mode ~= "leave" and j2.mode ~= "show" then if j2.bomber then nb = nb + 1 else nj = nj + 1 end end end
             J.nextKind = (nj >= (CFG.JET_COUNT or 2) and nb < (CFG.BOMBER_COUNT or 1)) and "bomber" or "jet"
+            if J.force == "Three bombers only" then J.nextKind = "bomber"
+            elseif J.oneAtATime then J.nextKind = (((J.sent or 0) + 1) % 3 == 0) and "bomber" or "jet" end
             local target = ps[math.random(#ps)]
             local _, sp = anyInSaucer()
             if sp and J.mode ~= "Wanted level 3 and up" then target = sp end
             if J.force == "Send them" then target = ps[1] end
             local jet = spawnJet(target, #J.jets + 1)
-            if jet then J.jets[#J.jets + 1] = jet end
+            if jet then
+                J.jets[#J.jets + 1] = jet
+                if J.oneAtATime then J.sent = (J.sent or 0) + 1; flog("Area 42: plane %d of the wanted level sent (%s)", J.sent, jet.bomber and "a bomber" or "a jet") end
+            end
         end
         if not want then for _, jet in ipairs(J.jets) do if jet.mode ~= "leave" and jet.mode ~= "down" and jet.mode ~= "puppet" then jet.mode, jet.modeAt = "leave", now end end end
         -- (a flown jet that's gone or out of your hands: you're let go)
@@ -4932,9 +4980,13 @@ end
                     else
                         remove(jet)
                     end
+                    esnd(DIESND, jet.at, 1.0)
+                    esnd("/Game/Audio/Cues/Weapon/NPC/s_weap_explosion_cue.s_weap_explosion_cue", jet.at, 1.0, 0.7)
                     flog("Area 42 %s %d crashed", jet.bomber and "bomber" or "jet", jet.k)
                     table.remove(J.jets, k)
-                    J.nextSpawn = math.max(J.nextSpawn or 0, now + (CFG.JET_RESPAWN or 25))
+                    local rest = J.oneAtATime and (CFG.JET_ALERT_COOLDOWN or 40) or (CFG.JET_RESPAWN or 25)
+                    J.nextSpawn = math.max(J.nextSpawn or 0, now + rest)
+                    if J.oneAtATime then flog("Area 42: the next plane in %d s", rest) end
                 end
                 local function guns()
                     local d3 = math.sqrt(hd * hd + (jet.at.Z - tl.Z) ^ 2)
@@ -4947,6 +4999,8 @@ end
                     local nose = { X = jet.at.X + math.cos(y) * 700, Y = jet.at.Y + math.sin(y) * 700, Z = jet.at.Z + math.sin(p) * 700 - 80 }
                     local spread = CFG.JET_SPREAD or 350
                     pcall(state.fireProjectile, cls, nose, { X = tl.X + (math.random() - 0.5) * spread, Y = tl.Y + (math.random() - 0.5) * spread, Z = tl.Z + (math.random() - 0.5) * 120 }, jet.a, CFG.JET_BULLET_SPEED or 40000, 0)
+                    -- (the guns heard: a burst sound now and then while it fires, not one per bullet)
+                    if now >= (jet.gunSndAt or 0) then jet.gunSndAt = now + 0.35; esnd(GUNSND, nose, 0.9) end
                 end
                 if jet.mode == "puppet" then
                     if jet.deadStart == false and jet.deadNow then
@@ -5025,8 +5079,9 @@ end
                             if math.random() < (CFG.JET_KAMIKAZE_CHANCE or 0.3) then jet.mode, jet.modeAt = "kamikaze", now; flog("Area 42 jet %d: kamikaze!", jet.k) end
                         end
                     end
-                    -- past him: keep going
+                    -- past him: keep going (with the roar of it going over)
                     if jet.mode == "inbound" and (hd < 1500 or (off > 90 and hd < 20000)) then
+                        esnd(PASSSND, jet.at, 1.0, jet.bomber and 0.6 or 1.0)
                         jet.mode, jet.modeAt, jet.outFrom, jet.missileFired = "outbound", now, { X = tl.X, Y = tl.Y }, false
                     end
                 elseif jet.mode == "outbound" then

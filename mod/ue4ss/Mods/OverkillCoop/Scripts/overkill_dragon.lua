@@ -29,6 +29,18 @@ local SPH, CYL = "/Engine/BasicShapes/Sphere.Sphere", "/Engine/BasicShapes/Cylin
 local STAR = "/Game/Blueprints/Projectiles/BP_ProjectileBullet_Tank.BP_ProjectileBullet_Tank_C"
 local BOOM = "/Game/VFX/PFX/Destructions/Vehicle/PFX_explosion_military_truck_01.PFX_explosion_military_truck_01"
 if state.bankAdd then pcall(state.bankAdd, STAR); pcall(state.bankAdd, BOOM) end
+-- (build 327: it goes by the enemy clock - still while the trainer is open or people are
+-- frozen - and it's heard: a roar now and then (the game's cow, pitched far down), a thud on
+-- each hit, a rush as each star is thrown, and the water)
+local function clk() return state.enemyNow and state.enemyNow() or os.clock() end
+local DSND = {
+    roar = "/Game/Audio/Cues/Character/Animals/v_behav_death_cow_cue.v_behav_death_cow_cue",
+    hit = "/Game/Audio/Cues/Destruction/Impact/s_pk_impact_skin_cue.s_pk_impact_skin_cue",
+    star = "/Game/Audio/Cues/Weapon/NPC/s_weap_armquist_rocket_pass_cue.s_weap_armquist_rocket_pass_cue",
+    water = "/Game/Audio/Cues/Character/NPC/s_char_npc_water_splash_cue.s_char_npc_water_splash_cue",
+}
+if state.bankAdd then for _, p in pairs(DSND) do pcall(state.bankAdd, p) end end
+local function dsnd(k, at, v, p) if state.enemySound and at then pcall(state.enemySound, DSND[k], at, v, p) end end
 
 local function locOf(a) local ok, l = pcall(function() return a:K2_GetActorLocation() end); return ok and l or nil end
 local function players()
@@ -117,7 +129,8 @@ local function waterDamageType()
     return valid(dt) and dt or nil
 end
 local function floodStart(c)
-    local F = { at = c, base = (groundZ(c.X, c.Y, c.Z) or c.Z) - 60, t0 = os.clock(), how = "the mod's own" }
+    local F = { at = c, base = (groundZ(c.X, c.Y, c.Z) or c.Z) - 60, t0 = clk(), how = "the mod's own" }
+    dsnd("water", c, 1.0, 0.5)
     DR.flood = F
     local wm = waterManager()
     local meshes = wm and waterMeshes(wm) or {}
@@ -379,8 +392,8 @@ local function build(v)
     pcall(function() local fv = me.p:GetActorForwardVector(); f = { X = fv.X, Y = fv.Y } end)
     local cx, cy = me.l.X + f.X * (CFG.DRAGON_AHEAD or 3500), me.l.Y + f.Y * (CFG.DRAGON_AHEAD or 3500)
     local gz = groundZ(cx, cy, me.l.Z) or (me.l.Z - 90)
-    DR = { parts = {}, calls = 0, cost = 0, costAt = os.clock(), t0 = os.clock(), c = { X = cx, Y = cy, Z = gz },
-        hpMax = CFG.DRAGON_HP or 900, necks = {}, tail = {}, coil = {}, flood = nil, starAt = os.clock() + 4 }
+    DR = { parts = {}, calls = 0, cost = 0, costAt = os.clock(), t0 = clk(), c = { X = cx, Y = cy, Z = gz },
+        hpMax = CFG.DRAGON_HP or 900, necks = {}, tail = {}, coil = {}, flood = nil, starAt = clk() + 4, roarAt = clk() + 2 }
     DR.hp = DR.hpMax
     DR.yaw0 = math.atan(me.l.Y - cy, me.l.X - cx)
     if not v:find("stand-in", 1, true) then
@@ -439,7 +452,8 @@ local function build(v)
         DR.hp = DR.hp - dmg
         DR.hits = (DR.hits or 0) + 1
         if DR.hits <= 6 or DR.hp <= 0 then dlog("hit by %s (-%.0f, %.0f of %.0f left)", e.n, dmg, math.max(0, DR.hp), DR.hpMax) end
-        if DR.hp <= 0 then DR.dying = os.clock(); dlog("slain") end
+        if clk() >= (DR.hitSndAt or 0) then DR.hitSndAt = clk() + 0.3; dsnd("hit", e.at, 1.0, 0.6) end
+        if DR.hp <= 0 then DR.dying = clk(); dlog("slain"); dsnd("roar", DR.top, 1.0, 0.25) end
     end
 end
 
@@ -464,7 +478,9 @@ end
 -- necks and heads, 20 times a second
 OK.addTickJob("dragonNecks", 0.05, function()
     if not DR then return end
-    local t0 = os.clock()
+    if state.enemyPaused and state.enemyPaused() then clk(); return end
+    local r0 = os.clock()
+    local t0 = clk()
     local t = t0 - DR.t0
     if DR.dying then
         -- head by head, a blast every 0.4 s, then gone
@@ -512,13 +528,21 @@ OK.addTickJob("dragonNecks", 0.05, function()
     end
     if DR.model then pcall(poseModelNecks, t, tgt) end
     floodTick(t0)
-    DR.cost = DR.cost + (os.clock() - t0)
+    -- a roar now and then, from one of the heads
+    if t0 >= (DR.roarAt or 0) then
+        DR.roarAt = t0 + (CFG.DRAGON_ROAR_EVERY or 7) + math.random() * 5
+        local nk = DR.necks[math.random(#DR.necks)]
+        dsnd("roar", nk and nk.at or DR.top, CFG.DRAGON_ROAR_VOLUME or 1.0, 0.28 + math.random() * 0.1)
+    end
+    DR.cost = DR.cost + (os.clock() - r0)
 end)
 
 -- the tail (10 times a second) and its falling stars
 OK.addTickJob("dragonTail", 0.1, function()
     if not DR or DR.dying then return end
-    local now = os.clock()
+    if state.enemyPaused and state.enemyPaused() then return end
+    local r0 = os.clock()
+    local now = clk()
     local t = now - DR.t0
     local base = DR.coil[1].p
     local prev = base
@@ -544,16 +568,17 @@ OK.addTickJob("dragonTail", 0.1, function()
             local from = { X = prev.X, Y = prev.Y, Z = prev.Z + 2500 }
             local okF, pr = pcall(state.fireProjectile, cls, from, to, nil, CFG.DRAGON_STAR_SPEED or 2500, false)
             DR.stars = (DR.stars or 0) + 1
+            dsnd("star", prev, 1.0, 0.5)
             if DR.stars <= 3 then dlog("falling star %d: %s", DR.stars, (okF and pr) and "on its way" or "couldn't be thrown") end
         elseif not DR.starMiss then
             DR.starMiss = true
             dlog("falling stars: the tank shell isn't loaded yet (it loads at the next main menu visit)")
         end
     end
-    DR.cost = DR.cost + (os.clock() - now)
-    if now - DR.costAt >= 30 then
-        dlog("cost %.1f ms per second for %d parts (%d moves a second)", DR.cost * 1000 / (now - DR.costAt), #DR.parts, math.floor(DR.calls / (now - DR.costAt)))
-        DR.cost, DR.calls, DR.costAt = 0, 0, now
+    DR.cost = DR.cost + (os.clock() - r0)
+    if r0 - DR.costAt >= 30 then
+        dlog("cost %.1f ms per second for %d parts (%d moves a second)", DR.cost * 1000 / (r0 - DR.costAt), #DR.parts, math.floor(DR.calls / (r0 - DR.costAt)))
+        DR.cost, DR.calls, DR.costAt = 0, 0, r0
     end
 end)
 
