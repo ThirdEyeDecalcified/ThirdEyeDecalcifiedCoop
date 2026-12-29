@@ -7,6 +7,8 @@
       overkill_coop.lua      split screen, Player 2, HUD, trainer
       overkill_pk.lua        PK overhaul (settings in overkill_pk_settings.lua)
       overkill_padlink.lua   tells the controller DLL (xinput1_3/1_4/9_1_0.dll) about the game
+      overkill_tidy.lua      each trainer row's plan (keep, move, still testing...) shown after its name
+      overkill_enemies.lua   the mod's own enemies: their pause (trainer open, people frozen) and sounds
       overkill_extras.lua    extra trainer options
       overkill_map.lua       the aerial map with pins (Trainer > World)
       overkill_fun.lua       update 3 trainer options (Combat & Powers, Fun, World, Players)
@@ -46,6 +48,8 @@ load("overkill_coop")
 RegisterKeyBind = realBind
 load("overkill_pk")
 load("overkill_padlink")
+load("overkill_tidy")
+load("overkill_enemies")
 load("overkill_extras")
 load("overkill_fun")
 load("overkill_map")
@@ -68,6 +72,10 @@ load("overkill_vibration")
 load("overkill_lessons")
 load("overkill_footfix")
 load("overkill_dragon")
+load("overkill_planes")   -- our own jet and bomber, no wheels (build 336)
+load("overkill_water")    -- water level mode (build 340)
+load("overkill_drivein")  -- the drive-in film by day (build 341)
+load("overkill_majestic") -- the Majestic saucer (build 342)
 
 -- A part that didn't load is said on screen (red, 12 s) once the game is up, so it can't go unseen
 if #failed > 0 and OverkillCoop and OverkillCoop.addTickJob then

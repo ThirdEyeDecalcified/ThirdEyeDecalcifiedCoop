@@ -1383,10 +1383,13 @@ local PAIR = { 1, 2, 2, 1 }
 -- (model_spider_leg.lua, our own design, the same one Reprobed uses), drawn a part at a time
 -- after the legs come out; until a part is drawn, and if drawing fails, the plain pieces stay.
 local LOOKS = { "Plain metal (default)", "New 3D legs (test)" }
-state.spiderLook = state.spiderLook or LOOKS[1]
+-- (build 333: Keaton liked the new 3D legs - they're the Tether's own look now; if they can't
+-- be drawn the plain ones stay, as before. CFG.SPIDER_PLAIN = true keeps the plain ones)
+state.spiderLook = state.spiderLook or (CFG.SPIDER_PLAIN == true and LOOKS[1] or LOOKS[2])
 state.trainerExtras = state.trainerExtras or {}
 state.trainerExtras[#state.trainerExtras + 1] = { key = "x_spiderlook", page = 15,
     label = "TEST  Spider Legs look (takes effect the next time they come out)", options = LOOKS,
+    show = function() return CFG.SPIDER_LOOK_ROW == true end,
     get = function() return state.spiderLook end,
     set = function(v) state.spiderLook = v; plog("Spider Legs look: %s", v) end }
 -- a rotation whose X runs along x and whose Z faces z (the 3D leg runs along its X from its joint)

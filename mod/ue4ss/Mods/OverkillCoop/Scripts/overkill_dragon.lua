@@ -29,6 +29,18 @@ local SPH, CYL = "/Engine/BasicShapes/Sphere.Sphere", "/Engine/BasicShapes/Cylin
 local STAR = "/Game/Blueprints/Projectiles/BP_ProjectileBullet_Tank.BP_ProjectileBullet_Tank_C"
 local BOOM = "/Game/VFX/PFX/Destructions/Vehicle/PFX_explosion_military_truck_01.PFX_explosion_military_truck_01"
 if state.bankAdd then pcall(state.bankAdd, STAR); pcall(state.bankAdd, BOOM) end
+-- (build 327: it goes by the enemy clock - still while the trainer is open or people are
+-- frozen - and it's heard: a roar now and then (the game's cow, pitched far down), a thud on
+-- each hit, a rush as each star is thrown, and the water)
+local function clk() return state.enemyNow and state.enemyNow() or os.clock() end
+local DSND = {
+    roar = "/Game/Audio/Cues/Character/Animals/v_behav_death_cow_cue.v_behav_death_cow_cue",
+    hit = "/Game/Audio/Cues/Destruction/Impact/s_pk_impact_skin_cue.s_pk_impact_skin_cue",
+    star = "/Game/Audio/Cues/Weapon/NPC/s_weap_armquist_rocket_pass_cue.s_weap_armquist_rocket_pass_cue",
+    water = "/Game/Audio/Cues/Character/NPC/s_char_npc_water_splash_cue.s_char_npc_water_splash_cue",
+}
+if state.bankAdd then for _, p in pairs(DSND) do pcall(state.bankAdd, p) end end
+local function dsnd(k, at, v, p) if state.enemySound and at then pcall(state.enemySound, DSND[k], at, v, p) end end
 
 local function locOf(a) local ok, l = pcall(function() return a:K2_GetActorLocation() end); return ok and l or nil end
 local function players()
@@ -67,7 +79,7 @@ local function piece(path, s)
         c:SetCastShadow(true)
         -- (solid, so shots stop on it; people bump into it)
         c:SetCollisionProfileName(FName("BlockAllDynamic"), true)
-        local mid = c:CreateDynamicMaterialInstance(0, nil, FName("None"))
+        local mid = c:CreateDynamicMaterialInstance(0, c:GetMaterial(0))
         if valid(mid) then
             mid:SetVectorParameterValue(FName("Color"), CFG.DRAGON_COLOR or { R = 0.55, G = 0.02, B = 0.02, A = 1 })
             red = red or mid
@@ -116,77 +128,125 @@ local function waterDamageType()
     if not valid(dt) then pcall(function() dt = StaticFindObject("/Game/Blueprints/DamageTypes/BP_DamageType_Environment_Water.BP_DamageType_Environment_Water_C") end) end
     return valid(dt) and dt or nil
 end
+-- (build 337: THE FLOOD COVERS EVERYWHERE AROUND THE PLAYERS. One flat surface had gaps -
+-- Keaton: "the floods visuals do not cover the full map it has gaps": the ground rises above a
+-- flat sheet of water. Now it's a carpet of tiles, CFG.DRAGON_FLOOD_TILE (25 m) each, a
+-- CFG.DRAGON_FLOOD_GRID (14 x 14, 350 m) square that moves with the players, every tile at the
+-- ground under it plus the depth, overlapping a little, so it lies over hills and hollows
+-- alike. A whole map at once would be thousands of parts; the carpet goes wherever you go.)
 local function floodStart(c)
-    local F = { at = c, base = (groundZ(c.X, c.Y, c.Z) or c.Z) - 60, t0 = os.clock(), how = "the mod's own" }
+    local F = { at = { X = c.X, Y = c.Y, Z = c.Z }, base = c.Z - 60, t0 = clk(), how = "the mod's own", tiles = {}, queue = {} }
+    dsnd("water", c, 1.0, 0.5)
     DR.flood = F
     local wm = waterManager()
     local meshes = wm and waterMeshes(wm) or {}
     dlog("flood: the game's water manager %s, %d water surface(s) on this map", wm and "found" or "not found", #meshes)
-    for n = 1, math.min(3, #meshes) do
-        local m = meshes[n]
-        local okO, owner = pcall(function() return m:GetOwner() end)
-        dlog("  water %d: %s on %s", n, OK.shortName(m) or "?", okO and (OK.shortName(owner) or "?") or "?")
-    end
     local src = meshes[1]
-    if src and CFG.DRAGON_GAME_WATER ~= false then
+    if not src or CFG.DRAGON_GAME_WATER == false then
+        dlog("flood: no water on this map to copy: the mod's own drowning only (no water to see)")
+        return
+    end
+    local T, G = CFG.DRAGON_FLOOD_TILE or 2500, CFG.DRAGON_FLOOD_GRID or 14
+    F.T, F.G = T, G
+    local okB = pcall(function()
+        F.mesh, F.mat = src.StaticMesh, src:GetMaterial(0)
+        local b = src.StaticMesh:GetBounds()
+        local o, e = b.Origin, b.BoxExtent
+        local sx, sy = T * 1.06 / math.max(1, 2 * e.X), T * 1.06 / math.max(1, 2 * e.Y)
+        local sz = math.min(1, 10 / math.max(1, 2 * e.Z))
+        F.scale = { X = sx, Y = sy, Z = sz }
+        F.off = { X = -o.X * sx, Y = -o.Y * sy, Z = -(o.Z + e.Z) * sz }
+    end)
+    if not okB then dlog("flood: the water surface couldn't be read: the mod's own drowning only"); return end
+    local cls = StaticFindObject("/Script/Engine.StaticMeshActor")
+    for k = 1, G * G do
+        local a = nil
         pcall(function()
-            local cls = StaticFindObject("/Script/Engine.StaticMeshActor")
-            local a = OK.getWorld():SpawnActor(cls, { X = c.X, Y = c.Y, Z = F.base }, { Pitch = 0, Yaw = 0, Roll = 0 })
+            a = OK.getWorld():SpawnActor(cls, { X = c.X, Y = c.Y, Z = -100000 }, { Pitch = 0, Yaw = 0, Roll = 0 })
             local sm = a.StaticMeshComponent
             sm:SetMobility(2)
-            sm:SetStaticMesh(src.StaticMesh)
-            local mat = src:GetMaterial(0)
-            if valid(mat) then sm:SetMaterial(0, mat) end
+            sm:SetStaticMesh(F.mesh)
+            if valid(F.mat) then sm:SetMaterial(0, F.mat) end
             sm:SetCollisionEnabled(0)
-            -- (as wide as CFG.DRAGON_FLOOD_SIZE, 120 m, whatever size the copied surface was)
-            local o, e = {}, {}
-            src:GetOwner():GetActorBounds(false, o, e)
-            local w = math.max(100, (e.X or 50) * 2, (e.Y or 50) * 2)
-            local sc = (CFG.DRAGON_FLOOD_SIZE or 12000) / w
-            local s0 = src:GetOwner():GetActorScale3D()
-            a:SetActorScale3D({ X = sc * (s0.X or 1), Y = sc * (s0.Y or 1), Z = s0.Z or 1 })
-            F.actor = a
-            DR.parts[#DR.parts + 1] = a
-            -- handed to the game's water manager, as the map's own water is
-            local arr = wm.m_aPendingActors
-            arr[arr:GetArrayNum() + 1] = a
-            F.how = "the game's own (if it takes it)"
+            sm:SetCastShadow(false)
+            a:SetActorScale3D(F.scale)
         end)
-        dlog("flood: a copy of the map's water %s", F.actor and "laid round the dragon and handed to the game" or "couldn't be made: the mod's own drowning only")
-    elseif not src then
-        dlog("flood: no water on this map to copy: the mod's own drowning only (no water to see)")
+        if valid(a) then F.tiles[#F.tiles + 1] = { a = a }; DR.parts[#DR.parts + 1] = a end
     end
+    dlog("flood: %d tiles of the map's water, %.0f m each, %.0f m across", #F.tiles, T / 100, G * T / 100)
+end
+-- the carpet's middle: the players' middle, to a whole tile
+local function floodCentre(F)
+    local ps = players()
+    if #ps == 0 then return nil end
+    local x, y, z = 0, 0, 0
+    for _, p in ipairs(ps) do x, y, z = x + p.l.X, y + p.l.Y, z + p.l.Z end
+    x, y, z = x / #ps, y / #ps, z / #ps
+    return math.floor(x / F.T + 0.5) * F.T, math.floor(y / F.T + 0.5) * F.T, z
 end
 local function floodTick(now)
     local F = DR.flood
     if not F then return end
     local rise = math.min(1, (now - F.t0) / (CFG.DRAGON_FLOOD_SECONDS or 15))
-    F.z = F.base + (CFG.DRAGON_FLOOD_DEPTH or 260) * rise
-    if valid(F.actor) then
-        pcall(function() F.actor:K2_SetActorLocation({ X = F.at.X, Y = F.at.Y, Z = F.z }, false, {}, true) end)
-        -- did the game take it? (its cache lists our surface)
-        if not F.checked and now - F.t0 > 2 then
-            F.checked = true
-            local wm = waterManager()
-            local got = false
-            for _, m in ipairs(wm and waterMeshes(wm) or {}) do
-                local okO, o = pcall(function() return m:GetOwner() end)
-                if okO and valid(o) and OK.keyOf(o) == OK.keyOf(F.actor) then got = true end
+    local depth = (CFG.DRAGON_FLOOD_DEPTH or 120) * rise
+    F.z = F.base + depth
+    if #F.tiles > 0 then
+        -- moved a tile or more: every tile's spot again (its ground looked up a few a tick)
+        local cx, cy, pz = floodCentre(F)
+        if cx and (cx ~= F.cx or cy ~= F.cy) then
+            F.cx, F.cy, F.pz = cx, cy, pz
+            F.queue = {}
+            for k = 1, #F.tiles do F.queue[#F.queue + 1] = k end
+            -- (the ground looks pass through the dragon's solid parts, not every part it has)
+            F.ign = {}
+            if valid(DR.mcoil) then F.ign[#F.ign + 1] = DR.mcoil end
+            for _, c in ipairs(DR.coil) do if valid(c.a) then F.ign[#F.ign + 1] = c.a end end
+            for _, nk in ipairs(DR.necks) do if valid(nk.mhead) then F.ign[#F.ign + 1] = nk.mhead end end
+        end
+        local G, T = F.G, F.T
+        for _ = 1, CFG.DRAGON_FLOOD_PER_TICK or 10 do
+            local k = table.remove(F.queue, 1)
+            if not k then break end
+            local t = F.tiles[k]
+            local ix, iy = (k - 1) % G, math.floor((k - 1) / G)
+            t.x = F.cx + (ix - (G - 1) / 2) * T
+            t.y = F.cy + (iy - (G - 1) / 2) * T
+            t.gz = groundZ(t.x, t.y, (F.pz or F.at.Z) + 500, F.ign) or ((F.pz or F.at.Z) - 90)
+            t.z = nil
+        end
+        -- up with the water (4 times a second while it rises; once placed it stays)
+        if now >= (F.liftAt or 0) then
+            F.liftAt = now + 0.25
+            for _, t in ipairs(F.tiles) do
+                if t.gz and valid(t.a) then
+                    local z = t.gz - 60 + depth
+                    if t.z ~= z then
+                        t.z = z
+                        pcall(function() t.a:K2_SetActorLocation({ X = t.x + F.off.X, Y = t.y + F.off.Y, Z = z + F.off.Z }, false, {}, true) end)
+                    end
+                end
             end
-            F.gameHas = got
-            dlog("flood: the game %s the copied water", got and "took" or "didn't take")
         end
     end
     if now < (F.dmgAt or 0) then return end
     F.dmgAt = now + 0.5
-    local R = (CFG.DRAGON_FLOOD_SIZE or 12000) / 2
     local wdt = waterDamageType()
     for i, pl in ipairs(players()) do
-        local dx, dy = pl.l.X - F.at.X, pl.l.Y - F.at.Y
-        local inside = math.abs(dx) < R and math.abs(dy) < R
+        -- the water where he stands: his tile's, or the ground under him plus the depth
+        local wz = nil
+        if F.G and F.cx then
+            local ix = math.floor((pl.l.X - F.cx) / F.T + (F.G - 1) / 2 + 0.5)
+            local iy = math.floor((pl.l.Y - F.cy) / F.T + (F.G - 1) / 2 + 0.5)
+            local t = (ix >= 0 and ix < F.G and iy >= 0 and iy < F.G) and F.tiles[iy * F.G + ix + 1] or nil
+            if t and t.gz then wz = t.gz - 60 + depth end
+        else
+            local dx, dy = pl.l.X - F.at.X, pl.l.Y - F.at.Y
+            local R = (CFG.DRAGON_FLOOD_SIZE or 12000) / 2
+            if math.abs(dx) < R and math.abs(dy) < R then wz = F.z end
+        end
         local feet = pl.l.Z - 90
         pcall(function() feet = pl.l.Z - pl.p.CapsuleComponent:GetScaledCapsuleHalfHeight() end)
-        if inside and feet < F.z - 30 then
+        if wz and feet < wz - 30 then
             local gameSays = false
             pcall(function() gameSays = pl.p.m_bIsInWater ~= 0 and pl.p.m_bIsInWater ~= false and pl.p.m_bIsInWater ~= nil end)
             if not F.toldIn then F.toldIn = true; dlog("flood: P%d is under the water; the game says he's in water: %s", i, tostring(gameSays)) end
@@ -203,6 +263,167 @@ local function floodTick(now)
     end
 end
 
+------------------------------------------------------------------------------- the model
+-- Build 326: the dragon's own model (model_dragon.lua, our own design: a red serpent, seven
+-- heads, no wings). Each part is drawn on its own stand, one every 0.1 s, in its paints; each
+-- replaces its red stand-in as it comes, so if the model can't be drawn the stand-ins stay.
+-- The coil and the seven heads are solid (shots stop on them); the rest isn't, to save cost.
+local function turnRot(x, z)
+    local l = math.max(1e-6, math.sqrt(x.X ^ 2 + x.Y ^ 2 + x.Z ^ 2))
+    x = { X = x.X / l, Y = x.Y / l, Z = x.Z / l }
+    local d = x.X * z.X + x.Y * z.Y + x.Z * z.Z
+    z = { X = z.X - x.X * d, Y = z.Y - x.Y * d, Z = z.Z - x.Z * d }
+    l = math.max(1e-6, math.sqrt(z.X ^ 2 + z.Y ^ 2 + z.Z ^ 2))
+    z = { X = z.X / l, Y = z.Y / l, Z = z.Z / l }
+    local y = { X = z.Y * x.Z - z.Z * x.Y, Y = z.Z * x.X - z.X * x.Z }
+    local yaw = math.atan(x.Y, x.X)
+    local sx, sy = -math.sin(yaw), math.cos(yaw)
+    return { Pitch = math.deg(math.atan(x.Z, math.sqrt(x.X ^ 2 + x.Y ^ 2))), Yaw = math.deg(yaw), Roll = math.deg(math.atan(z.X * sx + z.Y * sy, y.X * sx + y.Y * sy)) }, x, z
+end
+local function v3(t) return { X = t[1] or t.X, Y = t[2] or t.Y, Z = t[3] or t.Z } end
+local function rotZ(v, a) local c, s2 = math.cos(a), math.sin(a); return { X = v.X * c - v.Y * s2, Y = v.X * s2 + v.Y * c, Z = v.Z } end
+-- the dragon's own frame (ground under its chest, facing yaw0) to the world
+local function toWorld(lp) local r = rotZ(lp, DR.yaw0); return { X = DR.c.X + r.X, Y = DR.c.Y + r.Y, Z = DR.c.Z + r.Z } end
+local function dirWorld(lv) return rotZ(lv, DR.yaw0) end
+local modelFile = nil
+local function loadModel()
+    if modelFile == nil then
+        local ok, m = pcall(dofile, "ue4ss/Mods/OverkillCoop/Scripts/model_dragon.lua")
+        modelFile = (ok and type(m) == "table" and m.parts) and m or false
+        if not modelFile then dlog("the dragon's model file didn't load (%s): red stand-ins", tostring(m)) end
+    end
+    return modelFile or nil
+end
+local function paints(M)
+    -- (build 334: from the paint pot - the material library's copy gave "0 paints")
+    local out = {}
+    for name, c in pairs(M.colours or {}) do
+        local mid = state.paintMat and state.paintMat(c)
+        if mid then out[name] = mid end
+    end
+    return out
+end
+local function drawPiece(name, collide)
+    local M = DR.model
+    local surf = M.parts[name]
+    if not surf or not state.modelParts then return nil, "no part " .. tostring(name) end
+    local list = {}
+    for paint, d in pairs(surf) do list[#list + 1] = { paint, d, DR.mats[paint] } end
+    table.sort(list, function(a, b) return a[1] < b[1] end)
+    local ok, a, why = pcall(state.modelParts, list, "dragon " .. name, collide)
+    if not ok then return nil, tostring(a) end
+    if valid(a) then DR.parts[#DR.parts + 1] = a end
+    return a, why
+end
+local function gone(a) if valid(a) then pcall(function() a:K2_DestroyActor() end) end end
+OK.addTickJob("dragonDraw", 0.1, function()
+    if not (DR and DR.todo and #DR.todo > 0) or DR.dying then return end
+    local t = table.remove(DR.todo, 1)
+    local a, why
+    if t[1] == "coil" then
+        a, why = drawPiece("coil", true)
+        if a then
+            for _, c in ipairs(DR.coil) do gone(c.a) end
+            pcall(function() a:K2_SetActorLocationAndRotation(DR.c, { Pitch = 0, Yaw = math.deg(DR.yaw0), Roll = 0 }, false, {}, true) end)
+            pcall(function() local o, e = {}, {}; a:GetActorBounds(false, o, e); DR.coilBox = { o = o, e = e } end)
+            DR.mcoil = a
+        end
+    elseif t[1] == "neck" then
+        local nk = DR.necks[t[2]]
+        if t[3] <= 5 then
+            a, why = drawPiece("neck" .. t[3], false)
+            if a then nk.mseg = nk.mseg or {}; nk.mseg[t[3]] = a; gone(nk.seg[t[3]]); nk.seg[t[3]] = nil end
+        elseif t[3] == 6 then
+            a, why = drawPiece(DR.model.rest.necks[t[2]].two_horns and "head_two_horns" or "head_one_horn", true)
+            if a then nk.mhead = a; gone(nk.head); nk.head = nil end
+        else
+            a, why = drawPiece("jaw", false)
+            if a then nk.mjaw = a; gone(nk.jaw); nk.jaw = nil end
+        end
+    else
+        a, why = drawPiece("tail" .. t[2], false)
+        if a then DR.mtail = DR.mtail or {}; DR.mtail[t[2]] = a; gone(DR.tail[t[2]]); DR.tail[t[2]] = nil end
+    end
+    if not a then
+        dlog("the model's %s %s couldn't be drawn (%s): the red stand-ins stay", t[1], tostring(t[2] or ""), tostring(why))
+        DR.todo = nil
+    elseif #DR.todo == 0 then
+        dlog("the model is drawn (%d parts on stands)", #DR.parts)
+    end
+end)
+-- the model's necks, heads and jaws (in the neck job)
+local function poseModelNecks(t, tgt)
+    local R = DR.model.rest
+    local aimL = 0
+    if tgt then
+        local a = math.atan(tgt.l.Y - DR.c.Y, tgt.l.X - DR.c.X) - DR.yaw0
+        aimL = math.atan(math.sin(a), math.cos(a))
+        aimL = math.max(-0.6, math.min(0.6, aimL))
+    end
+    local up = { X = 0, Y = 0, Z = 1 }
+    for n, nk in ipairs(DR.necks) do
+        local rn = R.necks[n]
+        if rn and (nk.mseg or nk.mhead or nk.mjaw) then
+            local j1 = v3(rn.joints[1])
+            local yawOff = aimL * 0.5 + 0.12 * math.sin(t * 0.7 + n)
+            local lift = 0.08 * math.sin(t * 0.9 + n * 1.7)
+            local J = {}
+            for k = 1, 6 do
+                local u = (k - 1) / 5
+                local v = v3(rn.joints[k])
+                v = { X = v.X - j1.X, Y = v.Y - j1.Y, Z = v.Z - j1.Z }
+                v = rotZ(v, yawOff * u)
+                v.Z = v.Z * (1 + lift * u)
+                J[k] = toWorld({ X = j1.X + v.X, Y = j1.Y + v.Y, Z = j1.Z + v.Z })
+            end
+            local hd = dirWorld(rotZ(v3(rn.head), yawOff))
+            if tgt then
+                local tx, ty, tz = tgt.l.X - J[6].X, tgt.l.Y - J[6].Y, tgt.l.Z - J[6].Z
+                local tl = math.max(1, math.sqrt(tx * tx + ty * ty + tz * tz))
+                hd = { X = hd.X * 0.5 + tx / tl * 0.5, Y = hd.Y * 0.5 + ty / tl * 0.5, Z = hd.Z * 0.5 + tz / tl * 0.5 }
+            end
+            local facing = { X = hd.X, Y = hd.Y, Z = 0 }
+            local hint = { X = -0.7 * facing.X, Y = -0.7 * facing.Y, Z = 0.7 }
+            for s2 = 1, 5 do
+                local a = nk.mseg and nk.mseg[s2]
+                if valid(a) then
+                    local dx, dy, dz = J[s2 + 1].X - J[s2].X, J[s2 + 1].Y - J[s2].Y, J[s2 + 1].Z - J[s2].Z
+                    local rot = turnRot({ X = dx, Y = dy, Z = dz }, hint)
+                    put(a, J[s2], rot, { X = math.sqrt(dx * dx + dy * dy + dz * dz) / (DR.model.neck_len or 170), Y = 1, Z = 1 })
+                end
+            end
+            local hrot, hx, hz = turnRot(hd, up)
+            if valid(nk.mhead) then put(nk.mhead, J[6], hrot) end
+            nk.at = { X = J[6].X + hx.X * 80, Y = J[6].Y + hx.Y * 80, Z = J[6].Z + hx.Z * 80 }
+            if valid(nk.mjaw) then
+                local hg = DR.model.jaw_hinge or { X = 39.4, Y = 0, Z = -22.4 }
+                local jp = { X = J[6].X + hx.X * hg.X + hz.X * hg.Z, Y = J[6].Y + hx.Y * hg.X + hz.Y * hg.Z, Z = J[6].Z + hx.Z * hg.X + hz.Z * hg.Z }
+                local o = math.rad(15 + 15 * (0.5 + 0.5 * math.sin(t * 2.3 + n * 0.9)))
+                local jx = { X = hx.X * math.cos(o) - hz.X * math.sin(o), Y = hx.Y * math.cos(o) - hz.Y * math.sin(o), Z = hx.Z * math.cos(o) - hz.Z * math.sin(o) }
+                local jz = { X = hz.X * math.cos(o) + hx.X * math.sin(o), Y = hz.Y * math.cos(o) + hx.Y * math.sin(o), Z = hz.Z * math.cos(o) + hx.Z * math.sin(o) }
+                put(nk.mjaw, jp, (turnRot(jx, jz)))
+            end
+        end
+    end
+end
+-- the model's tail: its rest curve, swaying more towards the tip; the tip is where stars go from
+local function poseModelTail(t)
+    local R = DR.model.rest.tail
+    if not (R and R[1] and DR.mtail) then return end
+    local p = toWorld(v3(R[1].at))
+    local sway = 0
+    for k = 1, #R do
+        sway = sway + 0.05 * math.sin(t * 1.2 - k * 0.5) * (k / #R)
+        local X = rotZ(dirWorld(v3(R[k].X)), sway)
+        local Z = rotZ(dirWorld(v3(R[k].Z)), sway)
+        local a = DR.mtail[k]
+        if valid(a) then put(a, p, (turnRot(X, Z))) end
+        local L = R[k].length or 340
+        p = { X = p.X + X.X * L, Y = p.Y + X.Y * L, Z = p.Z + X.Z * L }
+    end
+    DR.tip = p
+end
+
 ------------------------------------------------------------------------------- the body
 local NECKS, SEG, COIL, TAIL = 7, 5, 12, 8
 local function build(v)
@@ -212,9 +433,22 @@ local function build(v)
     pcall(function() local fv = me.p:GetActorForwardVector(); f = { X = fv.X, Y = fv.Y } end)
     local cx, cy = me.l.X + f.X * (CFG.DRAGON_AHEAD or 3500), me.l.Y + f.Y * (CFG.DRAGON_AHEAD or 3500)
     local gz = groundZ(cx, cy, me.l.Z) or (me.l.Z - 90)
-    DR = { parts = {}, calls = 0, cost = 0, costAt = os.clock(), t0 = os.clock(), c = { X = cx, Y = cy, Z = gz },
-        hpMax = CFG.DRAGON_HP or 900, necks = {}, tail = {}, coil = {}, flood = nil, starAt = os.clock() + 4 }
+    DR = { parts = {}, calls = 0, cost = 0, costAt = os.clock(), t0 = clk(), c = { X = cx, Y = cy, Z = gz },
+        hpMax = CFG.DRAGON_HP or 900, necks = {}, tail = {}, coil = {}, flood = nil, starAt = clk() + 4, roarAt = clk() + 2 }
     DR.hp = DR.hpMax
+    DR.yaw0 = math.atan(me.l.Y - cy, me.l.X - cx)
+    if not v:find("stand-in", 1, true) then
+        local M = loadModel()
+        if M then
+            DR.model, DR.mats = M, paints(M)
+            DR.todo = { { "coil" } }
+            for n = 1, NECKS do for s2 = 1, 7 do DR.todo[#DR.todo + 1] = { "neck", n, s2 } end end
+            for k = 1, #(M.rest.tail or {}) do DR.todo[#DR.todo + 1] = { "tail", k } end
+            local np = 0
+            for _ in pairs(DR.mats) do np = np + 1 end
+            dlog("drawing its own model: %d parts, %d paints, one every 0.1 s", #DR.todo, np)
+        end
+    end
     -- the coil: balls in a rising spiral (placed once: they don't move)
     for k = 1, COIL do
         local a = piece(SPH, 3.2 - k * 0.08)
@@ -241,6 +475,10 @@ local function build(v)
     state.shotWatch.dragon = function(e, powerOf)
         if not (DR and DR.hp > 0 and e.mine) then return end
         local hitIt = false
+        if DR.coilBox then
+            local o, ex = DR.coilBox.o, DR.coilBox.e
+            if math.abs(e.at.X - o.X) < ex.X + 100 and math.abs(e.at.Y - o.Y) < ex.Y + 100 and math.abs(e.at.Z - o.Z) < ex.Z + 100 then hitIt = true end
+        end
         for _, c in ipairs(DR.coil) do
             if math.abs(e.at.X - c.p.X) + math.abs(e.at.Y - c.p.Y) + math.abs(e.at.Z - c.p.Z) < c.r * 2.2 then hitIt = true break end
         end
@@ -255,7 +493,8 @@ local function build(v)
         DR.hp = DR.hp - dmg
         DR.hits = (DR.hits or 0) + 1
         if DR.hits <= 6 or DR.hp <= 0 then dlog("hit by %s (-%.0f, %.0f of %.0f left)", e.n, dmg, math.max(0, DR.hp), DR.hpMax) end
-        if DR.hp <= 0 then DR.dying = os.clock(); dlog("slain") end
+        if clk() >= (DR.hitSndAt or 0) then DR.hitSndAt = clk() + 0.3; dsnd("hit", e.at, 1.0, 0.6) end
+        if DR.hp <= 0 then DR.dying = clk(); dlog("slain"); dsnd("roar", DR.top, 1.0, 0.25) end
     end
 end
 
@@ -267,6 +506,8 @@ local function clear(why)
     DR = nil
 end
 OK.onWorldChange(function() DR = nil; if state.shotWatch then state.shotWatch.dragon = nil end end)
+-- (build 337: gone when every player is down; the trainer row goes back to Off)
+if state.onPlayersDown then state.onPlayersDown("dragon", function() if DR then clear("every player is down") end end) end
 
 local function nearest(p)
     local best, bd = nil, nil
@@ -277,10 +518,55 @@ local function nearest(p)
     return best
 end
 
+-- (build 334) the whole dragon turns to the nearest player and slithers after them, keeping
+-- CFG.DRAGON_KEEP (25 m) away; "it swayed but didn't turn to face me or move around"
+local function moveDragon(dt, tgt)
+    if CFG.DRAGON_MOVES == false or not tgt or dt <= 0 then return end
+    dt = math.min(dt, 0.25)
+    local want = math.atan(tgt.l.Y - DR.c.Y, tgt.l.X - DR.c.X)
+    local da = math.atan(math.sin(want - DR.yaw0), math.cos(want - DR.yaw0))
+    local turn = (CFG.DRAGON_TURN or 0.6) * dt
+    da = math.max(-turn, math.min(turn, da))
+    local d = math.sqrt((tgt.l.X - DR.c.X) ^ 2 + (tgt.l.Y - DR.c.Y) ^ 2)
+    local step = 0
+    if d > (CFG.DRAGON_KEEP or 2500) then step = (CFG.DRAGON_SPEED or 350) * dt end
+    if math.abs(da) < 1e-4 and step == 0 then return end
+    local ox, oy = DR.c.X, DR.c.Y
+    DR.yaw0 = DR.yaw0 + da
+    local mx, my = math.cos(DR.yaw0) * step, math.sin(DR.yaw0) * step
+    DR.c = { X = ox + mx, Y = oy + my, Z = DR.c.Z }
+    -- keep to the ground (twice a second; past its own parts)
+    DR.gAt = DR.gAt or 0
+    local dz = 0
+    if os.clock() >= DR.gAt and step > 0 then
+        DR.gAt = os.clock() + 0.5
+        local g = groundZ(DR.c.X, DR.c.Y, DR.c.Z + 200, DR.parts)
+        if g and math.abs(g - DR.c.Z) < 600 then dz = g - DR.c.Z; DR.c.Z = g end
+    end
+    -- the stand-in coil and chest turn and move with it
+    local ca, sa = math.cos(da), math.sin(da)
+    local function carry(p)
+        local rx, ry = p.X - ox, p.Y - oy
+        return { X = ox + rx * ca - ry * sa + mx, Y = oy + rx * sa + ry * ca + my, Z = p.Z + dz }
+    end
+    for _, c in ipairs(DR.coil) do
+        c.p = carry(c.p)
+        if valid(c.a) then put(c.a, c.p) end
+    end
+    DR.top = carry(DR.top)
+    if valid(DR.mcoil) then
+        put(DR.mcoil, DR.c, { Pitch = 0, Yaw = math.deg(DR.yaw0), Roll = 0 })
+        if DR.coilBox then local o = DR.coilBox.o; DR.coilBox.o = { X = o.X + mx, Y = o.Y + my, Z = o.Z + dz } end
+    end
+    if DR.flood then DR.flood.at = { X = DR.c.X, Y = DR.c.Y, Z = DR.c.Z } end
+end
+
 -- necks and heads, 20 times a second
 OK.addTickJob("dragonNecks", 0.05, function()
     if not DR then return end
-    local t0 = os.clock()
+    if state.enemyPaused and state.enemyPaused() then clk(); return end
+    local r0 = os.clock()
+    local t0 = clk()
     local t = t0 - DR.t0
     if DR.dying then
         -- head by head, a blast every 0.4 s, then gone
@@ -291,13 +577,15 @@ OK.addTickJob("dragonNecks", 0.05, function()
             local tpl = StaticFindObject(BOOM)
             if h and valid(tpl) and state.playFx then pcall(state.playFx, tpl, h, 1.2) end
             if h and state.playSound then pcall(state.playSound, "boomSound", h, 1) end
-            if DR.necks[k] then for _, a in ipairs({ DR.necks[k].head, DR.necks[k].jaw }) do if valid(a) then pcall(function() a:SetActorHiddenInGame(true) end) end end end
+            if DR.necks[k] then for _, a in ipairs({ DR.necks[k].head, DR.necks[k].jaw, DR.necks[k].mhead, DR.necks[k].mjaw }) do if valid(a) then pcall(function() a:SetActorHiddenInGame(true) end) end end end
         end
         if k > NECKS + 3 then clear("slain") end
         return
     end
+    local tgt = nearest(DR.top)
+    pcall(moveDragon, t0 - (DR.lastT or t0), tgt)
+    DR.lastT = t0
     local top = DR.top
-    local tgt = nearest(top)
     local aim = tgt and math.atan(tgt.l.Y - top.Y, tgt.l.X - top.X) or 0
     for n, nk in ipairs(DR.necks) do
         -- each neck fans out round the way the dragon faces, rises and sways on its own beat
@@ -326,14 +614,24 @@ OK.addTickJob("dragonNecks", 0.05, function()
         local jp = { X = hp.X + math.cos(r) * 70, Y = hp.Y + math.sin(r) * 70, Z = hp.Z - 45 - open * 25 }
         put(nk.jaw, jp, { Pitch = pitch - 90 + open * 25, Yaw = hy, Roll = 0 }, { X = 0.5, Y = 0.5, Z = 1.6 })
     end
-    floodTick(t0)
-    DR.cost = DR.cost + (os.clock() - t0)
+    if DR.model then pcall(poseModelNecks, t, tgt) end
+    local okFl, errFl = pcall(floodTick, t0)
+    if not okFl and not DR.floodErr then DR.floodErr = true; dlog("flood: stopped: %s", tostring(errFl)) end
+    -- a roar now and then, from one of the heads
+    if t0 >= (DR.roarAt or 0) then
+        DR.roarAt = t0 + (CFG.DRAGON_ROAR_EVERY or 7) + math.random() * 5
+        local nk = DR.necks[math.random(#DR.necks)]
+        dsnd("roar", nk and nk.at or DR.top, CFG.DRAGON_ROAR_VOLUME or 1.0, 0.28 + math.random() * 0.1)
+    end
+    DR.cost = DR.cost + (os.clock() - r0)
 end)
 
 -- the tail (10 times a second) and its falling stars
 OK.addTickJob("dragonTail", 0.1, function()
     if not DR or DR.dying then return end
-    local now = os.clock()
+    if state.enemyPaused and state.enemyPaused() then return end
+    local r0 = os.clock()
+    local now = clk()
     local t = now - DR.t0
     local base = DR.coil[1].p
     local prev = base
@@ -346,6 +644,8 @@ OK.addTickJob("dragonTail", 0.1, function()
         prev = p
     end
     DR.tip = prev
+    if DR.model then pcall(poseModelTail, t) end
+    prev = DR.tip
     if now >= DR.starAt and CFG.DRAGON_STARS ~= false then
         DR.starAt = now + (CFG.DRAGON_STAR_EVERY or 3.0)
         local cls = StaticFindObject(STAR)
@@ -357,24 +657,25 @@ OK.addTickJob("dragonTail", 0.1, function()
             local from = { X = prev.X, Y = prev.Y, Z = prev.Z + 2500 }
             local okF, pr = pcall(state.fireProjectile, cls, from, to, nil, CFG.DRAGON_STAR_SPEED or 2500, false)
             DR.stars = (DR.stars or 0) + 1
+            dsnd("star", prev, 1.0, 0.5)
             if DR.stars <= 3 then dlog("falling star %d: %s", DR.stars, (okF and pr) and "on its way" or "couldn't be thrown") end
         elseif not DR.starMiss then
             DR.starMiss = true
             dlog("falling stars: the tank shell isn't loaded yet (it loads at the next main menu visit)")
         end
     end
-    DR.cost = DR.cost + (os.clock() - now)
-    if now - DR.costAt >= 30 then
-        dlog("cost %.1f ms per second for %d parts (%d moves a second)", DR.cost * 1000 / (now - DR.costAt), #DR.parts, math.floor(DR.calls / (now - DR.costAt)))
-        DR.cost, DR.calls, DR.costAt = 0, 0, now
+    DR.cost = DR.cost + (os.clock() - r0)
+    if r0 - DR.costAt >= 30 then
+        dlog("cost %.1f ms per second for %d parts (%d moves a second)", DR.cost * 1000 / (r0 - DR.costAt), #DR.parts, math.floor(DR.calls / (r0 - DR.costAt)))
+        DR.cost, DR.calls, DR.costAt = 0, 0, r0
     end
 end)
 
 local current = "Off"
 state.trainerExtras = state.trainerExtras or {}
 state.trainerExtras[#state.trainerExtras + 1] = { key = "x_dragon", page = 15,
-    label = "TEST  Seven-headed dragon (plain shapes for now; may crash the game)",
-    options = { "Off", "Dragon", "Dragon + flood" },
+    label = "TEST  Seven-headed dragon (may crash the game)",
+    options = { "Off", "Dragon", "Dragon + flood", "Dragon (red stand-ins)" },
     get = function() return current end,
     set = function(v)
         current = v
