@@ -86,42 +86,6 @@ OK.addTickJob("enemyLoops", 0.1, function()
 end)
 OK.onWorldChange(function() E.loops = {} end)
 
--- THE PLANES' WHEELS (a look, nothing changed): the jets and bombers fly as the game's own
--- plane models, wheels down. Whether the wheels are a part of their own (a paint slot or a
--- section that could be hidden), and whether the game lets the mod read the model's shape
--- (to make a wheel-less copy), is written to the log once each model is in memory.
-local PLANES = { "/Game/Meshes/Vehicles/Military_Jet.Military_Jet", "/Game/Meshes/Vehicles/Big_Airplane.Big_Airplane" }
-local probed = {}
-OK.addTickJob("planeProbe", 5.0, function()
-    if CFG.PLANE_PROBE == false then return end
-    for _, p in ipairs(PLANES) do
-        if not probed[p] then
-            local m = StaticFindObject(p)
-            if valid(m) then
-                probed[p] = true
-                local out = {}
-                pcall(function() out[#out + 1] = "sections " .. tostring(m:GetNumSections(0)) end)
-                pcall(function() out[#out + 1] = "LODs " .. tostring(m:GetNumLODs()) end)
-                pcall(function()
-                    local mats = m.StaticMaterials
-                    for i = 1, mats:GetArrayNum() do
-                        local sm = mats[i]
-                        local slot, mat = "?", "?"
-                        pcall(function() slot = sm.MaterialSlotName:ToString() end)
-                        pcall(function() mat = OK.shortName(sm.MaterialInterface) or "?" end)
-                        out[#out + 1] = string.format("slot %d %s = %s", i - 1, slot, mat)
-                    end
-                end)
-                pcall(function() local b = m:GetBounds(); out[#out + 1] = string.format("size %.0f x %.0f x %.0f m", b.BoxExtent.X / 50, b.BoxExtent.Y / 50, b.BoxExtent.Z / 50) end)
-                local verts = -1
-                pcall(function()
-                    local v, t, n, uv, tg = {}, {}, {}, {}, {}
-                    StaticFindObject("/Script/ProceduralMeshComponent.Default__KismetProceduralMeshLibrary"):GetSectionFromStaticMesh(m, 0, 0, v, t, n, uv, tg)
-                    verts = #v
-                end)
-                out[#out + 1] = verts > 0 and ("shape readable (" .. verts .. " points in section 0)") or "shape NOT readable by the mod"
-                log("Plane model %s: %s", p:match("[^/.]+$") or p, table.concat(out, "; "))
-            end
-        end
-    end
-end)
+-- (build 329: the look at the planes' models - their paint slots, sections and whether
+-- their shape could be read - crashed the game at the main menu, twice, 17 s in. It is
+-- gone; the wheels question is answered another way)
