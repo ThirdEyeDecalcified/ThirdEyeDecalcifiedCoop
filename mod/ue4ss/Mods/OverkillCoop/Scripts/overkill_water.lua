@@ -67,7 +67,7 @@ local function clear(why)
     if W.tiles and #W.tiles > 0 then log("Water level: taken away (%s)", why) end
     W.tiles, W.base, W.cx, W.cy = nil, nil, nil, nil
 end
-OK.onWorldChange(function() W.tiles, W.base, W.cx, W.cy = nil, nil, nil, nil end)
+OK.onWorldChange(function() W.tiles, W.base, W.cx, W.cy, W.flood = nil, nil, nil, nil, nil end)
 if state.onPlayersDown then state.onPlayersDown("water level", function() if W.tiles then clear("every player is down"); W.waitUp = true end end) end
 
 local function build()
@@ -97,6 +97,20 @@ local function build()
         local sz = math.min(1, 10 / math.max(1, 2 * e.Z))
         W.scale = { X = sx, Y = sy, Z = sz }
         W.off = { X = -o.X * sx, Y = -o.Y * sy, Z = -(o.Z + e.Z) * sz }
+        -- (build 363, Keaton: the water "appears in circles not one solid plane" - the map's water
+        -- piece is round, so its tiles left gaps between them. The map's water look now goes on
+        -- the engine's flat square, 1 m across, laid edge to edge. CFG.WATER_PLANE = false: the
+        -- map's own piece as before)
+        if CFG.WATER_PLANE ~= false then
+            local plane = StaticFindObject("/Engine/BasicShapes/Plane.Plane")
+            if not valid(plane) then pcall(function() LoadAsset("/Engine/BasicShapes/Plane.Plane") end); plane = StaticFindObject("/Engine/BasicShapes/Plane.Plane") end
+            if valid(plane) then
+                W.mesh = plane
+                W.scale = { X = T * 1.01 / 100, Y = T * 1.01 / 100, Z = 1 }
+                W.off = { X = 0, Y = 0, Z = 0 }
+                W.square = true
+            end
+        end
     end)
     W.tiles = {}
     if not ok then log("Water level: the water surface couldn't be read - only the damage"); return true end
@@ -115,11 +129,25 @@ local function build()
         end)
         if valid(a) then W.tiles[#W.tiles + 1] = a end
     end
-    log("Water level: %s, %d tiles of the map's water (%.0f m across), from %.0f", W.mode, #W.tiles, G * T / 100, W.base)
+    log("Water level: %s, %d tiles of the map's water%s (%.0f m across), from %.0f", W.flood and "the dragon's flood" or W.mode, #W.tiles, W.square and " on flat squares" or "", G * T / 100, W.base)
     return true
 end
 
+-- (build 363: the dragon's flood uses this sheet - flat at street height - when the World
+-- page's own water level is Off; it rises to the flood's depth and goes with the dragon)
+function state.waterFlood(depth, secs)
+    W.flood = { depth = depth or 120, secs = secs or 15, t0 = os.clock() }
+    log("Water level: the dragon's flood (%.1f m)", (depth or 120) / 100)
+end
+function state.waterFloodOff()
+    if not W.flood then return end
+    W.flood = nil
+    if W.mode == "Off" then clear("the dragon's flood is over") end
+end
 local function levelNow()
+    if W.mode == "Off" and W.flood then
+        return W.base - 60 + W.flood.depth * math.min(1, (os.clock() - W.flood.t0) / W.flood.secs)
+    end
     local h = tonumber(W.mode:match("Fixed: (%d+) m"))
     if h then return W.base + h * 100 end
     local per = SPEEDS[W.speed] or 90
@@ -128,7 +156,7 @@ local function levelNow()
 end
 
 OK.addTickJob("waterLevel", 0.1, function()
-    if W.mode == "Off" or not state.inLiveMap then return end
+    if (W.mode == "Off" and not W.flood) or not state.inLiveMap then return end
     if state.deathHold and state.deathHold() then return end
     if not W.tiles then
         if W.waitUp then W.waitUp = false end
@@ -184,6 +212,7 @@ state.trainerExtras[#state.trainerExtras + 1] = { key = "w_waterlevel", page = 4
     get = function() return W.mode end,
     set = function(v)
         if v ~= W.mode then clear("switched") end
+        if v ~= "Off" then W.flood = nil end
         W.mode = v
         log("Trainer: water level %s", v)
     end }

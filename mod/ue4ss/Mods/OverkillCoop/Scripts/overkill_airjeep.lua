@@ -91,9 +91,7 @@ local function boom(why)
     for _, c in ipairs(J.crew) do
         if valid(c.a) and not c.off then
             c.off = true
-            pcall(function() c.a:K2_DetachFromActor(1, 1, 1) end)
-            pcall(function() c.a:SetActorEnableCollision(true) end)
-            pcall(function() c.a.CharacterMovement:SetMovementMode(3, 0) end)
+            if state.seatFree then state.seatFree(c.a, true) end
         end
     end
     snd("die", J.at, 1.0, 1.0)
@@ -162,13 +160,8 @@ local function steps()
             local function seat(a)
                 if not valid(a) then return false end
                 if J ~= mine or J.dead or not valid(J.root) then pcall(function() a:K2_DestroyActor() end) return true end
-                pcall(function() a.CharacterMovement:DisableMovement() end)
-                pcall(function() a:SetActorEnableCollision(false) end)
-                pcall(function() a:K2_AttachToActor(J.root, FName("None"), 1, 1, 1, false) end)
-                local hh = 92
-                pcall(function() hh = a.CapsuleComponent:GetScaledCapsuleHalfHeight() end)
-                pcall(function() a:K2_SetActorRelativeLocation({ X = sp.X, Y = sp.Y, Z = sp.Z + hh }, false, {}, true) end)
-                pcall(function() a:K2_SetActorRelativeRotation({ Pitch = 0, Yaw = 0, Roll = 0 }, false, {}, true) end)
+                -- (build 363: held on his seat every frame, not attached - see overkill_seats.lua)
+                if not (state.seatHold and state.seatHold(a, J.root, sp, 0, "Flying jeep crew " .. k)) then pcall(function() a:K2_DestroyActor() end) return true end
                 J.crew[#J.crew + 1] = { a = a }
                 jlog("crew %d: %s on board", k, OK.shortName(a) or "?")
                 return true
@@ -336,6 +329,7 @@ OK.addTickJob("airjeepFly", 0.02, function()
     local sp = (CFG.AIRJEEP_SPEED or 900) * dt
     local nx, ny = J.at.X, J.at.Y
     if md > sp then nx, ny = J.at.X + mx / md * sp, J.at.Y + my / md * sp else nx, ny = want.X, want.Y end
+    if state.wallXY then nx, ny = state.wallXY("flying jeep", J.at, nx, ny, 400, J.parts, 0) end
     if not J.gz or now >= (J.gzAt or 0) then J.gzAt = now + 0.1; J.gz = groundUnder(nx, ny, J.at.Z + 800, J.parts) end
     local hz = (J.gz or (J.at.Z - HOVER)) + HOVER
     if vsUFO then hz = math.max(hz, T.Z) end

@@ -1776,8 +1776,14 @@ local function carList()
         carAt = os.clock()
         carCache = {}
         pcall(function() for _, v in ipairs(FindAllOf("BFGBasicVehicle") or {}) do if valid(v) then carCache[#carCache + 1] = v end end end)
+        return carCache
     end
-    return carCache
+    -- (build 363: the list is up to a second old, and a car blown up in that second was still
+    -- in it - the 362 crash was a helicopter job asking such a car where it was. Every caller
+    -- now gets only the ones still there)
+    local live = {}
+    for _, v in ipairs(carCache) do if valid(v) then live[#live + 1] = v end end
+    return live
 end
 -- Everything the bigger powers keep running: each job is a function(dt) that returns true to
 -- keep going. Cleanups run when a job ends or the map changes.

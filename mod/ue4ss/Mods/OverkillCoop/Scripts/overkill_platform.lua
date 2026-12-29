@@ -98,9 +98,7 @@ local function knockOff(p, why)
     if p.down then return end
     p.down = { at = clk(), vz = 900, spin = 200 }
     if valid(p.rider) then
-        pcall(function() p.rider:K2_DetachFromActor(1, 1, 1) end)
-        pcall(function() p.rider:SetActorEnableCollision(true) end)
-        pcall(function() p.rider.CharacterMovement:SetMovementMode(3, 0) end)
+        if state.seatFree then state.seatFree(p.rider, true) end
     end
     p.riderGone = true
     plog("platform %d: %s - spinning away", p.k, why)
@@ -126,13 +124,8 @@ local function seatRider(p)
     local function seat(a)
         if not valid(a) then return false end
         if Q ~= mine or p.down or not valid(p.root) then pcall(function() a:K2_DestroyActor() end) return true end
-        pcall(function() a.CharacterMovement:DisableMovement() end)
-        pcall(function() a:SetActorEnableCollision(false) end)
-        pcall(function() a:K2_AttachToActor(p.root, FName("None"), 1, 1, 1, false) end)
-        local hh = 92
-        pcall(function() hh = a.CapsuleComponent:GetScaledCapsuleHalfHeight() end)
-        pcall(function() a:K2_SetActorRelativeLocation({ X = st.X, Y = st.Y, Z = st.Z + hh }, false, {}, true) end)
-        pcall(function() a:K2_SetActorRelativeRotation({ Pitch = 0, Yaw = 0, Roll = 0 }, false, {}, true) end)
+        -- (build 363: held on the platform every frame, not attached - see overkill_seats.lua)
+        if not (state.seatHold and state.seatHold(a, p.root, st, 0, "platform " .. p.k .. " rider")) then pcall(function() a:K2_DestroyActor() end) return true end
         p.rider = a
         plog("platform %d: rider %s on board", p.k, OK.shortName(a) or "?")
         return true
@@ -376,7 +369,11 @@ OK.addTickJob("platformFly", 0.02, function()
                 local tv = { X = mx * k, Y = my * k, Z = mz * k }
                 local a = math.min(1, dt * 2.5)
                 p.vel = { X = p.vel.X + (tv.X - p.vel.X) * a, Y = p.vel.Y + (tv.Y - p.vel.Y) * a, Z = p.vel.Z + (tv.Z - p.vel.Z) * a }
-                p.at = { X = p.at.X + p.vel.X * dt, Y = p.at.Y + p.vel.Y * dt, Z = p.at.Z + p.vel.Z * dt + math.sin(now * 2 + p.k) * 10 * dt }
+                local px, py = p.at.X + p.vel.X * dt, p.at.Y + p.vel.Y * dt
+                local blocked = false
+                if state.wallXY then px, py, blocked = state.wallXY("platform " .. p.k, p.at, px, py, 150, Q.parts, 0) end
+                if blocked then p.vel = { X = (px - p.at.X) / dt, Y = (py - p.at.Y) / dt, Z = p.vel.Z } end
+                p.at = { X = px, Y = py, Z = p.at.Z + p.vel.Z * dt + math.sin(now * 2 + p.k) * 10 * dt }
                 -- face: the other fence platform when fencing, else the target
                 local fx, fy = T.X, T.Y
                 if inFence then local o = (p == F.a) and F.b or F.a; fx, fy = o.at.X, o.at.Y end

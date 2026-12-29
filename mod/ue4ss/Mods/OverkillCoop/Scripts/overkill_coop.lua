@@ -278,6 +278,11 @@ pcall(function()
     end
     for n = 5, 2, -1 do copyFile("overkill_coop_log_prev" .. (n == 2 and "" or (n - 1)) .. ".txt", "overkill_coop_log_prev" .. n .. ".txt") end
     copyFile("overkill_coop_log.txt", "overkill_coop_log_prev.txt")
+    -- (build 363: last_job.txt kept the same way, last_job_prev.txt to _prev5, so a crash's
+    -- crumb survives the next run as its log does)
+    local J = "ue4ss/Mods/OverkillCoop/last_job"
+    for n = 5, 2, -1 do copyFile(J .. "_prev" .. (n == 2 and "" or (n - 1)) .. ".txt", J .. "_prev" .. n .. ".txt") end
+    copyFile(J .. ".txt", J .. "_prev.txt")
     LogFile = io.open("overkill_coop_log.txt", "w")
     if LogFile then LogFile:setvbuf("line") end
 end)

@@ -88,7 +88,7 @@ local function throwCrew()
     for _, c in ipairs(D.crew) do
         local a = c.a
         if valid(a) then
-            pcall(function() a:K2_DetachFromActor(1, 1, 1) end)
+            if state.seatFree then state.seatFree(a, false) end
             pcall(function()
                 local m = a.Mesh
                 m:SetCollisionProfileName(FName("Ragdoll"), true)
@@ -184,13 +184,8 @@ local function steps()
             local function seat(a)
                 if not valid(a) then return false end
                 if D ~= mine or D.down or not valid(D.turret) then pcall(function() a:K2_DestroyActor() end) return true end
-                pcall(function() a.CharacterMovement:DisableMovement() end)
-                pcall(function() a:SetActorEnableCollision(false) end)
-                pcall(function() a:K2_AttachToActor(D.turret, FName("None"), 1, 1, 1, false) end)
-                local hh = 92
-                pcall(function() hh = a.CapsuleComponent:GetScaledCapsuleHalfHeight() end)
-                pcall(function() a:K2_SetActorRelativeLocation({ X = sp.X, Y = sp.Y, Z = sp.Z + hh }, false, {}, true) end)
-                pcall(function() a:K2_SetActorRelativeRotation({ Pitch = 0, Yaw = 0, Roll = 0 }, false, {}, true) end)
+                -- (build 363: held on his seat every frame, not attached - see overkill_seats.lua)
+                if not (state.seatHold and state.seatHold(a, D.turret, sp, 0, "Duster crew " .. k)) then pcall(function() a:K2_DestroyActor() end) return true end
                 D.crew[#D.crew + 1] = { a = a }
                 dlog("crew %d: %s in the turret", k, OK.shortName(a) or "?")
                 return true
@@ -292,6 +287,7 @@ OK.addTickJob("dusterDrive", 0.02, function()
     D.speed = (D.speed or 0) + ((want * (CFG.DUSTER_SPEED or 700)) - (D.speed or 0)) * math.min(1, dt * 1.5)
     local yr = math.rad(D.yaw)
     local nx, ny = D.at.X + math.cos(yr) * D.speed * dt, D.at.Y + math.sin(yr) * D.speed * dt
+    if state.wallXY then nx, ny = state.wallXY("Duster", D.at, nx, ny, 350, D.parts, 120) end
     if not D.gz or now >= (D.gzAt or 0) then D.gzAt = now + 0.1; D.gz = groundUnder(nx, ny, D.at.Z + 500, D.parts) end
     local nz = D.gz or D.at.Z
     if math.abs(nz - D.at.Z) > 300 then nx, ny, nz = D.at.X, D.at.Y, D.at.Z; D.speed = 0 end   -- (a wall or a drop: stop)
@@ -388,7 +384,9 @@ OK.addTickJob("dusterFlak", 0.05, function()
             local f = D.flak[D.flakN]
             if f and valid(f.a) then
                 pcall(function() f.a:K2_SetActorLocationAndRotation(s.to, { Pitch = math.random() * 360, Yaw = math.random() * 360, Roll = 0 }, false, {}, true) end)
-                pcall(function() f.a:SetActorHiddenInGame(false) end)
+                -- (build 363: Keaton, "new particle effects need work" - our blocky puff is left
+                -- hidden; the game's own burst shows. CFG.DUSTER_FLAK_PUFF = true: both)
+                if CFG.DUSTER_FLAK_PUFF == true then pcall(function() f.a:SetActorHiddenInGame(false) end) end
                 f.at, f.until_ = s.to, now + 2.6
             end
             if state.playFx then pcall(state.playFx, "/Game/VFX/PFX/Destructions/Vehicle/PFX_Grenade_Explosion.PFX_Grenade_Explosion", s.to, 0.6) end

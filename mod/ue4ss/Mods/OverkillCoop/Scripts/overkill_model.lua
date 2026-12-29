@@ -268,10 +268,8 @@ local function unblock() if rig and valid(rig.block) then pcall(function() rig.b
 local function gunnersOff(fall)
     for _, g in ipairs((rig and rig.gunners) or {}) do
         if valid(g.a) then
-            pcall(function() g.a:K2_DetachFromActor(1, 1, 1) end)
+            if state.seatFree then state.seatFree(g.a, fall) end
             if fall then
-                pcall(function() g.a:SetActorEnableCollision(true) end)
-                pcall(function() g.a.CharacterMovement:SetMovementMode(3, 0) end)
                 local a = g.a
                 OK.later(1.5, "heliGunnerFall", function() if valid(a) and state.gameDamage then pcall(state.gameDamage, a, 100000.0, nil) end end, true)
             else
@@ -894,6 +892,12 @@ OK.addTickJob("heliFly", 0.02, function()
         local nxt = { X = cur.X + mx * k, Y = cur.Y + my * k, Z = cur.Z + mz * k }
         -- (and it climbs at most CFG.HELI_CLIMB, 300 cm/s)
         local cz = (CFG.HELI_CLIMB or 300) * dt
+        -- (build 363: a building in the way - it slides along it and climbs over it)
+        if state.wallXY then
+            local blocked
+            nxt.X, nxt.Y, blocked = state.wallXY("helicopter", cur, nxt.X, nxt.Y, 700, nil, 0)
+            if blocked then nxt.Z = cur.Z + cz end
+        end
         if nxt.Z - cur.Z > cz then nxt.Z = cur.Z + cz end
         -- nose round towards the target (a turn rate, not a snap), tipped forward as it moves
         local want_y = face or rig.yaw or 0
@@ -1076,11 +1080,9 @@ local function make(v)
                             local function seat(a)
                                 if not valid(a) then return false end
                                 if mine ~= turn or not (made and valid(made)) or not rig.gunners then pcall(function() a:K2_DestroyActor() end) return true end
-                                pcall(function() a.CharacterMovement:DisableMovement() end)
-                                pcall(function() a:SetActorEnableCollision(false) end)
-                                pcall(function() a:K2_AttachToActor(made, FName("None"), 1, 1, 1, false) end)
-                                pcall(function() a:K2_SetActorRelativeLocation({ X = s.feet.X, Y = s.feet.Y, Z = s.feet.Z + 92 }, false, {}, true) end)
-                                pcall(function() a:K2_SetActorRelativeRotation({ Pitch = 0, Yaw = s.yaw or 0, Roll = 0 }, false, {}, true) end)
+                                -- (build 363: held at the door every frame, not attached - they
+                                -- were seen in the sky and falling out; see overkill_seats.lua)
+                                if not (state.seatHold and state.seatHold(a, made, s.feet, s.yaw or 0, "helicopter gunner (" .. tostring(s.side) .. " door)")) then pcall(function() a:K2_DestroyActor() end) return true end
                                 rig.gunners[#rig.gunners + 1] = { a = a, s = s }
                                 log("model: helicopter door gunner %s at the %s door", OK.shortName(a) or "?", s.side or "?")
                                 return true

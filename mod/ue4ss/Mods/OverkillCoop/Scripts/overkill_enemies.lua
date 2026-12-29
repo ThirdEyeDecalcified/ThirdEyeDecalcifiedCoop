@@ -39,6 +39,13 @@ local function cleanUp(why)
     if state.despawnSpawned then local ok = pcall(state.despawnSpawned); done[#done + 1] = "spawned people" .. (ok and "" or " (failed)") end
     log("Clean-up (%s): %s", why, table.concat(done, ", "))
 end
+-- (build 363: the Spawn page's "Remove everything spawned for testing" - the same clean-up as
+-- when every player is down, plus the dragon's row put back to Off so it doesn't come back)
+function state.clearSpawned()
+    if state.trainerSetRow then pcall(state.trainerSetRow, "x_dragon", "Off") end
+    OK.runGame("clearSpawned", function() cleanUp("Spawn page: remove everything spawned") end)
+    return true
+end
 OK.addTickJob("deathWatch", 0.1, function()
     if CFG.DEATH_CLEANUP == false or not state.inLiveMap then return end
     local pcs = state.allPCs and state.allPCs() or {}

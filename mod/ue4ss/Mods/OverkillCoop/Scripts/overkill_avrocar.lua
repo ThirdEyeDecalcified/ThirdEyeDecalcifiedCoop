@@ -37,7 +37,8 @@ local SND = {
     hit = "/Game/Audio/Cues/Vehicle/s_vehicle_tank_damage_hull_cue.s_vehicle_tank_damage_hull_cue",
     die = "/Game/Audio/Cues/Vehicle/s_vehicle_tank_destroy_cue.s_vehicle_tank_destroy_cue",
 }
-local DUST = "/Game/VFX/PFX/Destructions/Vehicle/PFX_Grenade_Explosion.PFX_Grenade_Explosion"
+-- (build 363: the game's own ground smoke wave for its landings, not a grenade blast)
+local DUST = "/Game/VFX/PFX/Destructions/Buildings/Phase_3/PFX_smokeWave_circle_01_small_chickenCoop.PFX_smokeWave_circle_01_small_chickenCoop"
 if state.bankAdd then pcall(state.bankAdd, DUST); for _, p in pairs(SND) do pcall(state.bankAdd, p) end end
 local function snd(key, at, vol, pitch) if state.enemySound then pcall(state.enemySound, SND[key], at, vol, pitch) end end
 
@@ -86,9 +87,7 @@ local function crewOff()
     for _, c in ipairs(A.crew) do
         if valid(c.a) and not c.off then
             c.off = true
-            pcall(function() c.a:K2_DetachFromActor(1, 1, 1) end)
-            pcall(function() c.a:SetActorEnableCollision(true) end)
-            pcall(function() c.a.CharacterMovement:SetMovementMode(3, 0) end)
+            if state.seatFree then state.seatFree(c.a, true) end
         end
     end
 end
@@ -152,13 +151,8 @@ local function steps()
             local function seat(a)
                 if not valid(a) then return false end
                 if A ~= mine or A.flip or not valid(A.root) then pcall(function() a:K2_DestroyActor() end) return true end
-                pcall(function() a.CharacterMovement:DisableMovement() end)
-                pcall(function() a:SetActorEnableCollision(false) end)
-                pcall(function() a:K2_AttachToActor(A.root, FName("None"), 1, 1, 1, false) end)
-                local hh = 92
-                pcall(function() hh = a.CapsuleComponent:GetScaledCapsuleHalfHeight() end)
-                pcall(function() a:K2_SetActorRelativeLocation({ X = sp.X, Y = sp.Y, Z = sp.Z + hh }, false, {}, true) end)
-                pcall(function() a:K2_SetActorRelativeRotation({ Pitch = 0, Yaw = 0, Roll = 0 }, false, {}, true) end)
+                -- (build 363: held on his seat every frame, not attached - see overkill_seats.lua)
+                if not (state.seatHold and state.seatHold(a, A.root, sp, 0, "Avrocar crew " .. k)) then pcall(function() a:K2_DestroyActor() end) return true end
                 A.crew[#A.crew + 1] = { a = a }
                 alog("crew %d: %s on board", k, OK.shortName(a) or "?")
                 return true
@@ -341,6 +335,11 @@ OK.addTickJob("avrocarFly", 0.02, function()
         local sp = (vsUFO and 1400 or 600) * dt
         if md > sp then nx, ny = A.at.X + mx / md * sp, A.at.Y + my / md * sp else nx, ny = want.X, want.Y end
         if not vsUFO and not dizzy and now >= A.skipAt and #A.todo == 0 then A.rev = now; alog("revving") end
+    end
+    if state.wallXY then
+        local blocked
+        nx, ny, blocked = state.wallXY("Avrocar", A.at, nx, ny, 300, A.parts, 0)
+        if blocked and A.hop then A.hop.from, A.hop.to = { X = nx, Y = ny }, { X = nx, Y = ny } end
     end
     if not A.gz or now >= (A.gzAt or 0) then A.gzAt = now + 0.1; A.gz = groundUnder(nx, ny, A.at.Z + 600, A.parts) end
     local gz = A.gz or (A.at.Z - HOVER)

@@ -87,7 +87,7 @@ local function pilotOut()
     local a = P.pilot
     if not valid(a) or P.pilotOut then return end
     P.pilotOut = true
-    pcall(function() a:K2_DetachFromActor(1, 1, 1) end)
+    if state.seatFree then state.seatFree(a, false) end
     pcall(function()
         local m = a.Mesh
         m:SetCollisionProfileName(FName("Ragdoll"), true)
@@ -155,13 +155,8 @@ local function steps()
         local function seat(a)
             if not valid(a) then return false end
             if P ~= mine or P.down or not valid(P.root) then pcall(function() a:K2_DestroyActor() end) return true end
-            pcall(function() a.CharacterMovement:DisableMovement() end)
-            pcall(function() a:SetActorEnableCollision(false) end)
-            pcall(function() a:K2_AttachToActor(P.root, FName("None"), 1, 1, 1, false) end)
-            local hh = 92
-            pcall(function() hh = a.CapsuleComponent:GetScaledCapsuleHalfHeight() end)
-            pcall(function() a:K2_SetActorRelativeLocation({ X = -28, Y = 0, Z = hh }, false, {}, true) end)
-            pcall(function() a:K2_SetActorRelativeRotation({ Pitch = 0, Yaw = 0, Roll = 0 }, false, {}, true) end)
+            -- (build 363: held in the cockpit every frame, not attached - see overkill_seats.lua)
+            if not (state.seatHold and state.seatHold(a, P.root, (P.M.spots and P.M.spots.stand) or { X = -28, Y = 0, Z = 30 }, 0, "Project 1794 pilot")) then pcall(function() a:K2_DestroyActor() end) return true end
             P.pilot = a
             plog("pilot %s in the cockpit", OK.shortName(a) or "?")
             return true
@@ -351,6 +346,9 @@ OK.addTickJob("p1794Fly", 0.02, function()
                         r.air = L.air
                         r.t0 = now + 0.7 + (k - 1) * 0.16
                         r.hurt = false
+                        -- (build 363: the game's own sonic boom burst on each ring as it goes)
+                        local at2, t2 = r.at, r.t0
+                        OK.later(math.max(0, t2 - now), "p1794BoomFx", function() fx("/Game/VFX/PFX/Gameplay/Weapons/PFX_SonicBoom_impact_base.PFX_SonicBoom_impact_base", at2, 2.0) end, true)
                     end
                 end
                 snd("die", at, 1.0, 1.8)
@@ -384,6 +382,10 @@ OK.addTickJob("p1794Fly", 0.02, function()
     local top = (CFG.P1794_SPEED or 1800) * dt
     local k = md > top and top / md or 1
     local face = math.deg(math.atan(T.Y - P.at.Y, T.X - P.at.X))
+    if state.wallXY and k > 0 then
+        local wx, wy, blocked = state.wallXY("Project 1794", P.at, P.at.X + mx * k, P.at.Y + my * k, 650, P.parts, 0)
+        if blocked then mx, my, mz = (wx - P.at.X) / k, (wy - P.at.Y) / k, math.max(mz, 900 * dt / k) end
+    end
     P.yaw = P.yaw + math.max(-80 * dt, math.min(80 * dt, ((face - P.yaw + 540) % 360) - 180))
     setAt({ X = P.at.X + mx * k, Y = P.at.Y + my * k, Z = P.at.Z + mz * k + math.sin(now * 1.5) * 10 * dt }, { Pitch = 0, Yaw = P.yaw, Roll = math.sin(now) * 4 })
     if valid(P.pilot) and now >= (P.aimAt or 0) then P.aimAt = now + 1; pcall(function() P.pilot:SetCurrentTarget(P.tgt.pawn) end) end

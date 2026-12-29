@@ -394,6 +394,12 @@ OK.addTickJob("majesticFly", 0.02, function()
     local k = md > top and top / md or 1
     local nxt = { X = c.X + mx * k, Y = c.Y + my * k, Z = c.Z + mz * k }
     local cz = (CFG.MAJESTIC_CLIMB or 900) * dt
+    -- (build 363: a building in the way - it slides along it and rises over it)
+    if state.wallXY then
+        local blocked
+        nxt.X, nxt.Y, blocked = state.wallXY("Majestic saucer", c, nxt.X, nxt.Y, 500, S.parts, 0)
+        if blocked then nxt.Z = c.Z + cz end
+    end
     if nxt.Z - c.Z > cz then nxt.Z = c.Z + cz end
     -- (its front, where the gun is, turned towards him; a gentle bob and a lean into the way it goes)
     local face = math.deg(math.atan(T.Y - c.Y, T.X - c.X))

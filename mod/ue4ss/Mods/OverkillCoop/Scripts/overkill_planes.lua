@@ -184,6 +184,7 @@ end)
 -- (the Majestic saucer...) join this list as they're finished. They all go in the clean-up when
 -- every player is down.
 local MODDED = {
+    { "REMOVE everything spawned for testing", function() return state.clearSpawned and state.clearSpawned() end },
     { "Helicopter gunship", function() return state.spawnHeliNow and state.spawnHeliNow() end },
     { "Area 42 jet", function() return state.spawnPlaneNow and state.spawnPlaneNow("jet") end },
     { "Area 42 bomber", function() return state.spawnPlaneNow and state.spawnPlaneNow("bomber") end },

@@ -82,6 +82,8 @@ load("overkill_platform") -- round 5: flying platform squad (build 355)
 load("overkill_duster") -- round 5: M42 Duster (build 356)
 load("overkill_ontos") -- round 5: M50 Ontos (build 357)
 load("overkill_mothman") -- round 5: Mothman, perch and swoop (build 358)
+load("overkill_seats") -- build 363: riders held on their seats
+load("overkill_walls") -- build 363: vehicles stop at buildings
 load("overkill_rocketbelt") -- round 6: rocket belt soldiers (build 359)
 load("overkill_avrocar") -- round 6: Avrocar (build 360)
 load("overkill_airjeep") -- round 6: flying jeep (build 361)

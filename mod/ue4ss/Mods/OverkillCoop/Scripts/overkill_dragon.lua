@@ -138,6 +138,17 @@ local function floodStart(c)
     local F = { at = { X = c.X, Y = c.Y, Z = c.Z }, base = c.Z - 60, t0 = clk(), how = "the mod's own", tiles = {}, queue = {} }
     dsnd("water", c, 1.0, 0.5)
     DR.flood = F
+    -- (build 363, Keaton: "dragon creates water on buildings and things. also it appears in
+    -- circles not one solid plane". Each tile sat on the ground under it - roofs too - and the
+    -- map's water piece is round. Now the flood is the World page's water level: one flat sheet
+    -- at street height, its tiles 200 m and overlapping, rising to the flood's depth.
+    -- CFG.DRAGON_FLOOD_OWN = true: the old carpet)
+    if state.waterFlood and CFG.DRAGON_FLOOD_OWN ~= true then
+        F.viaWorld = true
+        pcall(state.waterFlood, CFG.DRAGON_FLOOD_DEPTH or 120, CFG.DRAGON_FLOOD_SECONDS or 15)
+        dlog("flood: one flat sheet at street height (the World page's water level)")
+        return
+    end
     local wm = waterManager()
     local meshes = wm and waterMeshes(wm) or {}
     dlog("flood: the game's water manager %s, %d water surface(s) on this map", wm and "found" or "not found", #meshes)
@@ -186,7 +197,7 @@ local function floodCentre(F)
 end
 local function floodTick(now)
     local F = DR.flood
-    if not F then return end
+    if not F or F.viaWorld then return end
     local rise = math.min(1, (now - F.t0) / (CFG.DRAGON_FLOOD_SECONDS or 15))
     local depth = (CFG.DRAGON_FLOOD_DEPTH or 120) * rise
     F.z = F.base + depth
@@ -525,6 +536,7 @@ local function clear(why)
     if not DR then return end
     for _, a in ipairs(DR.parts) do (state.modelRelease or function(x) if valid(x) then pcall(function() x:K2_DestroyActor() end) end end)(a) end
     if state.shotWatch then state.shotWatch.dragon = nil end
+    if DR.flood and DR.flood.viaWorld and state.waterFloodOff then pcall(state.waterFloodOff) end
     dlog("taken away (%s)", why)
     DR = nil
 end

@@ -297,6 +297,7 @@ OK.addTickJob("ontosDrive", 0.02, function()
     if O.hop and now - O.hop < 0.3 then hopBack = -100 / 0.3 end
     local mv = O.speed + hopBack
     local nx, ny = O.at.X + math.cos(yr) * mv * dt, O.at.Y + math.sin(yr) * mv * dt
+    if state.wallXY then nx, ny = state.wallXY("Ontos", O.at, nx, ny, 250, O.parts, 100) end
     if not O.gz or now >= (O.gzAt or 0) then O.gzAt = now + 0.1; O.gz = groundUnder(nx, ny, O.at.Z + 500, O.parts) end
     local nz = O.gz or O.at.Z
     if math.abs(nz - O.at.Z) > 300 then nx, ny, nz = O.at.X, O.at.Y, O.at.Z; O.speed = 0 end
@@ -377,6 +378,8 @@ OK.addTickJob("ontosShells", 0.03, function()
     O.flying = keep
     if landed and #keep == 0 and O.mark then
         O.ringT = { now, now + 0.35 }
+        -- (build 363: the game's own ground smoke wave rolls out with the rings)
+        if state.playFx then pcall(state.playFx, "/Game/VFX/PFX/Destructions/Buildings/Phase_3/PFX_smokeWave_circle_02_medium_farmhouse2.PFX_smokeWave_circle_02_medium_farmhouse2", O.mark, 1.0) end
         snd("die", O.mark, 0.7, 1.4)
     end
     -- the rings: 1 m to 11 m over 1.5 s; hurt someone on the ground as the edge passes

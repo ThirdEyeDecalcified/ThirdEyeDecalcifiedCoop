@@ -241,7 +241,8 @@ OK.addTickJob("rocketBelts", 0.03, function()
                 pcall(function() m.a:K2_SetActorLocation({ X = h.mark.X, Y = h.mark.Y, Z = h.mark.Z + 92 }, false, {}, true) end)
                 pcall(function() m.a.CharacterMovement:SetMovementMode(1, 0) end)
                 flames(m, false)
-                fx(BOOM, h.mark, 0.8)
+                fx(BOOM, h.mark, 0.6)
+                fx("/Game/VFX/PFX/Destructions/Buildings/Phase_3/PFX_smokeWave_circle_01_small_chickenCoop.PFX_smokeWave_circle_01_small_chickenCoop", h.mark, 1.0)
                 local fire = fx(FIRE, h.mark, 1.0)
                 if state.bossShot and CFG.ROCKETBELT_FIREBOMB ~= false then pcall(state.bossShot, "firebomb", { X = h.mark.X, Y = h.mark.Y, Z = h.mark.Z + 300 }, h.mark, 3000, { ignore = m.a }) end
                 R.burns = R.burns or {}
