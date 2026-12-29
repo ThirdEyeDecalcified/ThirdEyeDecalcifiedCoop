@@ -4760,6 +4760,20 @@ end
     local function dropBomb(jet, owner)
         -- (build 343: every fourth bomb, the General's air strike - a boss AOE)
         jet.bombN = (jet.bombN or 0) + 1
+        -- (build 349, Keaton: "the missiles that come from the stationary gun turrets in the
+        -- vanilla game are good projectiles to add to bombers": the SAM sites' seeking missile,
+        -- two from its tail at the player it's after, every sixth bomb, with the game's warning)
+        if jet.bombN % 6 == 3 and state.bossShot and CFG.BOMBER_SAMS ~= false then
+            local tp = jet.target and jet.target.pawn
+            local tl = valid(tp) and locOf(tp)
+            if tl then
+                local y = math.rad(jet.yaw)
+                for s = -1, 1, 2 do
+                    local from = { X = jet.at.X - math.cos(y) * 600 - math.sin(y) * s * 200, Y = jet.at.Y - math.sin(y) * 600 + math.cos(y) * s * 200, Z = jet.at.Z - 100 }
+                    pcall(state.bossShot, "sam", from, { X = tl.X, Y = tl.Y, Z = tl.Z + 60 }, CFG.BOMBER_SAM_SPEED or 3500, { ignore = jet.a, homingTarget = tp })
+                end
+            end
+        end
         if jet.bombN % 4 == 0 and state.bossShot then
             local y = math.rad(jet.yaw)
             local from = { X = jet.at.X, Y = jet.at.Y, Z = jet.at.Z - 350 }

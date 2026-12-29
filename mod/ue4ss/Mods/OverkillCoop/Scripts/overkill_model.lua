@@ -500,7 +500,7 @@ local function dropStep(cur, dt, now, T)
         log("model: helicopter coming down to drop soldiers")
         return nil
     end
-    local hover = { X = D.x, Y = D.y, Z = D.gz + (CFG.HELI_DROP_HEIGHT or 1500) }
+    local hover = { X = D.x, Y = D.y, Z = D.gz + (CFG.HELI_DROP_HEIGHT or 1100) }
     local face = math.deg(math.atan(T.Y - cur.Y, T.X - cur.X))
     local dist = math.sqrt((cur.X - hover.X) ^ 2 + (cur.Y - hover.Y) ^ 2 + (cur.Z - hover.Z) ^ 2)
     if now - D.t0 > 40 then rig.drop = nil; return nil end   -- (never got there: back to the fight)
@@ -514,16 +514,21 @@ local function dropStep(cur, dt, now, T)
         local k = D.n
         local side = (k - (N + 1) / 2) * 120
         local y = math.rad(rig.yaw or 0)
-        local at = { X = cur.X - math.sin(y) * side, Y = cur.Y + math.cos(y) * side, Z = D.gz + 700 }
+        -- (build 349, Keaton: "rope soldiers hang too low". They were made 7 m off the ground,
+        -- far under the helicopter; now each starts just under its door and slides the whole
+        -- rope down at CFG.HELI_ROPE_SPEED, 4 m/s)
+        local top = math.max(D.gz + 400, cur.Z - (CFG.HELI_ROPE_TOP or 260))
+        local at = { X = cur.X - math.sin(y) * side, Y = cur.Y + math.cos(y) * side, Z = top }
         state.spawnNpcAtQueued(CFG.HELI_DROP_SOLDIER or "BP_Character_Enemy_Soldier_Sergeant", at, face, function(a)
-            if valid(a) then D.men[#D.men + 1] = { a = a, t0 = os.clock(), x = at.X, y = at.Y } end
+            if valid(a) then D.men[#D.men + 1] = { a = a, t0 = os.clock(), x = at.X, y = at.Y, top = top } end
         end)
     end
     -- the men slide down their cables
     for i, m in ipairs(D.men) do
-        local f = math.min(1, (os.clock() - m.t0) / 1.2)
+        local len = math.max(100, (m.top or D.gz + 700) - (D.gz + 100))
+        local f = math.min(1, (os.clock() - m.t0) / math.max(1.2, len / (CFG.HELI_ROPE_SPEED or 400)))
         if valid(m.a) and f < 1 then
-            local z = D.gz + 700 - (600 * f)
+            local z = (m.top or D.gz + 700) - len * f
             pcall(function() m.a:K2_SetActorLocation({ X = m.x, Y = m.y, Z = z }, false, {}, true) end)
             D.cables[i] = cableTo({ X = m.x, Y = m.y, Z = cur.Z - 150 }, { X = m.x, Y = m.y, Z = z + 90 }, D.cables[i])
         elseif valid(D.cables[i]) then
