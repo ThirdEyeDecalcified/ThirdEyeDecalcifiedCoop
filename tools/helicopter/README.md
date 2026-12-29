@@ -1,0 +1,11 @@
+# Helicopter, version 2: notes for the mod
+- model_helicopter2.lua: 9,152 triangles (version 1: 14,324). Our own shape. NOT tried in the game. model_helicopter.lua is unchanged, so nothing breaks until you switch.
+- parts[piece][paint] = { pos, nor, tri }, like the jet and bomber; draw with state.modelParts, paint from "colours". Pieces: nose, cabin, tail, rotor, tail_rotor. Centimetres, X to the nose, Y right, Z up, same origin and hubs as version 1.
+- WHILE IT FLIES: nose, cabin and tail share one origin, so join their lists paint by paint into one stand: 5 sections (body, glass, dark, white, canvas) plus 2 for each rotor. That's 9 sections on 3 stands (version 1 had 8), with 36% fewer triangles.
+- WHEN SHOT DOWN: draw nose, cabin and tail as three stands where the whole one was, take the whole one away, and throw them apart with the two rotors. Draw them hidden, one per tick, once health is under half, so nothing hitches at the blast. Each piece is closed at its cuts.
+- boxes: simple solid boxes per piece for collision, so the wreck can be a real object. The doorway is left open.
+- soldiers: two spots in the open cabin, one facing out each side. feet, yaw (degrees from the nose) and muzzle (about where a shoulder-height gun ends). A standing man fits: 190 cm clear at the doorway.
+- SHOTS: no gun is modelled on the helicopter. Use the game's own soldiers with their own weapons: BP_Character_Enemy_Soldier_Rocket for the missiles and a rifle soldier for the bursts, attached at soldiers[i].feet with movement, falling and collision against the helicopter off. Start shots from the weapon he's holding, else from muzzle. It must turn side-on to its target to shoot, rather than nose-on.
+- pulleys: the four spots where drop cables leave the arms, for the tops of the ropes.
+- Performance: triangles are probably not the main cost. Read the log's job times for heliFly, heliThreats and the shot jobs before cutting more.
+- Paint may show faint speckles on the engine vents.
