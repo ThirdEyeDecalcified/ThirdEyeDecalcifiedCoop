@@ -424,11 +424,25 @@ local function enemyStep(cur, dt, now)
     local T = nil
     pcall(function() T = rig.tgt.pawn:K2_GetActorLocation() end)
     if not T then return nil end
+    -- (build 338: it circles a spot that follows the target slowly - 700 cm/s across, 120 cm/s
+    -- up - so a player jetpacking up to it can reach it; it went up as fast as he did)
+    local A = rig.anchor or { X = T.X, Y = T.Y, Z = T.Z }
+    do
+        local ax, ay = T.X - A.X, T.Y - A.Y
+        local ad = math.sqrt(ax * ax + ay * ay)
+        local mv = (CFG.HELI_FOLLOW or 700) * dt
+        if ad > mv then A.X, A.Y = A.X + ax / ad * mv, A.Y + ay / ad * mv else A.X, A.Y = T.X, T.Y end
+        if T.Z > A.Z then A.Z = math.min(T.Z, A.Z + (CFG.HELI_FOLLOW_UP or 120) * dt) else A.Z = math.max(T.Z, A.Z - 800 * dt) end
+    end
+    rig.anchor = A
+    local aim = T
+    T = A
     local R, H = CFG.HELI_ENEMY_RANGE or 2600, CFG.HELI_ENEMY_HEIGHT or 1200
     rig.ang = rig.ang or math.atan(cur.Y - T.Y, cur.X - T.X)
     if now >= (rig.dirAt or 0) then rig.dirAt = now + 8 + math.random() * 8; rig.dir = (math.random() < 0.5) and -1 or 1 end
     rig.ang = rig.ang + dt * (CFG.HELI_ENEMY_CIRCLE or 350) / R * (rig.dir or 1)
     local want = { X = T.X + math.cos(rig.ang) * R, Y = T.Y + math.sin(rig.ang) * R, Z = T.Z + H }
+    T = aim   -- (it still faces and shoots at where he really is)
     local dx, dy, dz = T.X - cur.X, T.Y - cur.Y, T.Z - cur.Z
     local d = math.sqrt(dx * dx + dy * dy)
     local face = math.deg(math.atan(dy, dx))
@@ -463,6 +477,7 @@ local function enemyStep(cur, dt, now)
             if m and d > 800 then
                 local okM, pr = pcall(state.fireProjectile, m, { X = nose.X, Y = nose.Y, Z = nose.Z - 120 }, { X = T.X, Y = T.Y, Z = T.Z + 60 }, nil, CFG.HELI_MISSILE_SPEED or 4000, 0, { homingTarget = rig.tgt.pawn, ignore = made })
                 if okM and pr then pcall(function() pr:K2_GetRootComponent():IgnoreActorWhenMoving(made, true) end) end
+                if okM and pr and state.missileWarn then pcall(state.missileWarn, pr) end
                 if state.toast and CFG.JET_MISSILE_TOAST == true then pcall(state.toast, "Incoming missile!", 1.2) end
                 log("model: helicopter missile away")
             end
@@ -613,7 +628,7 @@ OK.addTickJob("heliFly", 0.02, function()
         local okC, c = pcall(function() return made:K2_GetActorLocation() end)
         local me = OK.getPawn(OK.player1Controller())
         local okP, P = pcall(function() return me:K2_GetActorLocation() end)
-        if okC and okP and (c.X - P.X) ^ 2 + (c.Y - P.Y) ^ 2 < (CFG.HELI_HEAR or 12000) ^ 2 then hsnd("thump", { X = c.X, Y = c.Y, Z = c.Z + 400 }, (CFG.HELI_BEAT_VOLUME or 0.45) * rpm, 0.45) end
+        if okC and okP and (c.X - P.X) ^ 2 + (c.Y - P.Y) ^ 2 < (CFG.HELI_HEAR or 12000) ^ 2 then hsnd("thump", { X = c.X, Y = c.Y, Z = c.Z + 400 }, (CFG.HELI_BEAT_VOLUME or 0.8) * rpm, 0.45) end
     end
     if valid(rig.tail) then pcall(function() rig.tail:K2_AddActorLocalRotation({ Pitch = 2600 * rpm * dt, Yaw = 0, Roll = 0 }, false, {}, true) end) end
     if rig.enemy and age >= 1 then
@@ -624,9 +639,12 @@ OK.addTickJob("heliFly", 0.02, function()
         if not want then return end
         local mx, my, mz = want.X - cur.X, want.Y - cur.Y, want.Z - cur.Z
         local md = math.sqrt(mx * mx + my * my + mz * mz)
-        local top = (CFG.HELI_SPEED or 2200) * dt
+        local top = (CFG.HELI_SPEED or 1400) * dt
         local k = md > top and top / md or 1
         local nxt = { X = cur.X + mx * k, Y = cur.Y + my * k, Z = cur.Z + mz * k }
+        -- (and it climbs at most CFG.HELI_CLIMB, 300 cm/s)
+        local cz = (CFG.HELI_CLIMB or 300) * dt
+        if nxt.Z - cur.Z > cz then nxt.Z = cur.Z + cz end
         -- nose round towards the target (a turn rate, not a snap), tipped forward as it moves
         local want_y = face or rig.yaw or 0
         local dy = ((want_y - (rig.yaw or want_y) + 540) % 360) - 180

@@ -124,6 +124,23 @@ OK.addTickJob("enemyLoops", 0.1, function()
             l.paused = p
             local ok = pcall(function() l.c:SetPaused(p) end)
             if not ok then pcall(function() l.c:SetVolumeMultiplier(p and 0 or l.vol) end) end
+        elseif not p then
+            -- (build 338: louder close by, so you know it's there - Keaton: "they need to be
+            -- louder when close". Up to 1 + CFG.ENEMY_NEAR_BOOST (3x) inside CFG.ENEMY_NEAR (60 m))
+            local near = 0
+            pcall(function()
+                local L = l.a:K2_GetActorLocation()
+                for _, pc in ipairs(state.allPCs and state.allPCs() or {}) do
+                    local pw = OK.getPawn(pc)
+                    if valid(pw) then
+                        local P = pw:K2_GetActorLocation()
+                        local d = math.sqrt((L.X - P.X) ^ 2 + (L.Y - P.Y) ^ 2 + (L.Z - P.Z) ^ 2)
+                        near = math.max(near, 1 - d / (CFG.ENEMY_NEAR or 6000))
+                    end
+                end
+            end)
+            local v = l.vol * (1 + (CFG.ENEMY_NEAR_BOOST or 2) * math.max(0, near))
+            if math.abs(v - (l.now or l.vol)) > 0.05 then l.now = v; pcall(function() l.c:SetVolumeMultiplier(v) end) end
         end
     end
 end)
@@ -142,4 +159,24 @@ function state.bigBoom(at, scale)
     if not OK.valid(tpl) then pcall(function() LoadAsset(BIGBOOM) end); tpl = StaticFindObject(BIGBOOM) end
     if OK.valid(tpl) and state.playFx then pcall(state.playFx, tpl, at, scale or 2) end
     if state.enemySound then pcall(state.enemySound, "/Game/Audio/Cues/Weapon/NPC/s_weap_explosion_cue.s_weap_explosion_cue", at, 1.0, 0.6) end
+end
+
+-- (build 338) the game's own cyan missile warning - its on-screen ring and the off-screen arrow -
+-- on a homing missile our enemies fire: the missile carries both markers (HighlightableOnScreen,
+-- HighlightableOffScreen); they're switched on and signed in with the game's marker manager.
+-- Keaton: "it is missing the cyan missile warning from the base game on hud when they are
+-- coming from out of sight". CFG.ENEMY_MISSILE_WARNING = false leaves them off.
+function state.missileWarn(pr)
+    if CFG.ENEMY_MISSILE_WARNING == false or not valid(pr) then return end
+    local got = {}
+    for _, n in ipairs({ "HighlightableOffScreen", "HighlightableOnScreen" }) do
+        local okE = pcall(function()
+            local h = pr[n]
+            if not valid(h) then error("none") end
+            h:SetEnabled(true)
+            h:RegisterAtManager()
+        end)
+        got[#got + 1] = n:gsub("Highlightable", "") .. (okE and " on" or " no")
+    end
+    once("missileWarn", "Enemy missile: the game's warning %s", table.concat(got, ", "))
 end
