@@ -4822,7 +4822,7 @@ end
             for _, jet in ipairs(J.jets) do if valid(jet.snd) then pcall(function() jet.snd:SetPaused(false) end) end end
         end
         -- (whether jets are wanted - wanted level, anyone in a saucer - asked 4 times a second, not every frame)
-        local tW = now
+        local tW = os.clock()
         if J.wantAt == nil or now >= J.wantAt or J.force then J.wantAt = now + 0.25; J.wantV = wantJets() end
         local want = J.wantV
         jcost("wanted?", tW)

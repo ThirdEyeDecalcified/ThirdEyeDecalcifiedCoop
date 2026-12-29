@@ -321,6 +321,25 @@ end
 -- a time, the next a minute after the last one's wreck is gone. At wanted level 3 it leaves
 -- when the wanted level drops.
 ------------------------------------------------------------------------------------------
+-- its paint: the engine's plain material tinted per part, the design's colours (sRGB)
+local HCOL = { body = { 0.30, 0.33, 0.20 }, glass = { 0.30, 0.42, 0.48 }, dark = { 0.07, 0.07, 0.07 }, metal = { 0.42, 0.42, 0.44 },
+    markings = { 0.92, 0.92, 0.88 }, canvas = { 0.46, 0.36, 0.22 }, rotor = { 0.10, 0.10, 0.10 }, tail_rotor = { 0.10, 0.10, 0.10 } }
+local heliMats = {}
+local function heliPaint(part)
+    if CFG.HELI_PAINT == false then return nil end
+    local c = HCOL[part]
+    if not c then return nil end
+    if valid(heliMats[part]) then return heliMats[part] end
+    local mid = nil
+    pcall(function()
+        local base = StaticFindObject("/Engine/BasicShapes/BasicShapeMaterial.BasicShapeMaterial")
+        mid = StaticFindObject("/Script/Engine.Default__KismetMaterialLibrary"):CreateDynamicMaterialInstance(OK.getWorld(), base, FName("None"))
+        mid:SetVectorParameterValue(FName("Color"), { R = c[1] ^ 2.2, G = c[2] ^ 2.2, B = c[3] ^ 2.2, A = 1 })
+    end)
+    heliMats[part] = valid(mid) and mid or nil
+    return heliMats[part]
+end
+OK.onWorldChange(function() heliMats = {} end)
 local HGUN = "/Game/Blueprints/Projectiles/BP_ProjectileBullet_ArmquistMachineGun.BP_ProjectileBullet_ArmquistMachineGun_C"
 local HMIS = "/Game/Blueprints/Projectiles/BP_Projectile_HomingMissile.BP_Projectile_HomingMissile_C"
 local HGUNSND = "/Game/Audio/Cues/Weapon/NPC/s_weap_armquist_machinegun_shoot_cue.s_weap_armquist_machinegun_shoot_cue"
@@ -380,8 +399,14 @@ local function enemyStep(cur, dt, now)
             local g = cls(HGUN)
             local sp = CFG.HELI_SPREAD or 300
             if g then
-                local okF, pr = pcall(state.fireProjectile, g, nose, { X = T.X + (math.random() - 0.5) * sp, Y = T.Y + (math.random() - 0.5) * sp, Z = T.Z + (math.random() - 0.5) * 120 }, made, CFG.HELI_BULLET_SPEED or 30000, 0)
+                -- (THE CRASH, build 328: the helicopter - a stand, not a person - was given to its
+                -- shells as their shooter; when one hit, the game read it as a person and crashed.
+                -- They have no shooter now, and the hits on the player are the mod's own)
+                local okF, pr = pcall(state.fireProjectile, g, nose, { X = T.X + (math.random() - 0.5) * sp, Y = T.Y + (math.random() - 0.5) * sp, Z = T.Z + (math.random() - 0.5) * 120 }, nil, CFG.HELI_BULLET_SPEED or 30000, 0, { ignore = made })
                 if okF and pr then pcall(function() pr:K2_GetRootComponent():IgnoreActorWhenMoving(made, true) end) end
+                if math.random() < (CFG.HELI_HIT_CHANCE or 0.3) and state.gameDamage and CFG.HELI_OWN_HITS ~= false then
+                    pcall(state.gameDamage, rig.tgt.pawn, CFG.HELI_GUN_DAMAGE or 2, nil)
+                end
             end
             if now >= (rig.gunSndAt or 0) then rig.gunSndAt = now + 0.35; if state.enemySound then pcall(state.enemySound, HGUNSND, nose, 0.9) end end
         end
@@ -390,7 +415,7 @@ local function enemyStep(cur, dt, now)
             rig.misAt = now + (CFG.HELI_MISSILE_EVERY or 10)
             local m = cls(HMIS)
             if m and d > 800 then
-                local okM, pr = pcall(state.fireProjectile, m, { X = nose.X, Y = nose.Y, Z = nose.Z - 120 }, { X = T.X, Y = T.Y, Z = T.Z + 60 }, made, CFG.HELI_MISSILE_SPEED or 4000, 0, { homingTarget = rig.tgt.pawn })
+                local okM, pr = pcall(state.fireProjectile, m, { X = nose.X, Y = nose.Y, Z = nose.Z - 120 }, { X = T.X, Y = T.Y, Z = T.Z + 60 }, nil, CFG.HELI_MISSILE_SPEED or 4000, 0, { homingTarget = rig.tgt.pawn, ignore = made })
                 if okM and pr then pcall(function() pr:K2_GetRootComponent():IgnoreActorWhenMoving(made, true) end) end
                 if state.toast and CFG.JET_MISSILE_TOAST ~= false then pcall(state.toast, "Incoming missile!", 1.2) end
                 log("model: helicopter missile away")
@@ -656,6 +681,9 @@ local function make(v)
                 local at = hubs[nm] or { X = 0, Y = 0, Z = 0 }
                 if nm == "body" and CFG.HELI_SOLID ~= false then solidNext = true end
                 local okD, err = pcall(draw, c2, i - 1, nm, d, { X = at.X, Y = at.Y, Z = at.Z }, pitched(0), not METAL[nm])
+                -- (build 332: painted in the design's colours - it showed plain grey, "missing textures")
+                local pm = heliPaint(nm)
+                if pm then pcall(function() c2:SetMaterial(i - 1, pm) end) end
                 if not okD then log("model: %s: %s", nm, tostring(err)) end
             else
                 log("model: helicopter has no part %s", nm)
@@ -672,7 +700,7 @@ local function make(v)
                 local d = h[r[1]]
                 local hub = hubs[r[1]] or { X = 0, Y = 0, Z = 0 }
                 if type(d) == "table" and d.pos and state.modelPart then
-                    local okR, a = pcall(state.modelPart, d, r[1], nil)
+                    local okR, a = pcall(state.modelPart, d, r[1], heliPaint(r[1]))
                     if okR and valid(a) then
                         pcall(function() a:K2_AttachToComponent(made:K2_GetRootComponent(), FName("None"), 0, 0, 0, false) end)
                         pcall(function() a:K2_SetActorRelativeLocation({ X = hub.X, Y = hub.Y, Z = hub.Z }, false, {}, true) end)
