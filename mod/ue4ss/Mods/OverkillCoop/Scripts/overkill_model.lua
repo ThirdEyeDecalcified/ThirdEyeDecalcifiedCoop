@@ -229,6 +229,7 @@ end
 
 local function clear()
     turn = turn + 1
+    if rig.drop then for _, c in pairs(rig.drop.cables or {}) do if valid(c) then pcall(function() c:K2_DestroyActor() end) end end end
     for _, a in ipairs({ rig.rotor, rig.tail }) do if valid(a) then pcall(function() a:K2_DestroyActor() end) end end
     rig = { fly = false }
     state.shotWatch.heli = nil
@@ -407,6 +408,97 @@ local function wantedLv()
 end
 local function cls(p) local o = StaticFindObject(p); if not valid(o) then pcall(function() LoadAsset(p) end); o = StaticFindObject(p) end; return valid(o) and o or nil end
 -- where it wants to be this frame, which way its nose points; its guns
+-- (build 339) THE TROOP DROP: once per helicopter, a while into the fight, it hovers 15 m up
+-- near its target and lets CFG.HELI_DROP_COUNT (3) of the game's soldiers down on cables, one
+-- after another, then goes back to fighting. They're the trainer's spawned people, so the
+-- clean-up when every player is down takes them too. CFG.HELI_DROP = false: no drop.
+local function groundUnder(x, y, z)
+    local gz = nil
+    pcall(function()
+        local hit = {}
+        local ks = StaticFindObject("/Script/Engine.Default__KismetSystemLibrary")
+        local ok = ks:LineTraceSingle(OK.getWorld(), { X = x, Y = y, Z = z }, { X = x, Y = y, Z = z - 50000 }, 0, false, { made, rig.rotor, rig.tail }, 0, hit, true, { R = 0, G = 0, B = 0, A = 0 }, { R = 0, G = 0, B = 0, A = 0 }, 0)
+        local hp = ok and (hit.ImpactPoint or hit.Location)
+        if hp and type(hp.Z) == "number" then gz = hp.Z end
+    end)
+    return gz
+end
+local function cableTo(top, bottom, a)
+    if not valid(a) then
+        pcall(function()
+            a = OK.getWorld():SpawnActor(StaticFindObject("/Script/Engine.StaticMeshActor"), top, { Pitch = 0, Yaw = 0, Roll = 0 })
+            local c = a.StaticMeshComponent
+            c:SetMobility(2)
+            c:SetStaticMesh(cls("/Engine/BasicShapes/Cylinder.Cylinder"))
+            c:SetCollisionEnabled(0)
+            local m = state.paintMat and state.paintMat({ 0.08, 0.08, 0.08 })
+            if m then c:SetMaterial(0, m) end
+        end)
+    end
+    if valid(a) then
+        local len = math.max(10, top.Z - bottom.Z)
+        pcall(function()
+            a:K2_SetActorLocationAndRotation({ X = top.X, Y = top.Y, Z = top.Z - len / 2 }, { Pitch = 0, Yaw = 0, Roll = 0 }, false, {}, true)
+            a:SetActorScale3D({ X = 0.05, Y = 0.05, Z = len / 100 })
+        end)
+    end
+    return a
+end
+local function dropStep(cur, dt, now, T)
+    local D = rig.drop
+    if not D then
+        if rig.dropped or CFG.HELI_DROP == false or not state.spawnNpcAtQueued then return nil end
+        rig.fightFrom = rig.fightFrom or now
+        if now - rig.fightFrom < (CFG.HELI_DROP_AFTER or 15) then return nil end
+        -- a spot 15 m from the target, on its side of him
+        local a = math.atan(cur.Y - T.Y, cur.X - T.X)
+        local px, py = T.X + math.cos(a) * (CFG.HELI_DROP_OUT or 1500), T.Y + math.sin(a) * (CFG.HELI_DROP_OUT or 1500)
+        local gz = groundUnder(px, py, T.Z + 3000)
+        if not gz then rig.dropped = true; return nil end
+        rig.drop = { x = px, y = py, gz = gz, t0 = now, n = 0, men = {}, cables = {} }
+        rig.dropped = true
+        log("model: helicopter coming down to drop soldiers")
+        return nil
+    end
+    local hover = { X = D.x, Y = D.y, Z = D.gz + (CFG.HELI_DROP_HEIGHT or 1500) }
+    local face = math.deg(math.atan(T.Y - cur.Y, T.X - cur.X))
+    local dist = math.sqrt((cur.X - hover.X) ^ 2 + (cur.Y - hover.Y) ^ 2 + (cur.Z - hover.Z) ^ 2)
+    if now - D.t0 > 40 then rig.drop = nil; return nil end   -- (never got there: back to the fight)
+    if dist > 300 and not D.at then return hover, face end
+    D.at = D.at or now
+    -- one man every CFG.HELI_DROP_EVERY (1.5 s): made 6 m up on the cable, let down in 1.2 s
+    local N = CFG.HELI_DROP_COUNT or 3
+    if D.n < N and now >= (D.nextAt or 0) then
+        D.n = D.n + 1
+        D.nextAt = now + (CFG.HELI_DROP_EVERY or 1.5)
+        local k = D.n
+        local side = (k - (N + 1) / 2) * 120
+        local y = math.rad(rig.yaw or 0)
+        local at = { X = cur.X - math.sin(y) * side, Y = cur.Y + math.cos(y) * side, Z = D.gz + 700 }
+        state.spawnNpcAtQueued(CFG.HELI_DROP_SOLDIER or "BP_Character_Enemy_Soldier_Sergeant", at, face, function(a)
+            if valid(a) then D.men[#D.men + 1] = { a = a, t0 = os.clock(), x = at.X, y = at.Y } end
+        end)
+    end
+    -- the men slide down their cables
+    for i, m in ipairs(D.men) do
+        local f = math.min(1, (os.clock() - m.t0) / 1.2)
+        if valid(m.a) and f < 1 then
+            local z = D.gz + 700 - (600 * f)
+            pcall(function() m.a:K2_SetActorLocation({ X = m.x, Y = m.y, Z = z }, false, {}, true) end)
+            D.cables[i] = cableTo({ X = m.x, Y = m.y, Z = cur.Z - 150 }, { X = m.x, Y = m.y, Z = z + 90 }, D.cables[i])
+        elseif valid(D.cables[i]) then
+            pcall(function() D.cables[i]:K2_DestroyActor() end); D.cables[i] = false
+        end
+    end
+    if D.n >= N and now >= (D.nextAt or 0) + 1.5 then
+        for _, c in pairs(D.cables) do if valid(c) then pcall(function() c:K2_DestroyActor() end) end end
+        log("model: helicopter dropped %d soldier(s), back to the fight", #D.men)
+        rig.drop = nil
+        return nil
+    end
+    return hover, face
+end
+
 local function enemyStep(cur, dt, now)
     if rig.leaving then
         local a = rig.leaveYaw or 0
@@ -437,6 +529,10 @@ local function enemyStep(cur, dt, now)
     rig.anchor = A
     local aim = T
     T = A
+    do
+        local okD, hw, hf = pcall(dropStep, cur, dt, now, aim)
+        if okD and hw then return hw, hf end
+    end
     local R, H = CFG.HELI_ENEMY_RANGE or 2600, CFG.HELI_ENEMY_HEIGHT or 1200
     rig.ang = rig.ang or math.atan(cur.Y - T.Y, cur.X - T.X)
     if now >= (rig.dirAt or 0) then rig.dirAt = now + 8 + math.random() * 8; rig.dir = (math.random() < 0.5) and -1 or 1 end

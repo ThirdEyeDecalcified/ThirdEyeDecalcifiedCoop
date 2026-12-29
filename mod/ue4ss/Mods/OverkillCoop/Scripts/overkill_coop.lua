@@ -10383,7 +10383,6 @@ log("Keys: Ctrl+Y add Player 2 | Ctrl+I remove Player 2 | Ctrl+T bring P2 to P1 
     end
     local function despawnAll(label)
         if label ~= "Remove the ones I spawned" then return end
-        state.despawnSpawned = state.despawnSpawned or function() despawnAll(label) end
         local n = 0
         for _, a in ipairs(spawned) do
             if valid(a) then pcall(function() a:K2_DestroyActor() end); n = n + 1 end
@@ -10392,6 +10391,9 @@ log("Keys: Ctrl+Y add Player 2 | Ctrl+I remove Player 2 | Ctrl+T bring P2 to P1 
         log("Trainer: removed %d spawned NPC(s)", n)
         later(0.5, "bossBarAway", function() if state.hideBossBarIfNone then pcall(state.hideBossBarIfNone) end end)
     end
+    -- (build 339: for the clean-up when every player is down - 337 only set this once the
+    -- trainer's remove had been used, so spawned people weren't taken away)
+    state.despawnSpawned = function() despawnAll("Remove the ones I spawned") end
 
     -- NPCs ignore both players: the game's own "invisible" state on each player, kept on.
     local function setInvisible(pawn, on)
