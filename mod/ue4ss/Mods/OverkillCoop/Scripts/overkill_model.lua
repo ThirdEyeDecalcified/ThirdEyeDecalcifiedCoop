@@ -677,7 +677,35 @@ OK.addTickJob("heliThreats", 0.1, function()
     -- (build 345: OFF. Four crashes - 04:38, 04:40, 05:31, 05:49 - all in the same spot, Lua
     -- calling into a game object: this scan walked every projectile in the world five times a
     -- second and called on ones the game was recycling. CFG.HELI_BEAM_SCAN = true brings it back)
-    if CFG.HELI_BEAM_SCAN ~= true then return end
+    if CFG.HELI_BEAM_SCAN ~= true then
+        -- (the safe way instead: no walk through the world's projectiles. A player holding the
+        -- trigger with a beam gun in hand, aiming through it from within reach, burns it. Only
+        -- the player's own weapon, camera and buttons are read)
+        rig.beamTick = (rig.beamTick or 0) + 1
+        if rig.beamTick % 2 ~= 0 then return end
+        for _, p in ipairs(heliPlayers()) do
+            pcall(function()
+                if not (OK.kbDown(p.pc, "Gamepad_RightTrigger") or OK.kbDown(p.pc, "LeftMouseButton")) then return end
+                local w = p.pawn.m_pEquipmentManagerComponent:GetCurrentWeapon()
+                local wn = valid(w) and (OK.nameOf(w) or "") or ""
+                if not (wn:find("Zap", 1, true) or wn:find("Beam", 1, true) or wn:find("Disintegrat", 1, true)) then return end
+                local cm = p.pc.PlayerCameraManager
+                local b = cm:GetCameraLocation()
+                local r = cm:GetCameraRotation()
+                local cp, sp = math.cos(math.rad(r.Pitch)), math.sin(math.rad(r.Pitch))
+                local f = { X = cp * math.cos(math.rad(r.Yaw)), Y = cp * math.sin(math.rad(r.Yaw)), Z = sp }
+                local wx, wy, wz = c.X - b.X, c.Y - b.Y, c.Z + 250 - b.Z
+                local t = wx * f.X + wy * f.Y + wz * f.Z
+                local px, py, pz = wx - f.X * t, wy - f.Y * t, wz - f.Z * t
+                local perp = math.sqrt(px * px + py * py + pz * pz)
+                if t > 0 and t < (CFG.HELI_BEAM_REACH or 9000) and perp < (CFG.HELI_BEAM_WIDTH or 600) then
+                    if not rig.beamSeen then rig.beamSeen = true; log("model: helicopter burned by a player's beam gun (%s)", OK.shortName(w) or "?") end
+                    heliDamage((CFG.HELI_BEAM_DPS or 30) * 0.2, p.pawn, OK.shortName(w) or "beam", { X = b.X + f.X * t, Y = b.Y + f.Y * t, Z = b.Z + f.Z * t }, c)
+                end
+            end)
+        end
+        return
+    end
     rig.beamTick = (rig.beamTick or 0) + 1
     if rig.beamTick % 2 ~= 0 then return end
     local isP = {}

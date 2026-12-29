@@ -4,10 +4,10 @@
   Keaton: "we are learning a lot about flooding to be able to create a world setting of water
   level up down for specific heights of a (floor is lava type mode". The map's own water is laid
   out flat at one height - a level, like a sea - in a carpet of tiles that follows the players
-  (CFG.WATER_TILE 50 m, CFG.WATER_GRID 12 x 12 = 600 m across), so wherever you go the low
+  (CFG.WATER_TILE 200 m, CFG.WATER_GRID 12 x 12 = 2.4 km across), so wherever you go the low
   ground is under water and only the high ground is safe. The height is set from the ground
-  under Player 1 when it's switched on: fixed (1, 3, 6 or 12 m) or rising and falling between
-  0 and 12 m at the speed picked. Standing in it hurts Crypto (CFG.WATER_DAMAGE, 8 every half
+  under Player 1 when it's switched on: fixed (1, 2, 4 or 8 m) or rising and falling between
+  0 and 6 m at the speed picked. Standing in it hurts Crypto (CFG.WATER_DAMAGE, 8 every half
   second) the way the dragon's flood does; people aren't hurt (CFG.WATER_HURTS_PEOPLE is for
   later). Gone when every player is down, and with the map.
 ]]
@@ -16,7 +16,10 @@ if not OK then return end
 local state, CFG, log, valid = OK.state, OK.CFG, OK.log, OK.valid
 
 local W = { mode = "Off", speed = "Medium (90 s up and down)" }
-local MODES = { "Off", "Fixed: 1 m", "Fixed: 3 m", "Fixed: 6 m", "Fixed: 12 m", "Rising and falling (0 to 12 m)" }
+-- (build 345, Keaton: "too high, didn't go down, didn't cover the whole world". The level is
+-- now measured from the street - the lowest ground in a ring round Player 1, not the roof he
+-- stood on - the heights are lower, the rise is 0 to 6 m, and the carpet is 2.4 km across)
+local MODES = { "Off", "Fixed: 1 m", "Fixed: 2 m", "Fixed: 4 m", "Fixed: 8 m", "Rising and falling (0 to 6 m)" }
 local SPEEDS = { ["Slow (3 min up and down)"] = 180, ["Medium (90 s up and down)"] = 90, ["Fast (40 s up and down)"] = 40 }
 local SPEED_LIST = { "Slow (3 min up and down)", "Medium (90 s up and down)", "Fast (40 s up and down)" }
 
@@ -72,10 +75,19 @@ local function build()
     if #ps == 0 then return false end
     local src = waterSurface()
     if not src then log("Water level: no water on this map to copy - only the damage"); W.tiles = {} end
-    W.base = (groundZ(ps[1].l.X, ps[1].l.Y, ps[1].l.Z) or (ps[1].l.Z - 90))
+    -- the street: the lowest ground under Player 1 and in a ring 15 and 30 m round him
+    local low = groundZ(ps[1].l.X, ps[1].l.Y, ps[1].l.Z)
+    for _, r in ipairs({ 1500, 3000 }) do
+        for k = 0, 7 do
+            local a = k * math.pi / 4
+            local g = groundZ(ps[1].l.X + math.cos(a) * r, ps[1].l.Y + math.sin(a) * r, ps[1].l.Z)
+            if g and (not low or g < low) then low = g end
+        end
+    end
+    W.base = low or (ps[1].l.Z - 90)
     W.t0 = os.clock()
     if not src then return true end
-    local T, G = CFG.WATER_TILE or 5000, CFG.WATER_GRID or 12
+    local T, G = CFG.WATER_TILE or 20000, CFG.WATER_GRID or 12
     W.T, W.G = T, G
     local ok = pcall(function()
         W.mesh, W.mat = src.StaticMesh, src:GetMaterial(0)
@@ -112,7 +124,7 @@ local function levelNow()
     if h then return W.base + h * 100 end
     local per = SPEEDS[W.speed] or 90
     local t = os.clock() - (W.t0 or os.clock())
-    return W.base + (CFG.WATER_MAX or 1200) * (0.5 - 0.5 * math.cos(t / per * 2 * math.pi))
+    return W.base - 50 + ((CFG.WATER_MAX or 600) + 50) * (0.5 - 0.5 * math.cos(t / per * 2 * math.pi))
 end
 
 OK.addTickJob("waterLevel", 0.1, function()
