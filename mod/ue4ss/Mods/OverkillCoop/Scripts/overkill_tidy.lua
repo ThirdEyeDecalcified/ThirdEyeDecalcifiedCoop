@@ -25,7 +25,7 @@ local function plan(tag, keys) for _, k in ipairs(keys) do P[k] = tag end end
 plan("always on?", { "x_quickload", "x_vibesplit" })
 plan("bundle: fixes", { "x_bbfix", "x_turnguard" })
 plan("still testing", { "x_keepprimary", "x_crowdfill", "x_dragon", "x_hystgun", "x_spiderlook", "x_gcfrozen", "x_stalllog" })
-plan("remove? (box / leg tests; the helicopter has its own Combat row)", { "x_model" })
+plan("remove? (box / leg tests; the helicopter has its own Enemies row)", { "x_model" })
 plan("move: Tuning", { "t_chainthin", "t_chainbend", "t_chainspeed", "t_chainsecs", "t_ringcount", "t_ringsmall", "t_ringbig",
     "t_ringlife", "t_ringgrow", "t_chainend", "t_chainlay", "t_chainkind", "x_testkill", "x_stalllog" })
 -- Combat & Powers: the wanted level and the enemies the mod adds go to their own page
@@ -52,4 +52,26 @@ function state.rowPlanTag(key)
         p = "a copy: its own row is on its page"
     end
     return p and ("   [plan: " .. p .. "]") or ""
+end
+
+-- Build 331: the moves done (no change to what any row does; saved settings are by the row's
+-- key, so they carry over). Two new pages: Enemies (the wanted level and every enemy the mod
+-- adds) after Combat & Powers, and Tuning (the mind chain's look and test tools) near the end.
+-- CFG.TRAINER_MOVES = false puts every row back where it was.
+local PAGE_NO = { ["Enemies"] = 18, ["Tuning"] = 19, ["Display & camera"] = 3, ["Co-op"] = 12 }
+local MOVE = {}
+for k, tag in pairs(P) do
+    local to = tag:match("^move: ([^%(]+)")
+    to = to and to:gsub("%s+$", "")
+    if to and PAGE_NO[to] then MOVE[k] = PAGE_NO[to] end
+end
+state.rowMove = CFG.TRAINER_MOVES ~= false and MOVE or {}
+-- (moved: the tag now says where it came from, not where it's going)
+if CFG.TRAINER_MOVES ~= false then
+    for k, tag in pairs(P) do
+        if MOVE[k] then
+            local rest = tag:match("%((.-)%)")
+            P[k] = rest and ("moved here; " .. rest) or nil
+        end
+    end
 end

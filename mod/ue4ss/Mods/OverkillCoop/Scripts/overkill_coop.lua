@@ -12104,11 +12104,11 @@ log("Keys: Ctrl+Y add Player 2 | Ctrl+I remove Player 2 | Ctrl+T bring P2 to P1 
     end
 
     local PAGES = { "Welcome", "Controls", "Display & camera", "World", "Spawn", "Active", "Known issues", "Projectiles", "Upgrades",
-        "Combat & Powers", "Fun", "Co-op", "Skins", "Menu look", "Test run", "Music", "Dev cheats" }
+        "Combat & Powers", "Fun", "Co-op", "Skins", "Menu look", "Test run", "Music", "Dev cheats", "Enemies", "Tuning" }
     -- the order the tabs are shown and stepped through (page numbers stay as they are)
     -- (build 222: the Players page's game rows went to Combat & Powers, its HUD and free-camera
     -- rows plus Menu look's became Display & camera; page 14 is left empty and out of the tabs)
-    local TAB_ORDER = { 1, 15, 6, 10, 13, 4, 11, 5, 16, 12, 8, 9, 3, 17, 2, 7 }   -- (17: the game's developer cheats, untested)   -- (Test run: copies of this round's test rows, second)   -- (Spawn & travel's rows went to World and Fun; Menu look last)
+    local TAB_ORDER = { 1, 15, 6, 10, 18, 13, 4, 11, 5, 16, 12, 8, 9, 3, 19, 17, 2, 7 }   -- (build 331: 18 Enemies after Combat, 19 Tuning)   -- (17: the game's developer cheats, untested)   -- (Test run: copies of this round's test rows, second)   -- (Spawn & travel's rows went to World and Fun; Menu look last)
     local function tabStep(page, dir)
         local at = 1
         for k, pg in ipairs(TAB_ORDER) do if pg == page then at = k end end
@@ -12143,6 +12143,8 @@ log("Keys: Ctrl+Y add Player 2 | Ctrl+I remove Player 2 | Ctrl+T bring P2 to P1 
     local DISPLAY_KEYS = { x_hud = true, x_hudoffall = true, x_freecamlook = true, x_freecamev = true, x_freecamcolour = true,
         x_freecammode = true, x_meter = true, page = true }
     PAGE_REMAP.x_arrows, PAGE_REMAP.act_dna, PAGE_REMAP.x_turnguard = 2, 9, 1   -- (the turning fix with the mod's main switches on Welcome)
+    -- (build 331: the tidy-up's moves - overkill_tidy.lua; a row moved to Display & camera stays there)
+    for k, pg in pairs(state.rowMove or {}) do PAGE_REMAP[k] = pg; if pg == 3 then DISPLAY_KEYS[k] = true end end
     for k, pg in pairs(PAGE_REMAP) do PAGE_OF[k] = pg end   -- (every remapped row: "guards" had no page and showed on all of them)
     for k, pg in pairs(PAGE_OF) do if pg == 3 and not DISPLAY_KEYS[k] then PAGE_OF[k] = 10 end end
     local WELCOME = {
