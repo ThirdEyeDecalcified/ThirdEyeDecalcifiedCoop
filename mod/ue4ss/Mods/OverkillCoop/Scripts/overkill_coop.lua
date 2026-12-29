@@ -12411,6 +12411,8 @@ log("Keys: Ctrl+Y add Player 2 | Ctrl+I remove Player 2 | Ctrl+T bring P2 to P1 
             pcall(function() bar:SetBrushColor({ R = 0, G = 0, B = 0, A = 0 }) end)
             pcall(function() bar:SetPadding({ Left = 10, Top = 4, Right = 10, Bottom = 4 }) end)
             local hb = U("HorizontalBox", tree, "DAH2P_TrainerRow_" .. key)
+            -- (build 330: each row's plan - keep, move, still testing... - shown after its name)
+            if state.rowPlanTag then local okT, tag = pcall(state.rowPlanTag, key); if okT and type(tag) == "string" then label = label .. tag end end
             local lt = text("DAH2P_TrainerL_" .. key, label, 14, CY)
             pcall(function() lt:SetJustification(0) end)
             local vt = text("DAH2P_TrainerV_" .. key, "", 14, YE)

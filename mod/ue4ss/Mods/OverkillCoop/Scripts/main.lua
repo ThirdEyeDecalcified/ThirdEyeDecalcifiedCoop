@@ -7,6 +7,7 @@
       overkill_coop.lua      split screen, Player 2, HUD, trainer
       overkill_pk.lua        PK overhaul (settings in overkill_pk_settings.lua)
       overkill_padlink.lua   tells the controller DLL (xinput1_3/1_4/9_1_0.dll) about the game
+      overkill_tidy.lua      each trainer row's plan (keep, move, still testing...) shown after its name
       overkill_enemies.lua   the mod's own enemies: their pause (trainer open, people frozen) and sounds
       overkill_extras.lua    extra trainer options
       overkill_map.lua       the aerial map with pins (Trainer > World)
@@ -47,6 +48,7 @@ load("overkill_coop")
 RegisterKeyBind = realBind
 load("overkill_pk")
 load("overkill_padlink")
+load("overkill_tidy")
 load("overkill_enemies")
 load("overkill_extras")
 load("overkill_fun")
