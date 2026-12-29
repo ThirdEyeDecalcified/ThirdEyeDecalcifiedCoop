@@ -74,6 +74,7 @@ local function rotate(q, x, y, z)
 end
 
 -- one section per part (the zone's shape part takes several sections)
+local quiet = false       -- (many small parts drawn at once: their lines left out of the log)
 local solidNext = false   -- (the next section drawn gets collision: the helicopter's body)
 local function draw(c, section, what, d, at, rot, plain)
     local P, N, U, T = {}, {}, {}, {}
@@ -86,7 +87,7 @@ local function draw(c, section, what, d, at, rot, plain)
         U[#U + 1] = ax > by and ax > ez and { X = y / 100, Y = z / 100 } or by > ez and { X = x / 100, Y = z / 100 } or { X = x / 100, Y = y / 100 }
     end
     for i = 1, #d.tri, 3 do T[i], T[i + 1], T[i + 2] = d.tri[i], d.tri[i + 1], d.tri[i + 2] end
-    log("model: %s: drawing %d points, %d triangles", what, #P, #T // 3)
+    if not quiet then log("model: %s: drawing %d points, %d triangles", what, #P, #T // 3) end
     -- (this engine's version has no colour-conversion flag at the end: 11 values, not 12)
     local solid = solidNext
     solidNext = false
@@ -94,14 +95,14 @@ local function draw(c, section, what, d, at, rot, plain)
     if solid then
         pcall(function() c:SetCollisionProfileName(FName("BlockAllDynamic"), true) end)
         pcall(function() c:SetCollisionEnabled(3) end)
-        log("model: %s: solid (shots and people bump into it)", what)
+        if not quiet then log("model: %s: solid (shots and people bump into it)", what) end
     end
     local got = -1
     pcall(function() got = c.ProcMeshSections[section + 1].ProcVertexBuffer:GetArrayNum() end)
-    log("model: %s: the game holds %d of %d points", what, got, #P)
+    if not quiet then log("model: %s: the game holds %d of %d points", what, got, #P) end
     local m, n = nil, nil
     if not plain then m, n = metal() end
-    if plain then log("model: %s: left plain (the game's default grey)", what)
+    if plain then if not quiet then log("model: %s: left plain (the game's default grey)", what) end
     elseif m then log("model: %s: saucer metal %s", what, n); pcall(function() c:SetMaterial(section, m) end)
     else log("model: %s: no saucer metal in memory, left plain", what) end
     return got ~= 0
@@ -194,6 +195,38 @@ end
 
 -- the helicopter's rotors (each on its own stand, riding on the body) and its flight
 local rig = { fly = false }
+-- several paints on one stand (the dragon's parts): list = { { name, d, mat }, ... }, each its
+-- own section with its own material; with collide, the "red" section (the main surface) is solid
+state.modelParts = function(list, what, collide)
+    local me = OK.getPawn(OK.player1Controller())
+    local cls = StaticFindObject("/Script/Engine.StaticMeshActor")
+    if not (valid(me) and valid(cls)) then return nil, "not in a level" end
+    local xf = { Rotation = { X = 0, Y = 0, Z = 0, W = 1 }, Translation = { X = 0, Y = 0, Z = -100000 }, Scale3D = { X = 1, Y = 1, Z = 1 } }
+    local gs = OK.getStatics()
+    local a = gs:BeginDeferredActorSpawnFromClass(OK.getWorld(), cls, xf, 1, nil)
+    if not valid(a) then return nil, "no stand" end
+    pcall(function() a.StaticMeshComponent:SetMobility(2) end)
+    a = gs:FinishSpawningActor(a, xf)
+    if not valid(a) then return nil, "stand not finished" end
+    pcall(function() a:SetActorEnableCollision(collide == true) end)
+    local c = addShape(a, me)
+    if not c then pcall(function() a:K2_DestroyActor() end); return nil, "no shape part" end
+    pcall(function() c:SetCollisionEnabled(collide and 3 or 0) end)
+    quiet = true
+    local drawn = 0
+    for i, sct in ipairs(list) do
+        if collide and sct[1] == "red" then solidNext = true end
+        local okD, r = pcall(draw, c, i - 1, what .. "/" .. tostring(sct[1]), sct[2], { X = 0, Y = 0, Z = 0 }, { X = 0, Y = 0, Z = 0, W = 1 }, true)
+        if okD and r then drawn = drawn + 1 end
+        if sct[3] then pcall(function() c:SetMaterial(i - 1, sct[3]) end) end
+    end
+    quiet = false
+    solidNext = false
+    pcall(function() c:SetCastShadow(true) end)
+    if drawn == 0 then pcall(function() a:K2_DestroyActor() end); return nil, "nothing drawn" end
+    return a
+end
+
 local function clear()
     turn = turn + 1
     for _, a in ipairs({ rig.rotor, rig.tail }) do if valid(a) then pcall(function() a:K2_DestroyActor() end) end end
