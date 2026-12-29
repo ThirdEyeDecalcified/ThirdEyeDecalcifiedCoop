@@ -263,6 +263,24 @@ function state.wreckBlock(at, yaw, lx, wy, hz)
 end
 local rig = { fly = false }
 local function unblock() if rig and valid(rig.block) then pcall(function() rig.block:K2_DestroyActor() end) end end
+-- (build 354) the door gunners: real game soldiers standing in the open cabin of helicopter v2.
+-- Taken away with it; when it's shot down they fall out (and don't live through it)
+local function gunnersOff(fall)
+    for _, g in ipairs((rig and rig.gunners) or {}) do
+        if valid(g.a) then
+            pcall(function() g.a:K2_DetachFromActor(1, 1, 1) end)
+            if fall then
+                pcall(function() g.a:SetActorEnableCollision(true) end)
+                pcall(function() g.a.CharacterMovement:SetMovementMode(3, 0) end)
+                local a = g.a
+                OK.later(1.5, "heliGunnerFall", function() if valid(a) and state.gameDamage then pcall(state.gameDamage, a, 100000.0, nil) end end, true)
+            else
+                pcall(function() g.a:K2_DestroyActor() end)
+            end
+        end
+    end
+    if rig then rig.gunners = nil end
+end
 -- several paints on one stand (the dragon's parts): list = { { name, d, mat }, ... }, each its
 -- own section with its own material; with collide, the "red" section (the main surface) is solid
 state.modelParts = function(list, what, collide)
@@ -293,6 +311,7 @@ local function clear()
     if rig.drop then for _, c in pairs(rig.drop.cables or {}) do if valid(c) then pcall(function() c:K2_DestroyActor() end) end end end
     for _, a in ipairs({ rig.rotor, rig.tail }) do state.modelRelease(a) end
     unblock()
+    gunnersOff(false)
     rig = { fly = false }
     state.shotWatch.heli = nil
     if made and valid(made) then log("model: taking it away"); state.modelRelease(made) end
@@ -373,6 +392,7 @@ heliDamage = function(dmg, by, what, at, c)
     end
     if rig.hp <= 0 then
         rig.down = { at = clk(), vz = 0, spin = 0, by = e.by }
+        gunnersOff(true)
         hsnd("die", c, 1.0)
         hfx("boom", { X = c.X, Y = c.Y, Z = c.Z + 250 }, 1.3)
         pcall(state.playSound, HFX.sound, c, 1.0)
@@ -670,6 +690,20 @@ local function enemyStep(cur, dt, now)
         local hr = "?"; pcall(function() hr = string.format("%.2f", OK.healthRatio(rig.tgt.pawn)) end)
         log("model: after the burst the target's health is %s (was %s)", hr, rig.hrBefore)
     end
+    -- (build 354: with door gunners it turns its open side to them between the nose gun's
+    -- bursts, so the soldiers can shoot; 1.5 s before a burst it turns nose-on again)
+    local gs = rig.gunners
+    if gs and #gs > 0 and CFG.HELI_SIDE_ON ~= false then
+        local g = nil
+        for _, x in ipairs(gs) do if valid(x.a) and not (state.deadChar and state.deadChar(x.a)) then g = x break end end
+        if g then
+            if now >= (rig.gunAimAt or 0) then
+                rig.gunAimAt = now + 1
+                for _, x in ipairs(gs) do if valid(x.a) then pcall(function() x.a:SetCurrentTarget(rig.tgt.pawn) end) end end
+            end
+            if now < (rig.burstAt or 0) - 1.5 then return want, face - (g.s.yaw or 90) end
+        end
+    end
     return want, face
 end
 -- what else can bring it down: a thrown car (or anything thrown with PK) hitting it, beams
@@ -937,7 +971,39 @@ local function make(v)
         return
     end
     if heli then
-        local okH, h = pcall(dofile, "ue4ss/Mods/OverkillCoop/Scripts/model_helicopter.lua")
+        local okH, h = false, nil
+        -- (build 354: version 2 - lighter, with two soldier spots in an open cabin. Its pieces
+        -- are joined paint by paint into the one body version 1 had, so it's drawn the same way;
+        -- CFG.HELI_V2 = false keeps version 1)
+        if CFG.HELI_V2 ~= false then
+            local ok2, h2 = pcall(dofile, "ue4ss/Mods/OverkillCoop/Scripts/model_helicopter2.lua")
+            if ok2 and type(h2) == "table" and type(h2.parts) == "table" then
+                local function join(into, d)
+                    if not (type(d) == "table" and d.pos and d.tri) then return into end
+                    into = into or { pos = {}, nor = {}, tri = {} }
+                    local base = #into.pos // 3
+                    for _, v in ipairs(d.pos) do into.pos[#into.pos + 1] = v end
+                    for _, v in ipairs(d.nor or {}) do into.nor[#into.nor + 1] = v end
+                    for _, v in ipairs(d.tri) do into.tri[#into.tri + 1] = v + base end
+                    return into
+                end
+                local flat = { hubs = h2.hubs, soldiers = h2.soldiers, v2 = true }
+                for _, piece in ipairs({ "nose", "cabin", "tail" }) do
+                    for paint, d in pairs(h2.parts[piece] or {}) do
+                        local nm = (paint == "white") and "markings" or paint
+                        flat[nm] = join(flat[nm], d)
+                    end
+                end
+                for _, r in ipairs({ "rotor", "tail_rotor" }) do
+                    for _, d in pairs(h2.parts[r] or {}) do flat[r] = join(flat[r], d) end
+                end
+                okH, h = true, flat
+                log("model: helicopter version 2 (%d soldier spots)", #(h2.soldiers or {}))
+            else
+                log("model: helicopter version 2 didn't load (%s): version 1", tostring(h2))
+            end
+        end
+        if not okH then okH, h = pcall(dofile, "ue4ss/Mods/OverkillCoop/Scripts/model_helicopter.lua") end
         if not (okH and type(h) == "table") then log("model: the helicopter's file didn't load: %s", tostring(h)); clear(); return end
         -- one part at a time, a moment apart (8 sections in one shape part); the rotors are drawn
         -- around their hubs. Metal on the body, fittings and rotors; the rest plain for now.
@@ -993,6 +1059,39 @@ local function make(v)
             rig.hpMax = rig.enemy and (CFG.HELI_ENEMY_HP or 300) or (CFG.HELI_HP or 150)
             rig.hp = rig.hpMax
             state.shotWatch.heli = heliHit
+            -- (build 354: door gunners - Keaton wanted real soldiers in it, firing from the open
+            -- side. The game's own soldiers with their own guns, standing at the soldier spots;
+            -- they don't walk, fall or bump the helicopter while in it)
+            if rig.enemy and h.soldiers and CFG.HELI_GUNNERS ~= false and state.spawnNpcAtQueued then
+                rig.gunners = {}
+                for k, s in ipairs(h.soldiers) do
+                    if k <= (CFG.HELI_GUNNERS_MAX or 2) and s.feet then
+                        local cl = nil
+                        pcall(function() cl = made:K2_GetActorLocation() end)
+                        if cl then
+                            local y = math.rad(rig.yaw or 0)
+                            local fx, fy = s.feet.X, s.feet.Y
+                            local at = { X = cl.X + fx * math.cos(y) - fy * math.sin(y), Y = cl.Y + fx * math.sin(y) + fy * math.cos(y), Z = cl.Z + s.feet.Z + 92 }
+                            local labels = { k == 1 and (CFG.HELI_GUNNER_A or "BP_Character_Enemy_Soldier_Rocket") or (CFG.HELI_GUNNER_B or "BP_Character_Enemy_Soldier"), CFG.HELI_DROP_SOLDIER or "BP_Character_Enemy_Soldier_Sergeant" }
+                            local function seat(a)
+                                if not valid(a) then return false end
+                                if mine ~= turn or not (made and valid(made)) or not rig.gunners then pcall(function() a:K2_DestroyActor() end) return true end
+                                pcall(function() a.CharacterMovement:DisableMovement() end)
+                                pcall(function() a:SetActorEnableCollision(false) end)
+                                pcall(function() a:K2_AttachToActor(made, FName("None"), 1, 1, 1, false) end)
+                                pcall(function() a:K2_SetActorRelativeLocation({ X = s.feet.X, Y = s.feet.Y, Z = s.feet.Z + 92 }, false, {}, true) end)
+                                pcall(function() a:K2_SetActorRelativeRotation({ Pitch = 0, Yaw = s.yaw or 0, Roll = 0 }, false, {}, true) end)
+                                rig.gunners[#rig.gunners + 1] = { a = a, s = s }
+                                log("model: helicopter door gunner %s at the %s door", OK.shortName(a) or "?", s.side or "?")
+                                return true
+                            end
+                            state.spawnNpcAtQueued(labels[1], at, (rig.yaw or 0) + (s.yaw or 0), function(a)
+                                if not seat(a) then state.spawnNpcAtQueued(labels[2], at, (rig.yaw or 0) + (s.yaw or 0), seat) end
+                            end)
+                        end
+                    end
+                end
+            end
             log("model: helicopter rotors %s%s", (rig.rotor or rig.tail) and "turning" or "missing", rig.fly and ", flying test: lifting off in 3 s" or "")
         end
         local stepRaw = step
