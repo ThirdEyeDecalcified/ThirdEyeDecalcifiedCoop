@@ -191,6 +191,7 @@ local MODDED = {
     { "Majestic saucer", function() return state.spawnMajestic and state.spawnMajestic() end },
     { "Flying platforms (squad of 3)", function() return state.spawnPlatforms and state.spawnPlatforms() end },
     { "M42 Duster (anti-aircraft tank)", function() return state.spawnDuster and state.spawnDuster() end },
+    { "M50 Ontos (six-gun tank)", function() return state.spawnOntos and state.spawnOntos() end },
     { "Seven-headed dragon + flood", function() return state.trainerSetRow and state.trainerSetRow("x_dragon", "Dragon + flood") end },
 }
 local PICK = "Pick one to send"
