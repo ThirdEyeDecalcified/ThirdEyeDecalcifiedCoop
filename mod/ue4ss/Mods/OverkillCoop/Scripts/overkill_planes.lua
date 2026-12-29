@@ -196,6 +196,7 @@ local MODDED = {
     { "Rocket belt soldiers (three)", function() return state.spawnRocketBelts and state.spawnRocketBelts() end },
     { "Avrocar (Army test saucer)", function() return state.spawnAvrocar and state.spawnAvrocar() end },
     { "Flying jeep", function() return state.spawnAirJeep and state.spawnAirJeep() end },
+    { "Project 1794 (supersonic saucer, boss)", function() return state.spawnP1794 and state.spawnP1794() end },
     { "Seven-headed dragon + flood", function() return state.trainerSetRow and state.trainerSetRow("x_dragon", "Dragon + flood") end },
 }
 local PICK = "Pick one to send"
