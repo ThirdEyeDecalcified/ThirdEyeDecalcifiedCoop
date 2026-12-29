@@ -271,21 +271,29 @@ local function hfx(key, at, scale, attach)
     local okF, c = pcall(state.playFx, tpl, at, scale, attach)
     return okF and c or nil
 end
+-- whether a spot is on the helicopter (its body or its main rotor's disc), with c its middle
+local function heliBox(pt, c, margin)
+    local yaw = math.rad(rig.yaw or 0)
+    local dx, dy, dz = pt.X - c.X, pt.Y - c.Y, pt.Z - c.Z
+    local lx, ly = dx * math.cos(yaw) + dy * math.sin(yaw), -dx * math.sin(yaw) + dy * math.cos(yaw)
+    local m = margin or CFG.HELI_HIT_MARGIN or 150
+    local body = lx > -950 - m and lx < 450 + m and math.abs(ly) < 250 + m and dz > -m and dz < 500 + m
+    local rx, ry = lx + 105, ly
+    local disc = dz > 350 - m and dz < 550 + m and rx * rx + ry * ry < (550 + m) ^ 2
+    return body or disc
+end
+local heliDamage
 local function heliHit(e, powerOf)
     if not (rig.hp and rig.hp > 0 and e.mine and made and valid(made)) then return end
     local okC, c = pcall(function() return made:K2_GetActorLocation() end)
     if not okC then return end
-    local yaw = math.rad(rig.yaw or 0)
-    local dx, dy, dz = e.at.X - c.X, e.at.Y - c.Y, e.at.Z - c.Z
-    local lx, ly = dx * math.cos(yaw) + dy * math.sin(yaw), -dx * math.sin(yaw) + dy * math.cos(yaw)
-    -- (its body runs about 9.5 m back and 4.5 m forward of its middle, 2.5 m to each side, and
-    -- 5 m up; the main rotor's disc is 5.5 m round its hub: a little to spare on each)
-    local m = CFG.HELI_HIT_MARGIN or 150
-    local body = lx > -950 - m and lx < 450 + m and math.abs(ly) < 250 + m and dz > -m and dz < 500 + m
-    local rx, ry = lx + 105, ly
-    local disc = dz > 350 and dz < 550 and rx * rx + ry * ry < (550 + m) ^ 2
-    if not (body or disc) then return end
-    local dmg = (powerOf and powerOf(e.n) or 1) * (CFG.HELI_DAMAGE or 1.0)
+    if not heliBox(e.at, c) then return end
+    heliDamage((powerOf and powerOf(e.n) or 1) * (CFG.HELI_DAMAGE or 1.0), e.by, e.n, e.at, c)
+end
+-- damage to it from anything: a shot, a thrown car, a beam
+heliDamage = function(dmg, by, what, at, c)
+    if not (rig.hp and rig.hp > 0) then return end
+    local e = { n = what, at = at, by = by }
     rig.hp = rig.hp - dmg
     rig.hits = (rig.hits or 0) + 1
     if rig.hits <= 8 or rig.hp <= 0 then log("model: helicopter hit by %s (-%.1f, %.0f of %.0f left)", e.n, dmg, math.max(0, rig.hp), rig.hpMax) end
@@ -304,6 +312,171 @@ local function heliHit(e, powerOf)
     end
 end
 
+------------------------------------------------------------------------------------------
+-- Build 328: THE HELICOPTER AS AN ENEMY. It comes in from far off, circles the nearest
+-- player 26 m out and 12 m up with its nose on them, fires bursts from its gun and now and
+-- then a homing missile (the jets' own). It can be shot down (as before), a car thrown with
+-- PK that hits it knocks it out of the sky, and beams (the Zap, the saucer's ray) burn it.
+-- Combat page: "Helicopter gunship" - off, at wanted level 3 and up, or always (test); one at
+-- a time, the next a minute after the last one's wreck is gone. At wanted level 3 it leaves
+-- when the wanted level drops.
+------------------------------------------------------------------------------------------
+local HGUN = "/Game/Blueprints/Projectiles/BP_ProjectileBullet_ArmquistMachineGun.BP_ProjectileBullet_ArmquistMachineGun_C"
+local HMIS = "/Game/Blueprints/Projectiles/BP_Projectile_HomingMissile.BP_Projectile_HomingMissile_C"
+local HGUNSND = "/Game/Audio/Cues/Weapon/NPC/s_weap_armquist_machinegun_shoot_cue.s_weap_armquist_machinegun_shoot_cue"
+if state.bankAdd then for _, p in ipairs({ HGUN, HMIS, HGUNSND }) do pcall(state.bankAdd, p) end end
+local heliMode, heliNextAt = "Off", 0
+local function heliPlayers()
+    local out = {}
+    for _, pc in ipairs(state.allPCs and state.allPCs() or {}) do
+        local p = valid(pc) and OK.getPawn(pc) or nil
+        local okL, l = pcall(function() return p:K2_GetActorLocation() end)
+        if valid(p) and okL and l then out[#out + 1] = { pc = pc, pawn = p, l = l } end
+    end
+    return out
+end
+local function wantedLv()
+    local lv = 0
+    pcall(function() lv = FindFirstOf("GameStateBase"):GetAlertSystemManager():GetCurrentResponseLevelIndex() end)
+    return tonumber(lv) or 0
+end
+local function cls(p) local o = StaticFindObject(p); if not valid(o) then pcall(function() LoadAsset(p) end); o = StaticFindObject(p) end; return valid(o) and o or nil end
+-- where it wants to be this frame, which way its nose points; its guns
+local function enemyStep(cur, dt, now)
+    if rig.leaving then
+        local a = rig.leaveYaw or 0
+        if now - rig.leaving > (CFG.HELI_LEAVE_SECONDS or 15) then rig.gone = true end
+        return { X = cur.X + math.cos(a) * 4000, Y = cur.Y + math.sin(a) * 4000, Z = cur.Z + 1500 }, math.deg(a)
+    end
+    local ps = heliPlayers()
+    if #ps == 0 then return nil end
+    if not (rig.tgt and valid(rig.tgt.pawn)) or now >= (rig.tgtAt or 0) then
+        local best, bd = nil, nil
+        for _, p in ipairs(ps) do local d = (p.l.X - cur.X) ^ 2 + (p.l.Y - cur.Y) ^ 2; if not bd or d < bd then best, bd = p, d end end
+        if best and (not rig.tgt or OK.keyOf(best.pawn) ~= OK.keyOf(rig.tgt.pawn)) then log("model: helicopter goes after P%d", (function() for i, p in ipairs(ps) do if p == best then return i end end return 0 end)()) end
+        rig.tgt, rig.tgtAt = best, now + 6
+    end
+    local T = nil
+    pcall(function() T = rig.tgt.pawn:K2_GetActorLocation() end)
+    if not T then return nil end
+    local R, H = CFG.HELI_ENEMY_RANGE or 2600, CFG.HELI_ENEMY_HEIGHT or 1200
+    rig.ang = rig.ang or math.atan(cur.Y - T.Y, cur.X - T.X)
+    if now >= (rig.dirAt or 0) then rig.dirAt = now + 8 + math.random() * 8; rig.dir = (math.random() < 0.5) and -1 or 1 end
+    rig.ang = rig.ang + dt * (CFG.HELI_ENEMY_CIRCLE or 350) / R * (rig.dir or 1)
+    local want = { X = T.X + math.cos(rig.ang) * R, Y = T.Y + math.sin(rig.ang) * R, Z = T.Z + H }
+    local dx, dy, dz = T.X - cur.X, T.Y - cur.Y, T.Z - cur.Z
+    local d = math.sqrt(dx * dx + dy * dy)
+    local face = math.deg(math.atan(dy, dx))
+    -- the gun: a burst every few seconds once it's close and its nose is on them
+    local off = math.abs(((face - (rig.yaw or face) + 540) % 360) - 180)
+    if d < (CFG.HELI_GUN_RANGE or 6000) and off < 25 then
+        if now >= (rig.burstAt or 0) then rig.burstAt = now + (CFG.HELI_BURST_EVERY or 3.5); rig.burstTo = now + (CFG.HELI_BURST or 1.2); rig.bursts = (rig.bursts or 0) + 1
+            if rig.bursts <= 3 then local hr = "?"; pcall(function() hr = string.format("%.2f", OK.healthRatio(rig.tgt.pawn)) end); rig.hrBefore = hr; log("model: helicopter fires a burst (target's health %s)", hr) end
+        end
+        local y = math.rad(rig.yaw or face)
+        local nose = { X = cur.X + math.cos(y) * 520, Y = cur.Y + math.sin(y) * 520, Z = cur.Z + 60 }
+        if now < (rig.burstTo or 0) and now >= (rig.fireAt or 0) and state.fireProjectile then
+            rig.fireAt = now + (CFG.HELI_FIRE_EVERY or 0.09)
+            local g = cls(HGUN)
+            local sp = CFG.HELI_SPREAD or 300
+            if g then
+                local okF, pr = pcall(state.fireProjectile, g, nose, { X = T.X + (math.random() - 0.5) * sp, Y = T.Y + (math.random() - 0.5) * sp, Z = T.Z + (math.random() - 0.5) * 120 }, made, CFG.HELI_BULLET_SPEED or 30000, 0)
+                if okF and pr then pcall(function() pr:K2_GetRootComponent():IgnoreActorWhenMoving(made, true) end) end
+            end
+            if now >= (rig.gunSndAt or 0) then rig.gunSndAt = now + 0.35; if state.enemySound then pcall(state.enemySound, HGUNSND, nose, 0.9) end end
+        end
+        -- a missile now and then, homing on them as the jets' do
+        if now >= (rig.misAt or 0) and state.fireProjectile then
+            rig.misAt = now + (CFG.HELI_MISSILE_EVERY or 10)
+            local m = cls(HMIS)
+            if m and d > 800 then
+                local okM, pr = pcall(state.fireProjectile, m, { X = nose.X, Y = nose.Y, Z = nose.Z - 120 }, { X = T.X, Y = T.Y, Z = T.Z + 60 }, made, CFG.HELI_MISSILE_SPEED or 4000, 0, { homingTarget = rig.tgt.pawn })
+                if okM and pr then pcall(function() pr:K2_GetRootComponent():IgnoreActorWhenMoving(made, true) end) end
+                if state.toast and CFG.JET_MISSILE_TOAST ~= false then pcall(state.toast, "Incoming missile!", 1.2) end
+                log("model: helicopter missile away")
+            end
+        end
+    end
+    if rig.bursts and rig.bursts <= 3 and rig.hrBefore and now >= (rig.burstTo or 0) + 0.5 and not rig["told" .. rig.bursts] then
+        rig["told" .. rig.bursts] = true
+        local hr = "?"; pcall(function() hr = string.format("%.2f", OK.healthRatio(rig.tgt.pawn)) end)
+        log("model: after the burst the target's health is %s (was %s)", hr, rig.hrBefore)
+    end
+    return want, face
+end
+-- what else can bring it down: a thrown car (or anything thrown with PK) hitting it, beams
+local beamMemo = {}
+OK.addTickJob("heliThreats", 0.1, function()
+    if not (made and valid(made) and rig.enemy and rig.hp and rig.hp > 0 and not rig.down) then return end
+    if state.enemyPaused and state.enemyPaused() then return end
+    local okC, c = pcall(function() return made:K2_GetActorLocation() end)
+    if not okC then return end
+    local p1 = OK.getPawn(OK.player1Controller())
+    -- cars flying fast (thrown) that reach it
+    for _, v in ipairs(state.wheelCars and state.wheelCars() or {}) do
+        local okL, l = pcall(function() return v:K2_GetActorLocation() end)
+        if okL and l and math.abs(l.X - c.X) + math.abs(l.Y - c.Y) + math.abs(l.Z - c.Z) < 2500 and heliBox(l, c, 250) then
+            local sp = 0
+            pcall(function() local u = v:GetVelocity(); sp = math.sqrt(u.X * u.X + u.Y * u.Y + u.Z * u.Z) end)
+            if sp > (CFG.HELI_CAR_SPEED or 700) or l.Z > c.Z - 100 then
+                log("model: helicopter hit by a thrown car (%.0f m/s)", sp / 100)
+                heliDamage(CFG.HELI_CAR_DAMAGE or 1000, p1, "a thrown car", l, c)
+                pcall(function() v:GetRootComponent():SetPhysicsLinearVelocity({ X = 0, Y = 0, Z = -500 }, true, FName("None")) end)
+                return
+            end
+        end
+    end
+    -- anything held with PK pushed into it (a car hard, anything else a little)
+    for _, p in ipairs(heliPlayers()) do
+        local okH, h = pcall(state.pkHeldOf or function() return nil end, p.pawn)
+        if okH and valid(h) then
+            local okL, l = pcall(function() return h:K2_GetActorLocation() end)
+            if okL and l and heliBox(l, c, 200) and os.clock() >= (rig.pkHitAt or 0) then
+                rig.pkHitAt = os.clock() + 0.5
+                local nm = (OK.shortName(h) or ""):lower()
+                local car = nm:find("vehicle", 1, true) or nm:find("car", 1, true) or nm:find("truck", 1, true)
+                log("model: helicopter rammed with %s held in PK", OK.shortName(h) or "?")
+                heliDamage(car and (CFG.HELI_CAR_DAMAGE or 1000) or (CFG.HELI_PK_DAMAGE or 25), p.pawn, "PK", l, c)
+            end
+        end
+    end
+    -- beams, five times a second: a player's beam pointing through it burns it
+    rig.beamTick = (rig.beamTick or 0) + 1
+    if rig.beamTick % 2 ~= 0 then return end
+    local isP = {}
+    for _, p in ipairs(heliPlayers()) do isP[OK.keyOf(p.pawn)] = p.pawn end
+    pcall(function()
+        local arr = {}
+        OK.getStatics():GetAllActorsOfClass(OK.getWorld(), StaticFindObject("/Script/BFGCore.BFGProjectile"), arr)
+        for _, a in ipairs(arr) do
+            local v = a
+            if type(a) == "userdata" and not valid(a) then pcall(function() v = a:get() end) end
+            local okH, hid = pcall(function() return v.bHidden end)
+            if not (okH and hid == true) and valid(v) then
+                local k = OK.keyOf(v)
+                local beam = beamMemo[k]
+                if beam == nil then beam = (OK.nameOf(v) or ""):find("Beam") ~= nil; beamMemo[k] = beam end
+                if beam then
+                    local okI, inst = pcall(function() return v:GetInstigator() end)
+                    if okI and valid(inst) and isP[OK.keyOf(inst)] then
+                        local b = v:K2_GetActorLocation()
+                        local f = v:GetActorForwardVector()
+                        local wx, wy, wz = c.X - b.X, c.Y - b.Y, c.Z + 250 - b.Z
+                        local t = wx * f.X + wy * f.Y + wz * f.Z
+                        local px, py, pz = wx - f.X * t, wy - f.Y * t, wz - f.Z * t
+                        local perp = math.sqrt(px * px + py * py + pz * pz)
+                        if not rig.beamSeen then rig.beamSeen = true; log("model: a player's beam seen (%s): %.0f m along it, %.0f m off it", OK.shortName(v) or "?", t / 100, perp / 100) end
+                        if t > 0 and t < (CFG.HELI_BEAM_REACH or 9000) and perp < (CFG.HELI_BEAM_WIDTH or 600) then
+                            heliDamage((CFG.HELI_BEAM_DPS or 30) * 0.2, inst, OK.shortName(v) or "beam", { X = b.X + f.X * t, Y = b.Y + f.Y * t, Z = b.Z + f.Z * t }, c)
+                        end
+                    end
+                end
+            end
+        end
+    end)
+end)
+OK.onWorldChange(function() beamMemo = {} end)
+
 OK.addTickJob("heliFly", 0.02, function()
     if not (made and valid(made)) or not rig.t0 then return end
     local now = clk()
@@ -321,6 +494,7 @@ OK.addTickJob("heliFly", 0.02, function()
         if d.landed then
             if now - d.landed > (CFG.HELI_WRECK_SECONDS or 45) then
                 log("model: helicopter wreck taken away")
+                heliNextAt = clk() + (CFG.HELI_RESPAWN or 60)
                 state.shotWatch.heli = nil
                 pcall(function() made:K2_DestroyActor() end)
                 for _, a in ipairs({ rig.rotor, rig.tail }) do if valid(a) then pcall(function() a:K2_DestroyActor() end) end end
@@ -371,6 +545,26 @@ OK.addTickJob("heliFly", 0.02, function()
         if okC and okP and (c.X - P.X) ^ 2 + (c.Y - P.Y) ^ 2 < (CFG.HELI_HEAR or 12000) ^ 2 then hsnd("thump", { X = c.X, Y = c.Y, Z = c.Z + 400 }, (CFG.HELI_BEAT_VOLUME or 0.45) * rpm, 0.45) end
     end
     if valid(rig.tail) then pcall(function() rig.tail:K2_AddActorLocalRotation({ Pitch = 2600 * rpm * dt, Yaw = 0, Roll = 0 }, false, {}, true) end) end
+    if rig.enemy and age >= 1 then
+        if rig.gone then log("model: helicopter gone"); clear(); heliNextAt = clk() + (CFG.HELI_RESPAWN or 60); return end
+        local cur = rig.pos
+        if not cur then local okC, c = pcall(function() return made:K2_GetActorLocation() end); if not okC then return end; cur = { X = c.X, Y = c.Y, Z = c.Z } end
+        local want, face = enemyStep(cur, dt, now)
+        if not want then return end
+        local mx, my, mz = want.X - cur.X, want.Y - cur.Y, want.Z - cur.Z
+        local md = math.sqrt(mx * mx + my * my + mz * mz)
+        local top = (CFG.HELI_SPEED or 2200) * dt
+        local k = md > top and top / md or 1
+        local nxt = { X = cur.X + mx * k, Y = cur.Y + my * k, Z = cur.Z + mz * k }
+        -- nose round towards the target (a turn rate, not a snap), tipped forward as it moves
+        local want_y = face or rig.yaw or 0
+        local dy = ((want_y - (rig.yaw or want_y) + 540) % 360) - 180
+        rig.yaw = (rig.yaw or want_y) + math.max(-90 * dt, math.min(90 * dt, dy))
+        rig.pos = nxt
+        local fwd = (mx * math.cos(math.rad(rig.yaw)) + my * math.sin(math.rad(rig.yaw))) / math.max(1, md)
+        pcall(function() made:K2_SetActorLocationAndRotation(nxt, { Pitch = -8 * fwd * math.min(1, md / 600), Yaw = rig.yaw, Roll = math.max(-15, math.min(15, dy * 0.3)) }, false, {}, true) end)
+        return
+    end
     if not rig.fly or age < 3 then return end
     local me = OK.getPawn(OK.player1Controller())
     if not valid(me) then return end
@@ -409,8 +603,18 @@ local function make(v)
     -- (side on to the player, at their feet: 4 m ahead, the 12 m helicopter 15 m ahead)
     local ahead = heli and 1500 or 400
     local yaw = math.atan(f.X, -f.Y)
+    local up = 0
+    -- (the enemy: far off ahead and up, coming in; turned to face the player)
+    if v:find("enemy", 1, true) then
+        local sa = (math.random() - 0.5) * 1.6
+        local fx, fy = f.X * math.cos(sa) - f.Y * math.sin(sa), f.X * math.sin(sa) + f.Y * math.cos(sa)
+        f = { X = fx, Y = fy, Z = 0 }
+        ahead, up = CFG.HELI_ENEMY_FROM or 12000, CFG.HELI_ENEMY_UP or 2500
+        yaw = math.atan(-f.Y, -f.X)
+        rig.yaw = math.deg(yaw)
+    end
     local xf = { Rotation = { X = 0, Y = 0, Z = math.sin(yaw / 2), W = math.cos(yaw / 2) },
-        Translation = { X = l.X + f.X * ahead, Y = l.Y + f.Y * ahead, Z = l.Z - half }, Scale3D = { X = 1, Y = 1, Z = 1 } }
+        Translation = { X = l.X + f.X * ahead, Y = l.Y + f.Y * ahead, Z = l.Z - half + up }, Scale3D = { X = 1, Y = 1, Z = 1 } }
     log("model: making a stand for: %s", v)
     local gs = OK.getStatics()
     local a = gs:BeginDeferredActorSpawnFromClass(OK.getWorld(), cls, xf, 1, nil)
@@ -481,8 +685,9 @@ local function make(v)
                 end
             end
             rig.fly = v:find("flying", 1, true) ~= nil
+            rig.enemy = v:find("enemy", 1, true) ~= nil
             rig.t0 = clk()
-            rig.hpMax = CFG.HELI_HP or 150
+            rig.hpMax = rig.enemy and (CFG.HELI_ENEMY_HP or 300) or (CFG.HELI_HP or 150)
             rig.hp = rig.hpMax
             state.shotWatch.heli = heliHit
             log("model: helicopter rotors %s%s", (rig.rotor or rig.tail) and "turning" or "missing", rig.fly and ", flying test: lifting off in 3 s" or "")
@@ -515,7 +720,7 @@ local current = "Off"
 state.trainerExtras = state.trainerExtras or {}
 state.trainerExtras[#state.trainerExtras + 1] = { key = "x_model", page = PAGE,
     label = "TEST  Test model: our own 3D shape in front of Player 1 (may crash the game)",
-    options = { "Off", "Small box", "Spider leg", "Helicopter (test)", "Helicopter (flying test)" },
+    options = { "Off", "Small box", "Spider leg", "Helicopter (test)", "Helicopter (flying test)", "Helicopter (enemy test)" },
     get = function() return current end,
     set = function(v)
         current = v
@@ -527,3 +732,30 @@ state.trainerExtras[#state.trainerExtras + 1] = { key = "x_model", page = PAGE,
             end
         end)
     end }
+
+-- the Combat page row: the helicopter as one of the enemies, on its own
+state.trainerExtras[#state.trainerExtras + 1] = { key = "c_heli", page = 10,
+    label = "Helicopter gunship (our own model; may crash the game)",
+    options = { "Off", "Wanted level 3 and up", "Always (test)" },
+    get = function() return heliMode end,
+    set = function(v) heliMode = v; heliNextAt = 0; log("model: helicopter gunship %s", v) end }
+OK.addTickJob("heliEnemy", 2.0, function()
+    if heliMode == "Off" or not state.inLiveMap then return end
+    local w = heliMode == "Always (test)" or wantedLv() >= 3
+    if made and valid(made) then
+        -- (at wanted level 3: when the wanted level drops it turns away and leaves)
+        if rig.enemy and not w and not rig.down and not rig.leaving then
+            rig.leaving = clk(); rig.leaveYaw = math.rad((rig.yaw or 0) + 180)
+            log("model: the wanted level dropped: helicopter leaving")
+        end
+        return
+    end
+    if not w or clk() < heliNextAt or current ~= "Off" then return end
+    heliNextAt = clk() + 10
+    log("model: sending the helicopter gunship")
+    OK.runGame("heliEnemy", function()
+        clear()
+        local ok, err = pcall(make, "Helicopter (enemy)")
+        if not ok then log("model: stopped: %s", tostring(err)); clear() end
+    end)
+end)
