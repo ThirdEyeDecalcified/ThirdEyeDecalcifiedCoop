@@ -26,6 +26,7 @@
       overkill_vibration.lua each controller only shakes for what happens near its own player
       overkill_lessons.lua   tests from Reprobed: AI blackboard, memory clean-up when frozen, stall log
       overkill_footfix.lua   Crypto's own moves and their prompts back after the saucer
+      overkill_dragon.lua    test: the seven-headed dragon, its flood and falling stars (Trainer > Test run, off)
 ]]
 
 local failed = {}
@@ -66,6 +67,7 @@ load("overkill_crowdfill")
 load("overkill_vibration")
 load("overkill_lessons")
 load("overkill_footfix")
+load("overkill_dragon")
 
 -- A part that didn't load is said on screen (red, 12 s) once the game is up, so it can't go unseen
 if #failed > 0 and OverkillCoop and OverkillCoop.addTickJob then
