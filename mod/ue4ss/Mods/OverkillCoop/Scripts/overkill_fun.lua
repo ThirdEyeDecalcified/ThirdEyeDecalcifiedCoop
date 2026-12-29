@@ -3369,6 +3369,7 @@ end)()
     end
     OK.addTickJob("armedPeopleFight", 0.1, function()
         if not state.armedByMod or CFG.ARMED_PEOPLE_FIGHT == false then return end
+        if state.deathHold and state.deathHold() then return end   -- (build 337: no shots at the dead)
         local now = os.clock()
         local players = {}
         for _, pc in ipairs(controllers()) do local pw = getPawn(pc); if valid(pw) then players[OK.keyOf(pw)] = pw end end
@@ -4450,6 +4451,12 @@ end
         if valid(jet.snd) then pcall(function() jet.snd:Stop() end) end
         if valid(jet.a) then pcall(function() jet.a:K2_DestroyActor() end) end
     end
+    -- (build 337: all of them gone when every player is down; the next a while after)
+    if state.onPlayersDown then state.onPlayersDown("jets", function()
+        for _, jet in ipairs(J.jets) do pcall(remove, jet) end
+        J.jets = {}
+        J.nextSpawn = (state.enemyNow and state.enemyNow() or os.clock()) + (CFG.JET_ALERT_COOLDOWN or 40)
+    end) end
     local function steer(jet, want, dt, turnRate)
         local diff = ((want - jet.yaw + 540) % 360) - 180
         local step = math.max(-turnRate * dt, math.min(turnRate * dt, diff))

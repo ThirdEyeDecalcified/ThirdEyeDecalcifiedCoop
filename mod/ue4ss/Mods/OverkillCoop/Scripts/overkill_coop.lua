@@ -10383,6 +10383,7 @@ log("Keys: Ctrl+Y add Player 2 | Ctrl+I remove Player 2 | Ctrl+T bring P2 to P1 
     end
     local function despawnAll(label)
         if label ~= "Remove the ones I spawned" then return end
+        state.despawnSpawned = state.despawnSpawned or function() despawnAll(label) end
         local n = 0
         for _, a in ipairs(spawned) do
             if valid(a) then pcall(function() a:K2_DestroyActor() end); n = n + 1 end

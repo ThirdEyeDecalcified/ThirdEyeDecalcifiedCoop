@@ -236,6 +236,11 @@ local function clear()
     made, shape = nil, nil
 end
 OK.onWorldChange(function() made, shape = nil, nil; rig = { fly = false }; state.shotWatch.heli = nil; turn = turn + 1 end)
+-- (build 337: gone when every player is down; the next one a minute after they're up)
+if state.onPlayersDown then state.onPlayersDown("helicopter", function()
+    if made or rig.rotor then clear() end
+    heliNextAt = (state.enemyNow and state.enemyNow() or os.clock()) + (CFG.HELI_RESPAWN or 60)
+end) end
 
 -- rotors spin (they come up to speed over 3 s); with the flying test it lifts off after 3 s,
 -- climbs 20 m over 6 s, then circles Player 1 30 m out, nose along the way it's going, banked
@@ -332,7 +337,7 @@ local pot, potLogged = nil, false
 function state.paintMat(c)
     if type(c) ~= "table" then return nil end
     local mid = nil
-    pcall(function()
+    local okAll, errAll = pcall(function()
         local SHAPE = "/Engine/BasicShapes/BasicShapeMaterial.BasicShapeMaterial"
         local base = StaticFindObject(SHAPE)
         if not valid(base) then pcall(function() base = LoadAsset(SHAPE) end); base = StaticFindObject(SHAPE) end
@@ -346,11 +351,28 @@ function state.paintMat(c)
             pot:SetActorHiddenInGame(true)
         end
         local smc = pot.StaticMeshComponent
-        if not valid(base) then base = smc:GetMaterial(0) end
-        mid = smc:CreateDynamicMaterialInstance(0, base)
-        mid:SetVectorParameterValue(FName("Color"), { R = (c[1] or 0) ^ 2.2, G = (c[2] or 0) ^ 2.2, B = (c[3] or 0) ^ 2.2, A = 1 })
+        if not valid(base) then pcall(function() base = smc:GetMaterial(0) end) end
+        -- (build 337: 335 logged "couldn't be made" - each way is tried now and the first
+        -- time each step is written down, so the log says which one works)
+        local tries = {
+            { "part's own, 3 values", function() return smc:CreateDynamicMaterialInstance(0, base, FName("None")) end },
+            { "part's own, 2 values", function() return smc:CreateDynamicMaterialInstance(0, base) end },
+            { "material library", function() return StaticFindObject("/Script/Engine.Default__KismetMaterialLibrary"):CreateDynamicMaterialInstance(OK.getWorld(), base, FName("None")) end },
+            { "part's own, then read back", function() smc:CreateDynamicMaterialInstance(0, base, FName("None")); return smc:GetMaterial(0) end },
+        }
+        local said = {}
+        for _, t in ipairs(tries) do
+            local ok, r = pcall(t[2])
+            said[#said + 1] = t[1] .. ": " .. (ok and (valid(r) and ((OK.nameOf(r:GetClass()) or "?"):match("[^%.]+$") or "made") or "nothing") or ("error " .. tostring(r):sub(1, 80)))
+            if ok and valid(r) and (OK.nameOf(r:GetClass()) or ""):find("Dynamic", 1, true) then mid = r; break end
+        end
+        if not potLogged then
+            log("model: paint pot: base %s, cube %s; %s", valid(base) and (OK.shortName(base) or "?") or "missing",
+                valid(smc.StaticMesh) and "on" or "missing", table.concat(said, " | "))
+        end
+        if valid(mid) then mid:SetVectorParameterValue(FName("Color"), { R = (c[1] or 0) ^ 2.2, G = (c[2] or 0) ^ 2.2, B = (c[3] or 0) ^ 2.2, A = 1 }) end
     end)
-    if not potLogged then potLogged = true; log("model: paint %s", valid(mid) and "made (the paint pot works)" or "couldn't be made: parts stay plain") end
+    if not potLogged then potLogged = true; log("model: paint %s%s", valid(mid) and "made (the paint pot works)" or "couldn't be made: parts stay plain", okAll and "" or (" (" .. tostring(errAll) .. ")")) end
     return valid(mid) and mid or nil
 end
 OK.onWorldChange(function() pot = nil end)
