@@ -108,8 +108,23 @@ function state.enemyLoop(path, actor, vol, pitch)
     pcall(function()
         c = OK.getStatics():SpawnSoundAttached(s, actor:K2_GetRootComponent(), FName("None"), { X = 0, Y = 0, Z = 0 }, { Pitch = 0, Yaw = 0, Roll = 0 }, 0, false, vol or 1, pitch or 1, 0, asset(ATT), nil, false)
     end)
-    if valid(c) then E.loops[#E.loops + 1] = { c = c, a = actor, vol = vol or 1 } end
+    if valid(c) then E.loops[#E.loops + 1] = { c = c, a = actor, vol = vol or 1 }; state.engineRev(c) end
     return valid(c) and c or nil
+end
+-- (build 349, Keaton: "engines still can't be heard, only guns". The car-engine cue the
+-- helicopter and saucer use sits at idle with no engine speed given to it, and the jets' wave
+-- is a one-shot that ends after a few seconds. The engine-speed values a car's engine reads are
+-- set high, and a loop that has stopped is started again)
+state.ENGINE_PARAMS = { "RPM", "Rpm", "rpm", "EngineRPM", "Speed", "speed", "Throttle", "Load", "Velocity" }
+function state.engineRev(c, k)
+    if not valid(c) then return end
+    for _, n in ipairs(state.ENGINE_PARAMS) do pcall(function() c:SetFloatParameter(FName(n), (k or 1) * (n:lower():find("rpm") and 6000 or 1)) end) end
+end
+function state.keepPlaying(c)
+    if not valid(c) then return end
+    local on = true
+    pcall(function() on = c:IsPlaying() end)
+    if not on then pcall(function() c:Play(0) end); state.engineRev(c) end
 end
 -- (loops: paused while the enemies are, gone with their enemy)
 OK.addTickJob("enemyLoops", 0.1, function()
@@ -125,6 +140,7 @@ OK.addTickJob("enemyLoops", 0.1, function()
             local ok = pcall(function() l.c:SetPaused(p) end)
             if not ok then pcall(function() l.c:SetVolumeMultiplier(p and 0 or l.vol) end) end
         elseif not p then
+            state.keepPlaying(l.c)
             -- (build 338: louder close by, so you know it's there - Keaton: "they need to be
             -- louder when close". Up to 1 + CFG.ENEMY_NEAR_BOOST (3x) inside CFG.ENEMY_NEAR (60 m))
             local near = 0
@@ -179,4 +195,47 @@ function state.missileWarn(pr)
         got[#got + 1] = n:gsub("Highlightable", "") .. (okE and " on" or " no")
     end
     once("missileWarn", "Enemy missile: the game's warning %s", table.concat(got, ", "))
+    E.warned = E.warned or {}
+    E.warned[#E.warned + 1] = { pr = pr, t0 = os.clock() }
 end
+-- (build 349, Keaton: "jet missiles get confused and sometimes the hud element stays". The
+-- game keeps its spent projectiles hidden to use again, so a marker turned on by us stayed on
+-- a hidden missile; and a homing missile that missed circled its target for ever. Each warned
+-- missile is watched: hidden or gone, its markers go off; after CFG.ENEMY_MISSILE_LIFE (7 s)
+-- it bursts where it is)
+local function warnOff(pr)
+    for _, n in ipairs({ "HighlightableOffScreen", "HighlightableOnScreen" }) do
+        pcall(function()
+            local h = pr[n]
+            if valid(h) then
+                h:SetEnabled(false)
+                pcall(function() h:UnregisterFromManager() end)
+                pcall(function() h:UnregisterAtManager() end)
+            end
+        end)
+    end
+end
+OK.addTickJob("enemyMissiles", 0.2, function()
+    if not (E.warned and #E.warned > 0) then return end
+    local now = os.clock()
+    local keep = {}
+    for _, w in ipairs(E.warned) do
+        local pr = w.pr
+        local gone = not valid(pr)
+        local hid = false
+        if not gone then pcall(function() hid = pr.bHidden == true end) end
+        if gone then
+        elseif hid then warnOff(pr)
+        elseif now - w.t0 > (CFG.ENEMY_MISSILE_LIFE or 7) then
+            warnOff(pr)
+            local at = nil
+            pcall(function() at = pr:K2_GetActorLocation() end)
+            if at and state.bigBoom then pcall(state.bigBoom, at, 0.6) end
+            pcall(function() pr:SetActorHiddenInGame(true) end)
+            pcall(function() pr:SetActorEnableCollision(false) end)
+            pcall(function() pr:K2_DestroyActor() end)
+        else keep[#keep + 1] = w end
+    end
+    E.warned = keep
+end)
+OK.onWorldChange(function() E.warned = {} end)

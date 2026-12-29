@@ -5037,6 +5037,7 @@ end
                     -- (build 338: louder close by - up to 3x inside 80 m - so you know it's there)
                     if jet.mode ~= "puppet" then vol = vol * (1 + (CFG.JET_NEAR_BOOST or 2) * math.max(0, 1 - d3 / (CFG.JET_NEAR or 8000))) end
                     pcall(function() jet.snd:SetVolumeMultiplier(vol) end)
+                    if state.keepPlaying and jet.mode ~= "down" then state.keepPlaying(jet.snd) end
                 end
                 -- (the bomber was never seen though its bombs fell: what its model is doing, written down)
                 if jet.bomber and (jet.diagN or 0) < 3 and now >= (jet.diagAt or 0) then
@@ -5247,6 +5248,51 @@ end
         if #J.jets > 0 then jcost("all planes (with the above)", tAll) end
     end)
     OK.onWorldChange(function() J.jets = {}; J.nextSpawn = nil; J.pup = {} end)
+    -- (build 349, Keaton: "PK and thrown cars go through the bomber". The planes have no body
+    -- the game's physics meets, so as the helicopter does: a thrown car reaching one hurts it
+    -- (a jet goes down, a bomber at the second), and anything held in PK pushed into it too)
+    OK.addTickJob("jetThreats", 0.1, function()
+        if not (J.jets and #J.jets > 0) or not state.gameDamage then return end
+        if state.enemyPaused and state.enemyPaused() then return end
+        local cars = state.wheelCars and state.wheelCars() or {}
+        local held = {}
+        for _, pc in ipairs(state.allPCs and state.allPCs() or {}) do
+            local pw = valid(pc) and getPawn(pc) or nil
+            local okH, h = pcall(state.pkHeldOf or function() return nil end, pw)
+            if okH and valid(h) then held[#held + 1] = { h = h, pw = pw } end
+        end
+        local p1 = getPawn(OK.player1Controller())
+        for _, jet in ipairs(J.jets) do
+            if valid(jet.a) and jet.at and jet.mode ~= "down" and jet.mode ~= "puppet" and clk() >= (jet.ramAt or 0) then
+                local R = jet.bomber and (CFG.BOMBER_HIT_RADIUS or 1400) or (CFG.JET_HIT_RADIUS or 800)
+                local function near(l) return l and (l.X - jet.at.X) ^ 2 + (l.Y - jet.at.Y) ^ 2 + ((l.Z - jet.at.Z) * 1.5) ^ 2 < R * R end
+                local by, what = nil, nil
+                for _, v in ipairs(cars) do
+                    local okL, l = pcall(function() return v:K2_GetActorLocation() end)
+                    if okL and near(l) then
+                        local sp = 0
+                        pcall(function() local u = v:GetVelocity(); sp = math.sqrt(u.X * u.X + u.Y * u.Y + u.Z * u.Z) end)
+                        if sp > (CFG.HELI_CAR_SPEED or 700) or l.Z > jet.at.Z - 300 then by, what = p1, v break end
+                    end
+                end
+                if not by then
+                    for _, e in ipairs(held) do
+                        local okL, l = pcall(function() return e.h:K2_GetActorLocation() end)
+                        if okL and near(l) then by, what = e.pw, e.h break end
+                    end
+                end
+                if by then
+                    jet.ramAt = clk() + 0.6
+                    jet.rams = (jet.rams or 0) + 1
+                    local need = jet.bomber and (CFG.BOMBER_RAMS or 2) or 1
+                    flog("Area 42 %s %d hit by %s (%d of %d)", jet.bomber and "bomber" or "jet", jet.k, OK.shortName(what) or "?", jet.rams, need)
+                    if state.bigBoom then pcall(state.bigBoom, jet.at, jet.rams >= need and 1.5 or 0.7) end
+                    if jet.rams >= need then pcall(state.gameDamage, jet.a, 100000, by) end
+                    pcall(function() what:GetRootComponent():SetPhysicsLinearVelocity({ X = 0, Y = 0, Z = -500 }, true, FName("None")) end)
+                end
+            end
+        end
+    end)
 end)()
 
 ------------------------------------------------------------------------------------------
