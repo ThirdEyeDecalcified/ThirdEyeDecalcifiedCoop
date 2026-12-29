@@ -5123,7 +5123,7 @@ end
                     local y, p = math.rad(jet.yaw), math.rad(jet.pitch)
                     local nose = { X = jet.at.X + math.cos(y) * 700, Y = jet.at.Y + math.sin(y) * 700, Z = jet.at.Z + math.sin(p) * 700 - 80 }
                     local spread = CFG.JET_SPREAD or 350
-                    pcall(state.fireProjectile, cls, nose, { X = tl.X + (math.random() - 0.5) * spread, Y = tl.Y + (math.random() - 0.5) * spread, Z = tl.Z + (math.random() - 0.5) * 120 }, jet.a, CFG.JET_BULLET_SPEED or 40000, 0)
+                    pcall(state.fireProjectile, cls, nose, { X = tl.X + (math.random() - 0.5) * spread, Y = tl.Y + (math.random() - 0.5) * spread, Z = tl.Z + (math.random() - 0.5) * 120 }, nil, CFG.JET_BULLET_SPEED or 40000, 0, { ignore = jet.a })
                     -- (the guns heard: a burst sound now and then while it fires, not one per bullet)
                     if now >= (jet.gunSndAt or 0) then jet.gunSndAt = now + 0.35; esnd(GUNSND, nose, 0.9) end
                 end
@@ -5181,7 +5181,7 @@ end
                             -- (fired close - about 50 feet - from the nose, homing on him the way the
                             -- rocket soldiers' missiles do, so the game's own warning shows; the mod's
                             -- marker rides on it too)
-                            local okM, pr = pcall(state.fireProjectile, cls, { X = jet.at.X + math.cos(y) * 700, Y = jet.at.Y + math.sin(y) * 700, Z = jet.at.Z - 150 }, { X = tl.X, Y = tl.Y, Z = tl.Z + 60 }, jet.a, CFG.JET_MISSILE_SPEED or 5000, 0, { homingTarget = jet.target.pawn })
+                            local okM, pr = pcall(state.fireProjectile, cls, { X = jet.at.X + math.cos(y) * 700, Y = jet.at.Y + math.sin(y) * 700, Z = jet.at.Z - 150 }, { X = tl.X, Y = tl.Y, Z = tl.Z + 60 }, nil, CFG.JET_MISSILE_SPEED or 5000, 0, { homingTarget = jet.target.pawn, ignore = jet.a })
                             if okM and pr then
                                 pcall(function() pr:K2_GetRootComponent():IgnoreActorWhenMoving(jet.a, true) end)
                                 if state.missileWarn then pcall(state.missileWarn, pr) end
@@ -5194,7 +5194,7 @@ end
                     end
                     if jet.bomber and hd < (CFG.BOMBER_DROP_REACH or 4500) and now >= (jet.bombAt or 0) then
                         jet.bombAt = now + (CFG.BOMBER_DROP_EVERY or 0.3)
-                        pcall(dropBomb, jet, jet.a)
+                        pcall(dropBomb, jet, nil)
                     end
                     -- (badly hurt and close: now and then it dives straight into him)
                     if not jet.bomber and not jet.kamiChecked and hd < 40000 then

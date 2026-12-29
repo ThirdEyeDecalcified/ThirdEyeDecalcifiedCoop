@@ -336,6 +336,9 @@ OK.addTickJob("majesticFly", 0.02, function()
             d.landed = now
             if state.bigBoom then pcall(state.bigBoom, nxt, 2.5) end
             mlog("crashed")
+            -- (build 352: a solid wreck - a hidden box of its size, gone with its parts)
+            local blk = state.wreckBlock and state.wreckBlock({ X = nxt.X, Y = nxt.Y, Z = nxt.Z - 70 }, S.yaw, 800, 800, 260)
+            if blk then S.parts[#S.parts + 1] = blk end
         end
         S.at = nxt
         pcall(function() S.root:K2_SetActorLocationAndRotation(nxt, { Pitch = 12, Yaw = S.yaw, Roll = 18 }, false, {}, true) end)
@@ -382,6 +385,9 @@ OK.addTickJob("majesticFly", 0.02, function()
         end
         if S.gz then want.Z = S.gz + H end
     end
+    -- (build 352, Keaton: enemies should know how to fight a player in a saucer: against a
+    -- flying saucer it leaves the ground and comes up to fight it at its height, 6 m under)
+    if (OK.nameOf(S.tgt.pawn) or ""):find("UFO", 1, true) then want.Z = math.max(want.Z, T.Z - (CFG.MAJESTIC_VS_SAUCER_UNDER or 600)) end
     local mx, my, mz = want.X - c.X, want.Y - c.Y, want.Z - c.Z
     local md = math.sqrt(mx * mx + my * my + mz * mz)
     local top = (CFG.MAJESTIC_SPEED or 1300) * dt
@@ -449,3 +455,10 @@ OK.addTickJob("majesticThreats", 0.1, function()
         end
     end
 end)
+
+-- (build 352) its health for the modded enemies' health bar (overkill_enemybars.lua)
+state.ourEnemies = state.ourEnemies or {}
+state.ourEnemies.majestic = function()
+    if not (S and S.hp and S.hp > 0 and S.at and not S.down) then return nil end
+    return { { n = "Majestic saucer", f = S.hp / (CFG.MAJESTIC_HP or 250), l = S.at } }
+end

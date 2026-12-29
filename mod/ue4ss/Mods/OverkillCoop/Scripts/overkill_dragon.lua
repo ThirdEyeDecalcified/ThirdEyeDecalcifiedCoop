@@ -720,3 +720,10 @@ state.trainerExtras[#state.trainerExtras + 1] = { key = "x_dragon", page = 15,
             end
         end)
     end }
+
+-- (build 352) its health for the modded enemies' health bar (overkill_enemybars.lua)
+state.ourEnemies = state.ourEnemies or {}
+state.ourEnemies.dragon = function()
+    if not (DR and DR.hp and DR.hp > 0 and DR.hpMax and DR.c and not DR.dying) then return nil end
+    return { { n = "Seven-headed dragon", f = DR.hp / DR.hpMax, l = DR.top or DR.c } }
+end

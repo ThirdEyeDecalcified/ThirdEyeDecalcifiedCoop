@@ -238,7 +238,31 @@ state.modelPart = function(d, what, mat)
 end
 
 -- the helicopter's rotors (each on its own stand, riding on the body) and its flight
+-- (build 352, Keaton: "wrecks should be solid objects". Our models' shapes have no body the
+-- game's physics meets; a wreck gets a hidden box of its size that blocks people, cars and
+-- shots. state.wreckBlock(at, yaw, length, width, height) -> the box (take it away with the wreck))
+function state.wreckBlock(at, yaw, lx, wy, hz)
+    if CFG.SOLID_WRECKS == false or not at then return nil end
+    local a = nil
+    pcall(function()
+        local CUBE = "/Engine/BasicShapes/Cube.Cube"
+        local cube = StaticFindObject(CUBE)
+        if not valid(cube) then pcall(function() LoadAsset(CUBE) end); cube = StaticFindObject(CUBE) end
+        if not valid(cube) then return end
+        a = OK.getWorld():SpawnActor(StaticFindObject("/Script/Engine.StaticMeshActor"), { X = at.X, Y = at.Y, Z = at.Z + hz / 2 }, { Pitch = 0, Yaw = yaw or 0, Roll = 0 })
+        local sm = a.StaticMeshComponent
+        sm:SetMobility(2)
+        sm:SetStaticMesh(cube)
+        a:SetActorScale3D({ X = lx / 100, Y = wy / 100, Z = hz / 100 })
+        sm:SetCollisionProfileName(FName("BlockAll"), true)
+        sm:SetCollisionEnabled(3)
+        sm:SetHiddenInGame(true, false)
+        sm:SetCastShadow(false)
+    end)
+    return valid(a) and a or nil
+end
 local rig = { fly = false }
+local function unblock() if rig and valid(rig.block) then pcall(function() rig.block:K2_DestroyActor() end) end end
 -- several paints on one stand (the dragon's parts): list = { { name, d, mat }, ... }, each its
 -- own section with its own material; with collide, the "red" section (the main surface) is solid
 state.modelParts = function(list, what, collide)
@@ -268,12 +292,13 @@ local function clear()
     turn = turn + 1
     if rig.drop then for _, c in pairs(rig.drop.cables or {}) do if valid(c) then pcall(function() c:K2_DestroyActor() end) end end end
     for _, a in ipairs({ rig.rotor, rig.tail }) do state.modelRelease(a) end
+    unblock()
     rig = { fly = false }
     state.shotWatch.heli = nil
     if made and valid(made) then log("model: taking it away"); state.modelRelease(made) end
     made, shape = nil, nil
 end
-OK.onWorldChange(function() made, shape = nil, nil; rig = { fly = false }; state.shotWatch.heli = nil; turn = turn + 1 end)
+OK.onWorldChange(function() made, shape = nil, nil; unblock(); rig = { fly = false }; state.shotWatch.heli = nil; turn = turn + 1 end)
 -- (build 337: gone when every player is down; the next one a minute after they're up)
 if state.onPlayersDown then state.onPlayersDown("helicopter", function()
     if made or rig.rotor then clear() end
@@ -621,7 +646,9 @@ local function enemyStep(cur, dt, now)
             rig.misN = (rig.misN or 0) + 1
             -- (build 343: every third, a salvo of three of Robo-Prez's SAMs instead)
             local salvo = 0
-            if d > 800 and rig.misN % 3 == 0 and state.bossShot then
+            -- (build 352: against a player in a saucer - a fast, high target - every other one)
+            local vsUFO = (OK.nameOf(rig.tgt.pawn) or ""):find("UFO", 1, true) ~= nil
+            if d > 800 and rig.misN % (vsUFO and 2 or 3) == 0 and state.bossShot then
                 local y = math.rad(rig.yaw or 0)
                 for s = -1, 1 do
                     local from = { X = nose.X - math.sin(y) * s * 150, Y = nose.Y + math.cos(y) * s * 150, Z = nose.Z - 120 }
@@ -772,6 +799,7 @@ OK.addTickJob("heliFly", 0.02, function()
                 state.modelRelease(made)
                 for _, a in ipairs({ rig.rotor, rig.tail }) do state.modelRelease(a) end
                 made, shape = nil, nil
+                unblock()
                 rig = { fly = false }
             end
             return
@@ -802,6 +830,7 @@ OK.addTickJob("heliFly", 0.02, function()
             -- (the people and things where it comes down get the blast, as a smashed building does)
             if state.smashAround then pcall(state.smashAround, valid(d.by) and d.by or OK.getPawn(OK.player1Controller()), nxt, 1.0) end
             log("model: helicopter crashed")
+            rig.block = state.wreckBlock(nxt, rig.yaw, CFG.HELI_WRECK_LENGTH or 1000, 320, 300)
         end
         pcall(function() made:K2_SetActorLocationAndRotation(nxt, { Pitch = -10, Yaw = rig.yaw or 0, Roll = d.landed and 18 or 25 }, false, {}, true) end)
         return
@@ -1044,3 +1073,11 @@ OK.addTickJob("heliEnemy", 2.0, function()
         if not ok then log("model: stopped: %s", tostring(err)); clear() end
     end)
 end)
+
+-- (build 352) its health for the modded enemies' health bar (overkill_enemybars.lua)
+state.ourEnemies = state.ourEnemies or {}
+state.ourEnemies.heli = function()
+    if not (made and valid(made) and rig.enemy and rig.hp and rig.hpMax and rig.hp > 0 and not rig.down) then return nil end
+    local ok, l = pcall(function() return made:K2_GetActorLocation() end)
+    if ok and l then return { { n = "Army helicopter", f = rig.hp / rig.hpMax, l = l } } end
+end
