@@ -25,7 +25,8 @@ local function model()
     return M
 end
 -- parts in drawing order; where each sits (a spot from the model file, or the middle)
-local PARTS = { "body", "rim_front", "rim_left", "rim_right", "dome", "pilot", "ring", "gun", "dish", "fan" }
+-- (build 344: "pilot" is the model's stand-in; drawn only if the real driver can't be had)
+local PARTS = { "body", "rim_front", "rim_left", "rim_right", "dome", "ring", "gun", "dish", "fan" }
 local SPOT = { gun = "gun", dish = "dish", fan = "fan" }
 local SKIP = { glass = true }
 
@@ -38,6 +39,18 @@ local FX = {
     hit = "/Game/VFX/PFX/Destructions/Vehicle/PFX_Grenade_Explosion.PFX_Grenade_Explosion",
     smoke = "/Game/VFX/PFX/Destructions/Vehicle/PFX_afterburn_car_01.PFX_afterburn_car_01",
 }
+-- (build 344) THE DRIVER: one of the game's own Majestic agents in the seat, playing the
+-- game's car-driver pose. Keaton: "can it have a real majestic soldier in it that is in driving
+-- behavior?" His AI is stopped and his collision off; he rides on the saucer and is thrown out
+-- limp when it's shot down. If he can't be made, or the pose doesn't fit him, the model's
+-- stand-in pilot is drawn instead. CFG.MAJESTIC_DRIVER = false: the stand-in always.
+local DRIVERS = {
+    "/Game/Blueprints/Character/Humanoids/Enemies/BP_Character_Enemy_Majestic_Tommy.BP_Character_Enemy_Majestic_Tommy_C",
+    "/Game/Blueprints/Character/Humanoids/Enemies/BP_Character_Enemy_Majestic_AlienTechRifle.BP_Character_Enemy_Majestic_AlienTechRifle_C",
+    "/Game/Blueprints/Character/Humanoids/Enemies/BP_Character_Enemy_Majestic_AlienTechPistol.BP_Character_Enemy_Majestic_AlienTechPistol_C",
+}
+local DRIVE_ANIM = "/Game/Animation/Characters/_human_animations/male/drive/M_car_driver_drive.M_car_driver_drive"
+if state.bankAdd then pcall(state.bankAdd, DRIVE_ANIM); for _, p in ipairs(DRIVERS) do pcall(state.bankAdd, p) end end
 if state.bankAdd then for _, p in pairs(SND) do pcall(state.bankAdd, p) end; for _, p in pairs(FX) do pcall(state.bankAdd, p) end end
 local function fx(key, at, scale, attach)
     local tpl = StaticFindObject(FX[key])
@@ -67,6 +80,103 @@ local function groundUnder(x, y, z, ign)
         if hp and type(hp.Z) == "number" then gz = hp.Z end
     end)
     return gz
+end
+
+local function loaded(p)
+    local a = StaticFindObject(p)
+    if not valid(a) then pcall(function() LoadAsset(p) end); a = StaticFindObject(p) end
+    return valid(a) and a or nil
+end
+local function standIn(why)
+    if not S or S.pilotDrawn then return end
+    S.pilotDrawn = true
+    if valid(S.driver) then pcall(function() S.driver:K2_DestroyActor() end) end
+    S.driver = nil
+    S.todo[#S.todo + 1] = "pilot"
+    mlog("driver: the model's stand-in pilot instead (%s)", why)
+end
+-- the seat in the world: the root's place and turn applied to the model's seat spot
+local function seatWorld()
+    local sp = S.M.spots and S.M.spots.seat or { X = -22, Y = 0, Z = 158 }
+    local y = math.rad(S.yaw)
+    return { X = S.at.X + math.cos(y) * sp.X - math.sin(y) * sp.Y, Y = S.at.Y + math.sin(y) * sp.X + math.cos(y) * sp.Y, Z = S.at.Z + sp.Z }
+end
+local function makeDriver()
+    if CFG.MAJESTIC_DRIVER == false then return standIn("switched off") end
+    local anim = loaded(DRIVE_ANIM)
+    if not anim then return standIn("the driving pose isn't loaded (loads at the next main menu visit)") end
+    local c, which = nil, nil
+    for _, p in ipairs(DRIVERS) do c = loaded(p); if c then which = p:match("([^%.]+)_C$"); break end end
+    if not c then return standIn("no Majestic agent is loaded (they load once they've been met)") end
+    local seat = seatWorld()
+    local xf = { Rotation = { X = 0, Y = 0, Z = 0, W = 1 }, Translation = seat, Scale3D = { X = 1, Y = 1, Z = 1 } }
+    local a = nil
+    pcall(function()
+        local gs = OK.getStatics()
+        local d = gs:BeginDeferredActorSpawnFromClass(OK.getWorld(), c, xf, 1, nil)
+        a = gs:FinishSpawningActor(d, xf)
+    end)
+    if not valid(a) then return standIn("the agent couldn't be made") end
+    S.driver = a
+    S.parts[#S.parts + 1] = a
+    -- no AI, no collision, no walking: a passenger
+    pcall(function() a:GetController().BrainComponent:StopLogic("Majestic driver") end)
+    pcall(function() a:GetController():UnPossess() end)
+    pcall(function() a.CharacterMovement:DisableMovement() end)
+    pcall(function() a:SetActorEnableCollision(false) end)
+    pcall(function() a.CapsuleComponent:SetCollisionEnabled(0) end)
+    pcall(function() a.Mesh:SetCollisionEnabled(0) end)
+    pcall(function() a:K2_AttachToActor(S.root, FName("None"), 2, 2, 1, false) end)
+    local sp = S.M.spots and S.M.spots.seat or { X = -22, Y = 0, Z = 158 }
+    S.seatRel = { X = sp.X, Y = sp.Y, Z = sp.Z + (CFG.MAJESTIC_SEAT_UP or 0) }
+    pcall(function() a:K2_SetActorRelativeLocation(S.seatRel, false, {}, true) end)
+    pcall(function() a:K2_SetActorRelativeRotation({ Pitch = 0, Yaw = 0, Roll = 0 }, false, {}, true) end)
+    -- the pose: the game's own car-driver loop, if it's made for his skeleton
+    local fits = false
+    pcall(function()
+        local s1, s2 = a.Mesh.SkeletalMesh.Skeleton, anim:GetSkeleton()
+        fits = valid(s1) and valid(s2) and OK.keyOf(s1) == OK.keyOf(s2)
+    end)
+    pcall(function() a.Mesh.VisibilityBasedAnimTickOption = 0 end)
+    local okP = pcall(function() a.Mesh:PlayAnimation(anim, true) end)
+    mlog("driver: %s in the seat, car-driver pose %s (skeleton %s)", which or "?", okP and "playing" or "couldn't play", fits and "the same" or "not the same - may look wrong")
+    if not okP then return standIn("the pose wouldn't play") end
+    S.fitAt = os.clock() + 0.6
+end
+-- (0.6 s on: the hips moved onto the seat - where the pose puts them is the pose's own)
+local function fitDriver()
+    if not (S and valid(S.driver) and S.fitAt and os.clock() >= S.fitAt) then return end
+    S.fitAt = nil
+    local a = S.driver
+    local hip = nil
+    for _, b in ipairs({ "pelvis", "Pelvis", "hips", "Hips", "Bip01_Pelvis" }) do
+        local ok, l = pcall(function() return a.Mesh:GetSocketLocation(FName(b)) end)
+        if ok and l and type(l.X) == "number" and (l.X ~= 0 or l.Y ~= 0 or l.Z ~= 0) then hip = l; break end
+    end
+    if not hip then mlog("driver: no hip bone found; left at the seat as he is"); return end
+    local want = seatWorld()
+    local y = math.rad(S.yaw)
+    local dx, dy, dz = want.X - hip.X, want.Y - hip.Y, want.Z - hip.Z
+    -- (world to the saucer's own axes)
+    local rx, ry = math.cos(y) * dx + math.sin(y) * dy, -math.sin(y) * dx + math.cos(y) * dy
+    S.seatRel = { X = S.seatRel.X + rx, Y = S.seatRel.Y + ry, Z = S.seatRel.Z + dz }
+    pcall(function() a:K2_SetActorRelativeLocation(S.seatRel, false, {}, true) end)
+    mlog("driver: hips moved %.0f / %.0f / %.0f cm onto the seat", rx, ry, dz)
+end
+-- shot down: thrown out, limp
+local function throwDriver()
+    local a = S and S.driver
+    if not valid(a) then return end
+    pcall(function() a:K2_DetachFromActor(1, 1, 1) end)
+    local okR = pcall(function()
+        local m = a.Mesh
+        m:SetCollisionProfileName(FName("Ragdoll"), true)
+        m:SetCollisionEnabled(3)
+        m:SetAllBodiesSimulatePhysics(true)
+        local y = math.rad(S.yaw + 90 + math.random(-40, 40))
+        m:AddImpulse({ X = math.cos(y) * 600, Y = math.sin(y) * 600, Z = 900 }, FName("None"), true)
+    end)
+    mlog("driver: thrown out (%s)", okR and "limp" or "couldn't go limp")
 end
 
 local function clear(why)
@@ -104,6 +214,7 @@ local function damage(dmg, what, at)
     end
     if S.hp <= 0 then
         S.down = { at = clk(), vz = 0, spin = 40 }
+        pcall(throwDriver)
         local c = S.at
         snd("die", c, 1.0, 1.0)
         if state.bigBoom then pcall(state.bigBoom, { X = c.X, Y = c.Y, Z = c.Z + 100 }, 1.5) end
@@ -129,6 +240,8 @@ local function drawPart(name)
         S.root = a
         pcall(function() a:K2_SetActorLocationAndRotation(S.at, { Pitch = 0, Yaw = S.yaw, Roll = 0 }, false, {}, true) end)
         if state.enemyLoop then S.hum = state.enemyLoop(SND.hum, a, CFG.MAJESTIC_HUM_VOLUME or 0.7, 1.6) end
+        local okD, eD = pcall(makeDriver)
+        if not okD then standIn(tostring(eD)) end
         return
     end
     local rel = { X = 0, Y = 0, Z = 0 }
@@ -173,6 +286,7 @@ end
 
 -- drawing: a part every 0.15 s
 OK.addTickJob("majesticDraw", 0.15, function()
+    if S and S.fitAt then pcall(fitDriver) end
     if not (S and #S.todo > 0) then return end
     local n = table.remove(S.todo, 1)
     local ok, err = pcall(drawPart, n)
