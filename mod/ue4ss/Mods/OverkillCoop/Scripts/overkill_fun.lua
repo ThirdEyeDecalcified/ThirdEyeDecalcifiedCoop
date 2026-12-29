@@ -3257,8 +3257,32 @@ end)()
         end
         return nil
     end
+    -- (build 347, Keaton: "the tommy gun marines held guns wrong". A person's arms only know the
+    -- guns their own kind carries in the game: a soldier given a Majestic Tommy gun held it
+    -- hanging at his side. Each known kind now gets a gun its arms fit - the one picked if it
+    -- fits, else its own kind's. CFG.GUN_ANY_PERSON = true: any gun to anyone, as before)
+    local FITS = {
+        { "Majestic", { "Tommy gun", "Revolver", "Alien-tech rifle", "Alien-tech pistol" } },
+        { "Soldier", { "Rifle" } },
+        { "Cop", { "Cop shotgun", "Pistol" } },
+        { "Farmer", { "Shotgun (farmer)", "Pistol" } },
+    }
+    local fitSaid = {}
+    local function fitGun(n, label)
+        if CFG.GUN_ANY_PERSON == true or not GUNS[label] then return label end
+        local cn = OK.nameOf(n:GetClass()) or ""
+        for _, f in ipairs(FITS) do
+            if cn:find(f[1], 1, true) then
+                for _, g in ipairs(f[2]) do if g == label then return label end end
+                if not fitSaid[f[1] .. label] then fitSaid[f[1] .. label] = true; flog("Guns for people: a %s's arms don't fit a %s: given a %s instead", f[1], label, f[2][1]) end
+                return f[2][1]
+            end
+        end
+        return label
+    end
     state.giveNpcGun = function(n, label)
         if not valid(n) or not label or label == "Off" or label == "None (as made)" then return false end
+        label = fitGun(n, label)
         local who = OK.shortName(n:GetClass()) or "?"
         local before = state.npcGunReport(n)
         local eq = subObj(n, "m_pEquipmentManagerComponent")

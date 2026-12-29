@@ -372,7 +372,9 @@ local HCOL = { body = { 0.30, 0.33, 0.20 }, glass = { 0.30, 0.42, 0.48 }, dark =
 -- way that works, as the mind chain's shapes do, is a part's own: so one hidden cube, the
 -- "paint pot", makes each colour on itself and it's put on the model's parts from there)
 local pot, potLogged = nil, false
-function state.paintMat(c)
+-- glow (optional, 0..1): a lit paint (the dragon's eyes) - the colour is pushed past full, which
+-- this plain material shows as brighter; there's no light of its own in it
+function state.paintMat(c, glow)
     if type(c) ~= "table" then return nil end
     local mid = nil
     local okAll, errAll = pcall(function()
@@ -408,7 +410,8 @@ function state.paintMat(c)
             log("model: paint pot: base %s, cube %s; %s", valid(base) and (OK.shortName(base) or "?") or "missing",
                 valid(smc.StaticMesh) and "on" or "missing", table.concat(said, " | "))
         end
-        if valid(mid) then mid:SetVectorParameterValue(FName("Color"), { R = (c[1] or 0) ^ 2.2, G = (c[2] or 0) ^ 2.2, B = (c[3] or 0) ^ 2.2, A = 1 }) end
+        local k = 1 + (tonumber(glow) or 0) * (CFG.PAINT_GLOW or 4)
+        if valid(mid) then mid:SetVectorParameterValue(FName("Color"), { R = (c[1] or 0) ^ 2.2 * k, G = (c[2] or 0) ^ 2.2 * k, B = (c[3] or 0) ^ 2.2 * k, A = 1 }) end
     end)
     if not potLogged then potLogged = true; log("model: paint %s%s", valid(mid) and "made (the paint pot works)" or "couldn't be made: parts stay plain", okAll and "" or (" (" .. tostring(errAll) .. ")")) end
     return valid(mid) and mid or nil

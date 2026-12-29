@@ -298,7 +298,7 @@ local function paints(M)
     -- (build 334: from the paint pot - the material library's copy gave "0 paints")
     local out = {}
     for name, c in pairs(M.colours or {}) do
-        local mid = state.paintMat and state.paintMat(c)
+        local mid = state.paintMat and state.paintMat(c, M.glow and M.glow[name])
         if mid then out[name] = mid end
     end
     return out
@@ -316,12 +316,11 @@ local function drawPiece(name, collide)
     return a, why
 end
 local function gone(a) if valid(a) then (state.modelRelease or function(x) if valid(x) then pcall(function() x:K2_DestroyActor() end) end end)(a) end end
-OK.addTickJob("dragonDraw", 0.1, function()
-    if not (DR and DR.todo and #DR.todo > 0) or DR.dying then return end
-    local t = table.remove(DR.todo, 1)
-    local a, why
+-- (build 347, Keaton: "the dragon should appear whole, not slowly in pieces". Each part is
+-- still drawn one every 0.1 s, but hidden; the red stand-ins stay until the last part is
+-- ready, then every part is put in place in one go)
+local function putIn(t, a)
     if t[1] == "coil" then
-        a, why = drawPiece("coil", true)
         if a then
             for _, c in ipairs(DR.coil) do gone(c.a) end
             pcall(function() a:K2_SetActorLocationAndRotation(DR.c, { Pitch = 0, Yaw = math.deg(DR.yaw0), Roll = 0 }, false, {}, true) end)
@@ -331,20 +330,44 @@ OK.addTickJob("dragonDraw", 0.1, function()
     elseif t[1] == "neck" then
         local nk = DR.necks[t[2]]
         if t[3] <= 5 then
-            a, why = drawPiece("neck" .. t[3], false)
             if a then nk.mseg = nk.mseg or {}; nk.mseg[t[3]] = a; gone(nk.seg[t[3]]); nk.seg[t[3]] = nil end
         elseif t[3] == 6 then
-            a, why = drawPiece(DR.model.rest.necks[t[2]].two_horns and "head_two_horns" or "head_one_horn", true)
             if a then nk.mhead = a; gone(nk.head); nk.head = nil end
         else
-            a, why = drawPiece("jaw", false)
             if a then nk.mjaw = a; gone(nk.jaw); nk.jaw = nil end
         end
     else
-        a, why = drawPiece("tail" .. t[2], false)
         if a then DR.mtail = DR.mtail or {}; DR.mtail[t[2]] = a; gone(DR.tail[t[2]]); DR.tail[t[2]] = nil end
     end
+end
+local function pieceName(t)
+    if t[1] == "coil" then return "coil", true end
+    if t[1] == "tail" then return "tail" .. t[2], false end
+    if t[3] <= 5 then return "neck" .. t[3], false end
+    if t[3] == 6 then return DR.model.rest.necks[t[2]].two_horns and "head_two_horns" or "head_one_horn", true end
+    return "jaw", false
+end
+OK.addTickJob("dragonDraw", 0.1, function()
+    if not (DR and DR.todo and #DR.todo > 0) or DR.dying then return end
+    local t = table.remove(DR.todo, 1)
+    local nm, collide = pieceName(t)
+    local a, why = drawPiece(nm, collide)
+    if a then
+        pcall(function() a:SetActorHiddenInGame(true) end)
+        DR.ready = DR.ready or {}
+        DR.ready[#DR.ready + 1] = { t, a }
+    end
+    if a and #DR.todo == 0 then
+        for _, r in ipairs(DR.ready) do
+            pcall(putIn, r[1], r[2])
+            pcall(function() r[2]:SetActorHiddenInGame(false) end)
+        end
+        DR.ready = nil
+    end
     if not a then
+        -- (the parts made so far go too: all the model or all stand-ins)
+        for _, r in ipairs(DR.ready or {}) do gone(r[2]) end
+        DR.ready = nil
         dlog("the model's %s %s couldn't be drawn (%s): the red stand-ins stay", t[1], tostring(t[2] or ""), tostring(why))
         DR.todo = nil
     elseif #DR.todo == 0 then
@@ -485,7 +508,7 @@ local function build(v)
         if not hitIt then
             for _, nk in ipairs(DR.necks) do
                 local h = nk.at
-                if h and math.abs(e.at.X - h.X) + math.abs(e.at.Y - h.Y) + math.abs(e.at.Z - h.Z) < 300 then hitIt = true break end
+                if h and math.abs(e.at.X - h.X) + math.abs(e.at.Y - h.Y) + math.abs(e.at.Z - h.Z) < (CFG.DRAGON_HEAD_HIT or 400) then hitIt = true break end
             end
         end
         if not hitIt then return end
