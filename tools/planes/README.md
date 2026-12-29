@@ -1,0 +1,11 @@
+# Wheel-less jet and bomber: notes for the mod
+- model_jet.lua (6,500 triangles) and model_bomber.lua (11,800 with four propellers). Same lists as model_dragon.lua: parts[name][paint] = { pos, nor, tri }, drawn with state.modelParts and painted from "colours".
+- Up to 10 paints a part. Centimetres, X to the nose, Y right, Z up. The nose already leads, so leave out the quarter turns (JET_NOSE_YAW, BOMBER_NOSE_YAW) that the game's models need.
+- body, wing_left, wing_right and tail share one origin: the middle of the fuselage over the wing. Put all four on the plane with no offset. Each is closed at its cut, so breakApart can throw them.
+- Bomber: draw "propeller" four times, attach at hubs[1..4], and turn with Roll going up. hubs[1..2] belong to wing_left and hubs[3..4] to wing_right, so attach them to that wing and they fall with it.
+- Size: real-life proportions, bomber 43 x 31 m, jet 12.5 x 11 m. NOT measured against the game's models. "size.Y" is the wingspan: scale by the game model's span / size.Y. On the game's bomber and jet the span is the longest or nearly the longest side; both models sit a quarter turn round.
+- Don't read the game's plane models at the main menu to measure them (that crashed build 327); read them in flight.
+- The origin is not where the game's models have theirs, so check hit distances, missile and smoke spots.
+- Three bombers are about 35,000 triangles. Draw one part per tick, as the dragon does.
+- Checked: loads in Lua, indices valid, winding matches model_helicopter.lua, drawn in a browser. Not tried in the game.
+- Regenerate: node make.cjs <model_helicopter.lua> <outdir>
