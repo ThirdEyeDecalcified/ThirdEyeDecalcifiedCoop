@@ -139,5 +139,82 @@ state.trainerExtras[#state.trainerExtras + 1] = { key = "x_vehpainttint", page =
     options = { "Tinted with our colours", "The game's own colours" },
     get = function() return tint end,
     set = function(v) tint = v; local k = tonumber(mode:match("Game material (%d+)")); if k then OK.runGame("vehiclePaint", function() use(k) end) end end }
-OK.onWorldChange(function() found = {} end)
+
+-- (build 365) THE FITTED PICTURE: the design thread's Duster, one 2048 picture laid over the
+-- whole model by its own layout (model_duster_tex.lua), on one of the game's lit materials that
+-- takes a colour picture. The pictures sit in the mod folder's Textures (the PC only, not the
+-- repository): <name>_color.png, and for "with bumps and shine" <name>_normal.png and
+-- <name>_shine.png (red = shade, green = roughness, blue = metal).
+local pics, picMat = {}, {}
+local function lc(n) return (n or ""):lower() end
+local function pick(e)
+    local col, nrm, orm
+    for _, n in ipairs(e.tex) do
+        local l = lc(n)
+        if not col and (l:find("basecolor", 1, true) or l:find("albedo", 1, true) or l:find("diffuse", 1, true) or l == "color" or l:find("basecolour", 1, true)) then col = n end
+        if not nrm and l:find("normal", 1, true) then nrm = n end
+        if not orm and (l:find("orm", 1, true) or l:find("mra", 1, true) or l:find("rough", 1, true) or l:find("mask", 1, true)) then orm = n end
+    end
+    return col, nrm, orm
+end
+local function picture(file)
+    if valid(pics[file]) then return pics[file] end
+    local t = nil
+    pcall(function() t = StaticFindObject("/Script/Engine.Default__KismetRenderingLibrary"):ImportFileAsTexture2D(OK.getWorld(), DIR .. "Textures/" .. file) end)
+    if valid(t) then pics[file] = t else log("Vehicle paint: the picture Textures/%s couldn't be read", file) end
+    return valid(t) and t or nil
+end
+function state.pictureMat(name, how)
+    if valid(picMat[name]) then return picMat[name] end
+    if #found == 0 then list() end
+    local best, col, nrm, orm = nil, nil, nil, nil
+    for _, e in ipairs(found) do
+        local c, n, o = pick(e)
+        if c then best, col, nrm, orm = e, c, n, o; break end
+    end
+    if not best then
+        -- (none of the vehicles' own: any loaded game material that takes a colour picture and
+        -- isn't for people, hair, glass or effects)
+        pcall(function()
+            local n = 0
+            for _, m in ipairs(FindAllOf("MaterialInstanceConstant") or {}) do
+                n = n + 1
+                if n > 4000 or best then break end
+                local nm = lc(OK.nameOf(m))
+                if nm:find("/game/", 1, true) and not (nm:find("character", 1, true) or nm:find("hair", 1, true) or nm:find("glass", 1, true) or nm:find("vfx", 1, true) or nm:find("ui", 1, true) or nm:find("decal", 1, true)) then
+                    local e = read(m)
+                    local c, nn, o = pick(e)
+                    if c then best, col, nrm, orm = e, c, nn, o end
+                end
+            end
+        end)
+    end
+    if not best then log("Vehicle paint: no loaded game material takes a colour picture (%d vehicle ones looked at)", #found); return nil end
+    local mid = state.materialCopy and state.materialCopy(best.mat)
+    if not valid(mid) then log("Vehicle paint: a copy of %s couldn't be made", OK.shortName(best.mat) or "?"); return nil end
+    local said = {}
+    local t = picture(name .. "_color.png")
+    if t then pcall(function() mid:SetTextureParameterValue(FName(col), t) end); said[#said + 1] = "colour through " .. col end
+    if how == "Colour + bumps + shine" then
+        local tn = nrm and picture(name .. "_normal.png")
+        if tn then pcall(function() tn.SRGB = false end); pcall(function() mid:SetTextureParameterValue(FName(nrm), tn) end); said[#said + 1] = "bumps through " .. nrm end
+        local ts = orm and picture(name .. "_shine.png")
+        if ts then pcall(function() ts.SRGB = false end); pcall(function() mid:SetTextureParameterValue(FName(orm), ts) end); said[#said + 1] = "shine through " .. orm end
+    end
+    -- (any colour setting on it back to white, so the picture shows as painted)
+    for _, n in ipairs(best.vec) do
+        local l = lc(n)
+        if l:find("color", 1, true) or l:find("tint", 1, true) then pcall(function() mid:SetVectorParameterValue(FName(n), { R = 1, G = 1, B = 1, A = 1 }) end) end
+    end
+    log("Vehicle paint: %s picture on %s (%s)", name, OK.shortName(best.mat) or best.name, #said > 0 and table.concat(said, ", ") or "no picture set")
+    picMat[name] = mid
+    return mid
+end
+state.dusterFitted = "Off"
+state.trainerExtras[#state.trainerExtras + 1] = { key = "x_dusterfitted", page = 15,
+    label = "TEST  Duster: the design's fitted picture (one painted picture over the whole model)",
+    options = { "Off", "Colour picture only", "Colour + bumps + shine" },
+    get = function() return state.dusterFitted end,
+    set = function(v) state.dusterFitted = v; picMat = {}; log("Vehicle paint: fitted Duster %s - send a Duster to see it", v) end }
+OK.onWorldChange(function() found = {}; pics = {}; picMat = {} end)
 log("Vehicle paint test: ready")

@@ -20,8 +20,17 @@ local state, CFG, log, valid = OK.state, OK.CFG, OK.log, OK.valid
 local function dlog(fmt, ...) log("Duster: " .. fmt, ...) end
 local function clk() return state.enemyNow and state.enemyNow() or os.clock() end
 
-local M = nil
+local M, MT = nil, nil
 local function model()
+    -- (build 365: the Test page's fitted picture - the design's textured Duster, one picture
+    -- laid over the whole model)
+    if state.dusterFitted and state.dusterFitted ~= "Off" then
+        if not MT then
+            local ok, m = pcall(dofile, "ue4ss/Mods/OverkillCoop/Scripts/model_duster_tex.lua")
+            if ok and type(m) == "table" and m.parts then MT = m else dlog("the textured model couldn't be read (%s)", tostring(m)) end
+        end
+        if MT then return MT end
+    end
     if M then return M end
     local ok, m = pcall(dofile, "ue4ss/Mods/OverkillCoop/Scripts/model_duster.lua")
     if ok and type(m) == "table" and m.parts then M = m else dlog("the model couldn't be read (%s)", tostring(m)) end
@@ -217,6 +226,16 @@ function state.spawnDuster()
         for name, c in pairs(m.colours or {}) do
             local mid = state.paintMat and state.paintMat(c, name:find("^glow_") and 1 or nil)
             if mid then D.mats[name] = mid end
+        end
+        if m == MT then
+            local pic = state.pictureMat and state.pictureMat("duster", state.dusterFitted)
+            if pic then
+                D.mats.surface, D.mats.glow_glass = pic, pic
+                dlog("fitted picture on")
+            else
+                D.mats.surface = state.paintMat and state.paintMat({ 0.3, 0.35, 0.21 }) or nil
+                dlog("fitted picture: no material to show it on, plain olive instead")
+            end
         end
         D.todo = steps()
         dlog("coming in, 45 m ahead of P1 (%d steps to draw)", #D.todo)

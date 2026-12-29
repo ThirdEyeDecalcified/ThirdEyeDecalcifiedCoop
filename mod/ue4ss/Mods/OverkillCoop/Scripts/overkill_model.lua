@@ -77,21 +77,35 @@ end
 local quiet = false       -- (many small parts drawn at once: their lines left out of the log)
 local solidNext = false   -- (the next section drawn gets collision: the helicopter's body)
 local function draw(c, section, what, d, at, rot, plain)
-    local P, N, U, T = {}, {}, {}, {}
+    local P, N, U, T, G = {}, {}, {}, {}, {}
+    -- (build 365: a model with its own picture layout - d.uv, two numbers a point, and d.tan,
+    -- four a point - is drawn with it, so one fitted picture covers the whole model; others get
+    -- the box-projected metre tiles as before)
+    local uv, tan = d.uv, d.tan
     for i = 1, #d.pos, 3 do
         local x, y, z = rotate(rot, d.pos[i], d.pos[i + 1], d.pos[i + 2])
         local a, b, e = rotate(rot, d.nor[i], d.nor[i + 1], d.nor[i + 2])
         P[#P + 1] = { X = x + at.X, Y = y + at.Y, Z = z + at.Z }
         N[#N + 1] = { X = a, Y = b, Z = e }
-        local ax, by, ez = math.abs(a), math.abs(b), math.abs(e)
-        U[#U + 1] = ax > by and ax > ez and { X = y / 100, Y = z / 100 } or by > ez and { X = x / 100, Y = z / 100 } or { X = x / 100, Y = y / 100 }
+        local v = (i - 1) // 3
+        if uv and uv[v * 2 + 2] then
+            U[#U + 1] = { X = uv[v * 2 + 1], Y = uv[v * 2 + 2] }
+        else
+            local ax, by, ez = math.abs(a), math.abs(b), math.abs(e)
+            U[#U + 1] = ax > by and ax > ez and { X = y / 100, Y = z / 100 } or by > ez and { X = x / 100, Y = z / 100 } or { X = x / 100, Y = y / 100 }
+        end
+        if tan and tan[v * 4 + 4] then
+            local tx, ty, tz = rotate(rot, tan[v * 4 + 1], tan[v * 4 + 2], tan[v * 4 + 3])
+            G[#G + 1] = { TangentX = { X = tx, Y = ty, Z = tz }, bFlipTangentY = tan[v * 4 + 4] < 0 }
+        end
     end
+    if #G ~= #P then G = {} end
     for i = 1, #d.tri, 3 do T[i], T[i + 1], T[i + 2] = d.tri[i], d.tri[i + 1], d.tri[i + 2] end
     if not quiet then log("model: %s: drawing %d points, %d triangles", what, #P, #T // 3) end
     -- (this engine's version has no colour-conversion flag at the end: 11 values, not 12)
     local solid = solidNext
     solidNext = false
-    c:CreateMeshSection_LinearColor(section, P, T, N, U, {}, {}, {}, {}, {}, solid)
+    c:CreateMeshSection_LinearColor(section, P, T, N, U, {}, {}, {}, {}, G, solid)
     if solid then
         pcall(function() c:SetCollisionProfileName(FName("BlockAllDynamic"), true) end)
         pcall(function() c:SetCollisionEnabled(3) end)
@@ -481,6 +495,16 @@ local function heliPaint(part)
 end
 OK.onWorldChange(function() heliMats = {} end)
 state.paintReset = function() heliMats = {} end
+-- (build 365) a copy of one of the game's materials, the base of a picture paint: made in the
+-- paint pot the same way as the colour paints (the only way that works in this game)
+function state.materialCopy(base)
+    if not valid(base) then return nil end
+    local keepB, keepC = state.paintBase, state.paintColourParams
+    state.paintBase, state.paintColourParams = base, {}
+    local ok, mid = pcall(state.paintMat, { 1, 1, 1 })
+    state.paintBase, state.paintColourParams = keepB, keepC
+    return ok and mid or nil
+end
 local HGUN = "/Game/Blueprints/Projectiles/BP_ProjectileBullet_ArmquistMachineGun.BP_ProjectileBullet_ArmquistMachineGun_C"
 local HMIS = "/Game/Blueprints/Projectiles/BP_Projectile_HomingMissile.BP_Projectile_HomingMissile_C"
 local HGUNSND = "/Game/Audio/Cues/Weapon/NPC/s_weap_armquist_machinegun_shoot_cue.s_weap_armquist_machinegun_shoot_cue"
