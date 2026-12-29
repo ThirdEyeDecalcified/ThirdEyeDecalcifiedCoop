@@ -73,6 +73,7 @@ load("overkill_lessons")
 load("overkill_footfix")
 load("overkill_dragon")
 load("overkill_planes")   -- our own jet and bomber, no wheels (build 336)
+load("overkill_water")
 
 -- A part that didn't load is said on screen (red, 12 s) once the game is up, so it can't go unseen
 if #failed > 0 and OverkillCoop and OverkillCoop.addTickJob then

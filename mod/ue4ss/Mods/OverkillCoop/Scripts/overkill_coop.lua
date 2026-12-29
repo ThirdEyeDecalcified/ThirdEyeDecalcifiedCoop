@@ -12590,7 +12590,7 @@ log("Keys: Ctrl+Y add Player 2 | Ctrl+I remove Player 2 | Ctrl+T bring P2 to P1 
         end)
         -- Active page: everything that's switched on, each with a quick way back to normal
         if PAGES[page] == "Active" and not collect then
-            local SKIP = { page = true, spawn = true, despawn = true, tp = true, save = true, spawncount = true, x_p2skin = true }
+            local SKIP = { page = true, spawn = true, despawn = true, tp = true, save = true, spawncount = true, x_p2skin = true, s_modded = true }
             local keys = {}
             for k, v in pairs(state.trNow or {}) do
                 local opts = state.trOpts and state.trOpts[k]
@@ -12772,7 +12772,7 @@ log("Keys: Ctrl+Y add Player 2 | Ctrl+I remove Player 2 | Ctrl+T bring P2 to P1 
     do
         local FILE = "overkill_coop_settings.txt"
         local PER_MAP = { time = true, set = true, fog = true, start = true }
-        local NOT_SAVED = { page = true, spawn = true, despawn = true, tp = true, foreign = true, save = true, p1ufo = true, p2ufo = true,
+        local NOT_SAVED = { page = true, spawn = true, despawn = true, tp = true, foreign = true, save = true, p1ufo = true, p2ufo = true, s_modded = true,
             j_play = true, j_station = true, j_track = true, j_gamesong = true }   -- songs are never remembered
         local settings = {}
         local function load()
@@ -12956,7 +12956,7 @@ log("Keys: Ctrl+Y add Player 2 | Ctrl+I remove Player 2 | Ctrl+T bring P2 to P1 
     -- Player 1's controller: Select + R3 together opens/closes; D-pad + A drives it.
     local held = {}
     -- rows where "default" makes no sense (actions, not settings)
-    local NO_DEFAULT = { page = true, spawn = true, despawn = true, tp = true, spawncount = true, save = true }
+    local NO_DEFAULT = { page = true, spawn = true, despawn = true, tp = true, spawncount = true, save = true, s_modded = true }
     -- a short green flash on the row that was just switched on / changed
     local function flashRow(key)
         local bar = menu and menu.bars and menu.bars[key]

@@ -928,6 +928,16 @@ state.trainerExtras[#state.trainerExtras + 1] = { key = "c_heli", page = 10,
     options = { "Off", "Wanted level 3 and up", "Always (test)" },
     get = function() return heliMode end,
     set = function(v) heliMode = v; heliNextAt = 0; log("model: helicopter gunship %s", v) end }
+-- (build 340: one sent now, from the Spawn page's modded enemies)
+function state.spawnHeliNow()
+    if made and valid(made) then return false end
+    OK.runGame("heliSpawn", function()
+        clear()
+        local ok, err = pcall(make, "Helicopter (enemy)")
+        if not ok then log("model: stopped: %s", tostring(err)); clear() end
+    end)
+    return true
+end
 OK.addTickJob("heliEnemy", 2.0, function()
     if heliMode == "Off" or not state.inLiveMap then return end
     local w = heliMode == "Always (test)" or wantedLv() >= 3

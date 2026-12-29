@@ -4457,6 +4457,19 @@ end
         J.jets = {}
         J.nextSpawn = (state.enemyNow and state.enemyNow() or os.clock()) + (CFG.JET_ALERT_COOLDOWN or 40)
     end) end
+    -- (build 340: one plane on its own, from the Spawn page's modded enemies - it stays to
+    -- fight whatever the wanted level is, until it's shot down or two minutes are up)
+    function state.spawnPlaneNow(kind)
+        local ps = players()
+        if #ps == 0 then return false end
+        J.nextKind = kind == "bomber" and "bomber" or "jet"
+        local jet = spawnJet(ps[1], #J.jets + 1)
+        if not jet then return false end
+        jet.keep = true
+        J.jets[#J.jets + 1] = jet
+        flog("Area 42 %s spawned from the Spawn page", jet.bomber and "bomber" or "jet")
+        return true
+    end
     local function steer(jet, want, dt, turnRate)
         local diff = ((want - jet.yaw + 540) % 360) - 180
         local step = math.max(-turnRate * dt, math.min(turnRate * dt, diff))
@@ -4914,7 +4927,10 @@ end
                 if J.oneAtATime then J.sent = (J.sent or 0) + 1; flog("Area 42: plane %d of the wanted level sent (%s)", J.sent, jet.bomber and "a bomber" or "a jet") end
             end
         end
-        if not want then for _, jet in ipairs(J.jets) do if jet.mode ~= "leave" and jet.mode ~= "down" and jet.mode ~= "puppet" then jet.mode, jet.modeAt = "leave", now end end end
+        for _, jet in ipairs(J.jets) do
+            local stay = jet.keep and (now - (jet.t0 or now)) < (CFG.SPAWNED_PLANE_SECONDS or 120)
+            if not want and not stay and jet.mode ~= "leave" and jet.mode ~= "down" and jet.mode ~= "puppet" then jet.mode, jet.modeAt = "leave", now end
+        end
         -- (a flown jet that's gone or out of your hands: you're let go)
         for pi, pu in pairs(J.pup) do if not (pu.jet and valid(pu.jet.a) and pu.jet.mode == "puppet") then pupStop(pi, "it's gone") end end
         local tAll = os.clock()
