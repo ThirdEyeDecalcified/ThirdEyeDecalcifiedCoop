@@ -12427,8 +12427,12 @@ log("Keys: Ctrl+Y add Player 2 | Ctrl+I remove Player 2 | Ctrl+T bring P2 to P1 
             if state.rowPlanTag then local okT, tag = pcall(state.rowPlanTag, key); if okT and type(tag) == "string" then label = label .. tag end end
             local lt = text("DAH2P_TrainerL_" .. key, label, 14, CY)
             pcall(function() lt:SetJustification(0) end)
+            -- (build 335: a long name wraps onto a second line in its own space; it ran on under
+            -- the yellow value and the two overlapped - "white and yellow text on the same line")
+            pcall(function() lt:SetAutoWrapText(true) end)
             local vt = text("DAH2P_TrainerV_" .. key, "", 14, YE)
-            pcall(function() local sl = hb:AddChildToHorizontalBox(lt); sl:SetSize({ SizeRule = 1, Value = 1 }); sl:SetVerticalAlignment(2) end)
+            pcall(function() vt:SetWrapTextAt(CFG.TRAINER_VALUE_WRAP or 380) end)
+            pcall(function() local sl = hb:AddChildToHorizontalBox(lt); sl:SetSize({ SizeRule = 1, Value = 1 }); sl:SetVerticalAlignment(2); sl:SetPadding({ Left = 0, Top = 0, Right = 16, Bottom = 0 }) end)
             if padMode then pcall(function() local sl = hb:AddChildToHorizontalBox(vt); sl:SetVerticalAlignment(2) end) end
             pcall(function() bar:SetContent(hb) end)
             pcall(function() local sl = addToList(bar); sl:SetPadding({ Left = 0, Top = 1, Right = 0, Bottom = 1 }) end)
