@@ -3369,6 +3369,7 @@ end)()
     end
     OK.addTickJob("armedPeopleFight", 0.1, function()
         if not state.armedByMod or CFG.ARMED_PEOPLE_FIGHT == false then return end
+        if state.deathHold and state.deathHold() then return end   -- (build 337: no shots at the dead)
         local now = os.clock()
         local players = {}
         for _, pc in ipairs(controllers()) do local pw = getPawn(pc); if valid(pw) then players[OK.keyOf(pw)] = pw end end
@@ -4450,6 +4451,25 @@ end
         if valid(jet.snd) then pcall(function() jet.snd:Stop() end) end
         if valid(jet.a) then pcall(function() jet.a:K2_DestroyActor() end) end
     end
+    -- (build 337: all of them gone when every player is down; the next a while after)
+    if state.onPlayersDown then state.onPlayersDown("jets", function()
+        for _, jet in ipairs(J.jets) do pcall(remove, jet) end
+        J.jets = {}
+        J.nextSpawn = (state.enemyNow and state.enemyNow() or os.clock()) + (CFG.JET_ALERT_COOLDOWN or 40)
+    end) end
+    -- (build 340: one plane on its own, from the Spawn page's modded enemies - it stays to
+    -- fight whatever the wanted level is, until it's shot down or two minutes are up)
+    function state.spawnPlaneNow(kind)
+        local ps = players()
+        if #ps == 0 then return false end
+        J.nextKind = kind == "bomber" and "bomber" or "jet"
+        local jet = spawnJet(ps[1], #J.jets + 1)
+        if not jet then return false end
+        jet.keep = true
+        J.jets[#J.jets + 1] = jet
+        flog("Area 42 %s spawned from the Spawn page", jet.bomber and "bomber" or "jet")
+        return true
+    end
     local function steer(jet, want, dt, turnRate)
         local diff = ((want - jet.yaw + 540) % 360) - 180
         local step = math.max(-turnRate * dt, math.min(turnRate * dt, diff))
@@ -4459,12 +4479,22 @@ end
         local wantRoll = math.max(-70, math.min(70, diff * 1.2 * (CFG.JET_ROLL_SIGN or 1)))
         jet.roll = jet.roll + (wantRoll - jet.roll) * math.min(1, dt * 3)
     end
+    -- (build 338: the target's height followed slowly - up at CFG.PLANE_FOLLOW_UP, 120 cm/s - so
+    -- a player jetpacking up to a plane reaches it instead of it climbing away: Keaton, "too
+    -- quick to react to crypto jetpacking up to them")
+    local function slowZ(jet, dt, z)
+        if not z then return jet.tzS end
+        jet.tzS = jet.tzS or z
+        if z > jet.tzS then jet.tzS = math.min(z, jet.tzS + (CFG.PLANE_FOLLOW_UP or 120) * dt)
+        else jet.tzS = math.max(z, jet.tzS - (CFG.PLANE_FOLLOW_DOWN or 800) * dt) end
+        return jet.tzS
+    end
     local function fly(jet, dt, gz, wantAlt)
         -- (bombers bobbed straight up and down in the distance: a big plane climbs and dives
         -- slowly and stays nearly level)
         if jet.bomber then
             local tz0 = jet.target and valid(jet.target.pawn) and locOf(jet.target.pawn)
-            local base = tz0 and tz0.Z or gz
+            local base = slowZ(jet, dt, tz0 and tz0.Z) or gz
             local dz = (base + wantAlt) - jet.at.Z
             local climb = math.max(-(CFG.BOMBER_CLIMB or 500), math.min(CFG.BOMBER_CLIMB or 500, dz * 0.5))
             jet.pitch = jet.pitch + (math.deg(math.atan(climb, jet.speed)) - jet.pitch) * math.min(1, dt)
@@ -4476,10 +4506,12 @@ end
         -- (from the ground under the jet, but never far below the target: over a cliff edge
         -- or a missed ground trace it dived to the valley floor or flew miles up)
         local tz = jet.target and valid(jet.target.pawn) and locOf(jet.target.pawn)
-        if tz then gz = math.max(gz, tz.Z - 400) end
+        local tzs = slowZ(jet, dt, tz and tz.Z)
+        if tzs then gz = math.max(gz, tzs - 400) end
         local wantZ = gz + wantAlt
         local dz = wantZ - jet.at.Z
-        local climb = math.max(-2500, math.min(2500, dz * 1.2))
+        local cl = CFG.JET_CLIMB or 900
+        local climb = math.max(-2500, math.min(cl, dz * 1.2))
         jet.pitch = jet.pitch + (math.deg(math.atan(climb, jet.speed)) - jet.pitch) * math.min(1, dt * 2.5)
         local y = math.rad(jet.yaw)
         jet.at = { X = jet.at.X + math.cos(y) * jet.speed * dt, Y = jet.at.Y + math.sin(y) * jet.speed * dt, Z = jet.at.Z + climb * dt }
@@ -4701,6 +4733,13 @@ end
     local GRENADE = "/Game/Blueprints/Projectiles/BP_Grenade.BP_Grenade_C"
     if state.bankAdd then pcall(state.bankAdd, GRENADE) end
     local function dropBomb(jet, owner)
+        -- (build 343: every fourth bomb, the General's air strike - a boss AOE)
+        jet.bombN = (jet.bombN or 0) + 1
+        if jet.bombN % 4 == 0 and state.bossShot then
+            local y = math.rad(jet.yaw)
+            local from = { X = jet.at.X, Y = jet.at.Y, Z = jet.at.Z - 350 }
+            if state.bossShot("airforce", from, { X = from.X + math.cos(y) * 600, Y = from.Y + math.sin(y) * 600, Z = from.Z - 3000 }, CFG.BOMB_SPEED or 1500, { ignore = jet.a }) then return end
+        end
         local cls = obj(GRENADE)
         if not (cls and state.fireProjectile) then
             if wx().gameExplosion then local bz = ground(jet.at.X, jet.at.Y, jet.at.Z, { jet.a }) or (jet.at.Z - 4000); local bt = { X = jet.at.X, Y = jet.at.Y, Z = bz + 50 }; OK.later(1.0, "bomb" .. tostring(os.clock()), function() pcall(wx().gameExplosion, bt, owner) end) end
@@ -4895,7 +4934,10 @@ end
                 if J.oneAtATime then J.sent = (J.sent or 0) + 1; flog("Area 42: plane %d of the wanted level sent (%s)", J.sent, jet.bomber and "a bomber" or "a jet") end
             end
         end
-        if not want then for _, jet in ipairs(J.jets) do if jet.mode ~= "leave" and jet.mode ~= "down" and jet.mode ~= "puppet" then jet.mode, jet.modeAt = "leave", now end end end
+        for _, jet in ipairs(J.jets) do
+            local stay = jet.keep and (now - (jet.t0 or now)) < (CFG.SPAWNED_PLANE_SECONDS or 120)
+            if not want and not stay and jet.mode ~= "leave" and jet.mode ~= "down" and jet.mode ~= "puppet" then jet.mode, jet.modeAt = "leave", now end
+        end
         -- (a flown jet that's gone or out of your hands: you're let go)
         for pi, pu in pairs(J.pup) do if not (pu.jet and valid(pu.jet.a) and pu.jet.mode == "puppet") then pupStop(pi, "it's gone") end end
         local tAll = os.clock()
@@ -4949,6 +4991,8 @@ end
                     local d3 = math.sqrt(hd * hd + (jet.at.Z - tl.Z) ^ 2)
                     local f = math.max(0, math.min(1, 1 - d3 / (CFG.JET_HEAR or 120000)))
                     local vol = (CFG.JET_VOLUME or 1.0) * (jet.mode == "puppet" and 0.8 or (0.05 + 0.95 * f * f))
+                    -- (build 338: louder close by - up to 3x inside 80 m - so you know it's there)
+                    if jet.mode ~= "puppet" then vol = vol * (1 + (CFG.JET_NEAR_BOOST or 2) * math.max(0, 1 - d3 / (CFG.JET_NEAR or 8000))) end
                     pcall(function() jet.snd:SetVolumeMultiplier(vol) end)
                 end
                 -- (the bomber was never seen though its bombs fell: what its model is doing, written down)
@@ -5075,6 +5119,7 @@ end
                             local okM, pr = pcall(state.fireProjectile, cls, { X = jet.at.X + math.cos(y) * 700, Y = jet.at.Y + math.sin(y) * 700, Z = jet.at.Z - 150 }, { X = tl.X, Y = tl.Y, Z = tl.Z + 60 }, jet.a, CFG.JET_MISSILE_SPEED or 5000, 0, { homingTarget = jet.target.pawn })
                             if okM and pr then
                                 pcall(function() pr:K2_GetRootComponent():IgnoreActorWhenMoving(jet.a, true) end)
+                                if state.missileWarn then pcall(state.missileWarn, pr) end
                                 J.missiles = J.missiles or {}
                                 J.missiles[#J.missiles + 1] = { pr = pr, pc = jet.target.pc, t0 = now, id = "jetMissile" .. tostring(now) }
                                 if state.toast and CFG.JET_MISSILE_TOAST == true then pcall(state.toast, "Incoming missile!", 1.2) end

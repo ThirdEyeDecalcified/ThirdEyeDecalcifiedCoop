@@ -229,6 +229,7 @@ end
 
 local function clear()
     turn = turn + 1
+    if rig.drop then for _, c in pairs(rig.drop.cables or {}) do if valid(c) then pcall(function() c:K2_DestroyActor() end) end end end
     for _, a in ipairs({ rig.rotor, rig.tail }) do if valid(a) then pcall(function() a:K2_DestroyActor() end) end end
     rig = { fly = false }
     state.shotWatch.heli = nil
@@ -236,6 +237,11 @@ local function clear()
     made, shape = nil, nil
 end
 OK.onWorldChange(function() made, shape = nil, nil; rig = { fly = false }; state.shotWatch.heli = nil; turn = turn + 1 end)
+-- (build 337: gone when every player is down; the next one a minute after they're up)
+if state.onPlayersDown then state.onPlayersDown("helicopter", function()
+    if made or rig.rotor then clear() end
+    heliNextAt = (state.enemyNow and state.enemyNow() or os.clock()) + (CFG.HELI_RESPAWN or 60)
+end) end
 
 -- rotors spin (they come up to speed over 3 s); with the flying test it lifts off after 3 s,
 -- climbs 20 m over 6 s, then circles Player 1 30 m out, nose along the way it's going, banked
@@ -332,7 +338,7 @@ local pot, potLogged = nil, false
 function state.paintMat(c)
     if type(c) ~= "table" then return nil end
     local mid = nil
-    pcall(function()
+    local okAll, errAll = pcall(function()
         local SHAPE = "/Engine/BasicShapes/BasicShapeMaterial.BasicShapeMaterial"
         local base = StaticFindObject(SHAPE)
         if not valid(base) then pcall(function() base = LoadAsset(SHAPE) end); base = StaticFindObject(SHAPE) end
@@ -346,11 +352,28 @@ function state.paintMat(c)
             pot:SetActorHiddenInGame(true)
         end
         local smc = pot.StaticMeshComponent
-        if not valid(base) then base = smc:GetMaterial(0) end
-        mid = smc:CreateDynamicMaterialInstance(0, base)
-        mid:SetVectorParameterValue(FName("Color"), { R = (c[1] or 0) ^ 2.2, G = (c[2] or 0) ^ 2.2, B = (c[3] or 0) ^ 2.2, A = 1 })
+        if not valid(base) then pcall(function() base = smc:GetMaterial(0) end) end
+        -- (build 337: 335 logged "couldn't be made" - each way is tried now and the first
+        -- time each step is written down, so the log says which one works)
+        local tries = {
+            { "part's own, 3 values", function() return smc:CreateDynamicMaterialInstance(0, base, FName("None")) end },
+            { "part's own, 2 values", function() return smc:CreateDynamicMaterialInstance(0, base) end },
+            { "material library", function() return StaticFindObject("/Script/Engine.Default__KismetMaterialLibrary"):CreateDynamicMaterialInstance(OK.getWorld(), base, FName("None")) end },
+            { "part's own, then read back", function() smc:CreateDynamicMaterialInstance(0, base, FName("None")); return smc:GetMaterial(0) end },
+        }
+        local said = {}
+        for _, t in ipairs(tries) do
+            local ok, r = pcall(t[2])
+            said[#said + 1] = t[1] .. ": " .. (ok and (valid(r) and ((OK.nameOf(r:GetClass()) or "?"):match("[^%.]+$") or "made") or "nothing") or ("error " .. tostring(r):sub(1, 80)))
+            if ok and valid(r) and (OK.nameOf(r:GetClass()) or ""):find("Dynamic", 1, true) then mid = r; break end
+        end
+        if not potLogged then
+            log("model: paint pot: base %s, cube %s; %s", valid(base) and (OK.shortName(base) or "?") or "missing",
+                valid(smc.StaticMesh) and "on" or "missing", table.concat(said, " | "))
+        end
+        if valid(mid) then mid:SetVectorParameterValue(FName("Color"), { R = (c[1] or 0) ^ 2.2, G = (c[2] or 0) ^ 2.2, B = (c[3] or 0) ^ 2.2, A = 1 }) end
     end)
-    if not potLogged then potLogged = true; log("model: paint %s", valid(mid) and "made (the paint pot works)" or "couldn't be made: parts stay plain") end
+    if not potLogged then potLogged = true; log("model: paint %s%s", valid(mid) and "made (the paint pot works)" or "couldn't be made: parts stay plain", okAll and "" or (" (" .. tostring(errAll) .. ")")) end
     return valid(mid) and mid or nil
 end
 OK.onWorldChange(function() pot = nil end)
@@ -385,6 +408,97 @@ local function wantedLv()
 end
 local function cls(p) local o = StaticFindObject(p); if not valid(o) then pcall(function() LoadAsset(p) end); o = StaticFindObject(p) end; return valid(o) and o or nil end
 -- where it wants to be this frame, which way its nose points; its guns
+-- (build 339) THE TROOP DROP: once per helicopter, a while into the fight, it hovers 15 m up
+-- near its target and lets CFG.HELI_DROP_COUNT (3) of the game's soldiers down on cables, one
+-- after another, then goes back to fighting. They're the trainer's spawned people, so the
+-- clean-up when every player is down takes them too. CFG.HELI_DROP = false: no drop.
+local function groundUnder(x, y, z)
+    local gz = nil
+    pcall(function()
+        local hit = {}
+        local ks = StaticFindObject("/Script/Engine.Default__KismetSystemLibrary")
+        local ok = ks:LineTraceSingle(OK.getWorld(), { X = x, Y = y, Z = z }, { X = x, Y = y, Z = z - 50000 }, 0, false, { made, rig.rotor, rig.tail }, 0, hit, true, { R = 0, G = 0, B = 0, A = 0 }, { R = 0, G = 0, B = 0, A = 0 }, 0)
+        local hp = ok and (hit.ImpactPoint or hit.Location)
+        if hp and type(hp.Z) == "number" then gz = hp.Z end
+    end)
+    return gz
+end
+local function cableTo(top, bottom, a)
+    if not valid(a) then
+        pcall(function()
+            a = OK.getWorld():SpawnActor(StaticFindObject("/Script/Engine.StaticMeshActor"), top, { Pitch = 0, Yaw = 0, Roll = 0 })
+            local c = a.StaticMeshComponent
+            c:SetMobility(2)
+            c:SetStaticMesh(cls("/Engine/BasicShapes/Cylinder.Cylinder"))
+            c:SetCollisionEnabled(0)
+            local m = state.paintMat and state.paintMat({ 0.08, 0.08, 0.08 })
+            if m then c:SetMaterial(0, m) end
+        end)
+    end
+    if valid(a) then
+        local len = math.max(10, top.Z - bottom.Z)
+        pcall(function()
+            a:K2_SetActorLocationAndRotation({ X = top.X, Y = top.Y, Z = top.Z - len / 2 }, { Pitch = 0, Yaw = 0, Roll = 0 }, false, {}, true)
+            a:SetActorScale3D({ X = 0.05, Y = 0.05, Z = len / 100 })
+        end)
+    end
+    return a
+end
+local function dropStep(cur, dt, now, T)
+    local D = rig.drop
+    if not D then
+        if rig.dropped or CFG.HELI_DROP == false or not state.spawnNpcAtQueued then return nil end
+        rig.fightFrom = rig.fightFrom or now
+        if now - rig.fightFrom < (CFG.HELI_DROP_AFTER or 15) then return nil end
+        -- a spot 15 m from the target, on its side of him
+        local a = math.atan(cur.Y - T.Y, cur.X - T.X)
+        local px, py = T.X + math.cos(a) * (CFG.HELI_DROP_OUT or 1500), T.Y + math.sin(a) * (CFG.HELI_DROP_OUT or 1500)
+        local gz = groundUnder(px, py, T.Z + 3000)
+        if not gz then rig.dropped = true; return nil end
+        rig.drop = { x = px, y = py, gz = gz, t0 = now, n = 0, men = {}, cables = {} }
+        rig.dropped = true
+        log("model: helicopter coming down to drop soldiers")
+        return nil
+    end
+    local hover = { X = D.x, Y = D.y, Z = D.gz + (CFG.HELI_DROP_HEIGHT or 1500) }
+    local face = math.deg(math.atan(T.Y - cur.Y, T.X - cur.X))
+    local dist = math.sqrt((cur.X - hover.X) ^ 2 + (cur.Y - hover.Y) ^ 2 + (cur.Z - hover.Z) ^ 2)
+    if now - D.t0 > 40 then rig.drop = nil; return nil end   -- (never got there: back to the fight)
+    if dist > 300 and not D.at then return hover, face end
+    D.at = D.at or now
+    -- one man every CFG.HELI_DROP_EVERY (1.5 s): made 6 m up on the cable, let down in 1.2 s
+    local N = CFG.HELI_DROP_COUNT or 3
+    if D.n < N and now >= (D.nextAt or 0) then
+        D.n = D.n + 1
+        D.nextAt = now + (CFG.HELI_DROP_EVERY or 1.5)
+        local k = D.n
+        local side = (k - (N + 1) / 2) * 120
+        local y = math.rad(rig.yaw or 0)
+        local at = { X = cur.X - math.sin(y) * side, Y = cur.Y + math.cos(y) * side, Z = D.gz + 700 }
+        state.spawnNpcAtQueued(CFG.HELI_DROP_SOLDIER or "BP_Character_Enemy_Soldier_Sergeant", at, face, function(a)
+            if valid(a) then D.men[#D.men + 1] = { a = a, t0 = os.clock(), x = at.X, y = at.Y } end
+        end)
+    end
+    -- the men slide down their cables
+    for i, m in ipairs(D.men) do
+        local f = math.min(1, (os.clock() - m.t0) / 1.2)
+        if valid(m.a) and f < 1 then
+            local z = D.gz + 700 - (600 * f)
+            pcall(function() m.a:K2_SetActorLocation({ X = m.x, Y = m.y, Z = z }, false, {}, true) end)
+            D.cables[i] = cableTo({ X = m.x, Y = m.y, Z = cur.Z - 150 }, { X = m.x, Y = m.y, Z = z + 90 }, D.cables[i])
+        elseif valid(D.cables[i]) then
+            pcall(function() D.cables[i]:K2_DestroyActor() end); D.cables[i] = false
+        end
+    end
+    if D.n >= N and now >= (D.nextAt or 0) + 1.5 then
+        for _, c in pairs(D.cables) do if valid(c) then pcall(function() c:K2_DestroyActor() end) end end
+        log("model: helicopter dropped %d soldier(s), back to the fight", #D.men)
+        rig.drop = nil
+        return nil
+    end
+    return hover, face
+end
+
 local function enemyStep(cur, dt, now)
     if rig.leaving then
         local a = rig.leaveYaw or 0
@@ -402,11 +516,29 @@ local function enemyStep(cur, dt, now)
     local T = nil
     pcall(function() T = rig.tgt.pawn:K2_GetActorLocation() end)
     if not T then return nil end
+    -- (build 338: it circles a spot that follows the target slowly - 700 cm/s across, 120 cm/s
+    -- up - so a player jetpacking up to it can reach it; it went up as fast as he did)
+    local A = rig.anchor or { X = T.X, Y = T.Y, Z = T.Z }
+    do
+        local ax, ay = T.X - A.X, T.Y - A.Y
+        local ad = math.sqrt(ax * ax + ay * ay)
+        local mv = (CFG.HELI_FOLLOW or 700) * dt
+        if ad > mv then A.X, A.Y = A.X + ax / ad * mv, A.Y + ay / ad * mv else A.X, A.Y = T.X, T.Y end
+        if T.Z > A.Z then A.Z = math.min(T.Z, A.Z + (CFG.HELI_FOLLOW_UP or 120) * dt) else A.Z = math.max(T.Z, A.Z - 800 * dt) end
+    end
+    rig.anchor = A
+    local aim = T
+    T = A
+    do
+        local okD, hw, hf = pcall(dropStep, cur, dt, now, aim)
+        if okD and hw then return hw, hf end
+    end
     local R, H = CFG.HELI_ENEMY_RANGE or 2600, CFG.HELI_ENEMY_HEIGHT or 1200
     rig.ang = rig.ang or math.atan(cur.Y - T.Y, cur.X - T.X)
     if now >= (rig.dirAt or 0) then rig.dirAt = now + 8 + math.random() * 8; rig.dir = (math.random() < 0.5) and -1 or 1 end
     rig.ang = rig.ang + dt * (CFG.HELI_ENEMY_CIRCLE or 350) / R * (rig.dir or 1)
     local want = { X = T.X + math.cos(rig.ang) * R, Y = T.Y + math.sin(rig.ang) * R, Z = T.Z + H }
+    T = aim   -- (it still faces and shoots at where he really is)
     local dx, dy, dz = T.X - cur.X, T.Y - cur.Y, T.Z - cur.Z
     local d = math.sqrt(dx * dx + dy * dy)
     local face = math.deg(math.atan(dy, dx))
@@ -438,9 +570,21 @@ local function enemyStep(cur, dt, now)
         if now >= (rig.misAt or 0) and state.fireProjectile then
             rig.misAt = now + (CFG.HELI_MISSILE_EVERY or 10)
             local m = cls(HMIS)
-            if m and d > 800 then
+            rig.misN = (rig.misN or 0) + 1
+            -- (build 343: every third, a salvo of three of Robo-Prez's SAMs instead)
+            local salvo = 0
+            if d > 800 and rig.misN % 3 == 0 and state.bossShot then
+                local y = math.rad(rig.yaw or 0)
+                for s = -1, 1 do
+                    local from = { X = nose.X - math.sin(y) * s * 150, Y = nose.Y + math.cos(y) * s * 150, Z = nose.Z - 120 }
+                    if state.bossShot("sam", from, { X = T.X + s * 200, Y = T.Y, Z = T.Z + 60 }, CFG.HELI_MISSILE_SPEED or 4000, { homingTarget = rig.tgt.pawn, ignore = made }) then salvo = salvo + 1 end
+                end
+                if salvo > 0 then log("model: helicopter SAM salvo (%d)", salvo) end
+            end
+            if m and d > 800 and salvo == 0 then
                 local okM, pr = pcall(state.fireProjectile, m, { X = nose.X, Y = nose.Y, Z = nose.Z - 120 }, { X = T.X, Y = T.Y, Z = T.Z + 60 }, nil, CFG.HELI_MISSILE_SPEED or 4000, 0, { homingTarget = rig.tgt.pawn, ignore = made })
                 if okM and pr then pcall(function() pr:K2_GetRootComponent():IgnoreActorWhenMoving(made, true) end) end
+                if okM and pr and state.missileWarn then pcall(state.missileWarn, pr) end
                 if state.toast and CFG.JET_MISSILE_TOAST == true then pcall(state.toast, "Incoming missile!", 1.2) end
                 log("model: helicopter missile away")
             end
@@ -591,7 +735,7 @@ OK.addTickJob("heliFly", 0.02, function()
         local okC, c = pcall(function() return made:K2_GetActorLocation() end)
         local me = OK.getPawn(OK.player1Controller())
         local okP, P = pcall(function() return me:K2_GetActorLocation() end)
-        if okC and okP and (c.X - P.X) ^ 2 + (c.Y - P.Y) ^ 2 < (CFG.HELI_HEAR or 12000) ^ 2 then hsnd("thump", { X = c.X, Y = c.Y, Z = c.Z + 400 }, (CFG.HELI_BEAT_VOLUME or 0.45) * rpm, 0.45) end
+        if okC and okP and (c.X - P.X) ^ 2 + (c.Y - P.Y) ^ 2 < (CFG.HELI_HEAR or 12000) ^ 2 then hsnd("thump", { X = c.X, Y = c.Y, Z = c.Z + 400 }, (CFG.HELI_BEAT_VOLUME or 0.8) * rpm, 0.45) end
     end
     if valid(rig.tail) then pcall(function() rig.tail:K2_AddActorLocalRotation({ Pitch = 2600 * rpm * dt, Yaw = 0, Roll = 0 }, false, {}, true) end) end
     if rig.enemy and age >= 1 then
@@ -602,9 +746,12 @@ OK.addTickJob("heliFly", 0.02, function()
         if not want then return end
         local mx, my, mz = want.X - cur.X, want.Y - cur.Y, want.Z - cur.Z
         local md = math.sqrt(mx * mx + my * my + mz * mz)
-        local top = (CFG.HELI_SPEED or 2200) * dt
+        local top = (CFG.HELI_SPEED or 1400) * dt
         local k = md > top and top / md or 1
         local nxt = { X = cur.X + mx * k, Y = cur.Y + my * k, Z = cur.Z + mz * k }
+        -- (and it climbs at most CFG.HELI_CLIMB, 300 cm/s)
+        local cz = (CFG.HELI_CLIMB or 300) * dt
+        if nxt.Z - cur.Z > cz then nxt.Z = cur.Z + cz end
         -- nose round towards the target (a turn rate, not a snap), tipped forward as it moves
         local want_y = face or rig.yaw or 0
         local dy = ((want_y - (rig.yaw or want_y) + 540) % 360) - 180
@@ -792,6 +939,16 @@ state.trainerExtras[#state.trainerExtras + 1] = { key = "c_heli", page = 10,
     options = { "Off", "Wanted level 3 and up", "Always (test)" },
     get = function() return heliMode end,
     set = function(v) heliMode = v; heliNextAt = 0; log("model: helicopter gunship %s", v) end }
+-- (build 340: one sent now, from the Spawn page's modded enemies)
+function state.spawnHeliNow()
+    if made and valid(made) then return false end
+    OK.runGame("heliSpawn", function()
+        clear()
+        local ok, err = pcall(make, "Helicopter (enemy)")
+        if not ok then log("model: stopped: %s", tostring(err)); clear() end
+    end)
+    return true
+end
 OK.addTickJob("heliEnemy", 2.0, function()
     if heliMode == "Off" or not state.inLiveMap then return end
     local w = heliMode == "Always (test)" or wantedLv() >= 3

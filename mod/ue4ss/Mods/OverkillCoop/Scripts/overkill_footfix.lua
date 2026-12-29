@@ -75,6 +75,31 @@ local function check(i, f, pc, walker, why)
     end
 end
 
+-- (build 337: the moves came back with the lock fix, but the on-foot prompts stayed blank -
+-- Keaton: "hud icons still broken on foot but can still do my abilities". The HUD is told he's
+-- on the ground the way the game's own landing does (OnSwitchedGroundMode), and its button
+-- hints switched to on foot and drawn again. CFG.FOOT_HUD_FIX = false leaves the HUD alone)
+local function hudBack(i, pc, pawn)
+    if CFG.FOOT_HUD_FIX == false then return end
+    local n, said2 = 0, {}
+    for _, h in ipairs(FindAllOf("BPW_HUD_Base_C") or {}) do
+        local own = nil
+        pcall(function() own = h:GetOwningPlayer() end)
+        if valid(h) and valid(own) and OK.keyOf(own) == OK.keyOf(pc) then
+            n = n + 1
+            said2[#said2 + 1] = "ground mode " .. (pcall(function() h:OnSwitchedGroundMode(pawn) end) and "told" or "failed")
+            local hints = nil
+            pcall(function() hints = h.BPW_UI_HUDGamepadHints end)
+            if valid(hints) then
+                said2[#said2 + 1] = "hints " .. (pcall(function() hints:SwitchToMode(true) end) and "on foot" or "failed")
+                pcall(function() hints:UpdateAll() end)
+            end
+            pcall(function() local kh = h.BPW_UI_HUDKeyHints; if valid(kh) then kh:SwitchToMode(true); kh:UpdateAll() end end)
+        end
+    end
+    flog("P%d back on foot: HUD %s", i, n > 0 and table.concat(said2, ", ") or "not found")
+end
+
 OK.addTickJob("footFix", 0.25, function()
     local now = os.clock()
     for i, pc in ipairs(state.allPCs and state.allPCs() or {}) do
@@ -97,6 +122,7 @@ OK.addTickJob("footFix", 0.25, function()
                 if f.inUfo then
                     f.inUfo, f.toldClean = false, false
                     f.fixAt = { now + 2.0, now + 5.0 }   -- (after the mod's own saucer locks have come off: 1 s)
+                    f.hudAt = { now + 1.0, now + 3.0 }
                 end
                 -- on foot: kept up to date, so getting in uses the locks from just before
                 f.lastWalker = pawn
@@ -106,6 +132,11 @@ OK.addTickJob("footFix", 0.25, function()
                         local ia = iaOf(o)
                         if ia then f.lastLocks[OK.keyOf(ia)] = locksOf(ia) end
                     end
+                end
+                if f.hudAt and now >= f.hudAt[1] then
+                    table.remove(f.hudAt, 1)
+                    if #f.hudAt == 0 then f.hudAt = nil end
+                    pcall(hudBack, i, pc, pawn)
                 end
                 if f.fixAt and now >= f.fixAt[1] then
                     table.remove(f.fixAt, 1)

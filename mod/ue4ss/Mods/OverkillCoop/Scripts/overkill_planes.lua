@@ -175,3 +175,39 @@ OK.addTickJob("ourProps", 0.05, function()
         end
     end
 end)
+
+-- (build 340) SPAWN PAGE: MODDED ENEMIES - each of our own enemies sent on its own. Keaton:
+-- "lets add them to spawn page as modded enemies so they can be individually spawned". New ones
+-- (the Majestic saucer...) join this list as they're finished. They all go in the clean-up when
+-- every player is down.
+local MODDED = {
+    { "Helicopter gunship", function() return state.spawnHeliNow and state.spawnHeliNow() end },
+    { "Area 42 jet", function() return state.spawnPlaneNow and state.spawnPlaneNow("jet") end },
+    { "Area 42 bomber", function() return state.spawnPlaneNow and state.spawnPlaneNow("bomber") end },
+    { "Seven-headed dragon", function() return state.trainerSetRow and state.trainerSetRow("x_dragon", "Dragon") end },
+    { "Majestic saucer", function() return state.spawnMajestic and state.spawnMajestic() end },
+    { "Seven-headed dragon + flood", function() return state.trainerSetRow and state.trainerSetRow("x_dragon", "Dragon + flood") end },
+}
+local PICK = "Pick one to send"
+local opts = { PICK }
+for _, m in ipairs(MODDED) do opts[#opts + 1] = m[1] end
+function state.trainerSetRow(key, v)
+    for _, e in ipairs(state.trainerExtras or {}) do
+        if e.key == key and e.set then local ok = pcall(e.set, v); return ok end
+    end
+    return false
+end
+state.trainerExtras = state.trainerExtras or {}
+state.trainerExtras[#state.trainerExtras + 1] = { key = "s_modded", page = 5,
+    label = "Modded enemies: send one of our own (helicopter, jet, bomber, Majestic saucer, dragon)",
+    options = opts,
+    get = function() return PICK end,
+    set = function(v)
+        if v == PICK then return end
+        for _, m in ipairs(MODDED) do
+            if m[1] == v then
+                local ok, r = pcall(m[2])
+                log("Spawn page: modded enemy %s %s", v, (ok and r ~= false) and "sent" or "couldn't be sent")
+            end
+        end
+    end }

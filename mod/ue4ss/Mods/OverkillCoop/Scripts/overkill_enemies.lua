@@ -19,7 +19,50 @@ local E = { t = 0, last = nil, loops = {} }
 
 -- (bullet time's speed: set by the bullet time row, 1 when it's off)
 state.aiTimeScale = state.aiTimeScale or 1
+-- (build 337: THE CLEAN-UP WHEN PLAYERS DIE. Three crashes in a row came on death: a soldier's
+-- shot landing after the reload (04:05), then the helicopter's threat check (04:40) and another
+-- at 04:38, both just as Keaton died with the gunship, jets and armed soldiers about. Our
+-- enemies held on to a player who was being taken away. Now when every player is dead:
+-- everything the mod sent (helicopter, jets, bombers, dragon, the trainer's spawned people) is
+-- taken away, shots waiting to land are dropped, and the enemies stand still until the map
+-- reloads or someone is up again. That also clears "our spawned enemies stayed after game over")
+local D = { hold = nil, cleanups = {} }
+function state.onPlayersDown(name, fn) D.cleanups[#D.cleanups + 1] = { name, fn } end
+function state.deathHold() return D.hold ~= nil end
+local function cleanUp(why)
+    local done = {}
+    state.worldGen = (state.worldGen or 0) + 1      -- (delayed hits made for this life are dropped)
+    for _, c in ipairs(D.cleanups) do
+        local ok, err = pcall(c[2])
+        done[#done + 1] = c[1] .. (ok and "" or (" (failed: " .. tostring(err) .. ")"))
+    end
+    if state.despawnSpawned then local ok = pcall(state.despawnSpawned); done[#done + 1] = "spawned people" .. (ok and "" or " (failed)") end
+    log("Clean-up (%s): %s", why, table.concat(done, ", "))
+end
+OK.addTickJob("deathWatch", 0.1, function()
+    if CFG.DEATH_CLEANUP == false or not state.inLiveMap then return end
+    local pcs = state.allPCs and state.allPCs() or {}
+    local any, dead = false, 0
+    for _, pc in ipairs(pcs) do
+        local p = valid(pc) and OK.getPawn(pc) or nil
+        if valid(p) then
+            any = true
+            if state.deadChar and state.deadChar(p) then dead = dead + 1 end
+        end
+    end
+    if D.hold then
+        -- (up again: someone's alive, a little while after)
+        if any and dead == 0 and os.clock() - D.hold > 3 then D.hold = nil; log("Clean-up: players up again, enemies back on") end
+        return
+    end
+    if any and dead > 0 and dead >= #pcs then
+        D.hold = os.clock()
+        cleanUp("every player is down")
+    end
+end)
+OK.onWorldChange(function() if D.hold then D.hold = nil end end)
 function state.enemyPaused()
+    if D.hold then return true end
     if state.trainerOpen and CFG.ENEMY_PAUSE_IN_TRAINER ~= false then return true end
     return (state.aiTimeScale or 1) <= 0
 end
@@ -81,6 +124,23 @@ OK.addTickJob("enemyLoops", 0.1, function()
             l.paused = p
             local ok = pcall(function() l.c:SetPaused(p) end)
             if not ok then pcall(function() l.c:SetVolumeMultiplier(p and 0 or l.vol) end) end
+        elseif not p then
+            -- (build 338: louder close by, so you know it's there - Keaton: "they need to be
+            -- louder when close". Up to 1 + CFG.ENEMY_NEAR_BOOST (3x) inside CFG.ENEMY_NEAR (60 m))
+            local near = 0
+            pcall(function()
+                local L = l.a:K2_GetActorLocation()
+                for _, pc in ipairs(state.allPCs and state.allPCs() or {}) do
+                    local pw = OK.getPawn(pc)
+                    if valid(pw) then
+                        local P = pw:K2_GetActorLocation()
+                        local d = math.sqrt((L.X - P.X) ^ 2 + (L.Y - P.Y) ^ 2 + (L.Z - P.Z) ^ 2)
+                        near = math.max(near, 1 - d / (CFG.ENEMY_NEAR or 6000))
+                    end
+                end
+            end)
+            local v = l.vol * (1 + (CFG.ENEMY_NEAR_BOOST or 2) * math.max(0, near))
+            if math.abs(v - (l.now or l.vol)) > 0.05 then l.now = v; pcall(function() l.c:SetVolumeMultiplier(v) end) end
         end
     end
 end)
@@ -99,4 +159,24 @@ function state.bigBoom(at, scale)
     if not OK.valid(tpl) then pcall(function() LoadAsset(BIGBOOM) end); tpl = StaticFindObject(BIGBOOM) end
     if OK.valid(tpl) and state.playFx then pcall(state.playFx, tpl, at, scale or 2) end
     if state.enemySound then pcall(state.enemySound, "/Game/Audio/Cues/Weapon/NPC/s_weap_explosion_cue.s_weap_explosion_cue", at, 1.0, 0.6) end
+end
+
+-- (build 338) the game's own cyan missile warning - its on-screen ring and the off-screen arrow -
+-- on a homing missile our enemies fire: the missile carries both markers (HighlightableOnScreen,
+-- HighlightableOffScreen); they're switched on and signed in with the game's marker manager.
+-- Keaton: "it is missing the cyan missile warning from the base game on hud when they are
+-- coming from out of sight". CFG.ENEMY_MISSILE_WARNING = false leaves them off.
+function state.missileWarn(pr)
+    if CFG.ENEMY_MISSILE_WARNING == false or not valid(pr) then return end
+    local got = {}
+    for _, n in ipairs({ "HighlightableOffScreen", "HighlightableOnScreen" }) do
+        local okE = pcall(function()
+            local h = pr[n]
+            if not valid(h) then error("none") end
+            h:SetEnabled(true)
+            h:RegisterAtManager()
+        end)
+        got[#got + 1] = n:gsub("Highlightable", "") .. (okE and " on" or " no")
+    end
+    once("missileWarn", "Enemy missile: the game's warning %s", table.concat(got, ", "))
 end

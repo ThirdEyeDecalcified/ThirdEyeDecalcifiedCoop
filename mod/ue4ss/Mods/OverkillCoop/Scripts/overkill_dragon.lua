@@ -128,87 +128,125 @@ local function waterDamageType()
     if not valid(dt) then pcall(function() dt = StaticFindObject("/Game/Blueprints/DamageTypes/BP_DamageType_Environment_Water.BP_DamageType_Environment_Water_C") end) end
     return valid(dt) and dt or nil
 end
+-- (build 337: THE FLOOD COVERS EVERYWHERE AROUND THE PLAYERS. One flat surface had gaps -
+-- Keaton: "the floods visuals do not cover the full map it has gaps": the ground rises above a
+-- flat sheet of water. Now it's a carpet of tiles, CFG.DRAGON_FLOOD_TILE (25 m) each, a
+-- CFG.DRAGON_FLOOD_GRID (14 x 14, 350 m) square that moves with the players, every tile at the
+-- ground under it plus the depth, overlapping a little, so it lies over hills and hollows
+-- alike. A whole map at once would be thousands of parts; the carpet goes wherever you go.)
 local function floodStart(c)
-    -- (build 334: from the ground found before the dragon was there - the trace here hit the
-    -- dragon's own coil, 8 m up, and the water rose "really high")
-    local F = { at = { X = c.X, Y = c.Y, Z = c.Z }, base = c.Z - 60, t0 = clk(), how = "the mod's own" }
+    local F = { at = { X = c.X, Y = c.Y, Z = c.Z }, base = c.Z - 60, t0 = clk(), how = "the mod's own", tiles = {}, queue = {} }
     dsnd("water", c, 1.0, 0.5)
     DR.flood = F
     local wm = waterManager()
     local meshes = wm and waterMeshes(wm) or {}
     dlog("flood: the game's water manager %s, %d water surface(s) on this map", wm and "found" or "not found", #meshes)
-    for n = 1, math.min(3, #meshes) do
-        local m = meshes[n]
-        local okO, owner = pcall(function() return m:GetOwner() end)
-        dlog("  water %d: %s on %s", n, OK.shortName(m) or "?", okO and (OK.shortName(owner) or "?") or "?")
-    end
     local src = meshes[1]
-    if src and CFG.DRAGON_GAME_WATER ~= false then
+    if not src or CFG.DRAGON_GAME_WATER == false then
+        dlog("flood: no water on this map to copy: the mod's own drowning only (no water to see)")
+        return
+    end
+    local T, G = CFG.DRAGON_FLOOD_TILE or 2500, CFG.DRAGON_FLOOD_GRID or 14
+    F.T, F.G = T, G
+    local okB = pcall(function()
+        F.mesh, F.mat = src.StaticMesh, src:GetMaterial(0)
+        local b = src.StaticMesh:GetBounds()
+        local o, e = b.Origin, b.BoxExtent
+        local sx, sy = T * 1.06 / math.max(1, 2 * e.X), T * 1.06 / math.max(1, 2 * e.Y)
+        local sz = math.min(1, 10 / math.max(1, 2 * e.Z))
+        F.scale = { X = sx, Y = sy, Z = sz }
+        F.off = { X = -o.X * sx, Y = -o.Y * sy, Z = -(o.Z + e.Z) * sz }
+    end)
+    if not okB then dlog("flood: the water surface couldn't be read: the mod's own drowning only"); return end
+    local cls = StaticFindObject("/Script/Engine.StaticMeshActor")
+    for k = 1, G * G do
+        local a = nil
         pcall(function()
-            local cls = StaticFindObject("/Script/Engine.StaticMeshActor")
-            local a = OK.getWorld():SpawnActor(cls, { X = c.X, Y = c.Y, Z = F.base }, { Pitch = 0, Yaw = 0, Roll = 0 })
+            a = OK.getWorld():SpawnActor(cls, { X = c.X, Y = c.Y, Z = -100000 }, { Pitch = 0, Yaw = 0, Roll = 0 })
             local sm = a.StaticMeshComponent
             sm:SetMobility(2)
-            sm:SetStaticMesh(src.StaticMesh)
-            local mat = src:GetMaterial(0)
-            if valid(mat) then sm:SetMaterial(0, mat) end
+            sm:SetStaticMesh(F.mesh)
+            if valid(F.mat) then sm:SetMaterial(0, F.mat) end
             sm:SetCollisionEnabled(0)
-            -- (build 334: sized and centred from the surface's own shape - it was sized from the
-            -- whole lake actor and its middle wasn't where the actor stands, so it covered one
-            -- side only: "not everywhere". Now a square CFG.DRAGON_FLOOD_SIZE (120 m) across,
-            -- its middle under the dragon, flat)
-            local b = src.StaticMesh:GetBounds()
-            local o, e = b.Origin, b.BoxExtent
-            local S = CFG.DRAGON_FLOOD_SIZE or 12000
-            local sx, sy = S / math.max(1, 2 * e.X), S / math.max(1, 2 * e.Y)
-            local sz = math.min(1, 10 / math.max(1, 2 * e.Z))
-            a:SetActorScale3D({ X = sx, Y = sy, Z = sz })
-            F.off = { X = -o.X * sx, Y = -o.Y * sy, Z = -(o.Z + e.Z) * sz }
-            dlog("flood: the surface is %.0f x %.0f m, its middle %.0f, %.0f m off its stand", e.X * 2 / 100, e.Y * 2 / 100, o.X / 100, o.Y / 100)
-            F.actor = a
-            DR.parts[#DR.parts + 1] = a
-            -- handed to the game's water manager, as the map's own water is
-            local arr = wm.m_aPendingActors
-            arr[arr:GetArrayNum() + 1] = a
-            F.how = "the game's own (if it takes it)"
+            sm:SetCastShadow(false)
+            a:SetActorScale3D(F.scale)
         end)
-        dlog("flood: a copy of the map's water %s", F.actor and "laid round the dragon and handed to the game" or "couldn't be made: the mod's own drowning only")
-    elseif not src then
-        dlog("flood: no water on this map to copy: the mod's own drowning only (no water to see)")
+        if valid(a) then F.tiles[#F.tiles + 1] = { a = a }; DR.parts[#DR.parts + 1] = a end
     end
+    dlog("flood: %d tiles of the map's water, %.0f m each, %.0f m across", #F.tiles, T / 100, G * T / 100)
+end
+-- the carpet's middle: the players' middle, to a whole tile
+local function floodCentre(F)
+    local ps = players()
+    if #ps == 0 then return nil end
+    local x, y, z = 0, 0, 0
+    for _, p in ipairs(ps) do x, y, z = x + p.l.X, y + p.l.Y, z + p.l.Z end
+    x, y, z = x / #ps, y / #ps, z / #ps
+    return math.floor(x / F.T + 0.5) * F.T, math.floor(y / F.T + 0.5) * F.T, z
 end
 local function floodTick(now)
     local F = DR.flood
     if not F then return end
     local rise = math.min(1, (now - F.t0) / (CFG.DRAGON_FLOOD_SECONDS or 15))
-    -- (build 334: knee-deep, 1.2 m over the ground; it was 2.6 m on top of the too-high start)
-    F.z = F.base + (CFG.DRAGON_FLOOD_DEPTH or 120) * rise
-    if valid(F.actor) then
-        local off = F.off or { X = 0, Y = 0, Z = 0 }
-        pcall(function() F.actor:K2_SetActorLocation({ X = F.at.X + off.X, Y = F.at.Y + off.Y, Z = F.z + off.Z }, false, {}, true) end)
-        -- did the game take it? (its cache lists our surface)
-        if not F.checked and now - F.t0 > 2 then
-            F.checked = true
-            local wm = waterManager()
-            local got = false
-            for _, m in ipairs(wm and waterMeshes(wm) or {}) do
-                local okO, o = pcall(function() return m:GetOwner() end)
-                if okO and valid(o) and OK.keyOf(o) == OK.keyOf(F.actor) then got = true end
+    local depth = (CFG.DRAGON_FLOOD_DEPTH or 120) * rise
+    F.z = F.base + depth
+    if #F.tiles > 0 then
+        -- moved a tile or more: every tile's spot again (its ground looked up a few a tick)
+        local cx, cy, pz = floodCentre(F)
+        if cx and (cx ~= F.cx or cy ~= F.cy) then
+            F.cx, F.cy, F.pz = cx, cy, pz
+            F.queue = {}
+            for k = 1, #F.tiles do F.queue[#F.queue + 1] = k end
+            -- (the ground looks pass through the dragon's solid parts, not every part it has)
+            F.ign = {}
+            if valid(DR.mcoil) then F.ign[#F.ign + 1] = DR.mcoil end
+            for _, c in ipairs(DR.coil) do if valid(c.a) then F.ign[#F.ign + 1] = c.a end end
+            for _, nk in ipairs(DR.necks) do if valid(nk.mhead) then F.ign[#F.ign + 1] = nk.mhead end end
+        end
+        local G, T = F.G, F.T
+        for _ = 1, CFG.DRAGON_FLOOD_PER_TICK or 10 do
+            local k = table.remove(F.queue, 1)
+            if not k then break end
+            local t = F.tiles[k]
+            local ix, iy = (k - 1) % G, math.floor((k - 1) / G)
+            t.x = F.cx + (ix - (G - 1) / 2) * T
+            t.y = F.cy + (iy - (G - 1) / 2) * T
+            t.gz = groundZ(t.x, t.y, (F.pz or F.at.Z) + 500, F.ign) or ((F.pz or F.at.Z) - 90)
+            t.z = nil
+        end
+        -- up with the water (4 times a second while it rises; once placed it stays)
+        if now >= (F.liftAt or 0) then
+            F.liftAt = now + 0.25
+            for _, t in ipairs(F.tiles) do
+                if t.gz and valid(t.a) then
+                    local z = t.gz - 60 + depth
+                    if t.z ~= z then
+                        t.z = z
+                        pcall(function() t.a:K2_SetActorLocation({ X = t.x + F.off.X, Y = t.y + F.off.Y, Z = z + F.off.Z }, false, {}, true) end)
+                    end
+                end
             end
-            F.gameHas = got
-            dlog("flood: the game %s the copied water", got and "took" or "didn't take")
         end
     end
     if now < (F.dmgAt or 0) then return end
     F.dmgAt = now + 0.5
-    local R = (CFG.DRAGON_FLOOD_SIZE or 12000) / 2
     local wdt = waterDamageType()
     for i, pl in ipairs(players()) do
-        local dx, dy = pl.l.X - F.at.X, pl.l.Y - F.at.Y
-        local inside = math.abs(dx) < R and math.abs(dy) < R
+        -- the water where he stands: his tile's, or the ground under him plus the depth
+        local wz = nil
+        if F.G and F.cx then
+            local ix = math.floor((pl.l.X - F.cx) / F.T + (F.G - 1) / 2 + 0.5)
+            local iy = math.floor((pl.l.Y - F.cy) / F.T + (F.G - 1) / 2 + 0.5)
+            local t = (ix >= 0 and ix < F.G and iy >= 0 and iy < F.G) and F.tiles[iy * F.G + ix + 1] or nil
+            if t and t.gz then wz = t.gz - 60 + depth end
+        else
+            local dx, dy = pl.l.X - F.at.X, pl.l.Y - F.at.Y
+            local R = (CFG.DRAGON_FLOOD_SIZE or 12000) / 2
+            if math.abs(dx) < R and math.abs(dy) < R then wz = F.z end
+        end
         local feet = pl.l.Z - 90
         pcall(function() feet = pl.l.Z - pl.p.CapsuleComponent:GetScaledCapsuleHalfHeight() end)
-        if inside and feet < F.z - 30 then
+        if wz and feet < wz - 30 then
             local gameSays = false
             pcall(function() gameSays = pl.p.m_bIsInWater ~= 0 and pl.p.m_bIsInWater ~= false and pl.p.m_bIsInWater ~= nil end)
             if not F.toldIn then F.toldIn = true; dlog("flood: P%d is under the water; the game says he's in water: %s", i, tostring(gameSays)) end
@@ -468,6 +506,8 @@ local function clear(why)
     DR = nil
 end
 OK.onWorldChange(function() DR = nil; if state.shotWatch then state.shotWatch.dragon = nil end end)
+-- (build 337: gone when every player is down; the trainer row goes back to Off)
+if state.onPlayersDown then state.onPlayersDown("dragon", function() if DR then clear("every player is down") end end) end
 
 local function nearest(p)
     local best, bd = nil, nil
@@ -575,7 +615,8 @@ OK.addTickJob("dragonNecks", 0.05, function()
         put(nk.jaw, jp, { Pitch = pitch - 90 + open * 25, Yaw = hy, Roll = 0 }, { X = 0.5, Y = 0.5, Z = 1.6 })
     end
     if DR.model then pcall(poseModelNecks, t, tgt) end
-    floodTick(t0)
+    local okFl, errFl = pcall(floodTick, t0)
+    if not okFl and not DR.floodErr then DR.floodErr = true; dlog("flood: stopped: %s", tostring(errFl)) end
     -- a roar now and then, from one of the heads
     if t0 >= (DR.roarAt or 0) then
         DR.roarAt = t0 + (CFG.DRAGON_ROAR_EVERY or 7) + math.random() * 5
@@ -605,6 +646,16 @@ OK.addTickJob("dragonTail", 0.1, function()
     DR.tip = prev
     if DR.model then pcall(poseModelTail, t) end
     prev = DR.tip
+    -- (build 343: a head breathes Robo-Prez's firebomb at its target every 9 s)
+    if now >= (DR.fireAt or (now + 4)) and state.bossShot and #DR.necks > 0 then
+        DR.fireAt = now + (CFG.DRAGON_FIRE_EVERY or 9)
+        local nk = DR.necks[math.random(#DR.necks)]
+        local tgt = nk and nk.at and nearest(nk.at)
+        if tgt then
+            local pr = state.bossShot("firebomb", { X = nk.at.X, Y = nk.at.Y, Z = nk.at.Z + 50 }, { X = tgt.l.X, Y = tgt.l.Y, Z = tgt.l.Z - 60 }, CFG.DRAGON_FIRE_SPEED or 2200, nil)
+            if pr then dsnd("roar", nk.at, 0.8, 0.5) end
+        end
+    elseif not DR.fireAt then DR.fireAt = now + 4 end
     if now >= DR.starAt and CFG.DRAGON_STARS ~= false then
         DR.starAt = now + (CFG.DRAGON_STAR_EVERY or 3.0)
         local cls = StaticFindObject(STAR)
