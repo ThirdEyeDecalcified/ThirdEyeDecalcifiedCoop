@@ -65,7 +65,7 @@ local function slab()
         a:SetActorEnableCollision(false)
         sm:SetCastShadow(false)
         a:SetActorScale3D({ X = 1.8, Y = 1.1, Z = 0.08 })
-        if not mat and state.paintMat then mat = state.paintMat({ R = 0.55, G = 0.85, B = 1.0 }, 0.6) end
+        if not mat and state.paintMat then mat = state.paintMat({ 0.55, 0.85, 1.0 }, 0.6) end
         if mat then sm:SetMaterial(0, mat) end
     end)
     if not valid(a) then return nil end

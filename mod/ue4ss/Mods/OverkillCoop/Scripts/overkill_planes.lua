@@ -189,6 +189,7 @@ local MODDED = {
     { "Area 42 bomber", function() return state.spawnPlaneNow and state.spawnPlaneNow("bomber") end },
     { "Seven-headed dragon", function() return state.trainerSetRow and state.trainerSetRow("x_dragon", "Dragon") end },
     { "Majestic saucer", function() return state.spawnMajestic and state.spawnMajestic() end },
+    { "Flying platforms (squad of 3)", function() return state.spawnPlatforms and state.spawnPlatforms() end },
     { "Seven-headed dragon + flood", function() return state.trainerSetRow and state.trainerSetRow("x_dragon", "Dragon + flood") end },
 }
 local PICK = "Pick one to send"

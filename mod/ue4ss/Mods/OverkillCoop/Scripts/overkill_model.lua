@@ -1072,7 +1072,7 @@ local function make(v)
                             local y = math.rad(rig.yaw or 0)
                             local fx, fy = s.feet.X, s.feet.Y
                             local at = { X = cl.X + fx * math.cos(y) - fy * math.sin(y), Y = cl.Y + fx * math.sin(y) + fy * math.cos(y), Z = cl.Z + s.feet.Z + 92 }
-                            local labels = { k == 1 and (CFG.HELI_GUNNER_A or "BP_Character_Enemy_Soldier_Rocket") or (CFG.HELI_GUNNER_B or "BP_Character_Enemy_Soldier"), CFG.HELI_DROP_SOLDIER or "BP_Character_Enemy_Soldier_Sergeant" }
+                            local labels = { k == 1 and (CFG.HELI_GUNNER_A or "BP_Character_Enemy_Soldier_Rocket") or (CFG.HELI_GUNNER_B or "BP_Character_Enemy_Soldier_Base"), CFG.HELI_DROP_SOLDIER or "BP_Character_Enemy_Soldier_Sergeant" }
                             local function seat(a)
                                 if not valid(a) then return false end
                                 if mine ~= turn or not (made and valid(made)) or not rig.gunners then pcall(function() a:K2_DestroyActor() end) return true end
