@@ -79,7 +79,7 @@ local function piece(path, s)
         c:SetCastShadow(true)
         -- (solid, so shots stop on it; people bump into it)
         c:SetCollisionProfileName(FName("BlockAllDynamic"), true)
-        local mid = c:CreateDynamicMaterialInstance(0, nil, FName("None"))
+        local mid = c:CreateDynamicMaterialInstance(0, c:GetMaterial(0))
         if valid(mid) then
             mid:SetVectorParameterValue(FName("Color"), CFG.DRAGON_COLOR or { R = 0.55, G = 0.02, B = 0.02, A = 1 })
             red = red or mid
@@ -129,7 +129,9 @@ local function waterDamageType()
     return valid(dt) and dt or nil
 end
 local function floodStart(c)
-    local F = { at = c, base = (groundZ(c.X, c.Y, c.Z) or c.Z) - 60, t0 = clk(), how = "the mod's own" }
+    -- (build 334: from the ground found before the dragon was there - the trace here hit the
+    -- dragon's own coil, 8 m up, and the water rose "really high")
+    local F = { at = { X = c.X, Y = c.Y, Z = c.Z }, base = c.Z - 60, t0 = clk(), how = "the mod's own" }
     dsnd("water", c, 1.0, 0.5)
     DR.flood = F
     local wm = waterManager()
@@ -151,13 +153,18 @@ local function floodStart(c)
             local mat = src:GetMaterial(0)
             if valid(mat) then sm:SetMaterial(0, mat) end
             sm:SetCollisionEnabled(0)
-            -- (as wide as CFG.DRAGON_FLOOD_SIZE, 120 m, whatever size the copied surface was)
-            local o, e = {}, {}
-            src:GetOwner():GetActorBounds(false, o, e)
-            local w = math.max(100, (e.X or 50) * 2, (e.Y or 50) * 2)
-            local sc = (CFG.DRAGON_FLOOD_SIZE or 12000) / w
-            local s0 = src:GetOwner():GetActorScale3D()
-            a:SetActorScale3D({ X = sc * (s0.X or 1), Y = sc * (s0.Y or 1), Z = s0.Z or 1 })
+            -- (build 334: sized and centred from the surface's own shape - it was sized from the
+            -- whole lake actor and its middle wasn't where the actor stands, so it covered one
+            -- side only: "not everywhere". Now a square CFG.DRAGON_FLOOD_SIZE (120 m) across,
+            -- its middle under the dragon, flat)
+            local b = src.StaticMesh:GetBounds()
+            local o, e = b.Origin, b.BoxExtent
+            local S = CFG.DRAGON_FLOOD_SIZE or 12000
+            local sx, sy = S / math.max(1, 2 * e.X), S / math.max(1, 2 * e.Y)
+            local sz = math.min(1, 10 / math.max(1, 2 * e.Z))
+            a:SetActorScale3D({ X = sx, Y = sy, Z = sz })
+            F.off = { X = -o.X * sx, Y = -o.Y * sy, Z = -(o.Z + e.Z) * sz }
+            dlog("flood: the surface is %.0f x %.0f m, its middle %.0f, %.0f m off its stand", e.X * 2 / 100, e.Y * 2 / 100, o.X / 100, o.Y / 100)
             F.actor = a
             DR.parts[#DR.parts + 1] = a
             -- handed to the game's water manager, as the map's own water is
@@ -174,9 +181,11 @@ local function floodTick(now)
     local F = DR.flood
     if not F then return end
     local rise = math.min(1, (now - F.t0) / (CFG.DRAGON_FLOOD_SECONDS or 15))
-    F.z = F.base + (CFG.DRAGON_FLOOD_DEPTH or 260) * rise
+    -- (build 334: knee-deep, 1.2 m over the ground; it was 2.6 m on top of the too-high start)
+    F.z = F.base + (CFG.DRAGON_FLOOD_DEPTH or 120) * rise
     if valid(F.actor) then
-        pcall(function() F.actor:K2_SetActorLocation({ X = F.at.X, Y = F.at.Y, Z = F.z }, false, {}, true) end)
+        local off = F.off or { X = 0, Y = 0, Z = 0 }
+        pcall(function() F.actor:K2_SetActorLocation({ X = F.at.X + off.X, Y = F.at.Y + off.Y, Z = F.z + off.Z }, false, {}, true) end)
         -- did the game take it? (its cache lists our surface)
         if not F.checked and now - F.t0 > 2 then
             F.checked = true
@@ -248,17 +257,11 @@ local function loadModel()
     return modelFile or nil
 end
 local function paints(M)
+    -- (build 334: from the paint pot - the material library's copy gave "0 paints")
     local out = {}
-    local base = StaticFindObject("/Engine/BasicShapes/BasicShapeMaterial.BasicShapeMaterial")
-    local kml = StaticFindObject("/Script/Engine.Default__KismetMaterialLibrary")
     for name, c in pairs(M.colours or {}) do
-        pcall(function()
-            local mid = kml:CreateDynamicMaterialInstance(OK.getWorld(), base)
-            if not valid(mid) then mid = kml:CreateDynamicMaterialInstance(OK.getWorld(), base, FName("None")) end
-            -- (the design's paint is sRGB; the material takes linear colour)
-            mid:SetVectorParameterValue(FName("Color"), { R = (c[1] or 0) ^ 2.2, G = (c[2] or 0) ^ 2.2, B = (c[3] or 0) ^ 2.2, A = 1 })
-            out[name] = mid
-        end)
+        local mid = state.paintMat and state.paintMat(c)
+        if mid then out[name] = mid end
     end
     return out
 end
@@ -475,6 +478,49 @@ local function nearest(p)
     return best
 end
 
+-- (build 334) the whole dragon turns to the nearest player and slithers after them, keeping
+-- CFG.DRAGON_KEEP (25 m) away; "it swayed but didn't turn to face me or move around"
+local function moveDragon(dt, tgt)
+    if CFG.DRAGON_MOVES == false or not tgt or dt <= 0 then return end
+    dt = math.min(dt, 0.25)
+    local want = math.atan(tgt.l.Y - DR.c.Y, tgt.l.X - DR.c.X)
+    local da = math.atan(math.sin(want - DR.yaw0), math.cos(want - DR.yaw0))
+    local turn = (CFG.DRAGON_TURN or 0.6) * dt
+    da = math.max(-turn, math.min(turn, da))
+    local d = math.sqrt((tgt.l.X - DR.c.X) ^ 2 + (tgt.l.Y - DR.c.Y) ^ 2)
+    local step = 0
+    if d > (CFG.DRAGON_KEEP or 2500) then step = (CFG.DRAGON_SPEED or 350) * dt end
+    if math.abs(da) < 1e-4 and step == 0 then return end
+    local ox, oy = DR.c.X, DR.c.Y
+    DR.yaw0 = DR.yaw0 + da
+    local mx, my = math.cos(DR.yaw0) * step, math.sin(DR.yaw0) * step
+    DR.c = { X = ox + mx, Y = oy + my, Z = DR.c.Z }
+    -- keep to the ground (twice a second; past its own parts)
+    DR.gAt = DR.gAt or 0
+    local dz = 0
+    if os.clock() >= DR.gAt and step > 0 then
+        DR.gAt = os.clock() + 0.5
+        local g = groundZ(DR.c.X, DR.c.Y, DR.c.Z + 200, DR.parts)
+        if g and math.abs(g - DR.c.Z) < 600 then dz = g - DR.c.Z; DR.c.Z = g end
+    end
+    -- the stand-in coil and chest turn and move with it
+    local ca, sa = math.cos(da), math.sin(da)
+    local function carry(p)
+        local rx, ry = p.X - ox, p.Y - oy
+        return { X = ox + rx * ca - ry * sa + mx, Y = oy + rx * sa + ry * ca + my, Z = p.Z + dz }
+    end
+    for _, c in ipairs(DR.coil) do
+        c.p = carry(c.p)
+        if valid(c.a) then put(c.a, c.p) end
+    end
+    DR.top = carry(DR.top)
+    if valid(DR.mcoil) then
+        put(DR.mcoil, DR.c, { Pitch = 0, Yaw = math.deg(DR.yaw0), Roll = 0 })
+        if DR.coilBox then local o = DR.coilBox.o; DR.coilBox.o = { X = o.X + mx, Y = o.Y + my, Z = o.Z + dz } end
+    end
+    if DR.flood then DR.flood.at = { X = DR.c.X, Y = DR.c.Y, Z = DR.c.Z } end
+end
+
 -- necks and heads, 20 times a second
 OK.addTickJob("dragonNecks", 0.05, function()
     if not DR then return end
@@ -496,8 +542,10 @@ OK.addTickJob("dragonNecks", 0.05, function()
         if k > NECKS + 3 then clear("slain") end
         return
     end
+    local tgt = nearest(DR.top)
+    pcall(moveDragon, t0 - (DR.lastT or t0), tgt)
+    DR.lastT = t0
     local top = DR.top
-    local tgt = nearest(top)
     local aim = tgt and math.atan(tgt.l.Y - top.Y, tgt.l.X - top.X) or 0
     for n, nk in ipairs(DR.necks) do
         -- each neck fans out round the way the dragon faces, rises and sways on its own beat

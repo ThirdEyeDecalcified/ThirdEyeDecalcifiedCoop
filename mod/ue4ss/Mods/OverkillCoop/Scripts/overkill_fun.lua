@@ -4546,6 +4546,11 @@ end
             J.skelOf[OK.keyOf(a)] = skel
             jet.gearHidden = 0
             pcall(function() if valid(skel.SkeletalMesh) then jet.gearHidden = foldGear(a, skel) end end)
+            if not J.jetSizeSaid then J.jetSizeSaid = true; pcall(function()
+                local bb = (skel.SkeletalMesh or skel.StaticMesh):GetBounds()
+                flog("Area 42 jet's model %s: %.0f x %.0f x %.0f cm (game units), its middle %.0f, %.0f, %.0f off its pivot", OK.shortName(skel.SkeletalMesh or skel.StaticMesh) or "?",
+                    bb.BoxExtent.X * 2, bb.BoxExtent.Y * 2, bb.BoxExtent.Z * 2, bb.Origin.X, bb.Origin.Y, bb.Origin.Z)
+            end) end
             if not J.ownLogged then J.ownLogged = true; flog("Area 42 jet: its own model found after %.2f s (%s); turned %d, %d gear bone(s) folded", now - jet.t0, table.concat(names, ", "), -(CFG.JET_NOSE_YAW or 90), jet.gearHidden or 0) end
         elseif now - jet.t0 > (CFG.JET_MODEL_WAIT or 2.5) then
             jet.modelDone = true
@@ -4912,6 +4917,8 @@ end
                 if jet.mode ~= "down" and jet.mode ~= "show" and jet.mode ~= "puppet" and not jet.deadStart and jet.deadNow then
                     jet.mode, jet.modeAt = "down", now
                     flog("Area 42 jet %d shot down!", jet.k)
+                    -- (build 334: a bomber blows up where it's hit - "bombers did not blow up")
+                    if jet.bomber and state.bigBoom then pcall(state.bigBoom, jet.at, 3.0) end
                 end
                 local tl = valid(jet.target.pawn) and locOf(jet.target.pawn) or nil
                 if not tl then jet.target = ps[1]; tl = locOf(ps[1].pawn) end
@@ -4951,6 +4958,13 @@ end
                     pcall(function() hid = tostring(b.bHidden) end)
                     pcall(function() sm = (OK.nameOf(b.StaticMeshComponent.StaticMesh) or "?"):match("[^%.]+$") end)
                     bl = valid(b) and locOf(b)
+                    -- (build 334: its size, once, for our own planes' design - the model's own box,
+                    -- nothing read from inside it: that crashed in 328)
+                    if not J.sizeSaid then J.sizeSaid = true; pcall(function()
+                        local bb = b.StaticMeshComponent.StaticMesh:GetBounds()
+                        flog("Area 42 bomber's model %s: %.0f x %.0f x %.0f cm (game units), its middle %.0f, %.0f, %.0f off its pivot", sm,
+                            bb.BoxExtent.X * 2, bb.BoxExtent.Y * 2, bb.BoxExtent.Z * 2, bb.Origin.X, bb.Origin.Y, bb.Origin.Z)
+                    end) end
                     flog("Area 42 bomber %d: %.0f m from you, %.0f m up; model %s %s, visible %s, hidden %s, %s", jet.k, hd / 100, (jet.at.Z - tl.Z) / 100, valid(b) and "there" or "GONE", sm, vis, hid,
                         bl and string.format("%.0f m from the plane", math.sqrt((bl.X - jet.at.X) ^ 2 + (bl.Y - jet.at.Y) ^ 2 + (bl.Z - jet.at.Z) ^ 2) / 100) or "-")
                 end
@@ -4965,6 +4979,7 @@ end
                     if valid(jet.fire) then pcall(function() jet.fire:DeactivateSystem() end); local ff = jet.fire; OK.later(1.5, "jetFire" .. tostring(OK.keyOf(ff)), function() if valid(ff) then pcall(function() ff:K2_DestroyComponent(ff) end) end end) end
                     if wx().gameExplosion then pcall(wx().gameExplosion, { X = jet.at.X, Y = jet.at.Y, Z = math.max(gz + 100, jet.at.Z - 100) }, jet.target.pawn) end
                     pcall(breakApart, jet)
+                    if jet.bomber and state.bigBoom then pcall(state.bigBoom, { X = jet.at.X, Y = jet.at.Y, Z = math.max(gz + 100, jet.at.Z - 100) }, 4.0) end
                     local skel = J.skelOf and J.skelOf[OK.keyOf(jet.a)]
                     if valid(skel) and CFG.JET_WRECK_PHYSICS ~= false then
                         if valid(jet.snd) then pcall(function() jet.snd:Stop() end) end
@@ -5039,7 +5054,7 @@ end
                     steer(jet, toT, dt, jet.bomber and (CFG.BOMBER_TURN or 18) or (CFG.JET_INBOUND_TURN or 30))
                     jet.spin = jet.spin * math.max(0, 1 - dt * 4)
                     local alt
-                    if jet.bomber then alt = CFG.BOMBER_ALT or 4000
+                    if jet.bomber then alt = CFG.BOMBER_ALT or 2500
                     else
                         local f = math.max(0, math.min(1, (hd - 15000) / 45000))
                         alt = (CFG.JET_RUN_ALT or 500) + f * ((CFG.JET_CRUISE or 3000) - (CFG.JET_RUN_ALT or 500))
@@ -5087,7 +5102,7 @@ end
                 elseif jet.mode == "outbound" then
                     -- straight on out past him and up a little, then a stunt turn to come back
                     jet.roll = jet.roll * math.max(0, 1 - dt * 3)
-                    fly(jet, dt, gz, jet.bomber and (CFG.BOMBER_ALT or 4000) + 500 or (CFG.JET_CRUISE or 3000))
+                    fly(jet, dt, gz, jet.bomber and (CFG.BOMBER_ALT or 2500) + 500 or (CFG.JET_CRUISE or 3000))
                     local ox, oy = jet.at.X - jet.outFrom.X, jet.at.Y - jet.outFrom.Y
                     if math.sqrt(ox * ox + oy * oy) > (jet.bomber and (CFG.BOMBER_RUNOUT or 45000) or (CFG.JET_RUNOUT or 55000)) then
                         local tricks = { "roll", "loop", "bank" }
@@ -5105,7 +5120,7 @@ end
                         elseif jet.trick == "loop" then jet.spin = math.max(0, 180 - (t - 1.4) / 0.8 * 180)
                         else jet.spin = jet.spin * math.max(0, 1 - dt * 4) end
                         steer(jet, toT, dt, jet.bomber and (CFG.BOMBER_TURN_RATE or 30) or (CFG.JET_TURN_RATE or 75))
-                        fly(jet, dt, gz, jet.bomber and (CFG.BOMBER_ALT or 4000) + 500 or (CFG.JET_CRUISE or 3000))
+                        fly(jet, dt, gz, jet.bomber and (CFG.BOMBER_ALT or 2500) + 500 or (CFG.JET_CRUISE or 3000))
                     end
                     if off < 20 and t > 1.5 then jet.mode, jet.modeAt, jet.spin = "inbound", now, 0 end
                     if t > 12 then jet.mode, jet.modeAt, jet.spin = "inbound", now, 0 end

@@ -324,19 +324,43 @@ end
 -- its paint: the engine's plain material tinted per part, the design's colours (sRGB)
 local HCOL = { body = { 0.30, 0.33, 0.20 }, glass = { 0.30, 0.42, 0.48 }, dark = { 0.07, 0.07, 0.07 }, metal = { 0.42, 0.42, 0.44 },
     markings = { 0.92, 0.92, 0.88 }, canvas = { 0.46, 0.36, 0.22 }, rotor = { 0.10, 0.10, 0.10 }, tail_rotor = { 0.10, 0.10, 0.10 } }
+-- (build 334: the paint never took - the dragon logged "0 paints", the helicopter stayed
+-- grey. The material library's way of making a tinted copy gives nothing in this game; the
+-- way that works, as the mind chain's shapes do, is a part's own: so one hidden cube, the
+-- "paint pot", makes each colour on itself and it's put on the model's parts from there)
+local pot, potLogged = nil, false
+function state.paintMat(c)
+    if type(c) ~= "table" then return nil end
+    local mid = nil
+    pcall(function()
+        local SHAPE = "/Engine/BasicShapes/BasicShapeMaterial.BasicShapeMaterial"
+        local base = StaticFindObject(SHAPE)
+        if not valid(base) then pcall(function() base = LoadAsset(SHAPE) end); base = StaticFindObject(SHAPE) end
+        if not valid(pot) then
+            local cube = StaticFindObject("/Engine/BasicShapes/Cube.Cube")
+            if not valid(cube) then pcall(function() LoadAsset("/Engine/BasicShapes/Cube.Cube") end); cube = StaticFindObject("/Engine/BasicShapes/Cube.Cube") end
+            pot = OK.getWorld():SpawnActor(StaticFindObject("/Script/Engine.StaticMeshActor"), { X = 0, Y = 0, Z = -200000 }, { Pitch = 0, Yaw = 0, Roll = 0 })
+            pot.StaticMeshComponent:SetMobility(2)
+            if valid(cube) then pot.StaticMeshComponent:SetStaticMesh(cube) end
+            pot.StaticMeshComponent:SetCollisionEnabled(0)
+            pot:SetActorHiddenInGame(true)
+        end
+        local smc = pot.StaticMeshComponent
+        if not valid(base) then base = smc:GetMaterial(0) end
+        mid = smc:CreateDynamicMaterialInstance(0, base)
+        mid:SetVectorParameterValue(FName("Color"), { R = (c[1] or 0) ^ 2.2, G = (c[2] or 0) ^ 2.2, B = (c[3] or 0) ^ 2.2, A = 1 })
+    end)
+    if not potLogged then potLogged = true; log("model: paint %s", valid(mid) and "made (the paint pot works)" or "couldn't be made: parts stay plain") end
+    return valid(mid) and mid or nil
+end
+OK.onWorldChange(function() pot = nil end)
 local heliMats = {}
 local function heliPaint(part)
     if CFG.HELI_PAINT == false then return nil end
     local c = HCOL[part]
     if not c then return nil end
     if valid(heliMats[part]) then return heliMats[part] end
-    local mid = nil
-    pcall(function()
-        local base = StaticFindObject("/Engine/BasicShapes/BasicShapeMaterial.BasicShapeMaterial")
-        mid = StaticFindObject("/Script/Engine.Default__KismetMaterialLibrary"):CreateDynamicMaterialInstance(OK.getWorld(), base, FName("None"))
-        mid:SetVectorParameterValue(FName("Color"), { R = c[1] ^ 2.2, G = c[2] ^ 2.2, B = c[3] ^ 2.2, A = 1 })
-    end)
-    heliMats[part] = valid(mid) and mid or nil
+    heliMats[part] = state.paintMat(c)
     return heliMats[part]
 end
 OK.onWorldChange(function() heliMats = {} end)

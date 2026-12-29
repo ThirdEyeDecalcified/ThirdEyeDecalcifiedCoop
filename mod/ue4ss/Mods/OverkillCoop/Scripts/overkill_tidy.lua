@@ -43,7 +43,17 @@ plan("move: Co-op", { "w_realrange", "w_mainplayer", "w_extracrowd", "w_wake", "
 plan("still testing: one of 3 radar fixes", { "w_radarcentre", "w_ownradar" })
 -- (rows that would be both moved and still testing show the move; the list above wins last)
 P.w_extracrowd, P.w_wake = "move: Co-op (still testing)", "move: Co-op (still testing)"
-P.x_stalllog = "move: Tuning (still testing)"
+-- (build 334, from the 333 test's log: what the data showed)
+P.x_stalllog = "move: Tuning (works)"
+P.c_heli = "move: Enemies (works: a thrown car brings it down)"
+P.c_jets = "move: Enemies (works)"
+P.x_ff = "move: Enemies (works: soldiers' shots hit people)"
+P.c_alert3tommy = "move: Enemies (works)"
+P.c_alert4energy = "move: Enemies (not seen yet: needs wanted level 4)"
+P.c_jetsnow = "move: Enemies (still testing: the bombers' blast is new)"
+P.w_farresponse = "move: Enemies (needs a co-op test)"
+P.w_mainplayer = "move: Co-op (needs a co-op test)"
+P.w_wake = "move: Co-op (still testing: nothing in the log yet)"
 
 state.rowPlan = P
 function state.rowPlanTag(key)

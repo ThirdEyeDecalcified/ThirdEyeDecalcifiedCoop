@@ -89,3 +89,14 @@ OK.onWorldChange(function() E.loops = {} end)
 -- (build 329: the look at the planes' models - their paint slots, sections and whether
 -- their shape could be read - crashed the game at the main menu, twice, 17 s in. It is
 -- gone; the wheels question is answered another way)
+
+-- (build 334) a big blast: the game's military truck explosion, scaled up, with its sound -
+-- for the bombers (they gave no explosion when shot down) and anything else big
+local BIGBOOM = "/Game/VFX/PFX/Destructions/Vehicle/PFX_explosion_military_truck_01.PFX_explosion_military_truck_01"
+function state.bigBoom(at, scale)
+    if not at then return end
+    local tpl = StaticFindObject(BIGBOOM)
+    if not OK.valid(tpl) then pcall(function() LoadAsset(BIGBOOM) end); tpl = StaticFindObject(BIGBOOM) end
+    if OK.valid(tpl) and state.playFx then pcall(state.playFx, tpl, at, scale or 2) end
+    if state.enemySound then pcall(state.enemySound, "/Game/Audio/Cues/Weapon/NPC/s_weap_explosion_cue.s_weap_explosion_cue", at, 1.0, 0.6) end
+end

@@ -566,15 +566,22 @@ end
 state.runTickJobs = runTickJobs
 
 -- "Do this in N seconds", run from the same game-thread hook (never from a timer thread).
+-- (build 334: sameWorld = true drops it if the map changes first. THE CRASH at 04:05: a
+-- soldier's shot was due to land on Crypto 0.x s later; he died, the map reloaded, and the
+-- shot then landed on the old map's Crypto - gone - and the game crashed)
 local laterQueue = {}
-local function later(seconds, label, fn)
-    laterQueue[#laterQueue + 1] = { at = os.clock() + seconds, label = label, fn = fn }
+state.worldGen = state.worldGen or 0
+onWorldChange(function() state.worldGen = (state.worldGen or 0) + 1 end)
+local function later(seconds, label, fn, sameWorld)
+    laterQueue[#laterQueue + 1] = { at = os.clock() + seconds, label = label, fn = fn, gen = sameWorld and state.worldGen or nil }
 end
 addTickJob("later", 0, function()
     if #laterQueue == 0 then return end
     local now, due, keep = os.clock(), {}, {}
     for _, e in ipairs(laterQueue) do
-        if now >= e.at then due[#due + 1] = e else keep[#keep + 1] = e end
+        if e.gen and e.gen ~= state.worldGen then
+            -- (from a map that's gone: dropped)
+        elseif now >= e.at then due[#due + 1] = e else keep[#keep + 1] = e end
     end
     laterQueue = keep
     for _, e in ipairs(due) do
