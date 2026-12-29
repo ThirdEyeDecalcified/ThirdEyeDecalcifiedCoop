@@ -4985,6 +4985,24 @@ end
                 if jet.mode ~= "down" and jet.mode ~= "show" and jet.mode ~= "puppet" and not jet.deadStart and jet.deadNow then
                     jet.mode, jet.modeAt = "down", now
                     flog("Area 42 jet %d shot down!", jet.k)
+                    -- (build 348, Keaton: "no green cow explosion when they die". The planes are the
+                    -- game's plane "characters", and the game's death for them plays the exploding
+                    -- cow's green burst. It's put out as it starts, a few times over the next second)
+                    if CFG.JET_NO_COW_BURST ~= false then
+                        for _, d in ipairs({ 0.05, 0.2, 0.45, 0.8 }) do
+                            OK.later(d, "noCowBurst", function()
+                                local n = 0
+                                for _, c in ipairs(FindAllOf("ParticleSystemComponent") or {}) do
+                                    pcall(function()
+                                        if valid(c) and valid(c.Template) and (OK.nameOf(c.Template) or ""):find("CowExplosion", 1, true) then
+                                            c:DeactivateSystem(); c:SetVisibility(false, false); n = n + 1
+                                        end
+                                    end)
+                                end
+                                if n > 0 and not J.cowSaid then J.cowSaid = true; flog("Area 42 jets: the game's green cow burst put out (%d)", n) end
+                            end, true)
+                        end
+                    end
                     -- (build 334: a bomber blows up where it's hit - "bombers did not blow up")
                     if jet.bomber and state.bigBoom then pcall(state.bigBoom, jet.at, 3.0) end
                 end

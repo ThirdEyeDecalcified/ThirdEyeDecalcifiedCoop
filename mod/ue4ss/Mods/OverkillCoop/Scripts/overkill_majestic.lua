@@ -138,6 +138,19 @@ local function makeDriver()
         fits = valid(s1) and valid(s2) and OK.keyOf(s1) == OK.keyOf(s2)
     end)
     pcall(function() a.Mesh.VisibilityBasedAnimTickOption = 0 end)
+    -- (build 348, Keaton: "the agent sits far outside it". The car-driver pose is made for
+    -- another skeleton than the agents', and played on his it threw his body far off his
+    -- place. Now: the pose only on a skeleton it's made for; otherwise he stands in the
+    -- cockpit in his own stance, feet on its floor, and turns with it)
+    if not fits and CFG.MAJESTIC_ANY_POSE ~= true then
+        local fl = S.M.spots and S.M.spots.floor or { X = 0, Y = 0, Z = 120 }
+        local hh = 90
+        pcall(function() hh = a.CapsuleComponent:GetScaledCapsuleHalfHeight() end)
+        S.seatRel = { X = fl.X, Y = fl.Y, Z = fl.Z + hh + (CFG.MAJESTIC_SEAT_UP or 0) }
+        pcall(function() a:K2_SetActorRelativeLocation(S.seatRel, false, {}, true) end)
+        mlog("driver: %s standing in the cockpit (the driving pose is for another skeleton)", which or "?")
+        return
+    end
     local okP = pcall(function() a.Mesh:PlayAnimation(anim, true) end)
     mlog("driver: %s in the seat, car-driver pose %s (skeleton %s)", which or "?", okP and "playing" or "couldn't play", fits and "the same" or "not the same - may look wrong")
     if not okP then return standIn("the pose wouldn't play") end
@@ -351,14 +364,30 @@ OK.addTickJob("majesticFly", 0.02, function()
     if T.Z > A.Z then A.Z = math.min(T.Z, A.Z + 120 * dt) else A.Z = math.max(T.Z, A.Z - 800 * dt) end
     -- circling it, 22 m out and 9 m up, slowly
     S.ang = S.ang + dt * (CFG.MAJESTIC_CIRCLE or 0.12)
-    local R, H = CFG.MAJESTIC_RANGE or 2200, CFG.MAJESTIC_HEIGHT or 900
+    -- (build 348, Keaton: "it hovers too high, it should act like a hover tank that can go
+    -- over buildings": 3 m over the ground under it - its place above is the ground, roofs
+    -- included - instead of 9 m over him)
+    local R, H = CFG.MAJESTIC_RANGE or 2200, CFG.MAJESTIC_HEIGHT or 300
     local want = { X = A.X + math.cos(S.ang) * R, Y = A.Y + math.sin(S.ang) * R, Z = A.Z + H }
+    -- (hover tank: the highest ground under it and 8 m ahead on its way, roofs included, plus H)
+    if CFG.MAJESTIC_HOVER_TANK ~= false then
+        if not S.gz or now >= (S.gzAt or 0) then
+            S.gzAt = now + 0.15
+            local hx, hy = want.X - c.X, want.Y - c.Y
+            local hl = math.max(1, math.sqrt(hx * hx + hy * hy))
+            local g1 = groundUnder(c.X, c.Y, c.Z + 3000, S.parts)
+            local g2 = groundUnder(c.X + hx / hl * 800, c.Y + hy / hl * 800, c.Z + 3000, S.parts)
+            S.gz = math.max(g1 or -1e9, g2 or -1e9)
+            if S.gz < -1e8 then S.gz = nil end
+        end
+        if S.gz then want.Z = S.gz + H end
+    end
     local mx, my, mz = want.X - c.X, want.Y - c.Y, want.Z - c.Z
     local md = math.sqrt(mx * mx + my * my + mz * mz)
     local top = (CFG.MAJESTIC_SPEED or 1300) * dt
     local k = md > top and top / md or 1
     local nxt = { X = c.X + mx * k, Y = c.Y + my * k, Z = c.Z + mz * k }
-    local cz = (CFG.MAJESTIC_CLIMB or 300) * dt
+    local cz = (CFG.MAJESTIC_CLIMB or 900) * dt
     if nxt.Z - c.Z > cz then nxt.Z = c.Z + cz end
     -- (its front, where the gun is, turned towards him; a gentle bob and a lean into the way it goes)
     local face = math.deg(math.atan(T.Y - c.Y, T.X - c.X))
