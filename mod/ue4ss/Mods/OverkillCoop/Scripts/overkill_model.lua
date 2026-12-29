@@ -570,7 +570,18 @@ local function enemyStep(cur, dt, now)
         if now >= (rig.misAt or 0) and state.fireProjectile then
             rig.misAt = now + (CFG.HELI_MISSILE_EVERY or 10)
             local m = cls(HMIS)
-            if m and d > 800 then
+            rig.misN = (rig.misN or 0) + 1
+            -- (build 343: every third, a salvo of three of Robo-Prez's SAMs instead)
+            local salvo = 0
+            if d > 800 and rig.misN % 3 == 0 and state.bossShot then
+                local y = math.rad(rig.yaw or 0)
+                for s = -1, 1 do
+                    local from = { X = nose.X - math.sin(y) * s * 150, Y = nose.Y + math.cos(y) * s * 150, Z = nose.Z - 120 }
+                    if state.bossShot("sam", from, { X = T.X + s * 200, Y = T.Y, Z = T.Z + 60 }, CFG.HELI_MISSILE_SPEED or 4000, { homingTarget = rig.tgt.pawn, ignore = made }) then salvo = salvo + 1 end
+                end
+                if salvo > 0 then log("model: helicopter SAM salvo (%d)", salvo) end
+            end
+            if m and d > 800 and salvo == 0 then
                 local okM, pr = pcall(state.fireProjectile, m, { X = nose.X, Y = nose.Y, Z = nose.Z - 120 }, { X = T.X, Y = T.Y, Z = T.Z + 60 }, nil, CFG.HELI_MISSILE_SPEED or 4000, 0, { homingTarget = rig.tgt.pawn, ignore = made })
                 if okM and pr then pcall(function() pr:K2_GetRootComponent():IgnoreActorWhenMoving(made, true) end) end
                 if okM and pr and state.missileWarn then pcall(state.missileWarn, pr) end

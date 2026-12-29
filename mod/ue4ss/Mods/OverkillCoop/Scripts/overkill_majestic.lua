@@ -254,6 +254,26 @@ OK.addTickJob("majesticFly", 0.02, function()
     local lean = math.max(-8, math.min(8, (md > 50 and 1 or 0) * 8 * (k < 1 and 1 or md / math.max(1, top))))
     S.at = nxt
     pcall(function() S.root:K2_SetActorLocationAndRotation(nxt, { Pitch = -lean * 0.5, Yaw = S.yaw, Roll = 0 }, false, {}, true) end)
+    -- (build 343) its gun: the Majestic agents' alien-tech rifle, a burst of 8 every 6 s when
+    -- it's within 60 m and facing him (within 30 degrees)
+    if #S.todo == 0 and state.bossShot and now - S.born > 6 then
+        local dd = math.sqrt((T.X - nxt.X) ^ 2 + (T.Y - nxt.Y) ^ 2 + (T.Z - nxt.Z) ^ 2)
+        if not S.burst and now >= (S.gunAt or 0) and dd < (CFG.MAJESTIC_GUN_RANGE or 6000) and math.abs(dy) < 30 then
+            S.burst, S.shotAt = 0, now
+        end
+        if S.burst and now >= S.shotAt then
+            S.burst = S.burst + 1
+            S.shotAt = now + 0.12
+            local g = S.M.spots and S.M.spots.gun or { X = 305, Y = 0, Z = 132 }
+            local mz = S.M.spots and S.M.spots.muzzle or { X = 302, Y = 0, Z = 0 }
+            local yr = math.rad(S.yaw)
+            local fx_, fz = g.X + mz.X, g.Z + mz.Z
+            local from = { X = nxt.X + math.cos(yr) * fx_, Y = nxt.Y + math.sin(yr) * fx_, Z = nxt.Z + fz }
+            local sp = CFG.MAJESTIC_GUN_SPREAD or 120
+            state.bossShot("alienrifle", from, { X = T.X + (math.random() - 0.5) * sp, Y = T.Y + (math.random() - 0.5) * sp, Z = T.Z + (math.random() - 0.3) * sp }, 6000, { ignore = S.root })
+            if S.burst >= (CFG.MAJESTIC_GUN_BURST or 8) then S.burst = nil; S.gunAt = now + (CFG.MAJESTIC_GUN_EVERY or 6) end
+        end
+    end
 end)
 
 -- a thrown car, or anything pushed into it with PK

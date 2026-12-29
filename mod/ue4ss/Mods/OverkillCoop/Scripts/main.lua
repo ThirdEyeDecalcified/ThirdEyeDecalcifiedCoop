@@ -75,6 +75,7 @@ load("overkill_dragon")
 load("overkill_planes")   -- our own jet and bomber, no wheels (build 336)
 load("overkill_water")    -- water level mode (build 340)
 load("overkill_drivein")  -- the drive-in film by day (build 341)
+load("overkill_bossshots") -- boss projectiles for our enemies (build 343)
 load("overkill_majestic") -- the Majestic saucer (build 342)
 
 -- A part that didn't load is said on screen (red, 12 s) once the game is up, so it can't go unseen

@@ -4733,6 +4733,13 @@ end
     local GRENADE = "/Game/Blueprints/Projectiles/BP_Grenade.BP_Grenade_C"
     if state.bankAdd then pcall(state.bankAdd, GRENADE) end
     local function dropBomb(jet, owner)
+        -- (build 343: every fourth bomb, the General's air strike - a boss AOE)
+        jet.bombN = (jet.bombN or 0) + 1
+        if jet.bombN % 4 == 0 and state.bossShot then
+            local y = math.rad(jet.yaw)
+            local from = { X = jet.at.X, Y = jet.at.Y, Z = jet.at.Z - 350 }
+            if state.bossShot("airforce", from, { X = from.X + math.cos(y) * 600, Y = from.Y + math.sin(y) * 600, Z = from.Z - 3000 }, CFG.BOMB_SPEED or 1500, { ignore = jet.a }) then return end
+        end
         local cls = obj(GRENADE)
         if not (cls and state.fireProjectile) then
             if wx().gameExplosion then local bz = ground(jet.at.X, jet.at.Y, jet.at.Z, { jet.a }) or (jet.at.Z - 4000); local bt = { X = jet.at.X, Y = jet.at.Y, Z = bz + 50 }; OK.later(1.0, "bomb" .. tostring(os.clock()), function() pcall(wx().gameExplosion, bt, owner) end) end

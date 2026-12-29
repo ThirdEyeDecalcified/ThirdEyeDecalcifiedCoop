@@ -646,6 +646,16 @@ OK.addTickJob("dragonTail", 0.1, function()
     DR.tip = prev
     if DR.model then pcall(poseModelTail, t) end
     prev = DR.tip
+    -- (build 343: a head breathes Robo-Prez's firebomb at its target every 9 s)
+    if now >= (DR.fireAt or (now + 4)) and state.bossShot and #DR.necks > 0 then
+        DR.fireAt = now + (CFG.DRAGON_FIRE_EVERY or 9)
+        local nk = DR.necks[math.random(#DR.necks)]
+        local tgt = nk and nk.at and nearest(nk.at)
+        if tgt then
+            local pr = state.bossShot("firebomb", { X = nk.at.X, Y = nk.at.Y, Z = nk.at.Z + 50 }, { X = tgt.l.X, Y = tgt.l.Y, Z = tgt.l.Z - 60 }, CFG.DRAGON_FIRE_SPEED or 2200, nil)
+            if pr then dsnd("roar", nk.at, 0.8, 0.5) end
+        end
+    elseif not DR.fireAt then DR.fireAt = now + 4 end
     if now >= DR.starAt and CFG.DRAGON_STARS ~= false then
         DR.starAt = now + (CFG.DRAGON_STAR_EVERY or 3.0)
         local cls = StaticFindObject(STAR)
