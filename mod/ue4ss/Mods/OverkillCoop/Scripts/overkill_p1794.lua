@@ -229,7 +229,9 @@ OK.addTickJob("p1794Fly", 0.02, function()
                 pcall(function()
                     r.a:K2_SetActorLocationAndRotation(r.at, { Pitch = 0, Yaw = r.yaw, Roll = 0 }, false, {}, true)
                     r.a:SetActorScale3D({ X = 1, Y = R / 100, Z = R / 100 })
-                    r.a:SetActorHiddenInGame(false)
+                    -- (build 376: the drawn ring hidden - the game's sonic boom burst shows each one;
+                    -- CFG.SOLID_RINGS = true: drawn as before)
+                    r.a:SetActorHiddenInGame(CFG.SOLID_RINGS ~= true)
                 end)
                 if not r.hurt then
                     r.hurt = true

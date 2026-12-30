@@ -224,8 +224,17 @@ local function windTo(k, to, now)
     pcall(function()
         w:K2_SetActorLocationAndRotation(from, { Pitch = math.deg(math.atan(dz, math.sqrt(dx * dx + dy * dy))), Yaw = math.deg(math.atan(dy, dx)), Roll = (now * 400) % 360 }, false, {}, true)
         w:SetActorScale3D({ X = L / 100, Y = 1, Z = 1 })
-        w:SetActorHiddenInGame(false)
+        w:SetActorHiddenInGame(CFG.SOLID_WIND ~= true)
     end)
+    -- (build 376: the drawn wind looked like solid white bands. The game's own wind trail, a few
+    -- puffs running down the gap, each stopped soon after. CFG.SOLID_WIND = true: the bands)
+    J.windFx = J.windFx or {}
+    if CFG.SOLID_WIND ~= true and state.playFx and now >= (J.windFx[k] or 0) then
+        J.windFx[k] = now + 0.15
+        local f = (now * 1.6 + k * 0.5) % 1
+        local ok, c = pcall(state.playFx, "/Game/VFX/PFX/Gameplay/Dash/PFX_Armquist_Charge_windTrail.PFX_Armquist_Charge_windTrail", { X = from.X + dx * f, Y = from.Y + dy * f, Z = from.Z + dz * f }, 0.8)
+        if ok and c then OK.later(0.5, "jeepWind" .. k .. "_" .. math.floor(now * 10), function() if valid(c) then pcall(function() c:DeactivateSystem() end) end end) end
+    end
 end
 local function windsOff() for _, w in pairs(J.winds) do if valid(w) then pcall(function() w:SetActorHiddenInGame(true) end) end end end
 

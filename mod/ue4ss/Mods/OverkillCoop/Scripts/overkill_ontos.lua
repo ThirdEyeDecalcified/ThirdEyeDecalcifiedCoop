@@ -384,7 +384,10 @@ OK.addTickJob("ontosShells", 0.03, function()
     if landed and #keep == 0 and O.mark then
         O.ringT = { now, now + 0.35 }
         -- (build 363: the game's own ground smoke wave rolls out with the rings)
-        if state.playFx then pcall(state.playFx, "/Game/VFX/PFX/Destructions/Buildings/Phase_3/PFX_smokeWave_circle_02_medium_farmhouse2.PFX_smokeWave_circle_02_medium_farmhouse2", O.mark, 1.0) end
+        -- (build 376: the farmhouse-sized smoke wave filled the screen when it landed by the player:
+        -- the small one, and the game's own shock wave in place of the drawn yellow rings)
+        if state.playFx then pcall(state.playFx, "/Game/VFX/PFX/Destructions/Buildings/Phase_3/PFX_smokeWave_circle_01_small_chickenCoop.PFX_smokeWave_circle_01_small_chickenCoop", O.mark, CFG.ONTOS_DUST_SCALE or 0.8) end
+        if state.playFx and CFG.SOLID_RINGS ~= true then pcall(state.playFx, "/Game/VFX/PFX/Gameplay/Jetpack/PFX_Dash_ShockWave_LVL2.PFX_Dash_ShockWave_LVL2", { X = O.mark.X, Y = O.mark.Y, Z = O.mark.Z + 20 }, 1.6) end
         snd("die", O.mark, 0.7, 1.4)
     end
     -- the rings: 1 m to 11 m over 1.5 s; hurt someone on the ground as the edge passes
@@ -399,7 +402,7 @@ OK.addTickJob("ontosShells", 0.03, function()
                 if ring and valid(ring.a) then pcall(function()
                     ring.a:K2_SetActorLocationAndRotation({ X = O.mark.X, Y = O.mark.Y, Z = O.mark.Z + 20 }, { Pitch = 0, Yaw = 0, Roll = 0 }, false, {}, true)
                     ring.a:SetActorScale3D({ X = R / 100, Y = R / 100, Z = 1 })
-                    ring.a:SetActorHiddenInGame(false)
+                    ring.a:SetActorHiddenInGame(CFG.SOLID_RINGS ~= true)
                 end) end
                 for _, p in ipairs(players()) do
                     local dd = math.sqrt((p.l.X - O.mark.X) ^ 2 + (p.l.Y - O.mark.Y) ^ 2)

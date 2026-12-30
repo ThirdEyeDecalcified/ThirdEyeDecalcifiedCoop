@@ -212,6 +212,10 @@ local function ringOut(at, now)
     local r = A.rings[A.ringN]
     if r then r.at, r.t0, r.hit = at, now, {} end
     if state.playFx then pcall(state.playFx, DUST, at, 0.7) end
+    -- (build 376, Keaton: effects "too solid ... not as realistic as real game style". The drawn
+    -- yellow ring stays hidden - it still marks who's hurt - and the game's own shock wave shows
+    -- instead. CFG.SOLID_RINGS = true: the drawn ring as before)
+    if state.playFx and CFG.SOLID_RINGS ~= true then pcall(state.playFx, "/Game/VFX/PFX/Gameplay/Jetpack/PFX_Dash_ShockWave_LVL1.PFX_Dash_ShockWave_LVL1", { X = at.X, Y = at.Y, Z = at.Z + 20 }, 1.4) end
 end
 
 OK.addTickJob("avrocarFly", 0.02, function()
@@ -234,7 +238,7 @@ OK.addTickJob("avrocarFly", 0.02, function()
                 pcall(function()
                     r.a:K2_SetActorLocationAndRotation({ X = r.at.X, Y = r.at.Y, Z = r.at.Z + 10 }, { Pitch = 0, Yaw = 0, Roll = 0 }, false, {}, true)
                     r.a:SetActorScale3D({ X = R / 100, Y = R / 100, Z = 0.6 })
-                    r.a:SetActorHiddenInGame(false)
+                    r.a:SetActorHiddenInGame(CFG.SOLID_RINGS ~= true)
                 end)
                 r.lastR = r.curR; r.curR = R
                 for _, p in ipairs(ps) do
