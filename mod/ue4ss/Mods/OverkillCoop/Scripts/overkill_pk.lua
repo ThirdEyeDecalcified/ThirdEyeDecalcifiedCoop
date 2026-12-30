@@ -89,6 +89,13 @@ local function cls(path)
     return c
 end
 
+-- (UEHelpers.GetWorld looks through every object in the game for the player controllers on each
+-- call, and this file asked for the world several times per player per tick. The main part's
+-- answer is used instead: kept half a second, checked, dropped when a map starts loading)
+local function World()
+    local w = OverkillCoop and OverkillCoop.getWorld and OverkillCoop.getWorld()
+    return w or UEHelpers.GetWorld()
+end
 local function GS() return UEHelpers.GetGameplayStatics() end
 local function KSL() return UEHelpers.GetKismetSystemLibrary() end
 local function KML() return UEHelpers.GetKismetMathLibrary() end
@@ -334,7 +341,7 @@ local function ensureHud()
     log(State.label .. ": creating the distance label...")
     local ok, actor = pcall(function()
         local xf = identityTransform()
-        local a = GS():BeginDeferredActorSpawnFromClass(UEHelpers.GetWorld(), trClass, xf, 1, nil) -- 1 = AlwaysSpawn
+        local a = GS():BeginDeferredActorSpawnFromClass(World(), trClass, xf, 1, nil) -- 1 = AlwaysSpawn
         return GS():FinishSpawningActor(a, xf)
     end)
     if not ok or not valid(actor) then State.hudFailed = true; log(State.label .. ": distance label failed: " .. tostring(actor)); return false end
@@ -402,7 +409,7 @@ end
 -- Damage
 ------------------------------------------------------------------------
 local function now()
-    local ok, t = pcall(function() return GS():GetTimeSeconds(UEHelpers.GetWorld()) end)
+    local ok, t = pcall(function() return GS():GetTimeSeconds(World()) end)
     return ok and t or 0
 end
 
@@ -623,9 +630,9 @@ local function playSound(kind, loc)
     local rot = { Pitch = 0, Yaw = 0, Roll = 0 }
     if className(snd) == "AkAudioEvent" then
         local ak = StaticFindObject("/Script/AkAudio.Default__AkGameplayStatics")
-        pcall(function() ak:PostEventAtLocation(snd, loc, rot, "", UEHelpers.GetWorld()) end)
+        pcall(function() ak:PostEventAtLocation(snd, loc, rot, "", World()) end)
     else
-        pcall(function() GS():PlaySoundAtLocation(UEHelpers.GetWorld(), snd, loc, rot, 1.0, 1.0, 0.0, nil, nil, nil) end)
+        pcall(function() GS():PlaySoundAtLocation(World(), snd, loc, rot, 1.0, 1.0, 0.0, nil, nil, nil) end)
     end
 end
 
@@ -636,7 +643,7 @@ local function checkWallImpact(target, loc, vel, speed, dt, pc, pawn, t)
     if speed > State.prevSpeed * (1.0 - W.DecelFraction) then return end
     local dir = vnorm(State.prevVel)
     local probe = State.prevSpeed * dt * 2.0 + 120.0
-    if not confirmSurface(UEHelpers.GetWorld(), loc, dir, probe, { target, pawn }) then return end
+    if not confirmSurface(World(), loc, dir, probe, { target, pawn }) then return end
     if onCooldown(target, t) then return end
     local impact = State.prevSpeed - speed
     local dmg = clamp(W.BaseDamage + (impact - W.MinSpeed) * W.DamagePerSpeed, 0, W.MaxDamage)
@@ -659,7 +666,7 @@ local function npcList(t)
     local charClass = cls("/Script/Engine.Character")
     local ok = pcall(function()
         local out = {}
-        GS():GetAllActorsOfClass(UEHelpers.GetWorld(), charClass, out)
+        GS():GetAllActorsOfClass(World(), charClass, out)
         for _, a in ipairs(out) do
             local v = a
             if type(a) == "userdata" and a.get then local okg, g = pcall(function() return a:get() end); if okg then v = g end end
@@ -756,7 +763,7 @@ local function wallAhead(target, camFwd)
     local ok, hit = pcall(function()
         local outHit = {}
         local to = vadd(from, vscale(camFwd, Config.Push.WallCheckDistance or 160.0))
-        return KSL():LineTraceSingle(UEHelpers.GetWorld(), from, to, 0, false, { target }, 0, outHit, true,
+        return KSL():LineTraceSingle(World(), from, to, 0, false, { target }, 0, outHit, true,
             { R = 0, G = 0, B = 0, A = 0 }, { R = 0, G = 0, B = 0, A = 0 }, 0.0)
     end)
     return ok and hit == true
@@ -1345,7 +1352,7 @@ local DumpRequested = false
 local runDump -- set below (F9)
 local function players()
     local list = {}
-    local world = UEHelpers.GetWorld()
+    local world = World()
     for i = 0, 1 do
         local ok, pc = pcall(function() return GS():GetPlayerController(world, i) end)
         list[i + 1] = (ok and valid(pc)) and pc or nil

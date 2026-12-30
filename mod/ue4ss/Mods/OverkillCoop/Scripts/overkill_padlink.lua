@@ -7,6 +7,12 @@
 ]]
 
 local UEHelpers = require("UEHelpers")
+-- (the main part's remembered world: UEHelpers.GetWorld looks through every object in the game on
+-- each call, and one handshake asked 8 to 20 times in the same frame, once a second)
+local function World()
+    local w = OverkillCoop and OverkillCoop.getWorld and OverkillCoop.getWorld()
+    return w or UEHelpers.GetWorld()
+end
 
 local MOD = "OverkillCoop pad link"
 local FILE = "padrouter_handshake.txt"
@@ -53,7 +59,7 @@ end
 -- Address of player N's PlayerInput object (0 = none). Index 0 = Player 1, 1 = Player 2.
 local function playerInputAddress(index)
     local ok, addr = pcall(function()
-        local world = UEHelpers.GetWorld()
+        local world = World()
         local statics = UEHelpers.GetGameplayStatics()
         if not (world and world:IsValid() and statics and statics:IsValid()) then return 0 end
         local pc = statics:GetPlayerController(world, index)
@@ -70,7 +76,7 @@ end
 -- The DLL uses it to tell whose aim point the game is asking for.
 local function targetComponentAddress(index)
     local ok, addr = pcall(function()
-        local world = UEHelpers.GetWorld()
+        local world = World()
         local statics = UEHelpers.GetGameplayStatics()
         if not (world and world:IsValid() and statics and statics:IsValid()) then return 0 end
         local pc = statics:GetPlayerController(world, index)
@@ -118,7 +124,7 @@ local function playerObjects(index)
         if a and not seen[a] then seen[a] = true; out[#out + 1] = a end
     end
     pcall(function()
-        local world = UEHelpers.GetWorld()
+        local world = World()
         local statics = UEHelpers.GetGameplayStatics()
         local pc = statics:GetPlayerController(world, index)
         if not (pc and pc:IsValid()) then return end
@@ -154,7 +160,7 @@ local function playerObjects(index)
     end)
     -- The player's own HUD pieces (health bar, weapon slot...), so they read their own player.
     local wc = widgetCache[index]
-    local okPc, pcNow = pcall(function() return UEHelpers.GetGameplayStatics():GetPlayerController(UEHelpers.GetWorld(), index) end)
+    local okPc, pcNow = pcall(function() return UEHelpers.GetGameplayStatics():GetPlayerController(World(), index) end)
     local pcNowAddr = okPc and addr(pcNow) or nil
     if wc and wc.pc == pcNowAddr and wc.hudAt == hudStamp() and os.clock() - wc.at < 15 then
         for _, a in ipairs(wc.list) do if not seen[a] then seen[a] = true; out[#out + 1] = a end end
@@ -205,7 +211,7 @@ end
 
 local function controllerAddress(index)
     local ok, a = pcall(function()
-        local pc = UEHelpers.GetGameplayStatics():GetPlayerController(UEHelpers.GetWorld(), index)
+        local pc = UEHelpers.GetGameplayStatics():GetPlayerController(World(), index)
         return addr(pc) or 0
     end)
     return (ok and a) or 0
