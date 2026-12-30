@@ -209,6 +209,7 @@ OK.addTickJob("pkVehicles", 0.0, function()
                     local f = math.max(0, math.min(1, (sp - 500) / (full - 500)))
                     if f > 0 and e.hurt and e.hpMax then pcall(e.hurt, e.hpMax() * f * 1.05, "being thrown with PK", np) end
                     if sp > 1500 and state.wx and state.wx.gameExplosion then pcall(state.wx.gameExplosion, np, nil) end
+                    if f > 0 and state.wreckAt then pcall(state.wreckAt, np, 300 * f * (1 + (e.heavy or 0)), true, "a thrown " .. e.name) end
                     plog("the %s hit %s at %.0f m/s (%.0f%% of its health)", e.name, hit and "the ground" or "nothing", sp / 100, f * 105)
                 else
                     place(e, np)

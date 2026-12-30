@@ -355,6 +355,7 @@ OK.addTickJob("p1794Fly", 0.02, function()
                         r.hurt = false
                         -- (build 363: the game's own sonic boom burst on each ring as it goes)
                         local at2, t2 = r.at, r.t0
+                        if not r.air and state.wreckAt then OK.later(math.max(0, t2 - now), "p1794Wreck" .. k, function() pcall(state.wreckAt, at2, 150, false, "Project 1794's sonic boom") end, true) end
                         OK.later(math.max(0, t2 - now), "p1794BoomFx", function() fx("/Game/VFX/PFX/Gameplay/Weapons/PFX_SonicBoom_impact_base.PFX_SonicBoom_impact_base", at2, 2.0) end, true)
                     end
                 end

@@ -414,6 +414,7 @@ OK.addTickJob("dusterFlak", 0.05, function()
                 f.at, f.until_ = s.to, now + 2.6
             end
             if state.playFx then pcall(state.playFx, "/Game/VFX/PFX/Destructions/Vehicle/PFX_Grenade_Explosion.PFX_Grenade_Explosion", s.to, 0.6) end
+            if state.wreckAt then pcall(state.wreckAt, s.to, 40, false, "the Duster's shell") end
             snd("flak", s.to, 0.8, 1.6)
         else keep[#keep + 1] = s end
     end

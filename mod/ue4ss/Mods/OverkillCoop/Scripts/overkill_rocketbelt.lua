@@ -260,6 +260,7 @@ OK.addTickJob("rocketBelts", 0.03, function()
                 pcall(function() m.a.CharacterMovement:SetMovementMode(1, 0) end)
                 flames(m, false)
                 fx(BOOM, h.mark, 0.6)
+                if state.wreckAt then pcall(state.wreckAt, h.mark, 60, false, "a rocket belt landing") end
                 fx("/Game/VFX/PFX/Destructions/Buildings/Phase_3/PFX_smokeWave_circle_01_small_chickenCoop.PFX_smokeWave_circle_01_small_chickenCoop", h.mark, 1.0)
                 local fire = fx(FIRE, h.mark, 1.0)
                 -- (build 373: the boss's firebomb off by default - on top of the blast it made each landing near-deadly)

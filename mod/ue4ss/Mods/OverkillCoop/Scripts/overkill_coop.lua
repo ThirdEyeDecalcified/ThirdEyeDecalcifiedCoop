@@ -11063,6 +11063,39 @@ log("Keys: Ctrl+Y add Player 2 | Ctrl+I remove Player 2 | Ctrl+T bring P2 to P1 
             return e or nil
         end
         onWorldChange(function() live, hits, bounds = {}, {}, {} end)
+        -- (build 378, Keaton: "would be cool if these were included when you want buildings to
+        -- be able to be damaged by projectiles and such. but not in vanilla". A blast of our
+        -- own vehicles - shells, landings, booms, a vehicle thrown with PK - counts on the
+        -- buildings round it like a shot, only while this row is on: "Everyone's shots" for the
+        -- enemies' blasts, either setting for what a player threw. Off: nothing, as the game.)
+        function state.wreckAt(at, power, byPlayer, what)
+            local mode = state.trWreck or "Off"
+            if mode == "Off" or not at then return end
+            if not byPlayer and mode ~= "Everyone's shots" then return end
+            local p1 = getPawn(player1Controller())
+            for _, b in ipairs(buildingList()) do
+                if valid(b) then
+                    local bb = boundsOf(b)
+                    local o, ex = bb and bb.o, bb and bb.e
+                    if o and ex then
+                        local reach = CFG.VEHICLE_WRECK_REACH or 400
+                        local dx = math.max(0, math.abs(at.X - o.X) - ex.X)
+                        local dy = math.max(0, math.abs(at.Y - o.Y) - ex.Y)
+                        local dz = math.max(0, math.abs(at.Z - o.Z) - ex.Z)
+                        if dx < reach and dy < reach and dz < reach then
+                            local bk = keyOf(b) or "?"
+                            local need = math.max(60, math.min(400, math.max(ex.X, ex.Y, ex.Z) / 10))
+                            hits[bk] = (hits[bk] or 0) + power * (CFG.VEHICLE_WRECK_POWER or 1)
+                            if (state.wreckLogs or 0) < 14 then
+                                state.wreckLogs = (state.wreckLogs or 0) + 1
+                                log("Wreck: %s hit %s (%.0f / %.0f)", what or "a vehicle's blast", shortName(b), hits[bk], need)
+                            end
+                            if hits[bk] >= need then hits[bk] = 0; pcall(smash, p1, b) end
+                        end
+                    end
+                end
+            end
+        end
         state.trainerExtras = state.trainerExtras or {}
         state.trainerExtras[#state.trainerExtras + 1] = { key = "x_wreck", page = 4,
             label = "Weapons wreck buildings on foot (by how strong the shot is)",

@@ -368,6 +368,7 @@ OK.addTickJob("ontosShells", 0.03, function()
         if t >= 1 then
             if f.s and valid(f.s.a) then pcall(function() f.s.a:SetActorHiddenInGame(true) end) end
             if state.playFx then pcall(state.playFx, BOOM_FX, f.to, 0.9) end
+            if state.wreckAt then pcall(state.wreckAt, f.to, 80, false, "the Ontos's shell") end
             for _, p in ipairs(players()) do
                 local r = f.air and 450 or 250
                 if (p.l.X - f.to.X) ^ 2 + (p.l.Y - f.to.Y) ^ 2 + (p.l.Z - f.to.Z) ^ 2 < r * r then hurt(p.pawn, CFG.ONTOS_SHELL_DAMAGE or 12) end
@@ -388,6 +389,7 @@ OK.addTickJob("ontosShells", 0.03, function()
         -- the small one, and the game's own shock wave in place of the drawn yellow rings)
         if state.playFx then pcall(state.playFx, "/Game/VFX/PFX/Destructions/Buildings/Phase_3/PFX_smokeWave_circle_01_small_chickenCoop.PFX_smokeWave_circle_01_small_chickenCoop", O.mark, CFG.ONTOS_DUST_SCALE or 0.8) end
         if state.playFx and CFG.SOLID_RINGS ~= true then pcall(state.playFx, "/Game/VFX/PFX/Gameplay/Jetpack/PFX_Dash_ShockWave_LVL2.PFX_Dash_ShockWave_LVL2", { X = O.mark.X, Y = O.mark.Y, Z = O.mark.Z + 20 }, 1.6) end
+        if state.wreckAt then pcall(state.wreckAt, O.mark, 120, false, "the Ontos's landing") end
         snd("die", O.mark, 0.7, 1.4)
     end
     -- the rings: 1 m to 11 m over 1.5 s; hurt someone on the ground as the edge passes
