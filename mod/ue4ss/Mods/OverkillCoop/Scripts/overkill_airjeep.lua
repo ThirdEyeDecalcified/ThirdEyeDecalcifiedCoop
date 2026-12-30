@@ -169,6 +169,7 @@ local function steps()
                 if not (state.seatHold and state.seatHold(a, J.root, sp, 0, "Flying jeep crew " .. k)) then pcall(function() a:K2_DestroyActor() end) return true end
                 J.crew[#J.crew + 1] = { a = a }
                 jlog("crew %d: %s on board", k, OK.shortName(a) or "?")
+                if k == 1 and CFG.AIRJEEP_DRIVER ~= false then pcall(state.airjeepDriver, a, mine) end
                 return true
             end
             state.spawnNpcAtQueued(CREW[1], at, J.yaw, function(a) if not seat(a) then state.spawnNpcAtQueued(CREW[2], at, J.yaw, seat) end end)
@@ -232,15 +233,61 @@ local function windTo(k, to, now)
         w:SetActorScale3D({ X = L / 100, Y = 1, Z = 1 })
         w:SetActorHiddenInGame(CFG.SOLID_WIND ~= true)
     end)
-    -- (build 376: the drawn wind looked like solid white bands. The game's own wind trail, a few
-    -- puffs running down the gap, each stopped soon after. CFG.SOLID_WIND = true: the bands)
+    -- (build 376: the drawn wind looked like solid white bands, so the game's wind trail took
+    -- over - but a trail made standing still shows nothing: Keaton saw "no effects when using
+    -- sucking powers on crypto". Build 390: smoke puffs running from him up to each duct, a
+    -- drain ripple on him and a dust ring at his feet when it starts. CFG.SOLID_WIND = true: bands)
     J.windFx = J.windFx or {}
     if CFG.SOLID_WIND ~= true and state.playFx and now >= (J.windFx[k] or 0) then
-        J.windFx[k] = now + 0.15
-        local f = (now * 1.6 + k * 0.5) % 1
-        local ok, c = pcall(state.playFx, "/Game/VFX/PFX/Gameplay/Dash/PFX_Armquist_Charge_windTrail.PFX_Armquist_Charge_windTrail", { X = from.X + dx * f, Y = from.Y + dy * f, Z = from.Z + dz * f }, 0.8)
-        if ok and c then OK.later(0.5, "jeepWind" .. k .. "_" .. math.floor(now * 10), function() if valid(c) then pcall(function() c:DeactivateSystem() end) end end) end
+        J.windFx[k] = now + (CFG.AIRJEEP_PUFF_EVERY or 0.12)
+        local f = (now * 1.4 + k * 0.5) % 1   -- (marching from him toward the duct)
+        local p = { X = to.X - dx * f, Y = to.Y - dy * f, Z = to.Z - dz * f }
+        local ok, c = pcall(state.playFx, "/Game/VFX/PFX/Gameplay/Misc/PFX_Probe_Smoke_01.PFX_Probe_Smoke_01", p, CFG.AIRJEEP_PUFF_SCALE or 1.6)
+        if ok and c then OK.later(0.6, "jeepWind" .. k .. "_" .. math.floor(now * 20), function() if valid(c) then pcall(function() c:DeactivateSystem() end) end end, true) end
+        if k == 1 and now >= (J.drainFx or 0) then
+            J.drainFx = now + 0.8
+            local okR, r = pcall(state.playFx, "/Game/VFX/PFX/Gameplay/MentalAbilities/UFO_Drain/PFX_UFODRAIN_ripple_TargetDrain.PFX_UFODRAIN_ripple_TargetDrain", to, 1.2)
+            if okR and r then OK.later(0.75, "jeepDrain" .. math.floor(now * 10), function() if valid(r) then pcall(function() r:DeactivateSystem() end) end end, true) end
+            if not J.dustSaid or now - J.dustSaid > 3 then
+                J.dustSaid = now
+                pcall(state.playFx, "/Game/VFX/PFX/Destructions/Buildings/Phase_3/PFX_smokeWave_circle_01_small_chickenCoop.PFX_smokeWave_circle_01_small_chickenCoop", { X = to.X, Y = to.Y, Z = to.Z - 80 }, 0.5)
+            end
+        end
     end
+end
+-- (build 390, Keaton: "someone needs to be driving it". Crew 1 sits at the wheel in the game's
+-- car-driver pose (made for the soldiers' skeleton), his hips put on the seat once the pose has
+-- taken; if the pose isn't loaded he stands at the wheel as before. CFG.AIRJEEP_DRIVER = false: off)
+local DRIVE = "/Game/Animation/Characters/_human_animations/male/drive/M_car_driver_drive.M_car_driver_drive"
+if state.bankAdd then pcall(state.bankAdd, DRIVE) end
+function state.airjeepDriver(a, mine)
+    local anim = StaticFindObject(DRIVE)
+    if not valid(anim) then pcall(function() LoadAsset(DRIVE) end); anim = StaticFindObject(DRIVE) end
+    if not valid(anim) then jlog("driver: the driving pose isn't loaded - he stands at the wheel"); return end
+    local fits = false
+    pcall(function() fits = OK.keyOf(a.Mesh.SkeletalMesh.Skeleton) == OK.keyOf(anim:GetSkeleton()) end)
+    if not fits and CFG.AIRJEEP_ANY_POSE ~= true then jlog("driver: the pose is for another skeleton - he stands at the wheel"); return end
+    pcall(function() a.Mesh.VisibilityBasedAnimTickOption = 0 end)
+    if not pcall(function() a.Mesh:PlayAnimation(anim, true) end) then jlog("driver: the pose wouldn't play"); return end
+    local seats = (J.M.spots and J.M.spots.seats) or {}
+    local sp = seats[1] or { X = -14, Y = -42, Z = 60 }
+    -- (first at the seat with his feet on it; 0.6 s on, moved so his hips are on it)
+    if state.seatHold then state.seatHold(a, J.root, { X = sp.X, Y = sp.Y, Z = sp.Z - 45 }, 0, "Flying jeep driver") end
+    OK.later(0.6, "jeepDriverFit", function()
+        if J ~= mine or not valid(a) or not valid(J.root) or J.dead then return end
+        local hip, at = nil, nil
+        pcall(function() at = a:K2_GetActorLocation() end)
+        for _, b in ipairs({ "pelvis", "Pelvis", "hips", "Hips" }) do
+            local ok, l = pcall(function() return a.Mesh:GetSocketLocation(FName(b)) end)
+            if ok and l and type(l.X) == "number" and (l.X ~= 0 or l.Y ~= 0 or l.Z ~= 0) then hip = l break end
+        end
+        if not (hip and at) then jlog("driver: at the wheel (no hip bone to fit)"); return end
+        local hh = 92
+        pcall(function() hh = a.CapsuleComponent:GetScaledCapsuleHalfHeight() end)
+        local down = hip.Z - at.Z   -- (hips above the actor's middle)
+        state.seatHold(a, J.root, { X = sp.X, Y = sp.Y, Z = sp.Z - hh - down + (CFG.AIRJEEP_SEAT_UP or 0) }, 0, "Flying jeep driver")
+        jlog("driver: at the wheel, sitting (hips %.0f cm off his middle)", down)
+    end, true)
 end
 local function windsOff() for _, w in pairs(J.winds) do if valid(w) then pcall(function() w:SetActorHiddenInGame(true) end) end end end
 
