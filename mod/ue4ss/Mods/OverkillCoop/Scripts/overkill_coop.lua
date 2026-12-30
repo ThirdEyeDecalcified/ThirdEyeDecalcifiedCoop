@@ -1867,11 +1867,17 @@ do
         -- (the trainer has the keyboard and mouse: nothing else in the mod hears them, so a
         -- click in the menu never fires a mod gun. Pads and Ctrl / Shift / Alt still count)
         if state.trKmOpen and state.trKmTakes(keyName) then return false end
+        -- (L3 is the trainer's search while Player 1's pad has it open; Select + L3 still goes)
+        if state.trL3Of and keyName == "Gamepad_LeftThumbstick" and state.trL3Takes(controller) then return false end
         local ok, v = pcall(function() return controller:IsInputKeyDown({ KeyName = FName(keyName) }) end)
         return ok and v == true
     end
     state.trKmTakes = function(k)
         return k:sub(1, 8) ~= "Gamepad_" and not (k:find("Control$") or k:find("Shift$") or k:find("Alt$"))
+    end
+    state.trL3Takes = function(c)
+        local ok, mine = pcall(function() return c:GetAddress() == state.trL3Of end)
+        return ok and mine and not state.keyDownRaw(c, "Gamepad_Special_Left")
     end
     -- (the trainer's own reading of a key)
     state.keyDownRaw = function(controller, keyName)
@@ -12080,7 +12086,7 @@ log("Keys: Ctrl+Y add Player 2 | Ctrl+I remove Player 2 | Ctrl+T bring P2 to P1 
         -- the button that closed the menu (B) would also boost: hand the controls back only
         -- once it's let go
         if menu.pad or menu.km then state.trGiveBack = { pc = menu.pc or pc, at = os.clock() } end
-        state.trKmOpen = nil
+        state.trKmOpen, state.trL3Of = nil, nil
         menu = nil
         log("Trainer menu closed")
     end
@@ -12303,8 +12309,9 @@ log("Keys: Ctrl+Y add Player 2 | Ctrl+I remove Player 2 | Ctrl+T bring P2 to P1 
         { "GETTING STARTED", true },
         { "Press Start on a second controller to bring in Player 2. Hold Start on that pad (2 s) to drop out." },
         { "Hold LB for the mind & weapons wheel: A / B / X / Y pick a weapon, the D-pad picks a power, LT uses it." },
+        { "Looking for an option? Click the left stick (L3), or press / on the keyboard, and type part of its name: it takes you to it." },
         { "LB / RB flip through these pages. Trainer choices saved with X come back every time and never touch your save." },
-        { "Keyboard and mouse: F1 opens this menu. Type a word to find any option on any page, or click things. Esc goes back." },
+        { "Keyboard and mouse: F1 opens this menu. Arrows and Enter, or click things. Esc goes back." },
         { "EARLY ACCESS", true },
         { "Everything here is a work in progress and may change between versions." },
         { "Made for two players. Players 3 and 4 are an early test and not ready yet: four players will come in time." },
@@ -12335,9 +12342,10 @@ log("Keys: Ctrl+Y add Player 2 | Ctrl+I remove Player 2 | Ctrl+T bring P2 to P1 
         { "TRAINER MENU", true },
         { "Pad 1 Select + R3, F1 or Ctrl+Shift+M: open / close (pick another pad pair or key on the Welcome page)" },
         { "Pad: D-pad up/down: pick   left/right: change   A: apply   Y: back to default   X: save / forget   B: close   LB/RB: page" },
+        { "Pad search: click the left stick (L3). D-pad + A pick letters, X erases; go down to the results, A goes to that option, Y changes it right there" },
         { "Saved rows are green and come back every time you play (per map for time, lighting and pad)" },
         { "TRAINER: KEYBOARD AND MOUSE", true },
-        { "Just start typing to search every page (try: size, sunset, cow). Up / down picks, Enter uses it, Backspace or Esc clears it" },
+        { "Search: press / or just start typing (try: size, sunset, cow). Enter or a click goes to that option, right arrow changes it right there" },
         { "Mouse: click a row to switch it or see its choices   right-click: back to default   SAVE: keep it   wheel: scroll   click a tab: that page" },
         { "Up / down: pick   Enter: switch it or see its choices   left / right: step through the choices, then Enter   Tab / Shift+Tab: page" },
         { "Delete: back to default   Ctrl+S: save / forget   Page Up / Down, Home, End: jump   Shift+up / down: move the row   Esc: back / close" },
@@ -12427,7 +12435,7 @@ log("Keys: Ctrl+Y add Player 2 | Ctrl+I remove Player 2 | Ctrl+T bring P2 to P1 
                         local sz, sc = lib:GetViewportSize(world), lib:GetViewportScale(world)
                         local vh = (sz.Y or 0) / ((type(sc) == "number" and sc > 0) and sc or 1)
                         if party then vh = vh / 2 end
-                        local fit = vh - (CFG.TRAINER_CHROME or 300) - (page == 1 and (CFG.TRAINER_LOGO_SPACE or 170) or 0) - (menu.km and 34 or 0)   -- (34: the search line)
+                        local fit = vh - (CFG.TRAINER_CHROME or 300) - (page == 1 and (CFG.TRAINER_LOGO_SPACE or 170) or 0) - (state.trKm and 48 or 0)   -- (48: the search line)
                         if fit > 250 then h = fit end
                     end)
                     menu.listSb = sb
@@ -12474,8 +12482,8 @@ log("Keys: Ctrl+Y add Player 2 | Ctrl+I remove Player 2 | Ctrl+T bring P2 to P1 
             pcall(function() t:SetColorAndOpacity({ SpecifiedColor = col or { R = 1, G = 1, B = 1, A = 1 }, ColorUseRule = 0 }) end)
             return t
         end
-        local hint = padMode and "D-pad: pick / change     A: apply     Y: default     X: save (green) / forget     LB / RB: page     B: back"
-            or "Type: search   Click / Enter: change   Right-click / Del: default   Ctrl+S: save   Tab: page   Esc: back"
+        local hint = padMode and "D-pad: pick / change    A: apply    Y: default    X: save / forget    LB / RB: page    L3: search    B: back"
+            or "/ or type: search   Click / Enter: change   Right-click / Del: default   Ctrl+S: save   Tab: page   Esc: back"
         local logo, kmHits = nil, {}
         do
             -- the mod's logo on the Welcome page (Mods/OverkillCoop/logo.png)
@@ -12572,7 +12580,7 @@ log("Keys: Ctrl+Y add Player 2 | Ctrl+I remove Player 2 | Ctrl+T bring P2 to P1 
             pending = (CFG.TRAINER_ROW_ORDER ~= false and not collect) and {} or nil,
             km = not padMode, pc = pc, hits = kmHits, saves = {}, all = {}, plain = { logo } }
         -- (the search line and the list of choices / search results, shown when wanted)
-        if menu.km and not collect and state.trKm then
+        if not collect and state.trKm then
             local ok, err = pcall(state.trKm.build, { menu = menu, U = U, tree = tree, box = box, text = text, world = world,
                 CY = CY, CYD = CYD, YE = YE, YEP = YEP })
             if not ok then log("Trainer: search line failed: %s", tostring(err)) end
@@ -12774,6 +12782,7 @@ log("Keys: Ctrl+Y add Player 2 | Ctrl+I remove Player 2 | Ctrl+T bring P2 to P1 
         end)
         pcall(function()
             local ht = text("DAH2P_TrainerHint", hint, 13, CY)
+            menu.hintText, menu.hint = ht, hint
             local sl = box:AddChildToVerticalBox(ht)
             sl:SetHorizontalAlignment(3)
         end)
@@ -12865,7 +12874,10 @@ log("Keys: Ctrl+Y add Player 2 | Ctrl+I remove Player 2 | Ctrl+T bring P2 to P1 
         end
         highlight()
         state.trainerOpen = true
-        if menu.km and state.trKm then state.trKm.opened(menu) end
+        if state.trKm then
+            pcall(function() state.trL3Of = pc:GetAddress() end)
+            state.trKm.opened(menu)
+        end
         -- (the world holds still while the trainer is open: things kept happening behind it)
         if CFG.TRAINER_PAUSE ~= false and not collect and not state.trPausedFrom then
             local cur = 1.0
@@ -13221,7 +13233,8 @@ log("Keys: Ctrl+Y add Player 2 | Ctrl+I remove Player 2 | Ctrl+T bring P2 to P1 
         local pc = player1Controller()
         if not valid(pc) then return end
         local combo = CFG.TRAINER_PAD_COMBO
-        local both = (combo and kbDown(pc, combo[1]) and kbDown(pc, combo[2])) or false
+        local rd = menu and state.keyDownRaw or kbDown   -- (L3 is kept from the rest while the menu is open)
+        local both = (combo and rd(pc, combo[1]) and rd(pc, combo[2])) or false
         -- (the keyboard key picked on the Welcome page, if any)
         local byKey = false
         if not both and state.trainerOpenKey and (not menu or menu.km) then
@@ -13246,6 +13259,7 @@ log("Keys: Ctrl+Y add Player 2 | Ctrl+I remove Player 2 | Ctrl+T bring P2 to P1 
                 if edge(pc, k) then
                     for _, k2 in ipairs(PAD_KEYS) do held[k2] = kbDown(pc, k2) end
                     state.trCursorKey = menu.order[menu.cursor]
+                    state.trKm.carry()   -- (a search in progress goes along)
                     switchPage(true, menu.page)
                     return
                 end
@@ -13257,8 +13271,18 @@ log("Keys: Ctrl+Y add Player 2 | Ctrl+I remove Player 2 | Ctrl+T bring P2 to P1 
         -- an arrow, Enter or a click: the keyboard and mouse take over
         if state.trKm and state.trKm.wake(pc, function() for _, k in ipairs(PAD_KEYS) do if padDown(pc, k) then return true end end return false end) then
             state.trCursorKey = menu.order[menu.cursor]
+            state.trKm.carry()
             switchPage(false, menu.page)
             return
+        end
+        -- L3: the search, worked with the pad until it's left (the menu's own buttons wait)
+        if state.trKm then
+            local ok, busy = pcall(state.trKm.padTick, pc)
+            if not ok and not state.trKmErr then state.trKmErr = true; log("Trainer search: LUA ERROR: %s", tostring(busy)) end
+            if ok and busy then
+                for _, k in ipairs(PAD_KEYS) do held[k] = kbDown(pc, k) end
+                return
+            end
         end
         if edge(pc, "Gamepad_RightShoulder") then switchPage(true, tabStep(menu.page, 1)) return end
         if edge(pc, "Gamepad_LeftShoulder") then switchPage(true, tabStep(menu.page, -1)) return end
@@ -14730,7 +14754,7 @@ end)()
                     for _, m in ipairs({ "LeftControl", "RightControl", "LeftShift", "RightShift", "LeftAlt", "RightAlt" }) do
                         if valid(pc) and kbDown(pc, m) then return end
                     end
-                    if state.trKmOpen then return end   -- (a number typed in the trainer's search)
+                    if state.trKmOpen or (state.trainerOpen and state.trKm and state.trKm.finding()) then return end   -- (a number typed in the trainer's search)
                     if state.shuffleLooksMode then pcall(state.shuffleLooksMode, e[3]) end
                 end)
             end)
