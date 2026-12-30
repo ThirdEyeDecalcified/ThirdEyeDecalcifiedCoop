@@ -96,7 +96,7 @@ local function damage(dmg, what, at)
         snd("die", c, 1.0, 1.0)
         if state.bigBoom then pcall(state.bigBoom, { X = c.X, Y = c.Y, Z = c.Z + 120 }, 1.8) end
         local blk = state.wreckBlock and state.wreckBlock(c, O.yaw, 430, 330, 220)
-        if blk then O.parts[#O.parts + 1] = blk end
+        if blk then O.parts[#O.parts + 1] = blk; O.block = blk end
         for _, s in ipairs(O.shells) do if valid(s.a) then pcall(function() s.a:SetActorHiddenInGame(true) end) end end
         for _, s in ipairs(O.rings) do if valid(s.a) then pcall(function() s.a:SetActorHiddenInGame(true) end) end end
         olog("destroyed")
@@ -447,6 +447,12 @@ olog("ready")
 -- (build 366: PK lifts and throws it - overkill_pkvehicles.lua)
 state.pkReg = state.pkReg or {}
 state.pkReg.ontos = function()
+    if O and valid(O.root) and O.down and #O.todo == 0 and state.pkWreck then
+    -- (build 384: its wreck can be lifted too)
+    return { state.pkWreck and state.pkWreck({ key = "ontos", name = "M50 Ontos", r = 260, root = O.root, flag = O, ign = O.parts, heavy = CFG.PK_HEAVY_ONTOS or 0.5,
+        extra = { O.block }, onLand = function() if O and O.down then O.down = clk() end end,
+        get = function() return O and O.at end, set = function(p) if O then O.at = { X = p.X, Y = p.Y, Z = p.Z } end end }) or nil }
+    end
     if not (O and valid(O.root) and not O.down and #O.todo == 0) then return nil end
     return { { key = "ontos", name = "M50 Ontos", r = 260, root = O.root, flag = O, ign = O.parts, heavy = CFG.PK_HEAVY_ONTOS or 0.5,   -- (build 367: a tank, slower to lift and thrown shorter)
         get = function() return O and O.at end,

@@ -67,8 +67,71 @@ local function trace(a, b, ign)
     return hp
 end
 local function place(e, p)
+    -- (build 384: a wreck's hidden box and anything else not riding on it go along)
+    if e.extra then
+        local o = e.get()
+        if o then
+            for _, a in ipairs(e.extra) do
+                if valid(a) then pcall(function() local l = a:K2_GetActorLocation(); a:K2_SetActorLocation({ X = l.X + p.X - o.X, Y = l.Y + p.Y - o.Y, Z = l.Z + p.Z - o.Z }, false, {}, true) end) end
+            end
+        end
+    end
     pcall(function() e.root:K2_SetActorLocation(p, false, {}, true) end)
     pcall(e.set, p)
+end
+-- (build 384) WRECKS ARE PK'D TOO. Keaton: "pk on dead vehicles is non existent". A vehicle
+-- file gives its settled wreck with state.pkWreck(spec): lifted, held and thrown like the
+-- living one, its hidden box carried along; landing restarts its clear-away time.
+function state.pkWreck(s)
+    return { key = s.key .. "_wreck", name = "wrecked " .. s.name, r = s.r, root = s.root, flag = s.flag, ign = s.ign,
+        heavy = (s.heavy or 0) * 0.8, wreck = true, extra = s.extra, onLand = s.onLand,
+        get = s.get, set = s.set }
+end
+-- (build 384) SWUNG INTO THINGS. Keaton: "they are not like normal game vehicles where I can smack
+-- people with them while I hold them in pk". Held or thrown, a vehicle moving fast knocks down and
+-- hurts the people it reaches (by its speed), shoves cars and hits our other vehicles. Never its
+-- holder or its own crew, nor anyone already dead. CFG.PK_VEHICLE_SWING = false: off.
+local swungAt = {}
+OK.onWorldChange(function() swungAt = {} end)
+local function swing(e, vel, by, now)
+    if CFG.PK_VEHICLE_SWING == false or not vel then return end
+    local sp = math.sqrt(vel.X ^ 2 + vel.Y ^ 2 + vel.Z ^ 2)
+    if sp < (CFG.PK_SWING_SPEED or 450) then return end
+    local p = e.get()
+    local W = state.wx
+    if not (p and W) then return end
+    local r = (e.r or 300) + 80
+    local ux, uy, uz = vel.X / sp, vel.Y / sp, vel.Z / sp
+    local function hitOk(k) if (swungAt[k] or 0) > now then return false end; swungAt[k] = now + 1.0; return true end
+    for _, n in ipairs((W.npcList and W.npcList()) or {}) do
+        if valid(n) and not (by and n == by) then
+            local okL, l = pcall(function() return n:K2_GetActorLocation() end)
+            if okL and l and (l.X - p.X) ^ 2 + (l.Y - p.Y) ^ 2 < r * r and math.abs(l.Z - p.Z) < 260
+                and not (state.seatHeld and state.seatHeld(n)) and not (state.deadChar and state.deadChar(n)) and hitOk(OK.keyOf(n)) then
+                local amount = math.min(CFG.PK_SWING_DAMAGE_MAX or 150, sp / 25 * (1 + (e.heavy or 0)))
+                if W.hurt then pcall(W.hurt, n, amount, by) end
+                if valid(n) and W.fling then pcall(W.fling, n, { X = ux * sp * 0.7, Y = uy * sp * 0.7, Z = math.max(350, uz * sp * 0.5 + 350) }) end
+            end
+        end
+    end
+    for _, c in ipairs((W.carList and W.carList()) or {}) do
+        if valid(c) then
+            local okL, l = pcall(function() return c:K2_GetActorLocation() end)
+            if okL and l and (l.X - p.X) ^ 2 + (l.Y - p.Y) ^ 2 < (r + 150) ^ 2 and math.abs(l.Z - p.Z) < 300 and hitOk(OK.keyOf(c)) then
+                if W.fling then pcall(W.fling, c, { X = ux * sp * 0.6, Y = uy * sp * 0.6, Z = 300 }, true) end
+            end
+        end
+    end
+    for _, o in ipairs(everyone()) do
+        if o.key ~= e.key and o.hurt and o.hpMax and not (o.flag and o.flag.pk) then
+            local q = o.get()
+            local rr = r + (o.r or 300)
+            if q and (q.X - p.X) ^ 2 + (q.Y - p.Y) ^ 2 < rr * rr and math.abs(q.Z - p.Z) < 400 and hitOk("veh" .. o.key) then
+                pcall(o.hurt, o.hpMax() * math.min(0.35, sp / 9000), "a swung " .. e.name, q)
+                plog("the %s was hit by the swung %s", o.name, e.name)
+            end
+        end
+    end
 end
 local function stopGamePK(i)
     pcall(function()
@@ -85,15 +148,17 @@ local function release(i, throw)
     if not h then return end
     local e = h.e
     if not (e.flag and valid(e.root)) then return end
+    local by = nil
+    pcall(function() by = OK.getPawn(state.wx.controllers()[i]) end)
     if throw then
         local k = (CFG.PK_VEHICLE_THROW or 2600) * (1 - 0.5 * (e.heavy or 0))
         local f = h.fwd or { X = 0, Y = 0, Z = 0 }
         local v = h.vel or { X = 0, Y = 0, Z = 0 }
-        thrown[e.key] = { e = e, vel = { X = f.X * k + v.X * 0.5, Y = f.Y * k + v.Y * 0.5, Z = f.Z * k + 300 + v.Z * 0.5 }, t0 = os.clock() }
+        thrown[e.key] = { e = e, vel = { X = f.X * k + v.X * 0.5, Y = f.Y * k + v.Y * 0.5, Z = f.Z * k + 300 + v.Z * 0.5 }, t0 = os.clock(), by = by }
         e.flag.pk = "thrown"
         plog("Player %d threw the %s", i, e.name)
     else
-        thrown[e.key] = { e = e, vel = { X = 0, Y = 0, Z = 0 }, t0 = os.clock() }
+        thrown[e.key] = { e = e, vel = { X = 0, Y = 0, Z = 0 }, t0 = os.clock(), by = by }
         e.flag.pk = "thrown"
         plog("Player %d dropped the %s", i, e.name)
     end
@@ -158,6 +223,7 @@ OK.addTickJob("pkVehicles", 0.0, function()
                     if g and np.Z < g.Z + 120 then np.Z = g.Z + 120 end
                     h.vel = { X = (np.X - p.X) / dt, Y = (np.Y - p.Y) / dt, Z = (np.Z - p.Z) / dt }
                     place(h.e, np)
+                    if now >= (h.swingAt or 0) then h.swingAt = now + 0.05; swing(h.e, h.vel, pw, now) end
                 end
             end
         elseif holding and not wasH and not (state.pvpGrab and state.pvpGrab[i]) then
@@ -213,12 +279,87 @@ OK.addTickJob("pkVehicles", 0.0, function()
                     local share = CFG["PK_THROW_HURT_" .. string.upper(e.key or "")] or THROW_HURT[e.key] or 1.05
                     if f > 0 and e.hurt and e.hpMax then pcall(e.hurt, e.hpMax() * f * share, "being thrown with PK", np) end
                     if sp > 1500 and state.wx and state.wx.gameExplosion then pcall(state.wx.gameExplosion, np, nil) end
+                    if e.onLand then pcall(e.onLand) end
                     if f > 0 and state.wreckAt then pcall(state.wreckAt, np, 300 * f * (1 + (e.heavy or 0)), true, "a thrown " .. e.name) end
                     plog("the %s hit %s at %.0f m/s (%.0f%% of its health)", e.name, hit and "the ground" or "nothing", sp / 100, f * 105)
                 else
                     place(e, np)
+                    if now >= (t.swingAt or 0) then t.swingAt = now + 0.05; swing(e, t.vel, t.by, now) end
                 end
             end
+        end
+    end
+end)
+-- (build 384) "YOU CAN PICK THIS UP". Keaton: "all these need pk arcs so that you know you can
+-- pick it up". The game marks what its PK can take; ours aren't the game's objects, so for now a
+-- player on foot aiming at one of ours (in PK reach) sees it outlined - the game's outline pass,
+-- through the parts' custom depth (CFG.PK_MARK_STENCIL, default the frozen outline's). And once
+-- per session, what the game itself puts on the thing a player aims PK at is logged, so the
+-- game's own arcs can be matched next. CFG.PK_MARKS = false: off.
+local marked = {}
+local function outline(e, on)
+    for _, a in ipairs(e.ign or { e.root }) do
+        if valid(a) then
+            pcall(function()
+                for _, c in ipairs(OK.arrayToList(a:K2_GetComponentsByClass(StaticFindObject("/Script/Engine.PrimitiveComponent"))) or {}) do
+                    if valid(c) then
+                        pcall(function() c:SetRenderCustomDepth(on) end)
+                        if on then pcall(function() c:SetCustomDepthStencilValue(CFG.PK_MARK_STENCIL or CFG.FROZEN_OUTLINE or 2) end) end
+                    end
+                end
+            end)
+        end
+    end
+end
+OK.onWorldChange(function() marked = {} end)
+OK.addTickJob("vehiclePKMarks", 0.1, function()
+    local want = {}
+    local pcs = (state.wx and state.wx.controllers and state.wx.controllers()) or {}
+    if CFG.PK_MARKS ~= false and next(state.pkReg) then
+        local list = nil
+        for i, pc in ipairs(pcs) do
+            local pw = OK.getPawn(pc)
+            if valid(pw) and not (OK.nameOf(pw) or ""):find("UFO", 1, true) and not held[i] then
+                local cl, fwd = camOf(pc)
+                if cl then
+                    list = list or everyone()
+                    local best, bd = nil, nil
+                    for _, e in ipairs(list) do
+                        local p = e.get()
+                        if p and not (e.flag and e.flag.pk) then
+                            local dx, dy, dz = p.X - cl.X, p.Y - cl.Y, p.Z - cl.Z
+                            local d = math.sqrt(dx * dx + dy * dy + dz * dz)
+                            local along = dx * fwd.X + dy * fwd.Y + dz * fwd.Z
+                            local side = math.sqrt(math.max(0, d * d - along * along))
+                            if along > 0 and d < (CFG.PK_VEHICLE_RANGE or 4500) and side < (e.r or 300) + d * 0.05 and (not bd or d < bd) then best, bd = e, d end
+                        end
+                    end
+                    if best then want[best.key] = best end
+                end
+            end
+        end
+    end
+    for k, e in pairs(marked) do if not want[k] then pcall(outline, e, false); marked[k] = nil end end
+    for k, e in pairs(want) do if not marked[k] then pcall(outline, e, true); marked[k] = e; plog("%s marked as liftable", e.name) end end
+    -- the probe: what the game shows on its own PK target
+    if not state.pkMarkProbed then
+        for _, pc in ipairs(pcs) do
+            pcall(function()
+                local mc = OK.getPawn(pc).m_pMentalAbilityComponent
+                local t = mc.m_pCurrentAimTarget
+                if not valid(t) then return end
+                state.pkMarkProbed = true
+                local bits = {}
+                for _, c in ipairs(OK.arrayToList(t:K2_GetComponentsByClass(StaticFindObject("/Script/Engine.ActorComponent"))) or {}) do
+                    if valid(c) and #bits < 16 then
+                        local cd, sv = "?", "?"
+                        pcall(function() cd = tostring(c.bRenderCustomDepth) end)
+                        pcall(function() sv = tostring(c.CustomDepthStencilValue) end)
+                        bits[#bits + 1] = string.format("%s[depth %s, stencil %s]", OK.nameOf(c) or "?", cd, sv)
+                    end
+                end
+                plog("the game's PK target %s carries: %s", OK.shortName(t) or "?", table.concat(bits, ", "))
+            end)
         end
     end
 end)
@@ -405,7 +546,7 @@ OK.addTickJob("vehicleHulls", 0.0, function()
     if on then
         for _, e in ipairs(everyone()) do
             local p = e.get()
-            if p and e.key then
+            if p and e.key and not e.wreck then   -- (a wreck has its own box)
                 seen[e.key] = true
                 local hu = hulls[e.key]
                 if not hu then hu = hullFor(e); hulls[e.key] = hu or false end

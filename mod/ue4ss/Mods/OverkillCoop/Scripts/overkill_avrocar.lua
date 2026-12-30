@@ -272,6 +272,10 @@ OK.addTickJob("avrocarFly", 0.02, function()
     end
     if A.flip then
         local t = now - A.flip
+        if A.boomed then
+            if t > 4.7 + (CFG.AVROCAR_WRECK_SECONDS or 15) then clear("wreck gone") end
+            return
+        end
         local roll = math.min(180, t / 1.1 * 180)
         A.spinYaw = A.spinYaw + (t > 1.1 and 360 or 60) * dt
         local gz = A.gz or (A.at.Z - HOVER)
@@ -283,7 +287,7 @@ OK.addTickJob("avrocarFly", 0.02, function()
             if state.bigBoom then pcall(state.bigBoom, A.at, 1.6) end
             for _, c in ipairs(A.crew) do if valid(c.a) and state.gameDamage then pcall(state.gameDamage, c.a, 100000.0, nil) end end
             local blk = state.wreckBlock and state.wreckBlock({ X = A.at.X, Y = A.at.Y, Z = gz }, A.yaw, 540, 540, 120)
-            if blk then A.parts[#A.parts + 1] = blk end
+            if blk then A.parts[#A.parts + 1] = blk; A.block = blk end
             alog("blew up")
         end
         if t > 4.7 + (CFG.AVROCAR_WRECK_SECONDS or 15) then clear("wreck gone") end
@@ -404,6 +408,12 @@ alog("ready")
 -- (build 366: PK lifts and throws it - overkill_pkvehicles.lua)
 state.pkReg = state.pkReg or {}
 state.pkReg.avrocar = function()
+    if A and valid(A.root) and A.flip and A.boomed and #A.todo == 0 and state.pkWreck then
+    -- (build 384: its wreck can be lifted too)
+    return { state.pkWreck and state.pkWreck({ key = "avrocar", name = "Avrocar", r = 300, root = A.root, flag = A, ign = A.parts, heavy = CFG.PK_HEAVY_AVROCAR or 0.15,
+        extra = { A.block }, onLand = function() if A and A.flip then A.flip = clk() - 4.8 end end,
+        get = function() return A and A.at end, set = function(p) if A then A.at = { X = p.X, Y = p.Y, Z = p.Z } end end }) or nil }
+    end
     if not (A and valid(A.root) and not A.flip and #A.todo == 0) then return nil end
     return { { key = "avrocar", name = "Avrocar", r = 300, root = A.root, flag = A, ign = A.parts, heavy = CFG.PK_HEAVY_AVROCAR or 0.15,
         get = function() return A and A.at end,

@@ -341,7 +341,7 @@ OK.addTickJob("majesticFly", 0.02, function()
             mlog("crashed")
             -- (build 352: a solid wreck - a hidden box of its size, gone with its parts)
             local blk = state.wreckBlock and state.wreckBlock({ X = nxt.X, Y = nxt.Y, Z = nxt.Z - 70 }, S.yaw, 800, 800, 260)
-            if blk then S.parts[#S.parts + 1] = blk end
+            if blk then S.parts[#S.parts + 1] = blk; S.block = blk end
         end
         S.at = nxt
         pcall(function() S.root:K2_SetActorLocationAndRotation(nxt, { Pitch = 12, Yaw = S.yaw, Roll = 18 }, false, {}, true) end)
@@ -474,6 +474,12 @@ end
 -- (build 366: PK lifts and throws it - overkill_pkvehicles.lua)
 state.pkReg = state.pkReg or {}
 state.pkReg.majestic = function()
+    if S and S.root and valid(S.root) and S.down and S.down.landed and state.pkWreck then
+    -- (build 384: its wreck can be lifted too)
+    return { state.pkWreck and state.pkWreck({ key = "majestic", name = "Majestic saucer", r = 500, root = S.root, flag = S, ign = S.parts, heavy = CFG.PK_HEAVY_MAJESTIC or 0.35,
+        extra = { S.block }, onLand = function() if S and S.down then S.down.landed = clk() end end,
+        get = function() return S and S.at end, set = function(p) if S then S.at = { X = p.X, Y = p.Y, Z = p.Z } end end }) or nil }
+    end
     if not (S and S.root and valid(S.root) and S.hp and S.hp > 0 and not S.down) then return nil end
     return { { key = "majestic", name = "Majestic saucer", r = 500, root = S.root, flag = S, ign = S.parts, heavy = CFG.PK_HEAVY_MAJESTIC or 0.35,
         get = function() return S and S.at end,

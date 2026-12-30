@@ -277,7 +277,7 @@ OK.addTickJob("airjeepFly", 0.02, function()
             if J.at.Z <= gz + 61 then
                 J.landed = true
                 local blk = state.wreckBlock and state.wreckBlock({ X = J.at.X, Y = J.at.Y, Z = gz }, J.yaw, 750, 290, 150)
-                if blk then J.parts[#J.parts + 1] = blk end
+                if blk then J.parts[#J.parts + 1] = blk; J.block = blk end
             end
             pcall(function() J.root:K2_SetActorLocationAndRotation(J.at, { Pitch = 10, Yaw = J.yaw, Roll = 20 }, false, {}, true) end)
         end
@@ -407,6 +407,12 @@ jlog("ready")
 -- (build 366: PK lifts and throws it - overkill_pkvehicles.lua)
 state.pkReg = state.pkReg or {}
 state.pkReg.airjeep = function()
+    if J and valid(J.root) and J.dead and J.landed and #J.todo == 0 and state.pkWreck then
+    -- (build 384: its wreck can be lifted too)
+    return { state.pkWreck and state.pkWreck({ key = "airjeep", name = "flying jeep", r = 400, root = J.root, flag = J, ign = J.parts, heavy = CFG.PK_HEAVY_AIRJEEP or 0.15,
+        extra = { J.block }, onLand = function() if J and J.dead then J.dead = clk() end end,
+        get = function() return J and J.at end, set = function(p) if J then J.at = { X = p.X, Y = p.Y, Z = p.Z } end end }) or nil }
+    end
     if not (J and valid(J.root) and not J.dead and #J.todo == 0) then return nil end
     return { { key = "airjeep", name = "flying jeep", r = 400, root = J.root, flag = J, ign = J.parts, heavy = CFG.PK_HEAVY_AIRJEEP or 0.15,
         get = function() return J and J.at end,

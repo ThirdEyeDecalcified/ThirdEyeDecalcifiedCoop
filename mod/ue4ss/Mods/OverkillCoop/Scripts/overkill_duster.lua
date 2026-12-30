@@ -122,7 +122,7 @@ local function damage(dmg, what, at)
         snd("die", c, 1.0, 1.0)
         if state.bigBoom then pcall(state.bigBoom, { X = c.X, Y = c.Y, Z = c.Z + 150 }, 2.0) end
         local blk = state.wreckBlock and state.wreckBlock(c, D.yaw, 620, 340, 260)
-        if blk then D.parts[#D.parts + 1] = blk end
+        if blk then D.parts[#D.parts + 1] = blk; D.block = blk end
         for _, f in ipairs(D.flak) do pcall(function() f.a:SetActorHiddenInGame(true) end) end
         dlog("destroyed")
     end
@@ -464,6 +464,12 @@ dlog("ready")
 -- (build 366: PK lifts and throws it - overkill_pkvehicles.lua)
 state.pkReg = state.pkReg or {}
 state.pkReg.duster = function()
+    if D and valid(D.root) and D.down and #D.todo == 0 and state.pkWreck then
+    -- (build 384: its wreck can be lifted too)
+    return { state.pkWreck and state.pkWreck({ key = "duster", name = "M42 Duster", r = 330, root = D.root, flag = D, ign = D.parts, heavy = CFG.PK_HEAVY_DUSTER or 0.5,
+        extra = { D.block }, onLand = function() if D and D.down then D.down = clk() end end,
+        get = function() return D and D.at end, set = function(p) if D then D.at = { X = p.X, Y = p.Y, Z = p.Z } end end }) or nil }
+    end
     if not (D and valid(D.root) and not D.down and #D.todo == 0) then return nil end
     return { { key = "duster", name = "M42 Duster", r = 330, root = D.root, flag = D, ign = D.parts, heavy = CFG.PK_HEAVY_DUSTER or 0.5,   -- (build 367: a tank, slower to lift and thrown shorter)
         get = function() return D and D.at end,

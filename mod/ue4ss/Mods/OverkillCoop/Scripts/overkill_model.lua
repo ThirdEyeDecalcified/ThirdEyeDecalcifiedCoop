@@ -1263,6 +1263,13 @@ end
 -- (build 366: PK lifts and throws it - overkill_pkvehicles.lua)
 state.pkReg = state.pkReg or {}
 state.pkReg.helicopter = function()
+    if made and valid(made) and rig.enemy and rig.down and rig.down.landed and state.pkWreck then
+        -- (build 384: its wreck can be lifted too, rotors and box carried along)
+        return { state.pkWreck({ key = "helicopter", name = "helicopter", r = 650, root = made, flag = rig, heavy = CFG.PK_HEAVY_HELICOPTER or 0.4,
+            extra = { rig.rotor, rig.tail, rig.block }, onLand = function() if rig.down then rig.down.landed = clk() end end,
+            get = function() local ok, l = pcall(function() return made:K2_GetActorLocation() end); return ok and l and { X = l.X, Y = l.Y, Z = l.Z } or nil end,
+            set = function(p) end }) }
+    end
     if not (made and valid(made) and rig.enemy and rig.hp and rig.hp > 0 and not rig.down and rig.t0) then return nil end
     return { { key = "helicopter", name = "helicopter", r = 650, root = made, flag = rig, heavy = CFG.PK_HEAVY_HELICOPTER or 0.4,
         get = function()
