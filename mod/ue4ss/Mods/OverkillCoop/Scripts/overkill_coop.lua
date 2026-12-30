@@ -296,15 +296,13 @@ local function log(fmt, ...)
     if LogFile then pcall(function() LogFile:write(os.date("%H:%M:%S ") .. line .. "\n"); LogFile:flush() end) end
 end
 
--- (asked thousands of times a second: no new function made per call, which fed the garbage collector)
-local valid
-do
-    local function isValidOf(o) return o:IsValid() end
-    valid = function(obj)
-        if obj == nil then return false end
-        local ok, res = pcall(function() return obj:IsValid() end)
-        return ok and res == true
-    end
+-- (asked thousands of times a second, but keep the function-in-pcall form: a shared helper handed
+-- to pcall let errors escape and crashed builds 293-295. The same goes for getPawn, subObj, kbDown
+-- and keyOf below)
+local function valid(obj)
+    if obj == nil then return false end
+    local ok, res = pcall(function() return obj:IsValid() end)
+    return ok and res == true
 end
 
 -- full names are asked for many times a frame (is this body on foot? in a saucer?): each
@@ -696,8 +694,6 @@ end
 
 local getPawn
 do
-    local function k2Pawn(c) return c:K2_GetPawn() end
-    local function pawnField(c) return c.Pawn end
     getPawn = function(controller)
         if not valid(controller) then return nil end
         local ok, pawn = pcall(function() return controller:K2_GetPawn() end)
@@ -1384,7 +1380,6 @@ end
 
 local subObj
 do
-    local function fieldOf(o, f) return o[f] end
     subObj = function(obj, field)
         local ok, o = pcall(function() return obj[field] end)
         if ok and valid(o) then return o end
@@ -1879,13 +1874,10 @@ local function syncMovementFromP1()
     end
 end
 
--- (asked dozens of times a frame by every player's jobs: each key's name made once, and no
--- new function per question)
 local kbDown
 do
-    local keys = {}
     kbDown = function(controller, keyName)
-        -- (only the key's name is kept; the call is wrapped the way it always was - calling it
+        -- (a new key table and a new function each time on purpose - calling it
         -- through a shared helper gave an empty error in the saucer's free look, every frame)
         -- (the trainer has the keyboard and mouse: nothing else in the mod hears them, so a
         -- click in the menu never fires a mod gun. Pads and Ctrl / Shift / Alt still count)
@@ -4337,7 +4329,6 @@ end
 
 local keyOf
 do
-    local function addrOf(o) return o:GetAddress() end
     keyOf = function(w)
         local ok, a = pcall(function() return w:GetAddress() end)
         return ok and tostring(a) or nil
