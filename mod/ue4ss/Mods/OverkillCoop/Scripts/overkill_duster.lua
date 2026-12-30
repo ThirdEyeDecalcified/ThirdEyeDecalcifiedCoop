@@ -194,7 +194,9 @@ local function steps()
                 if not valid(a) then return false end
                 if D ~= mine or D.down or not valid(D.turret) then pcall(function() a:K2_DestroyActor() end) return true end
                 -- (build 363: held on his seat every frame, not attached - see overkill_seats.lua)
-                if not (state.seatHold and state.seatHold(a, D.turret, sp, 0, "Duster crew " .. k)) then pcall(function() a:K2_DestroyActor() end) return true end
+                -- (build 387, Keaton: "driver of tank clipped through stuff": a little lower in the
+                -- hatch, CFG.DUSTER_CREW_DOWN cm, so less of him stands out of the turret)
+                if not (state.seatHold and state.seatHold(a, D.turret, { X = sp.X, Y = sp.Y, Z = (sp.Z or 0) - (CFG.DUSTER_CREW_DOWN or 25) }, 0, "Duster crew " .. k)) then pcall(function() a:K2_DestroyActor() end) return true end
                 D.crew[#D.crew + 1] = { a = a }
                 dlog("crew %d: %s in the turret", k, OK.shortName(a) or "?")
                 return true

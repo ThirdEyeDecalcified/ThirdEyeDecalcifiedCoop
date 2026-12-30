@@ -22,11 +22,16 @@ local function rlog(fmt, ...) log("Rocket belts: " .. fmt, ...) end
 local function clk() return state.enemyNow and state.enemyNow() or os.clock() end
 
 local M = nil
-local function model()
+local function plainModel()
     if M then return M end
     local ok, m = pcall(dofile, "ue4ss/Mods/OverkillCoop/Scripts/model_rocketbelt.lua")
     if ok and type(m) == "table" and m.parts then M = m else rlog("the model couldn't be read (%s)", tostring(m)) end
     return M
+end
+-- (build 387: the design's fitted picture over the whole model, as the Duster's - overkill_matprobe.lua)
+local function model()
+    local m = plainModel()
+    return (m and state.fittedModel and state.fittedModel("rocketbelt", m)) or m
 end
 local MEN = { "BP_Character_Enemy_Soldier_Base", "BP_Character_Enemy_Soldier_Sergeant" }
 local RING = "/Game/VFX/PFX/Gameplay/MentalAbilities/BrainExtract/PFX_BrainExtract_ripple_chargeUp.PFX_BrainExtract_ripple_chargeUp"
@@ -151,6 +156,7 @@ function state.spawnRocketBelts()
             local mid = state.paintMat and state.paintMat(c, name:find("^glow_") and 1 or nil)
             if mid then R.mats[name] = mid end
         end
+        if m0.fitted and state.fittedMats then state.fittedMats(m0.fitted, R.mats) end
         local mine = R
         local n = CFG.ROCKETBELT_MEN or 3
         for k = 1, n do

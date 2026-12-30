@@ -22,7 +22,7 @@ local function alog(fmt, ...) log("Avrocar: " .. fmt, ...) end
 local function clk() return state.enemyNow and state.enemyNow() or os.clock() end
 
 local M, RINGM = nil, nil
-local function model()
+local function plainModel()
     if M then return M end
     local ok, m = pcall(dofile, "ue4ss/Mods/OverkillCoop/Scripts/model_avrocar.lua")
     if ok and type(m) == "table" and m.parts then M = m else alog("the model couldn't be read (%s)", tostring(m)) end
@@ -30,6 +30,11 @@ local function model()
     local ok2, o = pcall(dofile, "ue4ss/Mods/OverkillCoop/Scripts/model_ontos.lua")
     if ok2 and type(o) == "table" and o.parts and o.parts.shock then RINGM = { parts = { shock = o.parts.shock }, colours = o.colours } end
     return M
+end
+-- (build 387: the design's fitted picture over the whole model, as the Duster's - overkill_matprobe.lua)
+local function model()
+    local m = plainModel()
+    return (m and state.fittedModel and state.fittedModel("avrocar", m)) or m
 end
 local CREW = { "BP_Character_Enemy_Soldier_Base", "BP_Character_Enemy_Soldier_Sergeant" }
 local SND = {
@@ -188,6 +193,7 @@ function state.spawnAvrocar()
             local mid = state.paintMat and state.paintMat(c, name:find("^glow_") and 1 or nil)
             if mid then A.mats[name] = mid end
         end
+        if m.fitted and state.fittedMats then state.fittedMats(m.fitted, A.mats) end
         A.todo = steps()
         alog("coming in, 25 m ahead of P1 (%d steps to draw)", #A.todo)
         state.shotWatch = state.shotWatch or {}

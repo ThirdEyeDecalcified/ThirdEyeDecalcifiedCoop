@@ -23,11 +23,16 @@ local function plog(fmt, ...) log("Project 1794: " .. fmt, ...) end
 local function clk() return state.enemyNow and state.enemyNow() or os.clock() end
 
 local M = nil
-local function model()
+local function plainModel()
     if M then return M end
     local ok, m = pcall(dofile, "ue4ss/Mods/OverkillCoop/Scripts/model_p1794.lua")
     if ok and type(m) == "table" and m.parts then M = m else plog("the model couldn't be read (%s)", tostring(m)) end
     return M
+end
+-- (build 387: the design's fitted picture over the whole model, as the Duster's - overkill_matprobe.lua)
+local function model()
+    local m = plainModel()
+    return (m and state.fittedModel and state.fittedModel("p1794", m)) or m
 end
 local PARTS = { "middle", "rim_front", "rim_left", "rim_right", "canopy", "fan" }
 local PILOT = { "BP_Character_Enemy_Soldier_Sergeant", "BP_Character_Enemy_Soldier_Base" }
@@ -186,6 +191,7 @@ function state.spawnP1794()
             local mid = state.paintMat and state.paintMat(c, name:find("^glow_") and 1 or nil)
             if mid then P.mats[name] = mid end
         end
+        if m.fitted and state.fittedMats then state.fittedMats(m.fitted, P.mats) end
         P.todo = steps()
         plog("coming in, 60 m ahead of P1 (%d steps to draw)", #P.todo)
         state.shotWatch = state.shotWatch or {}

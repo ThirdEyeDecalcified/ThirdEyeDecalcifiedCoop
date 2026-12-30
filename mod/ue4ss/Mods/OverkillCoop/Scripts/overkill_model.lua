@@ -522,7 +522,13 @@ OK.onWorldChange(function() pot = nil; kept = {} end)
 local heliMats = {}
 local function heliPaint(part)
     if CFG.HELI_PAINT == false then return nil end
-    local c = HCOL[part]
+    if state.heliFitted and state.pictureMat then
+        if valid(heliMats.picture) then return heliMats.picture end
+        local pic = state.pictureMat("helicopter", state.dusterFitted)
+        if pic then heliMats.picture = pic; return pic end
+        state.heliFitted = nil
+    end
+    local c = HCOL[part] or (part == "surface" and HCOL.body) or nil
     if not c then return nil end
     if valid(heliMats[part]) then return heliMats[part] end
     heliMats[part] = state.paintMat(c)
@@ -1080,13 +1086,21 @@ local function make(v)
         -- CFG.HELI_V2 = false keeps version 1)
         if CFG.HELI_V2 ~= false then
             local ok2, h2 = pcall(dofile, "ue4ss/Mods/OverkillCoop/Scripts/model_helicopter2.lua")
+            -- (build 387: with the design's fitted picture, as the Duster's - overkill_matprobe.lua)
+            state.heliFitted = nil
+            if ok2 and type(h2) == "table" and state.fittedModel then
+                local f = state.fittedModel("helicopter", h2)
+                if f then h2 = f; state.heliFitted = true end
+            end
             if ok2 and type(h2) == "table" and type(h2.parts) == "table" then
                 local function join(into, d)
                     if not (type(d) == "table" and d.pos and d.tri) then return into end
-                    into = into or { pos = {}, nor = {}, tri = {} }
+                    into = into or { pos = {}, nor = {}, tri = {}, uv = d.uv and {} or nil, tan = d.tan and {} or nil }
                     local base = #into.pos // 3
                     for _, v in ipairs(d.pos) do into.pos[#into.pos + 1] = v end
                     for _, v in ipairs(d.nor or {}) do into.nor[#into.nor + 1] = v end
+                    if into.uv then for _, v in ipairs(d.uv or {}) do into.uv[#into.uv + 1] = v end end
+                    if into.tan then for _, v in ipairs(d.tan or {}) do into.tan[#into.tan + 1] = v end end
                     for _, v in ipairs(d.tri) do into.tri[#into.tri + 1] = v + base end
                     return into
                 end
@@ -1123,7 +1137,7 @@ local function make(v)
             local c2 = valid(shape) and shape or nil
             if type(d) == "table" and d.pos and c2 then
                 local at = hubs[nm] or { X = 0, Y = 0, Z = 0 }
-                if nm == "body" and CFG.HELI_SOLID ~= false then solidNext = true end
+                if (nm == "body" or nm == "surface") and CFG.HELI_SOLID ~= false then solidNext = true end
                 local okD, err = pcall(draw, c2, i - 1, nm, d, { X = at.X, Y = at.Y, Z = at.Z }, pitched(0), not METAL[nm])
                 -- (build 332: painted in the design's colours - it showed plain grey, "missing textures")
                 local pm = heliPaint(nm)
@@ -1137,7 +1151,7 @@ local function make(v)
         -- (build 320: the rotors on stands of their own, so they can turn; the body takes the
         -- other six parts)
         local nParts = #PARTS
-        PARTS = { "body", "glass", "dark", "metal", "markings", "canvas" }
+        PARTS = state.heliFitted and { "surface" } or { "body", "glass", "dark", "metal", "markings", "canvas" }
         local function rotors()
             if mine ~= turn or not (made and valid(made)) then return end
             for _, r in ipairs({ { "rotor", "rotor" }, { "tail_rotor", "tail" } }) do

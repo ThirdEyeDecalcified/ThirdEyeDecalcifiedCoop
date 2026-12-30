@@ -20,11 +20,16 @@ local function plog(fmt, ...) log("Platforms: " .. fmt, ...) end
 local function clk() return state.enemyNow and state.enemyNow() or os.clock() end
 
 local M = nil
-local function model()
+local function plainModel()
     if M then return M end
     local ok, m = pcall(dofile, "ue4ss/Mods/OverkillCoop/Scripts/model_platform.lua")
     if ok and type(m) == "table" and m.parts then M = m else plog("the model couldn't be read (%s)", tostring(m)) end
     return M
+end
+-- (build 387: the design's fitted picture over the whole model, as the Duster's - overkill_matprobe.lua)
+local function model()
+    local m = plainModel()
+    return (m and state.fittedModel and state.fittedModel("platform", m)) or m
 end
 local PARTS = { "frame", "duct_left", "duct_right", "gun", "prop_top", "prop_low" }
 local SPOT = { gun = "gun", prop_top = "prop_top", prop_low = "prop_low" }
@@ -192,6 +197,7 @@ function state.spawnPlatforms()
             local mid = state.paintMat and state.paintMat(c, g)
             if mid then if g then Q.glow[name] = mid end; Q.mats[name] = mid end
         end
+        if m.fitted and state.fittedMats then state.fittedMats(m.fitted, Q.mats) end
         -- (the arc: a bright pale blue, lit)
         local arcMat = state.paintMat and state.paintMat({ 0.55, 0.8, 1.0 }, 1)
         Q.arcMat = arcMat

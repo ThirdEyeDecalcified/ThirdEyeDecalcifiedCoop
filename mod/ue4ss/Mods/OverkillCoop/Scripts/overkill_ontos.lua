@@ -22,11 +22,16 @@ local function olog(fmt, ...) log("Ontos: " .. fmt, ...) end
 local function clk() return state.enemyNow and state.enemyNow() or os.clock() end
 
 local M = nil
-local function model()
+local function plainModel()
     if M then return M end
     local ok, m = pcall(dofile, "ue4ss/Mods/OverkillCoop/Scripts/model_ontos.lua")
     if ok and type(m) == "table" and m.parts then M = m else olog("the model couldn't be read (%s)", tostring(m)) end
     return M
+end
+-- (build 387: the design's fitted picture over the whole model, as the Duster's - overkill_matprobe.lua)
+local function model()
+    local m = plainModel()
+    return (m and state.fittedModel and state.fittedModel("ontos", m)) or m
 end
 local CREW = { "BP_Character_Enemy_Soldier_Base", "BP_Character_Enemy_Soldier_Sergeant" }
 local TRACER = "/Game/Blueprints/Projectiles/BP_ProjectileBullet_ArmquistMachineGun.BP_ProjectileBullet_ArmquistMachineGun_C"
@@ -211,6 +216,7 @@ function state.spawnOntos()
             local mid = state.paintMat and state.paintMat(c, name:find("^glow_") and 1 or nil)
             if mid then O.mats[name] = mid end
         end
+        if m.fitted and state.fittedMats then state.fittedMats(m.fitted, O.mats) end
         O.todo = steps()
         olog("coming in, 50 m ahead of P1 (%d steps to draw)", #O.todo)
         state.shotWatch = state.shotWatch or {}

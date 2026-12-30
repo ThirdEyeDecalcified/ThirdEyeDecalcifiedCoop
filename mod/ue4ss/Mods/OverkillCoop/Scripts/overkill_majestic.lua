@@ -18,11 +18,16 @@ local function mlog(fmt, ...) log("Majestic: " .. fmt, ...) end
 local function clk() return state.enemyNow and state.enemyNow() or os.clock() end
 
 local M = nil
-local function model()
+local function plainModel()
     if M then return M end
     local ok, m = pcall(dofile, "ue4ss/Mods/OverkillCoop/Scripts/model_majestic_saucer.lua")
     if ok and type(m) == "table" and m.parts then M = m else mlog("the model couldn't be read (%s)", tostring(m)) end
     return M
+end
+-- (build 387: the design's fitted picture over the whole model, as the Duster's - overkill_matprobe.lua)
+local function model()
+    local m = plainModel()
+    return (m and state.fittedModel and state.fittedModel("majestic", m)) or m
 end
 -- parts in drawing order; where each sits (a spot from the model file, or the middle)
 -- (build 344: "pilot" is the model's stand-in; drawn only if the real driver can't be had)
@@ -295,6 +300,7 @@ function state.spawnMajestic()
             local mid = state.paintMat and state.paintMat(c)
             if mid then S.mats[name] = mid; nm = nm + 1 end
         end
+        if m.fitted and state.fittedMats then state.fittedMats(m.fitted, S.mats) end
         for _, n in ipairs(PARTS) do S.todo[#S.todo + 1] = n end
         mlog("coming in, %.0f m ahead of P1: %d parts to draw, %d paints", 60, #S.todo, nm)
         state.shotWatch = state.shotWatch or {}

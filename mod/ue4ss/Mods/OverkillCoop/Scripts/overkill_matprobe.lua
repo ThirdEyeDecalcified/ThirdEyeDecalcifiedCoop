@@ -20,7 +20,6 @@ local state, CFG, log, valid = OK.state, OK.CFG, OK.log, OK.valid
 local DIR = "ue4ss/Mods/OverkillCoop/"
 
 local found = {}     -- { mat, name, parent, vec, tex, num }
-local mode, tint = "Plain (ours)", "Tinted with our colours"
 
 local function names(arr)
     local out = {}
@@ -97,48 +96,10 @@ local function list()
     end
 end
 
-local function use(k)
-    if k == nil then
-        state.paintBase, state.paintColourParams = nil, nil
-        if state.paintReset then pcall(state.paintReset) end
-        log("Vehicle paint: plain (ours)")
-        return
-    end
-    if #found == 0 then list() end
-    local e = found[k]
-    if not e then log("Vehicle paint: there's no game material %d (%d found) - list them first, near some vehicles", k, #found); return end
-    state.paintBase = e.mat
-    local cp = {}
-    if tint ~= "The game's own colours" then
-        for _, n in ipairs(e.vec) do
-            local l = n:lower()
-            if l:find("color", 1, true) or l:find("colour", 1, true) or l:find("tint", 1, true) or l:find("albedo", 1, true) then cp[#cp + 1] = n end
-        end
-    end
-    state.paintColourParams = cp
-    if state.paintReset then pcall(state.paintReset) end
-    log("Vehicle paint: game material %d (%s) on modded vehicles sent from now on; tinted through: %s", k, OK.shortName(e.mat) or e.name, #cp > 0 and table.concat(cp, ", ") or "nothing (the game's own colours)")
-end
-
-local OPTS = { "Plain (ours)", "List the game's vehicle materials" }
-for k = 1, 8 do OPTS[#OPTS + 1] = "Game material " .. k end
+-- (build 387: the "game material N" and tint rows are gone - Keaton: the Duster's look "is
+-- finally fixed so we can move forward on other models removing some test stuff for that".
+-- The list above stays: the fitted pictures pick their base material from it)
 state.trainerExtras = state.trainerExtras or {}
-state.trainerExtras[#state.trainerExtras + 1] = { key = "x_vehpaint", page = 15,
-    label = "TEST  Vehicle paint: the game's own vehicle materials on our modded vehicles",
-    options = OPTS,
-    get = function() return mode end,
-    set = function(v)
-        OK.runGame("vehiclePaint", function()
-            if v == "List the game's vehicle materials" then list(); return end
-            mode = v
-            use(tonumber(v:match("Game material (%d+)")))
-        end)
-    end }
-state.trainerExtras[#state.trainerExtras + 1] = { key = "x_vehpainttint", page = 15,
-    label = "TEST  Vehicle paint: tinted with our colours, or the game's own",
-    options = { "Tinted with our colours", "The game's own colours" },
-    get = function() return tint end,
-    set = function(v) tint = v; local k = tonumber(mode:match("Game material (%d+)")); if k then OK.runGame("vehiclePaint", function() use(k) end) end end }
 
 -- (build 365) THE FITTED PICTURE: the design thread's Duster, one 2048 picture laid over the
 -- whole model by its own layout (model_duster_tex.lua), on one of the game's lit materials that
@@ -223,11 +184,46 @@ function state.pictureMat(name, how)
     picMat[name] = mid
     return mid
 end
-state.dusterFitted = CFG.DUSTER_FITTED or "Colour picture only"   -- (build 369: on by default; the Test page row turns it off)
+-- (build 387) EVERY MODEL: the design thread's fitted pictures for all nine (the Duster first, in
+-- 365). A vehicle wears its picture when model_<name>_tex.lua is in Scripts and
+-- Textures/<name>_color.png on the PC; otherwise its plain paints, as before. The pictures load
+-- only when one of that vehicle is sent (2048 each, about 16 MB in memory), and go at a level change.
+state.dusterFitted = CFG.FITTED_PAINT or CFG.DUSTER_FITTED or "Colour picture only"
+local fittedModels = {}
+local function have(file) local f = io.open(DIR .. file, "rb"); if f then f:close(); return true end return false end
+-- the fitted model for <name>, filled out from the plain one (sizes, and any piece it lacks); nil = plain
+function state.fittedModel(name, plain)
+    if not state.dusterFitted or state.dusterFitted == "Off" then return nil end
+    if fittedModels[name] ~= nil then return fittedModels[name] or nil end
+    fittedModels[name] = false
+    if not have("Textures/" .. name .. "_color.png") then log("Vehicle paint: no Textures/%s_color.png - %s keeps its plain paint", name, name); return nil end
+    local ok, m = pcall(dofile, DIR .. "Scripts/model_" .. name .. "_tex.lua")
+    if not (ok and type(m) == "table" and type(m.parts) == "table") then log("Vehicle paint: model_%s_tex.lua couldn't be read (%s)", name, tostring(m)); return nil end
+    if type(plain) == "table" then
+        for k, v in pairs(plain) do if m[k] == nil then m[k] = v end end
+        for k, v in pairs(plain.parts or {}) do if m.parts[k] == nil then m.parts[k] = v end end
+        for k, v in pairs(plain.colours or {}) do m.colours = m.colours or {}; if m.colours[k] == nil then m.colours[k] = v end end
+    end
+    m.fitted = name
+    fittedModels[name] = m
+    log("Vehicle paint: %s will wear its fitted picture", name)
+    return m
+end
+-- the picture paint on a fitted model's surface and lamp glass (plain olive if it can't be had)
+function state.fittedMats(name, mats)
+    local pic = state.pictureMat(name, state.dusterFitted)
+    if pic then
+        mats.surface, mats.glow_glass = pic, pic
+    else
+        mats.surface = state.paintMat and state.paintMat({ 0.3, 0.35, 0.21 }) or nil
+        log("Vehicle paint: %s: no material to show its picture on, plain olive instead", name)
+    end
+    return pic
+end
 state.trainerExtras[#state.trainerExtras + 1] = { key = "x_dusterfitted", page = 15,
-    label = "TEST  Duster: the design's fitted picture (one painted picture over the whole model)",
+    label = "Vehicle paint: the fitted pictures on our modded vehicles",
     options = { "Off", "Colour picture only", "Colour + bumps + shine" },
     get = function() return state.dusterFitted end,
-    set = function(v) state.dusterFitted = v; picMat = {}; log("Vehicle paint: fitted Duster %s - send a Duster to see it", v) end }
-OK.onWorldChange(function() found = {}; pics = {}; picMat = {} end)
+    set = function(v) state.dusterFitted = v; picMat = {}; fittedModels = {}; log("Vehicle paint: fitted pictures %s - send a vehicle to see it", v) end }
+OK.onWorldChange(function() found = {}; pics = {}; picMat = {} end)   -- (the fitted models stay: they are plain data)
 log("Vehicle paint test: ready")
