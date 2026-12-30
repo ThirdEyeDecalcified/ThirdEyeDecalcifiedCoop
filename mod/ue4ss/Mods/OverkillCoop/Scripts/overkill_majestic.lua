@@ -149,7 +149,13 @@ local function makeDriver()
         local hh = 90
         pcall(function() hh = a.CapsuleComponent:GetScaledCapsuleHalfHeight() end)
         S.seatRel = { X = fl.X, Y = fl.Y, Z = fl.Z + hh + (CFG.MAJESTIC_SEAT_UP or 0) }
-        pcall(function() a:K2_SetActorRelativeLocation(S.seatRel, false, {}, true) end)
+        -- (build 386, Keaton: "magestic saucer dude in sky not ship". Attached, he didn't follow
+        -- it - as the other crews before 363. Held in place every frame by the seats now)
+        if state.seatHold and state.seatHold(a, S.root, { X = fl.X, Y = fl.Y, Z = fl.Z + (CFG.MAJESTIC_SEAT_UP or 0) }, 0, "Majestic driver") then
+            S.seated = true
+        else
+            pcall(function() a:K2_SetActorRelativeLocation(S.seatRel, false, {}, true) end)
+        end
         mlog("driver: %s standing in the cockpit (the driving pose is for another skeleton)", which or "?")
         return
     end
@@ -182,6 +188,7 @@ end
 local function throwDriver()
     local a = S and S.driver
     if not valid(a) then return end
+    if state.seatFree then state.seatFree(a, false) end
     pcall(function() a:K2_DetachFromActor(1, 1, 1) end)
     local okR = pcall(function()
         local m = a.Mesh

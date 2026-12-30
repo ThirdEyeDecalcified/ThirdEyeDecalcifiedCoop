@@ -414,6 +414,7 @@ heliDamage = function(dmg, by, what, at, c)
     if rig.hp <= 0 then
         rig.down = { at = clk(), vz = 0, spin = 0, by = e.by }
         gunnersOff(true)
+        if state.heliFreeDrop then pcall(state.heliFreeDrop) end
         hsnd("die", c, 1.0)
         hfx(CFG.HELI_BIG_FIRE and "boom" or "hit", { X = c.X, Y = c.Y, Z = c.Z + 250 }, CFG.HELI_BIG_FIRE and 1.3 or 1.4)   -- (build 380: the truck blast read as solid blocks of fire; the grenade burst unless CFG.HELI_BIG_FIRE)
         pcall(state.playSound, HFX.sound, c, 1.0)
@@ -616,7 +617,7 @@ local function dropStep(cur, dt, now, T)
     local hover = { X = D.x, Y = D.y, Z = D.gz + (CFG.HELI_DROP_HEIGHT or 1100) }
     local face = math.deg(math.atan(T.Y - cur.Y, T.X - cur.X))
     local dist = math.sqrt((cur.X - hover.X) ^ 2 + (cur.Y - hover.Y) ^ 2 + (cur.Z - hover.Z) ^ 2)
-    if now - D.t0 > 40 then rig.drop = nil; return nil end   -- (never got there: back to the fight)
+    if now - D.t0 > 40 then state.heliFreeDrop(); return nil end   -- (never got there: back to the fight)
     if dist > 300 and not D.at then return hover, face end
     D.at = D.at or now
     -- one man every CFG.HELI_DROP_EVERY (1.5 s): made 6 m up on the cable, let down in 1.2 s
@@ -640,6 +641,7 @@ local function dropStep(cur, dt, now, T)
     for i, m in ipairs(D.men) do
         local len = math.max(100, (m.top or D.gz + 700) - (D.gz + 100))
         local f = math.min(1, (os.clock() - m.t0) / math.max(1.2, len / (CFG.HELI_ROPE_SPEED or 400)))
+        if valid(m.a) and f >= 1 and not m.free then m.free = true; pcall(state.heliFreeMan, m) end
         if valid(m.a) and f < 1 then
             local z = (m.top or D.gz + 700) - len * f
             pcall(function() m.a:K2_SetActorLocation({ X = m.x, Y = m.y, Z = z }, false, {}, true) end)
@@ -657,6 +659,25 @@ local function dropStep(cur, dt, now, T)
     return hover, face
 end
 
+-- (build 386, Keaton: "helicopter spawns marines that stand in sky". A man made in the air
+-- and slid down his rope was left in whatever state the slide left him; if the drop was cut
+-- short - the helicopter shot down or taken with PK - he stayed on air for good. At the
+-- rope's end, or when the drop stops, each is set falling with his movement running)
+function state.heliFreeMan(m)
+    local a = m and m.a
+    if not valid(a) then return end
+    pcall(function() a.CharacterMovement.GravityScale = 1.0 end)
+    pcall(function() a.CharacterMovement.bRunPhysicsWithNoController = true end)
+    pcall(function() a:SetActorEnableCollision(true) end)
+    pcall(function() a.CharacterMovement:SetMovementMode(3, 0) end)
+end
+function state.heliFreeDrop()
+    local D = rig and rig.drop
+    if not D then return end
+    for _, m in ipairs(D.men or {}) do if not m.free then m.free = true; pcall(state.heliFreeMan, m) end end
+    for _, c in pairs(D.cables or {}) do if valid(c) then pcall(function() c:K2_DestroyActor() end) end end
+    rig.drop = nil
+end
 local function enemyStep(cur, dt, now)
     if rig.leaving then
         local a = rig.leaveYaw or 0
@@ -893,7 +914,7 @@ OK.addTickJob("heliFly", 0.02, function()
     if state.enemyPaused and state.enemyPaused() then rig.last = now; return end
     local dt = math.min(0.1, now - (rig.last or now))
     rig.last = now
-    if rig.pk and not rig.down then return end   -- (build 366: held or thrown with PK)
+    if rig.pk and not rig.down then if rig.drop then pcall(state.heliFreeDrop) end return end   -- (build 366: held or thrown with PK)
     local age = now - rig.t0
     local rpm = math.min(1, age / 3)
     if rig.down then
