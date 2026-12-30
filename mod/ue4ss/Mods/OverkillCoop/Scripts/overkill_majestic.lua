@@ -445,7 +445,7 @@ OK.addTickJob("majesticFly", 0.02, function()
             if S.burst >= (CFG.MAJESTIC_GUN_BURST or 8) then S.burst = nil; S.gunAt = now + (CFG.MAJESTIC_GUN_EVERY or 6) end
         end
     end
-end)
+end, function() return S == nil end)
 
 -- a thrown car, or anything pushed into it with PK
 OK.addTickJob("majesticThreats", 0.1, function()

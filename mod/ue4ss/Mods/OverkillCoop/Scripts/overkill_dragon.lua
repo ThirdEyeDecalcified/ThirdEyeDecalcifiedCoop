@@ -659,7 +659,7 @@ OK.addTickJob("dragonNecks", 0.05, function()
         dsnd("roar", nk and nk.at or DR.top, CFG.DRAGON_ROAR_VOLUME or 1.0, 0.28 + math.random() * 0.1)
     end
     DR.cost = DR.cost + (os.clock() - r0)
-end)
+end, function() return DR == nil end)
 
 -- the tail (10 times a second) and its falling stars
 OK.addTickJob("dragonTail", 0.1, function()

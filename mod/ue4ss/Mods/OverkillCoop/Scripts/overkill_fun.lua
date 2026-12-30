@@ -4940,7 +4940,12 @@ end
         if #ps == 0 then return end
         if now >= (J.captureAt or 0) then J.captureAt = now + 5; local tC = os.clock(); pcall(captureParts); jcost("parked parts", tC) end
         -- (nothing flying, nothing to send, nobody flying one: nothing more to do this frame)
-        if #J.jets == 0 and nWant == 0 and not J.showNow and not (J.missiles and #J.missiles > 0) and not next(J.pup or {}) then return end
+        if #J.jets == 0 and nWant == 0 and not J.showNow and not (J.missiles and #J.missiles > 0) and not next(J.pup or {}) then
+            -- (looked at again in a fifth of a second. No longer: the enemy clock counts a gap
+            -- between calls as a quarter second at most)
+            J.quietUntil = os.clock() + 0.2
+            return
+        end
         -- incoming missiles: the rocket marker on each while it flies
         if J.missiles and #J.missiles > 0 then
             for mi = #J.missiles, 1, -1 do
@@ -5280,7 +5285,7 @@ end
             end
         end
         if #J.jets > 0 then jcost("all planes (with the above)", tAll) end
-    end)
+    end, function() return J.quietUntil ~= nil and os.clock() < J.quietUntil and #J.jets == 0 and J.force == "Off" and not J.showNow end)
     OK.onWorldChange(function() J.jets = {}; J.nextSpawn = nil; J.pup = {} end)
     -- (build 349, Keaton: "PK and thrown cars go through the bomber". The planes have no body
     -- the game's physics meets, so as the helicopter does: a thrown car reaching one hurts it

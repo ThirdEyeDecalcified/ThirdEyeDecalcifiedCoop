@@ -1038,7 +1038,7 @@ OK.addTickJob("heliFly", 0.02, function()
     rig.pos = nxt
     local bank = up < 1 and 0 or 12
     pcall(function() made:K2_SetActorLocationAndRotation(nxt, { Pitch = up < 1 and 0 or -6, Yaw = rig.yaw or 0, Roll = bank }, false, {}, true) end)
-end)
+end, function() return made == nil or not rig.t0 end)
 
 local function make(v)
     local me = OK.getPawn(OK.player1Controller())

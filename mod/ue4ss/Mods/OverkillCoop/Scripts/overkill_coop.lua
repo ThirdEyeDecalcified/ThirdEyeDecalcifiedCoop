@@ -384,8 +384,10 @@ end
 -- UE4SS ("Ref was not function"). A single slow LoopAsync is the fallback when no
 -- character is ticking (e.g. before the level loads, or while flying the saucer).
 local tickJobs = {}
-local function addTickJob(name, seconds, fn)
-    tickJobs[#tickJobs + 1] = { name = name, interval = seconds, fn = fn, last = -1000 }
+-- idle (optional): plain Lua, never the game: true = nothing to do now, so the job isn't run and
+-- its name isn't written to last_job.txt
+local function addTickJob(name, seconds, fn, idle)
+    tickJobs[#tickJobs + 1] = { name = name, interval = seconds, fn = fn, last = -1000, idle = idle }
 end
 -- A Player 2 job also run for Players 3 and 4, each with their own "p2..." values (state.withSlot):
 -- the parts Player 2 got over time, so Players 3 and 4 never fall behind it
@@ -459,8 +461,7 @@ end)()
 -- names the job that was running (or "idle" if the crash came from outside our jobs).
 -- CFG.JOB_CRUMBS = false turns it off. Its cost shows as "(crumbs)" in the job cost line.
 -- (build 317: lighter - it was the dearest thing in the mod, ~47 ms a second. The file is
--- unbuffered now, so each crumb is one seek and one write with no separate flush, and no
--- closure, format or padding string is made per call; a fixed run of spaces overwrites the
+-- unbuffered now, so each crumb is one seek and one write with no separate flush; a fixed run of spaces overwrites the
 -- longer line before)
 state.CRUMB_PAD = string.rep(" ", 96) .. "\n"
 state.jobCrumb = function(text)
@@ -474,7 +475,8 @@ state.jobCrumb = function(text)
         state.crumbFile = f
     end
     f:seek("set", 0)
-    f:write(t0, " ", text, state.CRUMB_PAD)
+    -- (one piece: with the file unbuffered, each part was a write to Windows of its own)
+    f:write(t0 .. " " .. text .. state.CRUMB_PAD)
     state.crumbCost = (state.crumbCost or 0) + (os.clock() - t0)
 end
 -- an AI controller's blackboard (Trainer > Test run, from Reprobed): this engine has no
@@ -512,7 +514,7 @@ local function runTickJobs(now)
         -- every HUD hidden (free camera, filming): the mod's own bars and markers don't run, or
         -- they'd keep switching themselves back on
         if state.hudAllHidden and state.HUD_JOBS[j.name] then goto skip end
-        if now - j.last >= j.interval then
+        if now - j.last >= j.interval and not (j.idle and j.idle()) then
             -- after a map change, each job's first run is written down (so if the game goes
             -- down while a map starts, the log shows what was running last)
             if state.crumbUntil and now < state.crumbUntil and j.crumb ~= state.crumbGen then

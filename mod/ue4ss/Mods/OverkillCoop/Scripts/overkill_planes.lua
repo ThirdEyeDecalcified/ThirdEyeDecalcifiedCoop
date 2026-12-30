@@ -230,7 +230,7 @@ OK.addTickJob("ourPlanesFollow", 0.0, function()
     for jet, s in pairs(planes) do
         if jet.mode ~= "down" and not s.failed and jet.parts then placeAll(s) end
     end
-end)
+end, function() return next(planes) == nil end)
 
 -- (build 389, Keaton: "PK on the bomber killed it and it dropped a normal jet destroyed body but
 -- not bomber body parts and the bomber model stayed in air when dead". The break-up sets each
