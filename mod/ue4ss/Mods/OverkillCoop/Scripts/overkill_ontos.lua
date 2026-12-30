@@ -421,7 +421,7 @@ OK.addTickJob("ontosThreats", 0.1, function()
         if okL and l and onIt(l, O.at, 200) then
             local sp = 0
             pcall(function() local u = v:GetVelocity(); sp = math.sqrt(u.X * u.X + u.Y * u.Y + u.Z * u.Z) end)
-            if sp > (CFG.HELI_CAR_SPEED or 700) and os.clock() >= (O.carAt or 0) then O.carAt = os.clock() + 1; damage(CFG.ONTOS_CAR_DAMAGE or O.hpMax * 0.2, "a thrown car", l) end
+            if sp > (CFG.HELI_CAR_SPEED or 700) and os.clock() >= (O.carAt or 0) then O.carAt = os.clock() + 1; damage(CFG.ONTOS_CAR_DAMAGE or O.hpMax * 0.4, "a thrown car", l) end
         end
     end
     for _, p in ipairs(players()) do

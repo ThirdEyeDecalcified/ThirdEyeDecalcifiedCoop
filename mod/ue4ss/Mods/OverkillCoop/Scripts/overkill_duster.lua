@@ -442,7 +442,7 @@ OK.addTickJob("dusterThreats", 0.1, function()
         if okL and l and onIt(l, D.at, 200) then
             local sp = 0
             pcall(function() local u = v:GetVelocity(); sp = math.sqrt(u.X * u.X + u.Y * u.Y + u.Z * u.Z) end)
-            if sp > (CFG.HELI_CAR_SPEED or 700) and os.clock() >= (D.carAt or 0) then D.carAt = os.clock() + 1; damage(CFG.DUSTER_CAR_DAMAGE or D.hpMax * 0.2, "a thrown car", l) end
+            if sp > (CFG.HELI_CAR_SPEED or 700) and os.clock() >= (D.carAt or 0) then D.carAt = os.clock() + 1; damage(CFG.DUSTER_CAR_DAMAGE or D.hpMax * 0.4, "a thrown car", l) end
         end
     end
     for _, p in ipairs(players()) do
