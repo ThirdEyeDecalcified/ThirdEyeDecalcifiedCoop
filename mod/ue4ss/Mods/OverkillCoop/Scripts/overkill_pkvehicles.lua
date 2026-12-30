@@ -41,6 +41,7 @@ local function camOf(pc)
     end)
     return from, f
 end
+local THROW_HURT = { majestic = 0.22, p1794 = 0.2, duster = 0.45, ontos = 0.45, helicopter = 0.55, avrocar = 0.7, airjeep = 0.7 }
 local function everyone()
     local out = {}
     for _, reg in pairs(state.pkReg) do
@@ -207,7 +208,10 @@ OK.addTickJob("pkVehicles", 0.0, function()
                     e.flag.pk = nil
                     local full = CFG.PK_VEHICLE_WRECK_SPEED or 3200
                     local f = math.max(0, math.min(1, (sp - 500) / (full - 500)))
-                    if f > 0 and e.hurt and e.hpMax then pcall(e.hurt, e.hpMax() * f * 1.05, "being thrown with PK", np) end
+                    -- (build 383: by vehicle - Keaton, the Majestic "should take many throws". The share of
+                    -- its health one full-speed throw takes; CFG.PK_THROW_HURT_<KEY> to tune)
+                    local share = CFG["PK_THROW_HURT_" .. string.upper(e.key or "")] or THROW_HURT[e.key] or 1.05
+                    if f > 0 and e.hurt and e.hpMax then pcall(e.hurt, e.hpMax() * f * share, "being thrown with PK", np) end
                     if sp > 1500 and state.wx and state.wx.gameExplosion then pcall(state.wx.gameExplosion, np, nil) end
                     if f > 0 and state.wreckAt then pcall(state.wreckAt, np, 300 * f * (1 + (e.heavy or 0)), true, "a thrown " .. e.name) end
                     plog("the %s hit %s at %.0f m/s (%.0f%% of its health)", e.name, hit and "the ground" or "nothing", sp / 100, f * 105)
@@ -216,6 +220,64 @@ OK.addTickJob("pkVehicles", 0.0, function()
                 end
             end
         end
+    end
+end)
+-- (build 383) THINGS THROWN WITH THE GAME'S PK AT OUR VEHICLES. Keaton: "throwing a rocket back
+-- at helicopter did nothing it went through". What each player let go of is watched for 3 s;
+-- reaching one of ours, a missile or rocket blows on it (half its health), a car hits it hard
+-- (on the vehicles with no car check of their own), anything else knocks it a little.
+local OWN_CAR = { helicopter = true, duster = true, majestic = true, ontos = true }
+local lastHeld, flying = {}, {}
+OK.onWorldChange(function() lastHeld, flying = {}, {} end)
+OK.addTickJob("vehicleThrownAt", 0.05, function()
+    if not next(state.pkReg) then return end
+    local now = os.clock()
+    local pcs = (state.wx and state.wx.controllers and state.wx.controllers()) or {}
+    for i, pc in ipairs(pcs) do
+        local pw = OK.getPawn(pc)
+        local h = nil
+        if valid(pw) and state.pkHeldOf then pcall(function() h = state.pkHeldOf(pw) end) end
+        if not valid(h) then h = nil end
+        local was = lastHeld[i]
+        if was and not h and valid(was) then
+            local n = OK.nameOf(was) or ""
+            flying[#flying + 1] = { a = was, t0 = now, n = n, by = pw,
+                kind = (n:find("Missile") or n:find("Rocket") or n:find("Projectile")) and "missile" or ((n:find("Vehicle") or n:find("Car") or n:find("Truck")) and "car" or "thing") }
+        end
+        lastHeld[i] = h
+    end
+    if #flying == 0 then return end
+    local list = everyone()
+    for k = #flying, 1, -1 do
+        local f = flying[k]
+        local gone = now - f.t0 > 3 or not valid(f.a)
+        local l = nil
+        if not gone then pcall(function() local v = f.a:K2_GetActorLocation(); l = { X = v.X, Y = v.Y, Z = v.Z } end) end
+        if not l then gone = true end
+        if not gone then
+            local sp = 0
+            if f.last then local dt = now - f.lastT; if dt > 0 then sp = math.sqrt((l.X - f.last.X) ^ 2 + (l.Y - f.last.Y) ^ 2 + (l.Z - f.last.Z) ^ 2) / dt end end
+            f.last, f.lastT = l, now
+            for _, e in ipairs(list) do
+                local p = e.get()
+                if p and e.hurt and e.hpMax and not (e.flag and e.flag.pk) then
+                    local r = (e.r or 300) * 0.9 + 80
+                    if (l.X - p.X) ^ 2 + (l.Y - p.Y) ^ 2 < r * r and math.abs(l.Z - p.Z) < 350 and (f.kind == "missile" or sp > 600) then
+                        local share = f.kind == "missile" and 0.5 or (f.kind == "car" and (OWN_CAR[e.key] and 0 or 0.4) or 0.08)
+                        if share > 0 then pcall(e.hurt, e.hpMax() * share * (CFG.VEHICLE_THROWN_AT_SCALE or 1), "a thrown " .. (f.kind == "thing" and "object" or f.kind), l) end
+                        if f.kind == "missile" then
+                            if state.wx and state.wx.gameExplosion then pcall(state.wx.gameExplosion, l, nil) end
+                            -- (the game's projectile itself is left alone: destroying ones the game
+                            -- recycles crashed it before)
+                        end
+                        plog("the %s was hit by a thrown %s (%s)", e.name, f.kind, OK.shortName(f.a) or "?")
+                        gone = true
+                        break
+                    end
+                end
+            end
+        end
+        if gone then table.remove(flying, k) end
     end
 end)
 -- (build 369) GUNFIRE ON OUR VEHICLES. In 365 no player gun ever hurt one: the beam guns
@@ -234,7 +296,14 @@ OK.addTickJob("vehicleGunfire", 0.2, function()
             if not (OK.kbDown(pc, "Gamepad_RightTrigger") or OK.kbDown(pc, "LeftMouseButton")) then return end
             local pw = OK.getPawn(pc)
             if not valid(pw) or (OK.nameOf(pw) or ""):find("UFO", 1, true) then return end
-            local w = pw.m_pEquipmentManagerComponent:GetCurrentWeapon()
+            local w = nil
+            -- (build 383: the equipment manager has no GetCurrentWeapon here - the call failed
+            -- quietly and no player gun ever hurt a vehicle. The wheel's way: the current list)
+            pcall(function()
+                local eq = pw.m_pEquipmentManagerComponent
+                pcall(function() w = eq:GetCurrentWeapon() end)
+                if not valid(w) then w = OK.arrayToList(eq:GetCurrentWeapons())[1] end
+            end)
             local wn = valid(w) and (OK.nameOf(w) or "") or ""
             if wn == "" then return end
             local dps, beam = CFG.VEHICLE_GUN_DPS or 20, false

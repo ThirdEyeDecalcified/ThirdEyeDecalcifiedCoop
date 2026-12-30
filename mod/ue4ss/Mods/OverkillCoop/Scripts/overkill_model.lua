@@ -823,7 +823,14 @@ OK.addTickJob("heliThreats", 0.1, function()
         for _, p in ipairs(heliPlayers()) do
             pcall(function()
                 if not (OK.kbDown(p.pc, "Gamepad_RightTrigger") or OK.kbDown(p.pc, "LeftMouseButton")) then return end
-                local w = p.pawn.m_pEquipmentManagerComponent:GetCurrentWeapon()
+                local w = nil
+                -- (build 383: the equipment manager has no GetCurrentWeapon here - the call failed
+                -- quietly and no player gun ever hurt a vehicle. The wheel's way: the current list)
+                pcall(function()
+                    local eq = p.pawn.m_pEquipmentManagerComponent
+                    pcall(function() w = eq:GetCurrentWeapon() end)
+                    if not valid(w) then w = OK.arrayToList(eq:GetCurrentWeapons())[1] end
+                end)
                 local wn = valid(w) and (OK.nameOf(w) or "") or ""
                 if not (wn:find("Zap", 1, true) or wn:find("Beam", 1, true) or wn:find("Disintegrat", 1, true)) then return end
                 local cm = p.pc.PlayerCameraManager
