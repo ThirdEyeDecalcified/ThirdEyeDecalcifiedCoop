@@ -2691,19 +2691,11 @@ end
             log("Alert card 1: lit look saved (translation %.1f, %.1f)", r.Translation.X, r.Translation.Y)
         end)
     end
-    onWorldChange(function() snaps = {} end)
-    addTickJob("alertCard1Hold", 0.0, function()
-        -- (one player too: card 1 went dark at wanted 4 in a solo game as well)
-        if CFG.ALERT_CARD1_HOLD == false or (not valid(state.p2) and CFG.ALERT_CARD1_SOLO == false) then return end
-        local now = os.clock()
-        if now >= readAt then
-            -- read often: the throw starts the moment the level goes up
-            readAt = now + 0.03
-            local lv = 0
-            pcall(function() lv = FindFirstOf("GameStateBase"):GetAlertSystemManager():GetCurrentResponseLevelIndex() end)
-            if lv ~= level then level, levelAt = lv or 0, now end
-        end
-        if level < 1 then return end
+    -- (every player's card 1, looked for twice a second and when the level changes; it was
+    -- searched for through every HUD each frame. A card that's gone is skipped)
+    local cards, cardsAt = {}, -10
+    local function findCards()
+        cards = {}
         local w_, st_ = getWorld(), getStatics()
         local pcs = { (w_ and st_) and getP1(w_, st_) or nil, state.p2 }
         for slot = 3, 4 do local x = state.extraPlayers and state.extraPlayers[slot]; if valid(x) then pcs[#pcs + 1] = x end end
@@ -2714,7 +2706,29 @@ end
                 if card then
                     local k = nil
                     pcall(function() k = tostring(card:GetAddress()) end)
-                    k = k or tostring(card)
+                    cards[#cards + 1] = { card = card, k = k or tostring(card) }
+                end
+            end
+        end
+    end
+    onWorldChange(function() snaps = {}; cards, cardsAt = {}, -10 end)
+    addTickJob("alertCard1Hold", 0.0, function()
+        -- (one player too: card 1 went dark at wanted 4 in a solo game as well)
+        if CFG.ALERT_CARD1_HOLD == false or (not valid(state.p2) and CFG.ALERT_CARD1_SOLO == false) then return end
+        local now = os.clock()
+        if now >= readAt then
+            -- read often: the throw starts the moment the level goes up
+            readAt = now + 0.03
+            local lv = 0
+            pcall(function() lv = FindFirstOf("GameStateBase"):GetAlertSystemManager():GetCurrentResponseLevelIndex() end)
+            if lv ~= level then level, levelAt, cardsAt = lv or 0, now, -10 end
+        end
+        if level < 1 then return end
+        if now - cardsAt >= 0.5 then cardsAt = now; findCards() end
+        do
+            for _, e in ipairs(cards) do
+                local card, k = e.card, e.k
+                if valid(card) then
                     if level == 1 and now - levelAt > 0.6 and not snaps[k] then
                         -- its lit look, at level 1
                         local sn = {}
