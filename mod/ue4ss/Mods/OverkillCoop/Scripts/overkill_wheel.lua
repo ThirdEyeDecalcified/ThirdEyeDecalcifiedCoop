@@ -6668,7 +6668,9 @@ local function lbGateTick()
     if want == (lbGate.removed ~= nil) or anyDown then return end
     lbSetTaken(want)
 end
-OK.addTickJob("lbGate", 0.0, function() pcall(lbGateTick) end)
+-- (ten times a second: it only acts when someone gets in or out of the saucer or the wheel is
+-- switched, and reading every pad and body each frame for that was wasted)
+OK.addTickJob("lbGate", 0.1, function() pcall(lbGateTick) end)
 
 -- The game's own buttons aren't in the engine's button list: they're in its "input schemes"
 -- (Crypto, Holobob, saucer, skating...), each a list of actions with the button patterns that
@@ -6843,6 +6845,7 @@ OK.addTickJob("mindWheel", 0.0, function()
     for i, pc in ipairs(controllers()) do
         local p = P[i]
         local pawn = getPawn(pc)
+        local foot = onFoot(pawn)   -- (the same body for the whole pass: asked once, not up to ten times)
         local lbRaw = valid(pc) and kbDown(pc, "Gamepad_LeftShoulder")
         if lbRaw then p.lbRawAt = os.clock() end
         local lb = lbRaw or (p.lbRawAt ~= nil and os.clock() - p.lbRawAt < (CFG.LB_DEBOUNCE or 0.09))
@@ -6854,7 +6857,7 @@ OK.addTickJob("mindWheel", 0.0, function()
         if idleCheck then p.idleAt = os.clock() end
         if valid(pawn) and idleCheck then pcall(hideGameMenuOf, pawn) end
         -- the game's wheel button stays taken away on foot (per body: a new body gets it again)
-        if idleCheck and onFoot(pawn) and OK.keyOf(pawn) == p.panelPawn and os.clock() >= (p.panelWait or math.huge) then
+        if idleCheck and foot and OK.keyOf(pawn) == p.panelPawn and os.clock() >= (p.panelWait or math.huge) then
             local pk = OK.keyOf(pawn)
             if closeGameWheel(pawn) then
                 p.gameWheelAt = os.clock()
@@ -6863,7 +6866,7 @@ OK.addTickJob("mindWheel", 0.0, function()
         end
         local pkBusy = state.pkHolding and state.pkHolding[i]
         -- the game's own weapon wheel never stays up on foot (it could flash open on LB)
-        if onFoot(pawn) and (lb or (p.lbUpAt and os.clock() - p.lbUpAt < 1.0)) then pcall(closeGameWheel, pawn) end
+        if foot and (lb or (p.lbUpAt and os.clock() - p.lbUpAt < 1.0)) then pcall(closeGameWheel, pawn) end
         if not lb and p.lbDownAt then p.lbUpAt = os.clock() end
         local tapT = CFG.LB_TAP_TIME or 0.25
         if lb then
@@ -6883,21 +6886,21 @@ OK.addTickJob("mindWheel", 0.0, function()
             if p.overlay then p.lbWasOpen = true end
             -- Crypto's own buttons pause from the moment LB goes down (the game's own wheel
             -- flashed open during the short wait for a tap)
-            if onFoot(pawn) and not state.trainerOpen and not pkBusy and not p.inputOff then
+            if foot and not state.trainerOpen and not pkBusy and not p.inputOff then
                 pcall(function() pawn:DisableInput(pc) end)
                 p.inputOff = { pawn = pawn, pc = pc }
             end
-            if onFoot(pawn) then pcall(closeGameWheel, pawn) end
+            if foot then pcall(closeGameWheel, pawn) end
         else
             if p.lbDownAt and not p.overlay and not p.inputOff and os.clock() - p.lbDownAt < tapT
-               and onFoot(pawn) and not state.trainerOpen and not pkBusy then
+               and foot and not state.trainerOpen and not pkBusy then
                 quickSwap(i, pawn)
                 p.lbPressAt = nil
             end
             p.lbDownAt = nil
         end
         local lbHeld = lb and (p.overlay or os.clock() - p.lbDownAt >= tapT)
-        if lbHeld and onFoot(pawn) and not state.trainerOpen and not pkBusy then
+        if lbHeld and foot and not state.trainerOpen and not pkBusy then
             anyOpen = true
             -- while choosing, Crypto's own buttons are paused (the trainer menu does the same);
             -- the mod still reads the pad directly. The game's button list is never edited.
@@ -7022,9 +7025,9 @@ OK.addTickJob("mindWheel", 0.0, function()
             local wi = p.pending
             p.pending = nil
             -- a short press that only flashed the wheel open (nothing picked): still a quick swap
-            if not wi and not p.lbPicked and not p.lbWasOpen and p.lbPressAt and os.clock() - p.lbPressAt < (CFG.LB_TAP_TIME or 0.25) and onFoot(pawn) then
+            if not wi and not p.lbPicked and not p.lbWasOpen and p.lbPressAt and os.clock() - p.lbPressAt < (CFG.LB_TAP_TIME or 0.25) and foot then
                 OK.later(0.15, "wheelQuickSwap", function() quickSwap(i, pawn) end)
-            elseif not wi and p.lbWasOpen and p.lbStartWi and onFoot(pawn) then
+            elseif not wi and p.lbWasOpen and p.lbStartWi and foot then
                 -- the wheel was open and nothing picked: the weapon from before goes back in
                 -- hand if anything switched it meanwhile (the game's own next-weapon on LB)
                 local back = p.lbStartWi
@@ -7045,14 +7048,14 @@ OK.addTickJob("mindWheel", 0.0, function()
             end
             p.lbWasOpen = nil
             p.lbPressAt = nil
-            if wi and onFoot(pawn) then
+            if wi and foot then
                 -- after the game has closed its own (hidden) wheel, so it doesn't undo the switch
                 OK.later(0.15, "wheelEquip", function() equip(i, pawn, wi) end)
             end
         end
 
         -- the power panel
-        if onFoot(pawn) and not p.overlay and not state.trainerOpen then
+        if foot and not p.overlay and not state.trainerOpen then
             local t0 = os.clock()
             powersTick(i, p, pc, pawn)
             state.fxCost = state.fxCost or {}
@@ -7061,9 +7064,9 @@ OK.addTickJob("mindWheel", 0.0, function()
         local tPanel = os.clock()
         -- the panel waits a few seconds after a new body appears (the game is still busy
         -- setting up its own HUD right after a map loads)
-        local pk2 = onFoot(pawn) and OK.keyOf(pawn) or nil
+        local pk2 = foot and OK.keyOf(pawn) or nil
         if pk2 ~= p.panelPawn then p.panelPawn, p.panelWait = pk2, os.clock() + (CFG.WHEEL_START_DELAY or 0) end
-        if CFG.WHEEL_PANEL and onFoot(pawn) and os.clock() >= (p.panelWait or 0) then
+        if CFG.WHEEL_PANEL and foot and os.clock() >= (p.panelWait or 0) then
             if not (p.panel and valid(p.panel.widget)) then p.panel = buildPanel(i, pc) end
             if p.panel then
                 -- (a gun power's name and ammo go when another power is picked)
