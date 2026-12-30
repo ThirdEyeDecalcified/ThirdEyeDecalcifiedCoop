@@ -1415,10 +1415,20 @@ local function runTick()
         State = States[1]
     end
 end
+-- (its time goes into the once-a-minute job cost line as "(pk tick)")
+local function timedTick()
+    local t0 = os.clock()
+    runTick()
+    local st = OverkillCoop and OverkillCoop.state
+    if st then
+        st.sideCost = st.sideCost or {}
+        st.sideCost["pk tick"] = (st.sideCost["pk tick"] or 0) + os.clock() - t0
+    end
+end
 local function tryHookTick()
     if tickHooked then return end
     local ok = pcall(function()
-        RegisterHook("/Game/Blueprints/Character/Player/BP_CharacterPlayer.BP_CharacterPlayer_C:ReceiveTick", runTick)
+        RegisterHook("/Game/Blueprints/Character/Player/BP_CharacterPlayer.BP_CharacterPlayer_C:ReceiveTick", timedTick)
     end)
     tickHooked = ok
 end

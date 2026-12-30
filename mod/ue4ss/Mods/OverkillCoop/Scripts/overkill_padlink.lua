@@ -328,6 +328,12 @@ local function tryHook()
             if now - lastWrite >= 1.0 then
                 lastWrite = now
                 safeWrite()
+                -- (its time goes into the once-a-minute job cost line as "(pad link)")
+                local st = OverkillCoop and OverkillCoop.state
+                if st then
+                    st.sideCost = st.sideCost or {}
+                    st.sideCost["pad link"] = (st.sideCost["pad link"] or 0) + os.clock() - now
+                end
             end
         end)
     end)

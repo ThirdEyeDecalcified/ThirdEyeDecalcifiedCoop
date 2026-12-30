@@ -570,6 +570,10 @@ local function runTickJobs(now)
         end
         if (state.crumbCost or 0) > 0 then parts[#parts + 1] = string.format("(crumbs) %.1f", state.crumbCost * 1000 / span) end
         state.crumbCost = 0
+        -- (the PK overhaul's tick and the pad link's handshake run from their own hooks, not as jobs:
+        -- their time is added here, or it would never show)
+        for n, c in pairs(state.sideCost or {}) do parts[#parts + 1] = string.format("(%s) %.1f", n, c * 1000 / span) end
+        state.sideCost = {}
         if #parts > 0 then log("job cost (ms per second): %s", table.concat(parts, ", ")) end
         -- inside mindPowerFx: each power effect's share
         if state.fxCost and next(state.fxCost) then
