@@ -439,7 +439,7 @@ olog("ready")
 state.pkReg = state.pkReg or {}
 state.pkReg.ontos = function()
     if not (O and valid(O.root) and not O.down and #O.todo == 0) then return nil end
-    return { { key = "ontos", name = "M50 Ontos", r = 260, root = O.root, flag = O, ign = O.parts, heavy = CFG.PK_HEAVY_ONTOS or 0,
+    return { { key = "ontos", name = "M50 Ontos", r = 260, root = O.root, flag = O, ign = O.parts, heavy = CFG.PK_HEAVY_ONTOS or 0.5,   -- (build 367: a tank, slower to lift and thrown shorter)
         get = function() return O and O.at end,
         set = function(p) if O then O.at = { X = p.X, Y = p.Y, Z = p.Z }; O.speed = 0 end end,
         hurt = function(d, w, at) damage(d, w, at) end,

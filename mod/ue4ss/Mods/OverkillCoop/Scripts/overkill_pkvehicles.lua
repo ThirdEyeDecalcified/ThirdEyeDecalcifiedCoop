@@ -115,7 +115,29 @@ OK.addTickJob("pkVehicles", 0.0, function()
         local h = held[i]
         if h then
             local alive = valid(h.e.root) and h.e.flag and h.e.flag.pk == "held"
-            if not holding or not alive then release(i, alive and true or false)
+            -- (build 367: let go the way the game's PK does - held past its charge-up it's thrown,
+            -- a quick let-go or LB's release mode drops it. CFG.PK_VEHICLE_ALWAYS_THROW = true: 366's
+            -- always-throw)
+            local lb = OK.kbDown(me, "Gamepad_LeftShoulder")
+            if lb and not h.lbWas then
+                h.drop = not h.drop
+                plog("Player %d: %s", i, h.drop and "release mode (let go of RB to drop it)" or "throw mode")
+            end
+            h.lbWas = lb
+            -- (concentration, as the game's PK costs it with the trainer's PK cost on: empty, it's dropped)
+            local out = false
+            local rate = ({ ["Off"] = 0, ["Light"] = 0.9, ["Heavy"] = 2.0 })[state.pkCost or "Off"] or 0
+            local W = state.wx
+            if CFG.PK_VEHICLE_CONCENTRATION ~= false and rate > 0 and not state.endlessConc and W and W.P and W.P[i] and W.DOT then
+                local p = W.P[i]
+                local dtc = math.min(0.1, now - (h.cAt or now))
+                h.cAt = now
+                p.pool = math.max(0, (p.pool or 1) - (rate * W.DOT + W.DOT / (CFG.POWER_DOT_SECONDS or 10)) * dtc)
+                if p.pool < W.DOT * 0.5 then out = true; plog("Player %d: out of concentration, the %s is dropped", i, h.e.name) end
+            end
+            if not holding or not alive or out then
+                local throw = alive and not out and (CFG.PK_VEHICLE_ALWAYS_THROW == true or (not h.drop and now - (h.t0 or now) >= (CFG.PK_VEHICLE_CHARGE or 0.45)))
+                release(i, throw)
             else
                 stopGamePK(i)
                 local cl, fwd = camOf(me)
@@ -158,7 +180,7 @@ OK.addTickJob("pkVehicles", 0.0, function()
                     stopGamePK(i)
                     thrown[best.key] = nil
                     best.flag.pk = "held"
-                    held[i] = { e = best, dist = math.max(800, bd), last = now }
+                    held[i] = { e = best, dist = math.max(800, bd), last = now, t0 = now, cAt = now }
                     plog("Player %d lifted the %s (%.0f m away)", i, best.name, bd / 100)
                 end
             end

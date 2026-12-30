@@ -460,7 +460,7 @@ dlog("ready")
 state.pkReg = state.pkReg or {}
 state.pkReg.duster = function()
     if not (D and valid(D.root) and not D.down and #D.todo == 0) then return nil end
-    return { { key = "duster", name = "M42 Duster", r = 330, root = D.root, flag = D, ign = D.parts, heavy = CFG.PK_HEAVY_DUSTER or 0,
+    return { { key = "duster", name = "M42 Duster", r = 330, root = D.root, flag = D, ign = D.parts, heavy = CFG.PK_HEAVY_DUSTER or 0.5,   -- (build 367: a tank, slower to lift and thrown shorter)
         get = function() return D and D.at end,
         set = function(p) if D then D.at = { X = p.X, Y = p.Y, Z = p.Z }; D.speed = 0 end end,
         hurt = function(d, w, at) damage(d, w, at) end,
