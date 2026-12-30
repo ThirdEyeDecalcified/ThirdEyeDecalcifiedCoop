@@ -278,7 +278,7 @@ OK.addTickJob("pkVehicles", 0.0, function()
                     -- its health one full-speed throw takes; CFG.PK_THROW_HURT_<KEY> to tune)
                     local share = CFG["PK_THROW_HURT_" .. string.upper(e.key or "")] or THROW_HURT[e.key] or 1.05
                     if f > 0 and e.hurt and e.hpMax then pcall(e.hurt, e.hpMax() * f * share, "being thrown with PK", np) end
-                    if sp > 1500 and state.wx and state.wx.gameExplosion then pcall(state.wx.gameExplosion, np, nil) end
+                    if sp > 1500 and state.wx and state.wx.gameExplosion then pcall(state.wx.gameExplosion, np, nil, true) end
                     if e.onLand then pcall(e.onLand) end
                     if f > 0 and state.wreckAt then pcall(state.wreckAt, np, 300 * f * (1 + (e.heavy or 0)), true, "a thrown " .. e.name) end
                     plog("the %s hit %s at %.0f m/s (%.0f%% of its health)", e.name, hit and "the ground" or "nothing", sp / 100, f * 105)
@@ -407,7 +407,7 @@ OK.addTickJob("vehicleThrownAt", 0.05, function()
                         local share = f.kind == "missile" and 0.5 or (f.kind == "car" and (OWN_CAR[e.key] and 0 or 0.4) or 0.08)
                         if share > 0 then pcall(e.hurt, e.hpMax() * share * (CFG.VEHICLE_THROWN_AT_SCALE or 1), "a thrown " .. (f.kind == "thing" and "object" or f.kind), l) end
                         if f.kind == "missile" then
-                            if state.wx and state.wx.gameExplosion then pcall(state.wx.gameExplosion, l, nil) end
+                            if state.wx and state.wx.gameExplosion then pcall(state.wx.gameExplosion, l, nil, true) end
                             -- (the game's projectile itself is left alone: destroying ones the game
                             -- recycles crashed it before)
                         end

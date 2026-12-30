@@ -4167,8 +4167,11 @@ local function loadClass(path)
     return valid(cls) and cls or nil
 end
 state.loadClass = loadClass
-local function gameExplosion(at, by)
+local function gameExplosion(at, by, plain)
+    -- (build 385: plain = an ordinary blast, no green cow or radioactive bale - Keaton: jets and
+    -- the Duster "had cow explosion not normal human stuff")
     for k, path in ipairs(OVERLOAD_BOOMS) do
+        if plain and k <= 3 then goto nextBoom end
         local cls = (k <= 3) and loadClass(path) or StaticFindObject(path)   -- the green ones are worth loading
         if valid(cls) then
             local ok, item = pcall(function() return OK.getWorld():SpawnActor(cls, at, { Pitch = 0, Yaw = 0, Roll = 0 }) end)
@@ -4198,6 +4201,7 @@ local function gameExplosion(at, by)
                 return path:match("([%w_]+)_C$")
             end
         end
+        ::nextBoom::
     end
     return nil
 end

@@ -4788,7 +4788,7 @@ end
         end
         local cls = obj(GRENADE)
         if not (cls and state.fireProjectile) then
-            if wx().gameExplosion then local bz = ground(jet.at.X, jet.at.Y, jet.at.Z, { jet.a }) or (jet.at.Z - 4000); local bt = { X = jet.at.X, Y = jet.at.Y, Z = bz + 50 }; OK.later(1.0, "bomb" .. tostring(os.clock()), function() pcall(wx().gameExplosion, bt, owner) end) end
+            if wx().gameExplosion then local bz = ground(jet.at.X, jet.at.Y, jet.at.Z, { jet.a }) or (jet.at.Z - 4000); local bt = { X = jet.at.X, Y = jet.at.Y, Z = bz + 50 }; OK.later(1.0, "bomb" .. tostring(os.clock()), function() pcall(wx().gameExplosion, bt, owner, true) end) end
             return
         end
         local y = math.rad(jet.yaw)
@@ -5087,7 +5087,7 @@ end
                     -- a crash kills it properly first)
                     if state.gameDamage and not (state.deadChar and state.deadChar(jet.a)) then pcall(state.gameDamage, jet.a, 100000, jet.target and jet.target.pawn) end
                     if valid(jet.fire) then pcall(function() jet.fire:DeactivateSystem() end); local ff = jet.fire; OK.later(1.5, "jetFire" .. tostring(OK.keyOf(ff)), function() if valid(ff) then pcall(function() ff:K2_DestroyComponent(ff) end) end end) end
-                    if wx().gameExplosion then pcall(wx().gameExplosion, { X = jet.at.X, Y = jet.at.Y, Z = math.max(gz + 100, jet.at.Z - 100) }, jet.target.pawn) end
+                    if wx().gameExplosion then pcall(wx().gameExplosion, { X = jet.at.X, Y = jet.at.Y, Z = math.max(gz + 100, jet.at.Z - 100) }, jet.target.pawn, true) end
                     pcall(breakApart, jet)
                     if jet.bomber and state.bigBoom then pcall(state.bigBoom, { X = jet.at.X, Y = jet.at.Y, Z = math.max(gz + 100, jet.at.Z - 100) }, 4.0) end
                     local skel = J.skelOf and J.skelOf[OK.keyOf(jet.a)]
@@ -5121,7 +5121,7 @@ end
                     local cls = obj(GUN)
                     if not cls then return end
                     local y, p = math.rad(jet.yaw), math.rad(jet.pitch)
-                    local nose = { X = jet.at.X + math.cos(y) * 700, Y = jet.at.Y + math.sin(y) * 700, Z = jet.at.Z + math.sin(p) * 700 - 80 }
+                    local nose = (state.ourPlaneNose and state.ourPlaneNose(jet)) or { X = jet.at.X + math.cos(y) * 700, Y = jet.at.Y + math.sin(y) * 700, Z = jet.at.Z + math.sin(p) * 700 - 80 }
                     local spread = CFG.JET_SPREAD or 350
                     pcall(state.fireProjectile, cls, nose, { X = tl.X + (math.random() - 0.5) * spread, Y = tl.Y + (math.random() - 0.5) * spread, Z = tl.Z + (math.random() - 0.5) * 120 }, nil, CFG.JET_BULLET_SPEED or 40000, 0, { ignore = jet.a })
                     -- (the guns heard: a burst sound now and then while it fires, not one per bullet)
@@ -5164,7 +5164,7 @@ end
                     steer(jet, toT, dt, jet.bomber and (CFG.BOMBER_TURN or 18) or (CFG.JET_INBOUND_TURN or 30))
                     jet.spin = jet.spin * math.max(0, 1 - dt * 4)
                     local alt
-                    if jet.bomber then alt = CFG.BOMBER_ALT or 2500
+                    if jet.bomber then alt = CFG.BOMBER_ALT or 1500
                     else
                         local f = math.max(0, math.min(1, (hd - 15000) / 45000))
                         alt = (CFG.JET_RUN_ALT or 500) + f * ((CFG.JET_CRUISE or 3000) - (CFG.JET_RUN_ALT or 500))
@@ -5213,9 +5213,9 @@ end
                 elseif jet.mode == "outbound" then
                     -- straight on out past him and up a little, then a stunt turn to come back
                     jet.roll = jet.roll * math.max(0, 1 - dt * 3)
-                    fly(jet, dt, gz, jet.bomber and (CFG.BOMBER_ALT or 2500) + 500 or (CFG.JET_CRUISE or 3000))
+                    fly(jet, dt, gz, jet.bomber and (CFG.BOMBER_ALT or 1500) + 500 or (CFG.JET_CRUISE or 3000))
                     local ox, oy = jet.at.X - jet.outFrom.X, jet.at.Y - jet.outFrom.Y
-                    if math.sqrt(ox * ox + oy * oy) > (jet.bomber and (CFG.BOMBER_RUNOUT or 45000) or (CFG.JET_RUNOUT or 55000)) then
+                    if math.sqrt(ox * ox + oy * oy) > (jet.bomber and (CFG.BOMBER_RUNOUT or 18000) or (CFG.JET_RUNOUT or 55000)) then
                         local tricks = { "roll", "loop", "bank" }
                         jet.trick = jet.bomber and "bank" or tricks[math.random(#tricks)]
                         jet.mode, jet.modeAt, jet.spin = "turn", now, 0
@@ -5231,7 +5231,7 @@ end
                         elseif jet.trick == "loop" then jet.spin = math.max(0, 180 - (t - 1.4) / 0.8 * 180)
                         else jet.spin = jet.spin * math.max(0, 1 - dt * 4) end
                         steer(jet, toT, dt, jet.bomber and (CFG.BOMBER_TURN_RATE or 30) or (CFG.JET_TURN_RATE or 75))
-                        fly(jet, dt, gz, jet.bomber and (CFG.BOMBER_ALT or 2500) + 500 or (CFG.JET_CRUISE or 3000))
+                        fly(jet, dt, gz, jet.bomber and (CFG.BOMBER_ALT or 1500) + 500 or (CFG.JET_CRUISE or 3000))
                     end
                     if off < 20 and t > 1.5 then jet.mode, jet.modeAt, jet.spin = "inbound", now, 0 end
                     if t > 12 then jet.mode, jet.modeAt, jet.spin = "inbound", now, 0 end
@@ -5245,7 +5245,7 @@ end
                     jet.at = { X = jet.at.X + math.cos(y) * math.cos(p) * sp * dt, Y = jet.at.Y + math.sin(y) * math.cos(p) * sp * dt, Z = jet.at.Z + math.sin(p) * sp * dt }
                     pcall(function() jet.a:K2_SetActorLocationAndRotation(jet.at, { Pitch = jet.pitch, Yaw = jet.yaw + (CFG.JET_YAW_OFFSET or 0), Roll = jet.roll }, false, {}, true) end)
                     if d3 < 600 or jet.at.Z <= gz + 100 or now - jet.modeAt > 10 then
-                        if wx().gameExplosion then pcall(wx().gameExplosion, jet.at, jet.a) end
+                        if wx().gameExplosion then pcall(wx().gameExplosion, jet.at, jet.a, true) end
                         crash()
                     end
                 elseif jet.mode == "leave" then
@@ -5296,17 +5296,30 @@ end
                         if sp > (CFG.HELI_CAR_SPEED or 700) or l.Z > jet.at.Z - 300 then by, what = p1, v break end
                     end
                 end
+                local soft = false
                 if not by then
+                    -- (build 385, Keaton: "I am always blowing up jets when trying to pk them". Anything
+                    -- held anywhere near counted as a hit that downed it - the jet itself while PK
+                    -- held it, the missile it had just fired, a cop held close. Now: never the jet
+                    -- itself, and only a held thing swung into it fast; it takes two of those)
                     for _, e in ipairs(held) do
-                        local okL, l = pcall(function() return e.h:K2_GetActorLocation() end)
-                        if okL and near(l) then by, what = e.pw, e.h break end
+                        if OK.keyOf(e.h) ~= OK.keyOf(jet.a) then
+                            local okL, l = pcall(function() return e.h:K2_GetActorLocation() end)
+                            local sp = 0
+                            pcall(function() local u = e.h:GetVelocity(); sp = math.sqrt(u.X * u.X + u.Y * u.Y + u.Z * u.Z) end)
+                            if okL and near(l) and sp > (CFG.JET_SWING_SPEED or 900) then
+                                local hn = OK.nameOf(e.h) or ""
+                                by, what, soft = e.pw, e.h, not (hn:find("Missile", 1, true) or hn:find("Rocket", 1, true) or hn:find("Vehicle", 1, true))
+                                break
+                            end
+                        end
                     end
                 end
                 if by then
                     jet.ramAt = clk() + 0.6
-                    jet.rams = (jet.rams or 0) + 1
+                    jet.rams = (jet.rams or 0) + (soft and 0.5 or 1)
                     local need = jet.bomber and (CFG.BOMBER_RAMS or 2) or 1
-                    flog("Area 42 %s %d hit by %s (%d of %d)", jet.bomber and "bomber" or "jet", jet.k, OK.shortName(what) or "?", jet.rams, need)
+                    flog("Area 42 %s %d hit by %s (%.1f of %d)", jet.bomber and "bomber" or "jet", jet.k, OK.shortName(what) or "?", jet.rams, need)
                     if state.bigBoom then pcall(state.bigBoom, jet.at, jet.rams >= need and 1.5 or 0.7) end
                     if jet.rams >= need then pcall(state.gameDamage, jet.a, 100000, by) end
                     pcall(function() what:GetRootComponent():SetPhysicsLinearVelocity({ X = 0, Y = 0, Z = -500 }, true, FName("None")) end)

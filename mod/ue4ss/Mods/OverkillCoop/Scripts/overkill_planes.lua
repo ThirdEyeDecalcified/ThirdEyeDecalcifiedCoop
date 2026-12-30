@@ -205,6 +205,25 @@ OK.addTickJob("ourPlanes", 0.15, function()
     end
 end)
 
+-- (build 385, Keaton: "jets shooting not out of guns - new model working gunfire too low". Where
+-- our jet's guns are: the wing roots of the body we drew, either side by turns)
+function state.ourPlaneNose(jet)
+    local s = planes[jet]
+    local e = s and s.place and s.place[1]
+    if not (e and valid(e.a)) or jet.mode == "down" then return nil end
+    local out = nil
+    pcall(function()
+        local l = e.a:K2_GetActorLocation()
+        local f = e.a:GetActorForwardVector()
+        local r = e.a:GetActorRightVector()
+        local sc = e.s or 1
+        s.gunSide = -(s.gunSide or 1)
+        local fwd = (s.M.size.X or 1100) * 0.42 * sc
+        local side = (s.M.size.Y or 1200) * 0.12 * sc * s.gunSide
+        out = { X = l.X + f.X * fwd + r.X * side, Y = l.Y + f.Y * fwd + r.Y * side, Z = l.Z + f.Z * fwd + r.Z * side }
+    end)
+    return out
+end
 -- every frame: ours follow the plane (not once it's going down - then the break-up has them)
 OK.addTickJob("ourPlanesFollow", 0.0, function()
     if not next(planes) then return end
