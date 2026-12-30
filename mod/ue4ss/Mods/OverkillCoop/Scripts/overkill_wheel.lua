@@ -1065,13 +1065,11 @@ local function npcList()
     pcall(function()
         local out = {}
         OK.getStatics():GetAllActorsOfClass(OK.getWorld(), StaticFindObject("/Script/Engine.Character"), out)
-        for _, a in ipairs(out) do
-            local v = a
-            if type(a) == "userdata" and not valid(a) then pcall(function() v = a:get() end) end
+        for _, v in ipairs(state.unwrapActors(out)) do
             -- (never a saucer: a parked one got zapped to pieces by the drone)
             -- (nor the explosive barrels and crates: they're characters too, and powers picked them)
-            local nm = valid(v) and OK.nameOf(v) or ""
-            if valid(v) and not pk[OK.keyOf(v)] and not nm:find("UFO", 1, true) and not nm:find("BP_Item_", 1, true)
+            local nm = OK.nameOf(v)   -- ("<invalid>" when it's gone)
+            if nm ~= "<invalid>" and not pk[OK.keyOf(v)] and not nm:find("UFO", 1, true) and not nm:find("BP_Item_", 1, true)
                and not nm:find("Explosive", 1, true) and not nm:find("DESTROYED_", 1, true) then list[#list + 1] = v end
         end
     end)

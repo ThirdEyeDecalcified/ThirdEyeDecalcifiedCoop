@@ -4885,8 +4885,10 @@ end
     local function jcost(name, t0) state.fxCost = state.fxCost or {}; state.fxCost["jets: " .. name] = (state.fxCost["jets: " .. name] or 0) + os.clock() - t0 end
     -- (bombers: their big model can't be hit - only the little plane it rides on can. A
     -- player's shot that ends on a bomber's body hurts it)
+    -- (listed in state.shotWatch only while a bomber is up: always listed, it kept the shot
+    -- watcher looking through the whole shot pool 10 times a second with nothing to watch)
     state.shotWatch = state.shotWatch or {}
-    state.shotWatch.bombers = function(e, powerOf)
+    local function bomberHit(e, powerOf)
         if not (e.mine and e.at) then return end
         for _, jet in ipairs(J.jets) do
             if jet.bomber and valid(jet.a) and jet.mode ~= "down" then
@@ -4904,6 +4906,10 @@ end
     end
     OK.addTickJob("area42Jets", 0.0, function()
         local now = clk()
+        local bomberUp = false
+        for _, jet in ipairs(J.jets) do if jet.bomber then bomberUp = true; break end end
+        state.shotWatch = state.shotWatch or {}
+        state.shotWatch.bombers = bomberUp and bomberHit or nil
         -- (paused - the trainer open, people frozen: they hang where they are, engines quiet)
         if state.enemyPaused and state.enemyPaused() then
             if not J.wasPaused then J.wasPaused = true; for _, jet in ipairs(J.jets) do if valid(jet.snd) then pcall(function() jet.snd:SetPaused(true) end) end end end
@@ -4914,7 +4920,7 @@ end
         end
         -- (whether jets are wanted - wanted level, anyone in a saucer - asked 4 times a second, not every frame)
         local tW = os.clock()
-        if J.wantAt == nil or now >= J.wantAt or J.force then J.wantAt = now + 0.25; J.wantV = wantJets() end
+        if J.wantAt == nil or now >= J.wantAt or J.force ~= "Off" then J.wantAt = now + 0.25; J.wantV = wantJets() end
         local want = J.wantV
         jcost("wanted?", tW)
         -- how many: two (or a number set in the config)

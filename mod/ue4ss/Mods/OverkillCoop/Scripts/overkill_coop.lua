@@ -1484,6 +1484,23 @@ local function arrayToList(arr)
     return list
 end
 
+-- The actors in a list the game filled in (GetAllActorsOfClass). UE4SS wraps each entry, and
+-- asking a wrapped entry IsValid raises an error every time: the first entry shows whether this
+-- list is wrapped, and the rest are read that way (hundreds of errors fewer per look at the shot
+-- pool). The actors aren't checked here: the caller does that, as before.
+state.unwrapActors = function(arr)
+    local out, wrapped = {}, nil
+    for _, a in ipairs(arr) do
+        local v = a
+        if wrapped == nil and type(a) == "userdata" and valid(a) then wrapped = false end
+        if wrapped ~= false and type(a) == "userdata" then
+            if pcall(function() v = a:get() end) then wrapped = true end
+        end
+        out[#out + 1] = v
+    end
+    return out
+end
+
 -- Part of Ctrl+H: which widgets does each HUD actor own, and who do they think owns them?
 local function dumpHudInstances()
     log("=== HUD ACTOR INSTANCES ===")
@@ -11137,25 +11154,25 @@ log("Keys: Ctrl+Y add Player 2 | Ctrl+I remove Player 2 | Ctrl+T bring P2 to P1 
             local pvpOn = state.trPVP and state.trPVP ~= "Off"
             -- (state.shotWatch: other parts of the mod that want to know where shots ended,
             -- the helicopter's hits)
-            if not wreckOn and state.trFF ~= "On" and not pvpOn and not (state.shotWatch and next(state.shotWatch)) then return end
+            if not wreckOn and state.trFF ~= "On" and not pvpOn and not (state.shotWatch and next(state.shotWatch)) then
+                -- (shots followed when it was last on are forgotten: they'd count as just ended)
+                if next(live) then live = {} end
+                return
+            end
             local p1, p2 = getPawn(player1Controller()), valid(state.p2) and getPawn(state.p2) or nil
             local allP = playerPawnsAll()
             local isP = {}
             for _, pw in ipairs(allP) do isP[keyOf(pw)] = pw end
             local seenNow = {}
-            -- (the shot pool is hundreds of actors, looked through 10 times a second: no new
-            -- function per shot, and whether a shot is a beam remembered by its address)
-            local function hidOf(v) return v.bHidden end
-            local function locRaw(v) return v:K2_GetActorLocation() end
+            -- (the shot pool is hundreds of actors, looked through 10 times a second: whether a
+            -- shot is a beam is remembered by its address)
             local tnow = os.clock()
             if not state.wreckBeam or tnow - (state.wreckBeamAt or -100) > 30 then state.wreckBeam, state.wreckBeamAt = {}, tnow end
             local beamMemo = state.wreckBeam
             pcall(function()
                 local arr = {}
                 getStatics():GetAllActorsOfClass(getWorld(), StaticFindObject("/Script/BFGCore.BFGProjectile"), arr)
-                for _, a in ipairs(arr) do
-                    local v = a
-                    if type(a) == "userdata" and not valid(a) then pcall(function() v = a:get() end) end
+                for _, v in ipairs(state.unwrapActors(arr)) do
                     -- (the game keeps used shots in a pool: a shot "ends" when it is hidden again;
                     -- the hidden ones are most of the pool, so they're skipped first)
                     local okH, hid = pcall(function() return v.bHidden end)
