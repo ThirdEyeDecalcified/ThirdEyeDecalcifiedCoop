@@ -3893,10 +3893,16 @@ end)()
 -- too; it comes back when a boss is an enemy again
 ;(function()
     local hiddenByUs = false
+    -- (kept by address, and a new map can put an enemy boss at an old one's address)
+    OK.onWorldChange(function() state.ourBosses = {} end)
     OK.addTickJob("bossBarOurSide", 0.5, function()
         if CFG.BOSS_BAR_OUR_SIDE == false then return end
         local ours, enemy = 0, 0
         state.ourBosses = state.ourBosses or {}
+        -- (no bodyguard, no puppet, no boss that was ours, and no bar put away: nothing to look
+        -- for, so the people around aren't gone through twice a second)
+        if not hiddenByUs and next(state.ourBosses) == nil and next(state.guards or {}) == nil
+            and not (state.anyPuppet and state.anyPuppet()) then return end
         local pl = {}
         for _, pc in ipairs(controllers()) do local pw = getPawn(pc); local l = valid(pw) and locOf(pw); if l then pl[#pl + 1] = l end end
         local enemyNames = {}

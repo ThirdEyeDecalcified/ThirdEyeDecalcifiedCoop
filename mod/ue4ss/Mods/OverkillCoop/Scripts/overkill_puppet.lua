@@ -1614,6 +1614,11 @@ state.isPuppet = function(a)
     return false
 end
 
+state.anyPuppet = function()
+    for _, pp in pairs(active) do if pp and pp.n then return true end end
+    return false
+end
+
 -- Bosses on foot: the game only lets a saucer hurt Robo-Prez. Crypto's own guns on foot now
 -- chip at a boss a little (BOSS_FOOT_DAMAGE of its health per shot moment, RT held with the
 -- crosshair on it), and a boss that runs out of health drops as a ragdoll instead of standing
