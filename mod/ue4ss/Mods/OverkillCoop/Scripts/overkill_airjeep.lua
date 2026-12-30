@@ -244,6 +244,21 @@ OK.addTickJob("airjeepFly", 0.02, function()
     end
     if J.jam and not J.dead and now - J.jam.t >= 2.7 then boom("a fan jammed") end
     if J.pk and not J.dead then J.trap = nil; windsOff(); return end   -- (held or thrown with PK)
+    -- (build 373, Keaton: some "should stop moving when the soldiers inside die". An open
+    -- vehicle with nobody left aboard settles to the ground and sits there - still PK-able, still
+    -- something to shoot. CFG.EMPTY_VEHICLES_STOP = false: it carries on as before)
+    if not J.empty and not J.dead and CFG.EMPTY_VEHICLES_STOP ~= false and #J.todo == 0 and #J.crew > 0 then
+        local left = 0
+        for _, c in ipairs(J.crew) do if valid(c.a) and not c.off and not (state.deadChar and state.deadChar(c.a)) then left = left + 1 end end
+        if left == 0 then J.empty = true; J.trap = nil; windsOff(); log("Flying jeep: nobody left aboard - it settles and stops") end
+    end
+    if J.empty and not J.dead then
+        if not J.gz or now >= (J.gzAt or 0) then J.gzAt = now + 0.2; J.gz = groundUnder(J.at.X, J.at.Y, J.at.Z + 600, J.parts) end
+        local gz = J.gz or (J.at.Z - 100)
+        J.at = { X = J.at.X, Y = J.at.Y, Z = J.at.Z + ((gz + 40) - J.at.Z) * math.min(1, dt * 2) }
+        pcall(function() J.root:K2_SetActorLocationAndRotation(J.at, { Pitch = 0, Yaw = J.yaw, Roll = 0 }, false, {}, true) end)
+        return
+    end
     if J.dead then
         local t = now - J.dead
         if not J.landed then
@@ -384,7 +399,7 @@ jlog("ready")
 state.pkReg = state.pkReg or {}
 state.pkReg.airjeep = function()
     if not (J and valid(J.root) and not J.dead and #J.todo == 0) then return nil end
-    return { { key = "airjeep", name = "flying jeep", r = 400, root = J.root, flag = J, ign = J.parts, heavy = CFG.PK_HEAVY_AIRJEEP or 0,
+    return { { key = "airjeep", name = "flying jeep", r = 400, root = J.root, flag = J, ign = J.parts, heavy = CFG.PK_HEAVY_AIRJEEP or 0.15,
         get = function() return J and J.at end,
         set = function(p) if J then J.at = { X = p.X, Y = p.Y, Z = p.Z }; J.trap = nil end end,
         hurt = function(d, w, at) damage(d, w, at) end,

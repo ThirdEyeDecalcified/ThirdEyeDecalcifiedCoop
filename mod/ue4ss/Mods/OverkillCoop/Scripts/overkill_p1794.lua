@@ -429,7 +429,7 @@ plog("ready")
 state.pkReg = state.pkReg or {}
 state.pkReg.p1794 = function()
     if not (P and valid(P.root) and not P.down and #P.todo == 0) then return nil end
-    return { { key = "p1794", name = "Project 1794", r = 600, root = P.root, flag = P, ign = P.parts, heavy = CFG.PK_HEAVY_P1794 or 0,
+    return { { key = "p1794", name = "Project 1794", r = 600, root = P.root, flag = P, ign = P.parts, heavy = CFG.PK_HEAVY_P1794 or 0.7,   -- (build 373: the boss - heavy, but it lifts)
         get = function() return P and P.at end,
         set = function(p) if P then P.at = { X = p.X, Y = p.Y, Z = p.Z }; P.boom = nil end end,
         hurt = function(d, w, at) damage(d, w, at) end,

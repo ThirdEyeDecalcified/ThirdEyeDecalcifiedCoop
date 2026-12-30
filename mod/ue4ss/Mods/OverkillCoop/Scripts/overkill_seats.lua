@@ -71,12 +71,19 @@ function state.seatFree(a, fall)
     local key = OK.keyOf(a)
     if not (key and held[key]) then return end
     held[key] = nil
-    if fall and valid(a) and not (state.deadChar and state.deadChar(a)) then
+    if fall and valid(a) then
+        -- (build 373: riders were left standing on air - with no AI driving him, a man's
+        -- movement doesn't run at all, so he never fell. It runs without one now; the dead get
+        -- their collision back too, so they land rather than hang)
         pcall(function() a.CharacterMovement.GravityScale = 1.0 end)
         pcall(function() a:SetActorEnableCollision(true) end)
-        pcall(function() a.CharacterMovement:SetMovementMode(3, 0) end)
+        if not (state.deadChar and state.deadChar(a)) then
+            pcall(function() a.CharacterMovement.bRunPhysicsWithNoController = true end)
+            pcall(function() a.CharacterMovement:SetMovementMode(3, 0) end)
+        end
     end
 end
+function state.seatHeld(a) local k = a and OK.keyOf(a); return k ~= nil and held[k] ~= nil end
 function state.seatCount() local n = 0; for _ in pairs(held) do n = n + 1 end; return n end
 OK.onWorldChange(function() held = {} end)
 

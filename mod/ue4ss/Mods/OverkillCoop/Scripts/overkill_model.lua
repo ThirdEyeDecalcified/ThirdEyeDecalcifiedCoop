@@ -1252,7 +1252,7 @@ end
 state.pkReg = state.pkReg or {}
 state.pkReg.helicopter = function()
     if not (made and valid(made) and rig.enemy and rig.hp and rig.hp > 0 and not rig.down and rig.t0) then return nil end
-    return { { key = "helicopter", name = "helicopter", r = 650, root = made, flag = rig, heavy = CFG.PK_HEAVY_HELICOPTER or 0,
+    return { { key = "helicopter", name = "helicopter", r = 650, root = made, flag = rig, heavy = CFG.PK_HEAVY_HELICOPTER or 0.4,
         get = function()
             if rig.pos then return rig.pos end
             local ok, l = pcall(function() return made:K2_GetActorLocation() end)

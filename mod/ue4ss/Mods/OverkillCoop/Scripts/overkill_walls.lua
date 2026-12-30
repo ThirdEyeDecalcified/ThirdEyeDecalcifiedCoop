@@ -76,4 +76,40 @@ function state.wallXY(key, from, nx, ny, radius, ign, up)
     end
     return from.X, from.Y, true
 end
+-- (build 373, Keaton: "the duster should not spawn on a roof". A ground vehicle's spot: open
+-- ground about as high as the player's feet, flat across the vehicle's size, tried round the
+-- player until one fits. state.groundSpot(p, dist, yaw, radius) -> spot or nil)
+local function downAt(x, y, z)
+    local gz = nil
+    pcall(function()
+        local hit = {}
+        local ks = StaticFindObject("/Script/Engine.Default__KismetSystemLibrary")
+        if ks:LineTraceSingleForObjects(OK.getWorld(), { X = x, Y = y, Z = z }, { X = x, Y = y, Z = z - 50000 }, { 0 }, false, {}, 0, hit, true, { R = 0, G = 0, B = 0, A = 0 }, { R = 0, G = 0, B = 0, A = 0 }, 0) then
+            local hp = hit.ImpactPoint or hit.Location
+            if hp and type(hp.Z) == "number" then gz = hp.Z end
+        end
+    end)
+    return gz
+end
+function state.groundSpot(p, dist, yaw, radius)
+    local feet = downAt(p.X, p.Y, p.Z + 50) or (p.Z - 90)
+    radius = radius or 400
+    for _, dmul in ipairs({ 1, 0.7, 1.4, 0.45 }) do
+        for k = 0, 11 do
+            local a = math.rad(yaw + (k % 2 == 0 and 1 or -1) * math.floor((k + 1) / 2) * 30)
+            local x, y = p.X + math.cos(a) * dist * dmul, p.Y + math.sin(a) * dist * dmul
+            local gz = downAt(x, y, feet + 4000)
+            if gz and math.abs(gz - feet) < (CFG.SPAWN_LEVEL_TOLERANCE or 350) then
+                local flat = true
+                for c = 0, 3 do
+                    local ca = c * math.pi / 2 + a
+                    local cz = downAt(x + math.cos(ca) * radius, y + math.sin(ca) * radius, feet + 4000)
+                    if not cz or math.abs(cz - gz) > 120 then flat = false; break end
+                end
+                if flat then return { X = x, Y = y, Z = gz } end
+            end
+        end
+    end
+    return nil
+end
 log("Walls: ready")

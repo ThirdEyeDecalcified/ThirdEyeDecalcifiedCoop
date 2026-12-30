@@ -198,8 +198,12 @@ function state.spawnOntos()
         pcall(function() yaw = p.pawn:K2_GetActorRotation().Yaw end)
         local y = math.rad(yaw)
         local at = { X = p.l.X + math.cos(y) * 5000, Y = p.l.Y + math.sin(y) * 5000, Z = p.l.Z }
-        local gz = groundUnder(at.X, at.Y, at.Z + 3000)
-        if gz then at.Z = gz end
+        -- (build 373: open ground level with the player, never a roof)
+        local spot = state.groundSpot and state.groundSpot(p.l, at.X == p.l.X and 0 or math.sqrt((at.X - p.l.X) ^ 2 + (at.Y - p.l.Y) ^ 2), yaw, 350)
+        if spot then at = spot; yaw = math.deg(math.atan(at.Y - p.l.Y, at.X - p.l.X)) else
+            local gz = groundUnder(at.X, at.Y, at.Z + 3000)
+            if gz then at.Z = gz end
+        end
         O = { M = m, at = at, yaw = yaw + 180, parts = {}, tracks = {}, shells = {}, rings = {}, crew = {}, flying = {},
               hp = CFG.ONTOS_HP or 300, hits = 0, tgt = p, born = clk(), mats = {}, turretYaw = 0, gunPitch = 0, travel = 0, loaded = true }
         O.hpMax = O.hp
@@ -417,7 +421,7 @@ OK.addTickJob("ontosThreats", 0.1, function()
         if okL and l and onIt(l, O.at, 200) then
             local sp = 0
             pcall(function() local u = v:GetVelocity(); sp = math.sqrt(u.X * u.X + u.Y * u.Y + u.Z * u.Z) end)
-            if sp > (CFG.HELI_CAR_SPEED or 700) and os.clock() >= (O.carAt or 0) then O.carAt = os.clock() + 1; damage(CFG.ONTOS_CAR_DAMAGE or 200, "a thrown car", l) end
+            if sp > (CFG.HELI_CAR_SPEED or 700) and os.clock() >= (O.carAt or 0) then O.carAt = os.clock() + 1; damage(CFG.ONTOS_CAR_DAMAGE or O.hpMax * 0.2, "a thrown car", l) end
         end
     end
     for _, p in ipairs(players()) do

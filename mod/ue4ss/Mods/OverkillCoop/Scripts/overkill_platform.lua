@@ -126,7 +126,7 @@ local function seatRider(p)
         if Q ~= mine or p.down or not valid(p.root) then pcall(function() a:K2_DestroyActor() end) return true end
         -- (build 363: held on the platform every frame, not attached - see overkill_seats.lua)
         if not (state.seatHold and state.seatHold(a, p.root, st, 0, "platform " .. p.k .. " rider")) then pcall(function() a:K2_DestroyActor() end) return true end
-        p.rider = a
+        p.rider, p.seated = a, true
         plog("platform %d: rider %s on board", p.k, OK.shortName(a) or "?")
         return true
     end
@@ -309,10 +309,10 @@ OK.addTickJob("platformFly", 0.02, function()
             -- the rider gone (killed, or taken with Puppet or PK): it spins away
             if not p.down and valid(p.rider) then
                 local dead = state.deadChar and state.deadChar(p.rider)
-                local par = nil
-                pcall(function() par = p.rider:GetAttachParentActor() end)
+                -- (build 373: it asked whether he was attached - since 363 riders are held, not
+                -- attached, so every platform "lost" its rider and spun away on its own)
                 if dead then knockOff(p, "rider killed")
-                elseif not (valid(par) and OK.keyOf(par) == OK.keyOf(p.root)) then knockOff(p, "rider taken off") end
+                elseif state.seatHeld and p.seated and not state.seatHeld(p.rider) then knockOff(p, "rider taken off") end
             end
             if p.down then
                 local d = p.down

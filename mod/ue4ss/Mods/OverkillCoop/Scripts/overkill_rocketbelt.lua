@@ -262,12 +262,13 @@ OK.addTickJob("rocketBelts", 0.03, function()
                 fx(BOOM, h.mark, 0.6)
                 fx("/Game/VFX/PFX/Destructions/Buildings/Phase_3/PFX_smokeWave_circle_01_small_chickenCoop.PFX_smokeWave_circle_01_small_chickenCoop", h.mark, 1.0)
                 local fire = fx(FIRE, h.mark, 1.0)
-                if state.bossShot and CFG.ROCKETBELT_FIREBOMB ~= false then pcall(state.bossShot, "firebomb", { X = h.mark.X, Y = h.mark.Y, Z = h.mark.Z + 300 }, h.mark, 3000, { ignore = m.a }) end
+                -- (build 373: the boss's firebomb off by default - on top of the blast it made each landing near-deadly)
+                if state.bossShot and CFG.ROCKETBELT_FIREBOMB == true then pcall(state.bossShot, "firebomb", { X = h.mark.X, Y = h.mark.Y, Z = h.mark.Z + 300 }, h.mark, 3000, { ignore = m.a }) end
                 R.burns = R.burns or {}
                 R.burns[#R.burns + 1] = { at = h.mark, untilT = now + 3.2, fx = fire }
                 for _, p in ipairs(ps) do
                     if (p.l.X - h.mark.X) ^ 2 + (p.l.Y - h.mark.Y) ^ 2 < 150 * 150 and math.abs(p.l.Z - h.mark.Z) < 250 and state.gameDamage then
-                        pcall(state.gameDamage, p.pawn, CFG.ROCKETBELT_LAND_DAMAGE or 15, nil)
+                        pcall(state.gameDamage, p.pawn, CFG.ROCKETBELT_LAND_DAMAGE or 8, nil)
                     end
                 end
                 m.hop = nil
@@ -307,7 +308,7 @@ OK.addTickJob("rocketBelts", 0.03, function()
         elseif now >= (b.hurtAt or 0) then
             b.hurtAt = now + 0.25
             for _, p in ipairs(ps) do
-                if (p.l.X - b.at.X) ^ 2 + (p.l.Y - b.at.Y) ^ 2 < 180 * 180 and math.abs(p.l.Z - b.at.Z) < 200 and state.gameDamage then pcall(state.gameDamage, p.pawn, CFG.ROCKETBELT_BURN or 2, nil) end
+                if (p.l.X - b.at.X) ^ 2 + (p.l.Y - b.at.Y) ^ 2 < 180 * 180 and math.abs(p.l.Z - b.at.Z) < 200 and state.gameDamage then pcall(state.gameDamage, p.pawn, CFG.ROCKETBELT_BURN or 1, nil) end
             end
         end
     end

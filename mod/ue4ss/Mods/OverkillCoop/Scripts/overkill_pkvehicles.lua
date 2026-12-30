@@ -262,4 +262,56 @@ OK.addTickJob("vehicleGunfire", 0.2, function()
         end)
     end
 end)
+-- (build 373) A BODY THINGS HIT. Keaton: "they do not have collision and things cannot be
+-- thrown at them". Each of our vehicles carries a hidden box of its size that stops thrown
+-- cars and PK'd things (physics bodies and vehicles) - not people, shots or the camera, so
+-- the crew, the players and the guns aren't caught on it. CFG.VEHICLE_HULLS = false: off.
+local hulls = {}
+local function hullFor(e)
+    local h = nil
+    pcall(function()
+        local CUBE = "/Engine/BasicShapes/Cube.Cube"
+        local cube = StaticFindObject(CUBE)
+        if not valid(cube) then pcall(function() LoadAsset(CUBE) end); cube = StaticFindObject(CUBE) end
+        if not valid(cube) then return end
+        h = OK.getWorld():SpawnActor(StaticFindObject("/Script/Engine.StaticMeshActor"), e.get(), { Pitch = 0, Yaw = 0, Roll = 0 })
+        local sm = h.StaticMeshComponent
+        sm:SetMobility(2)
+        sm:SetStaticMesh(cube)
+        local r = e.r or 300
+        h:SetActorScale3D({ X = r * 1.3 / 100, Y = r * 1.3 / 100, Z = math.max(200, r * 0.5) / 100 })
+        sm:SetCollisionObjectType(1)
+        sm:SetCollisionResponseToAllChannels(0)
+        sm:SetCollisionResponseToChannel(5, 2)   -- physics bodies
+        sm:SetCollisionResponseToChannel(6, 2)   -- vehicles
+        sm:SetCollisionEnabled(3)
+        sm:SetHiddenInGame(true, false)
+        pcall(function() sm:SetVisibility(false, false) end)
+        h:SetActorHiddenInGame(true)
+        sm:SetCastShadow(false)
+    end)
+    return valid(h) and h or nil
+end
+OK.onWorldChange(function() hulls = {} end)
+OK.addTickJob("vehicleHulls", 0.0, function()
+    local on = CFG.VEHICLE_HULLS ~= false
+    local seen = {}
+    if on then
+        for _, e in ipairs(everyone()) do
+            local p = e.get()
+            if p and e.key then
+                seen[e.key] = true
+                local h = hulls[e.key]
+                if not valid(h) then h = hullFor(e); hulls[e.key] = h end
+                if h then pcall(function() h:K2_SetActorLocation({ X = p.X, Y = p.Y, Z = p.Z + 40 }, false, {}, true) end) end
+            end
+        end
+    end
+    for k, h in pairs(hulls) do
+        if not seen[k] then
+            if valid(h) then pcall(function() h:K2_DestroyActor() end) end
+            hulls[k] = nil
+        end
+    end
+end)
 plog("ready")

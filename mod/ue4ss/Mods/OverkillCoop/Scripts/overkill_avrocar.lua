@@ -236,10 +236,13 @@ OK.addTickJob("avrocarFly", 0.02, function()
                     r.a:SetActorScale3D({ X = R / 100, Y = R / 100, Z = 0.6 })
                     r.a:SetActorHiddenInGame(false)
                 end)
+                r.lastR = r.curR; r.curR = R
                 for _, p in ipairs(ps) do
                     local dd = math.sqrt((p.l.X - r.at.X) ^ 2 + (p.l.Y - r.at.Y) ^ 2)
                     local key = tostring(p.pawn)
-                    if (p.l.Z - r.at.Z) < 170 and math.abs(dd - R) < 120 and not r.hit[key] then
+                    -- (build 373: the edge only hurt someone on it at that exact moment - it never hurt
+                    -- Keaton; now anyone the ring sweeps past)
+                    if (p.l.Z - r.at.Z) < 220 and dd <= R + 150 and dd >= (r.lastR or 0) - 150 and not r.hit[key] then
                         r.hit[key] = true
                         if state.gameDamage then pcall(state.gameDamage, p.pawn, CFG.AVROCAR_RING_DAMAGE or 8, nil) end
                     end
@@ -248,6 +251,21 @@ OK.addTickJob("avrocarFly", 0.02, function()
         end
     end
     if A.pk and not A.flip then A.hop, A.rev = nil, nil; return end   -- (held or thrown with PK)
+    -- (build 373, Keaton: some "should stop moving when the soldiers inside die". An open
+    -- vehicle with nobody left aboard settles to the ground and sits there - still PK-able, still
+    -- something to shoot. CFG.EMPTY_VEHICLES_STOP = false: it carries on as before)
+    if not A.empty and not A.flip and CFG.EMPTY_VEHICLES_STOP ~= false and #A.todo == 0 and #A.crew > 0 then
+        local left = 0
+        for _, c in ipairs(A.crew) do if valid(c.a) and not c.off and not (state.deadChar and state.deadChar(c.a)) then left = left + 1 end end
+        if left == 0 then A.empty = true; A.hop, A.rev = nil, nil; log("Avrocar: nobody left aboard - it settles and stops") end
+    end
+    if A.empty and not A.flip then
+        if not A.gz or now >= (A.gzAt or 0) then A.gzAt = now + 0.2; A.gz = groundUnder(A.at.X, A.at.Y, A.at.Z + 600, A.parts) end
+        local gz = A.gz or (A.at.Z - 100)
+        A.at = { X = A.at.X, Y = A.at.Y, Z = A.at.Z + ((gz + 40) - A.at.Z) * math.min(1, dt * 2) }
+        pcall(function() A.root:K2_SetActorLocationAndRotation(A.at, { Pitch = 0, Yaw = A.yaw, Roll = 0 }, false, {}, true) end)
+        return
+    end
     if A.flip then
         local t = now - A.flip
         local roll = math.min(180, t / 1.1 * 180)
@@ -383,7 +401,7 @@ alog("ready")
 state.pkReg = state.pkReg or {}
 state.pkReg.avrocar = function()
     if not (A and valid(A.root) and not A.flip and #A.todo == 0) then return nil end
-    return { { key = "avrocar", name = "Avrocar", r = 300, root = A.root, flag = A, ign = A.parts, heavy = CFG.PK_HEAVY_AVROCAR or 0,
+    return { { key = "avrocar", name = "Avrocar", r = 300, root = A.root, flag = A, ign = A.parts, heavy = CFG.PK_HEAVY_AVROCAR or 0.15,
         get = function() return A and A.at end,
         set = function(p) if A then A.at = { X = p.X, Y = p.Y, Z = p.Z }; A.hop, A.rev = nil, nil end end,
         hurt = function(d, w, at) damage(d, w, at) end,

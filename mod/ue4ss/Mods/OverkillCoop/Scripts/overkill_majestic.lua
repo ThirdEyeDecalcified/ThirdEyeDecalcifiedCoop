@@ -475,7 +475,7 @@ end
 state.pkReg = state.pkReg or {}
 state.pkReg.majestic = function()
     if not (S and S.root and valid(S.root) and S.hp and S.hp > 0 and not S.down) then return nil end
-    return { { key = "majestic", name = "Majestic saucer", r = 500, root = S.root, flag = S, ign = S.parts, heavy = CFG.PK_HEAVY_MAJESTIC or 0,
+    return { { key = "majestic", name = "Majestic saucer", r = 500, root = S.root, flag = S, ign = S.parts, heavy = CFG.PK_HEAVY_MAJESTIC or 0.35,
         get = function() return S and S.at end,
         set = function(p) if S then S.at = { X = p.X, Y = p.Y, Z = p.Z } end end,
         hurt = function(d, w, at) damage(d, w, at) end,
