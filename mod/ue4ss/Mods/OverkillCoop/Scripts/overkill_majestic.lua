@@ -482,7 +482,7 @@ end)
 state.ourEnemies = state.ourEnemies or {}
 state.ourEnemies.majestic = function()
     if not (S and S.hp and S.hp > 0 and S.at and not S.down) then return nil end
-    return { { n = "Majestic saucer", f = S.hp / (CFG.MAJESTIC_HP or 250), l = S.at } }
+    return { { n = "Majestic saucer", f = S.hp / (CFG.MAJESTIC_HP or 250), l = S.at, x = S } }
 end
 -- (build 366: PK lifts and throws it - overkill_pkvehicles.lua)
 state.pkReg = state.pkReg or {}

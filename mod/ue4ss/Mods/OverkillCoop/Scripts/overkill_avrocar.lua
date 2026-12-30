@@ -440,7 +440,7 @@ end)
 state.ourEnemies = state.ourEnemies or {}
 state.ourEnemies.avrocar = function()
     if not (A and A.hp and A.hp > 0 and A.at and not A.flip) then return nil end
-    return { { n = "Avrocar", f = A.hp / A.hpMax, l = A.at } }
+    return { { n = "Avrocar", f = A.hp / A.hpMax, l = A.at, x = A } }
 end
 alog("ready")
 -- (build 366: PK lifts and throws it - overkill_pkvehicles.lua)

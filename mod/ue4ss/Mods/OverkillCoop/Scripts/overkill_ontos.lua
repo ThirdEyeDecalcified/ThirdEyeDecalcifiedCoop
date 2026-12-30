@@ -447,7 +447,7 @@ end)
 state.ourEnemies = state.ourEnemies or {}
 state.ourEnemies.ontos = function()
     if not (O and O.hp and O.hp > 0 and O.at and not O.down) then return nil end
-    return { { n = "M50 Ontos", f = O.hp / O.hpMax, l = O.at } }
+    return { { n = "M50 Ontos", f = O.hp / O.hpMax, l = O.at, x = O } }
 end
 olog("ready")
 -- (build 366: PK lifts and throws it - overkill_pkvehicles.lua)

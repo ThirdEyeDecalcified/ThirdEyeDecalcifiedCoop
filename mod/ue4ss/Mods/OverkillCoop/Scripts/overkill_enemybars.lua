@@ -103,14 +103,39 @@ local function where(pc, pl, e)
     return d, rel, side
 end
 
+-- (build 394, Keaton: "sometimes they will keep healthbars on screen even when pilots dead and
+-- nothing actively going on with said vehicle". A vehicle whose crew are all gone (or that has
+-- settled empty) drops off the bars - back the moment it's hurt again (CFG.ENEMY_BAR_HURT_KEEP,
+-- 12 s) or lifted with PK. Up to three of every kind show together, nearest or aimed first.)
+local lastF = {}
+OK.onWorldChange(function() lastF = {} end)
+function state.enemyBarActive(e)
+    local x = e.x
+    if type(x) ~= "table" then return true end
+    local k = tostring(x)
+    local now = os.clock()
+    local L = lastF[k]
+    if not L or e.f < L.f - 0.001 then lastF[k] = { f = e.f, at = (L and now) or -100 } elseif e.f > L.f then L.f = e.f end
+    L = lastF[k]
+    if now - L.at < (CFG.ENEMY_BAR_HURT_KEEP or 12) or x.pk then return true end
+    if x.empty then return false end
+    if type(x.crew) == "table" and #x.crew > 0 then
+        for _, c in ipairs(x.crew) do
+            local a = type(c) == "table" and c.a or c
+            if valid(a) and not (state.deadChar and state.deadChar(a)) then return true end
+        end
+        return false
+    end
+    return true
+end
 OK.addTickJob("enemyBars", 0.2, function()
     if CFG.ENEMY_BARS == false or not state.inLiveMap then return end
     local all = {}
     for _, f in pairs(state.ourEnemies) do
         local ok, list = pcall(f)
-        if ok and type(list) == "table" then for _, e in ipairs(list) do if e.l and e.f then all[#all + 1] = e end end end
+        if ok and type(list) == "table" then for _, e in ipairs(list) do if e.l and e.f and state.enemyBarActive(e) then all[#all + 1] = e end end end
     end
-    local R = CFG.ENEMY_BAR_RANGE or 15000
+    local R = CFG.ENEMY_BAR_RANGE or 30000   -- (build 394: 300 m - a mix spread wider than 150 m showed one bar)
     local now = os.clock()
     for i, pc in ipairs(state.allPCs and state.allPCs() or {}) do
         local pw = valid(pc) and OK.getPawn(pc) or nil

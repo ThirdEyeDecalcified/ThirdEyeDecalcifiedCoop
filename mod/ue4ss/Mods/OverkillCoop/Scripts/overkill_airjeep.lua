@@ -454,7 +454,7 @@ end)
 state.ourEnemies = state.ourEnemies or {}
 state.ourEnemies.airjeep = function()
     if not (J and J.hp and J.hp > 0 and J.at and not J.dead) then return nil end
-    return { { n = "Flying jeep", f = J.hp / J.hpMax, l = J.at } }
+    return { { n = "Flying jeep", f = J.hp / J.hpMax, l = J.at, x = J } }
 end
 jlog("ready")
 -- (build 366: PK lifts and throws it - overkill_pkvehicles.lua)

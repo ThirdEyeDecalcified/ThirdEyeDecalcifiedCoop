@@ -456,7 +456,7 @@ end)
 state.ourEnemies = state.ourEnemies or {}
 state.ourEnemies.p1794 = function()
     if not (P and P.hp and P.hp > 0 and P.at and not P.down) then return nil end
-    return { { n = "Project 1794", f = P.hp / P.hpMax, l = P.at } }
+    return { { n = "Project 1794", f = P.hp / P.hpMax, l = P.at, x = P } }
 end
 plog("ready")
 -- (build 366: PK lifts and throws it - overkill_pkvehicles.lua)

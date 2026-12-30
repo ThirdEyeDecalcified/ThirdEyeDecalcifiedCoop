@@ -1246,7 +1246,7 @@ function VHUD.update(i, d, now)
             local sc = wbl:GetViewportScale(OK.getWorld())
             sc = (type(sc) == "number" and sc > 0) and sc or 1
             local aw, ah = ui.areaOf(i, size)
-            h.w:SetPositionInViewport({ X = aw * (CFG.VEHICLE_HUD_X or 0.14), Y = ah - (CFG.VEHICLE_HUD_BOTTOM or 30) * sc }, true)
+            h.w:SetPositionInViewport({ X = aw * (CFG.VEHICLE_HUD_X or 0.5), Y = ah - (CFG.VEHICLE_HUD_BOTTOM or 30) * sc }, true)
         end)
     end
     local mx, mph = dialMax(d.car)
@@ -1434,7 +1434,7 @@ OK.addTickJob("vehiclePilot", 0.0, function()
                         -- (Crypto's own buttons stay off: boost, jetpack, guns; the game's own
                         -- driver stays off too: a fleeing driver turned it back on and the
                         -- wheels stopped)
-                        pcall(function() d.pawn:DisableInput(pc) end)
+                        if not (state.startPauseOn and state.startPauseOn(pc)) then pcall(function() d.pawn:DisableInput(pc) end) end
                         pcall(driverOff, d.car.v, true)
                         local cl = locOf(d.car.v)
                         local list = {}

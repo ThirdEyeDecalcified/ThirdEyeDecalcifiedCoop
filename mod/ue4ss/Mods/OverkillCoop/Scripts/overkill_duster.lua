@@ -460,7 +460,7 @@ end)
 state.ourEnemies = state.ourEnemies or {}
 state.ourEnemies.duster = function()
     if not (D and D.hp and D.hp > 0 and D.at and not D.down) then return nil end
-    return { { n = "M42 Duster", f = D.hp / D.hpMax, l = D.at } }
+    return { { n = "M42 Duster", f = D.hp / D.hpMax, l = D.at, x = D } }
 end
 dlog("ready")
 -- (build 366: PK lifts and throws it - overkill_pkvehicles.lua)
