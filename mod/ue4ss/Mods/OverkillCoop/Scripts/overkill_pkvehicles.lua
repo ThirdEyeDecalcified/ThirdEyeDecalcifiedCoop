@@ -262,24 +262,38 @@ OK.addTickJob("vehicleGunfire", 0.2, function()
         end)
     end
 end)
--- (build 373) A BODY THINGS HIT. Keaton: "they do not have collision and things cannot be
--- thrown at them". Each of our vehicles carries a hidden box of its size that stops thrown
--- cars and PK'd things (physics bodies and vehicles) - not people, shots or the camera, so
--- the crew, the players and the guns aren't caught on it. CFG.VEHICLE_HULLS = false: off.
+-- (build 373) A BODY THINGS HIT, and (build 374) PEOPLE TOO. Keaton: "it should be solid for
+-- people too. it feels fake if you can go through it." Each of our vehicles carries hidden boxes
+-- shaped roughly like it (a long box for a tank, two crossed squares - an octagon - for a
+-- saucer) that turn with it. They stop thrown things and people, never shots or the camera. The
+-- crew aren't caught: seated men have no collision of their own. While one is held with PK its
+-- boxes let people through, so it can't shove the player holding it. CFG.VEHICLE_HULLS = false:
+-- off; CFG.VEHICLE_HULLS_PEOPLE = false: thrown things only (373).
+-- shape per vehicle: { length, width, height, up (box middle above the vehicle's own point), disc }
+local SHAPE = {
+    duster = { 620, 340, 260, 130 }, ontos = { 430, 330, 220, 110 }, airjeep = { 400, 220, 150, 0 },
+    helicopter = { 1000, 320, 300, 150 }, avrocar = { 560, 560, 120, 0, true }, majestic = { 900, 900, 200, 50, true },
+    p1794 = { 1100, 1100, 330, 55, true },
+}
+local function shapeOf(e)
+    local sh = SHAPE[e.key]
+    if not sh and (e.key or ""):find("^platform") then sh = { 300, 300, 60, 0, true } end
+    if not sh then local r = e.r or 300; sh = { r * 1.3, r * 1.3, math.max(200, r * 0.5), 40 } end
+    return sh
+end
 local hulls = {}
-local function hullFor(e)
+local function hullBox(at, lx, wy, hz)
     local h = nil
     pcall(function()
         local CUBE = "/Engine/BasicShapes/Cube.Cube"
         local cube = StaticFindObject(CUBE)
         if not valid(cube) then pcall(function() LoadAsset(CUBE) end); cube = StaticFindObject(CUBE) end
         if not valid(cube) then return end
-        h = OK.getWorld():SpawnActor(StaticFindObject("/Script/Engine.StaticMeshActor"), e.get(), { Pitch = 0, Yaw = 0, Roll = 0 })
+        h = OK.getWorld():SpawnActor(StaticFindObject("/Script/Engine.StaticMeshActor"), at, { Pitch = 0, Yaw = 0, Roll = 0 })
         local sm = h.StaticMeshComponent
         sm:SetMobility(2)
         sm:SetStaticMesh(cube)
-        local r = e.r or 300
-        h:SetActorScale3D({ X = r * 1.3 / 100, Y = r * 1.3 / 100, Z = math.max(200, r * 0.5) / 100 })
+        h:SetActorScale3D({ X = lx / 100, Y = wy / 100, Z = hz / 100 })
         sm:SetCollisionObjectType(1)
         sm:SetCollisionResponseToAllChannels(0)
         sm:SetCollisionResponseToChannel(5, 2)   -- physics bodies
@@ -292,6 +306,28 @@ local function hullFor(e)
     end)
     return valid(h) and h or nil
 end
+local function peopleBlock(hu, on)
+    if hu.people == on then return end
+    hu.people = on
+    for _, b in ipairs(hu.boxes) do
+        if valid(b.a) then pcall(function() b.a.StaticMeshComponent:SetCollisionResponseToChannel(2, on and 2 or 0) end) end
+    end
+end
+local function hullFor(e)
+    local sh = shapeOf(e)
+    local p = e.get()
+    local hu = { boxes = {} }
+    local list = sh[5] and { { sh[1] * 0.88, sh[2] * 0.88, 0 }, { sh[1] * 0.88, sh[2] * 0.88, 45 } } or { { sh[1], sh[2], 0 } }
+    for _, d in ipairs(list) do
+        local a = hullBox(p, d[1], d[2], sh[3])
+        if a then hu.boxes[#hu.boxes + 1] = { a = a, yaw = d[3] } end
+    end
+    hu.up = sh[4]
+    if #hu.boxes == 0 then return nil end
+    plog("%s: solid (%d box%s)", e.name, #hu.boxes, #hu.boxes == 1 and "" or "es")
+    return hu
+end
+local function hullGone(hu) for _, b in ipairs(hu.boxes) do if valid(b.a) then pcall(function() b.a:K2_DestroyActor() end) end end end
 OK.onWorldChange(function() hulls = {} end)
 OK.addTickJob("vehicleHulls", 0.0, function()
     local on = CFG.VEHICLE_HULLS ~= false
@@ -301,15 +337,21 @@ OK.addTickJob("vehicleHulls", 0.0, function()
             local p = e.get()
             if p and e.key then
                 seen[e.key] = true
-                local h = hulls[e.key]
-                if not valid(h) then h = hullFor(e); hulls[e.key] = h end
-                if h then pcall(function() h:K2_SetActorLocation({ X = p.X, Y = p.Y, Z = p.Z + 40 }, false, {}, true) end) end
+                local hu = hulls[e.key]
+                if not hu then hu = hullFor(e); hulls[e.key] = hu or false end
+                if hu then
+                    peopleBlock(hu, CFG.VEHICLE_HULLS_PEOPLE ~= false and not (e.flag and e.flag.pk))
+                    local yaw = (e.flag and tonumber(e.flag.yaw)) or 0
+                    for _, b in ipairs(hu.boxes) do
+                        if valid(b.a) then pcall(function() b.a:K2_SetActorLocationAndRotation({ X = p.X, Y = p.Y, Z = p.Z + hu.up }, { Pitch = 0, Yaw = yaw + b.yaw, Roll = 0 }, false, {}, true) end) end
+                    end
+                end
             end
         end
     end
-    for k, h in pairs(hulls) do
+    for k, hu in pairs(hulls) do
         if not seen[k] then
-            if valid(h) then pcall(function() h:K2_DestroyActor() end) end
+            if hu then hullGone(hu) end
             hulls[k] = nil
         end
     end
