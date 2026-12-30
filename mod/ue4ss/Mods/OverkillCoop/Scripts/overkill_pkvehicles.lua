@@ -217,4 +217,49 @@ OK.addTickJob("pkVehicles", 0.0, function()
         end
     end
 end)
+-- (build 369) GUNFIRE ON OUR VEHICLES. In 365 no player gun ever hurt one: the beam guns
+-- aren't shots the shot watcher sees, and the players' own shots were read as an NPC's. The
+-- safe way the helicopter already uses for beams, for every vehicle and every gun: a player
+-- holding the trigger, aiming through one of ours within reach, hurts it. Only the player's
+-- weapon, camera and buttons are read. CFG.VEHICLE_GUNFIRE = false: off.
+local GUN_DPS = { Zap = 30, Beam = 30, Disintegrat = 30, Ion = 60, Probe = 15, Electro = 30 }
+OK.addTickJob("vehicleGunfire", 0.2, function()
+    if CFG.VEHICLE_GUNFIRE == false then return end
+    if state.enemyPaused and state.enemyPaused() then return end
+    local list = nil
+    local pcs = (state.wx and state.wx.controllers and state.wx.controllers()) or (state.allPCs and state.allPCs()) or {}
+    for _, pc in ipairs(pcs) do
+        pcall(function()
+            if not (OK.kbDown(pc, "Gamepad_RightTrigger") or OK.kbDown(pc, "LeftMouseButton")) then return end
+            local pw = OK.getPawn(pc)
+            if not valid(pw) or (OK.nameOf(pw) or ""):find("UFO", 1, true) then return end
+            local w = pw.m_pEquipmentManagerComponent:GetCurrentWeapon()
+            local wn = valid(w) and (OK.nameOf(w) or "") or ""
+            if wn == "" then return end
+            local dps, beam = CFG.VEHICLE_GUN_DPS or 20, false
+            for k, v in pairs(GUN_DPS) do if wn:find(k, 1, true) then dps = v; beam = (k == "Zap" or k == "Beam" or k == "Disintegrat") end end
+            local cl, f = camOf(pc)
+            if not cl then return end
+            list = list or everyone()
+            local best, bt = nil, nil
+            for _, e in ipairs(list) do
+                -- (the helicopter burns from beams on its own already)
+                if not (beam and e.key == "helicopter") and e.flag and not e.flag.pk then
+                    local p = e.get()
+                    if p then
+                        local wx, wy, wz = p.X - cl.X, p.Y - cl.Y, p.Z - cl.Z
+                        local t = wx * f.X + wy * f.Y + wz * f.Z
+                        local px, py, pz = wx - f.X * t, wy - f.Y * t, wz - f.Z * t
+                        if t > 0 and t < (CFG.VEHICLE_GUN_REACH or 9000) and math.sqrt(px * px + py * py + pz * pz) < (e.r or 300) and (not bt or t < bt) then best, bt = e, t end
+                    end
+                end
+            end
+            if best and best.hurt then
+                local at = { X = cl.X + f.X * bt, Y = cl.Y + f.Y * bt, Z = cl.Z + f.Z * bt }
+                pcall(best.hurt, dps * 0.2 * (CFG.VEHICLE_GUN_SCALE or 1), OK.shortName(w) or "gunfire", at)
+                if not state.gunfireSaid then state.gunfireSaid = true; plog("gunfire works: %s hit by %s", best.name, OK.shortName(w) or "?") end
+            end
+        end)
+    end
+end)
 plog("ready")

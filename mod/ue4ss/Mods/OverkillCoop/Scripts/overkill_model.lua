@@ -271,6 +271,10 @@ function state.wreckBlock(at, yaw, lx, wy, hz)
         sm:SetCollisionProfileName(FName("BlockAll"), true)
         sm:SetCollisionEnabled(3)
         sm:SetHiddenInGame(true, false)
+        -- (build 369: it showed - a grey grid box under every wreck, the "black box". Hidden
+        -- every way there is; hiding doesn't take its collision away)
+        pcall(function() sm:SetVisibility(false, false) end)
+        pcall(function() a:SetActorHiddenInGame(true) end)
         sm:SetCastShadow(false)
     end)
     return valid(a) and a or nil
@@ -431,8 +435,33 @@ local HCOL = { body = { 0.30, 0.33, 0.20 }, glass = { 0.30, 0.42, 0.48 }, dark =
 local pot, potLogged = nil, false
 -- glow (optional, 0..1): a lit paint (the dragon's eyes) - the colour is pushed past full, which
 -- this plain material shows as brighter; there's no light of its own in it
+-- (build 369: a paint is made once per colour and kept: each one sits on a hidden "keeper"
+-- cube so the engine never frees it while a part still shows it. The 04:18 crash came the
+-- moment a Duster started drawing after two Dusters' paints had been made and thrown away)
+local kept = {}
+local function keep(mid)
+    pcall(function()
+        local cube = StaticFindObject("/Engine/BasicShapes/Cube.Cube")
+        local k = OK.getWorld():SpawnActor(StaticFindObject("/Script/Engine.StaticMeshActor"), { X = 0, Y = 0, Z = -200500 }, { Pitch = 0, Yaw = 0, Roll = 0 })
+        k.StaticMeshComponent:SetMobility(2)
+        if valid(cube) then k.StaticMeshComponent:SetStaticMesh(cube) end
+        k.StaticMeshComponent:SetCollisionEnabled(0)
+        k.StaticMeshComponent:SetMaterial(0, mid)
+        k:SetActorHiddenInGame(true)
+    end)
+end
+state.paintKeep = keep
+local paintMatRaw
 function state.paintMat(c, glow)
     if type(c) ~= "table" then return nil end
+    local key = string.format("%.3f,%.3f,%.3f|%s|%s|%s", c[1] or 0, c[2] or 0, c[3] or 0, tostring(glow), (state.paintBase and not glow) and tostring(OK.keyOf(state.paintBase)) or "-",
+        table.concat(state.paintColourParams or {}, ","))
+    if valid(kept[key]) then return kept[key] end
+    local mid = paintMatRaw(c, glow)
+    if valid(mid) then kept[key] = mid; keep(mid) end
+    return mid
+end
+paintMatRaw = function(c, glow)
     local mid = nil
     local okAll, errAll = pcall(function()
         local SHAPE = "/Engine/BasicShapes/BasicShapeMaterial.BasicShapeMaterial"
@@ -483,7 +512,7 @@ function state.paintMat(c, glow)
     if not potLogged then potLogged = true; log("model: paint %s%s", valid(mid) and "made (the paint pot works)" or "couldn't be made: parts stay plain", okAll and "" or (" (" .. tostring(errAll) .. ")")) end
     return valid(mid) and mid or nil
 end
-OK.onWorldChange(function() pot = nil end)
+OK.onWorldChange(function() pot = nil; kept = {} end)
 local heliMats = {}
 local function heliPaint(part)
     if CFG.HELI_PAINT == false then return nil end
@@ -501,8 +530,9 @@ function state.materialCopy(base)
     if not valid(base) then return nil end
     local keepB, keepC = state.paintBase, state.paintColourParams
     state.paintBase, state.paintColourParams = base, {}
-    local ok, mid = pcall(state.paintMat, { 1, 1, 1 })
+    local ok, mid = pcall(paintMatRaw, { 1, 1, 1 })
     state.paintBase, state.paintColourParams = keepB, keepC
+    if ok and valid(mid) then keep(mid) end
     return ok and mid or nil
 end
 local HGUN = "/Game/Blueprints/Projectiles/BP_ProjectileBullet_ArmquistMachineGun.BP_ProjectileBullet_ArmquistMachineGun_C"

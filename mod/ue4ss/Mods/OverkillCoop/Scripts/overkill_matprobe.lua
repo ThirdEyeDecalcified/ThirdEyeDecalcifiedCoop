@@ -151,7 +151,7 @@ local function pick(e)
     local col, nrm, orm
     for _, n in ipairs(e.tex) do
         local l = lc(n)
-        if not col and (l:find("basecolor", 1, true) or l:find("albedo", 1, true) or l:find("diffuse", 1, true) or l == "color" or l:find("basecolour", 1, true)) then col = n end
+        if not col and (l:find("basecolor", 1, true) or l:find("albedo", 1, true) or l:find("diffuse", 1, true) or l == "color" or l == "colormap" or l:find("basecolour", 1, true)) then col = n end
         if not nrm and l:find("normal", 1, true) then nrm = n end
         if not orm and (l:find("orm", 1, true) or l:find("mra", 1, true) or l:find("rough", 1, true) or l:find("mask", 1, true)) then orm = n end
     end
@@ -168,9 +168,17 @@ function state.pictureMat(name, how)
     if valid(picMat[name]) then return picMat[name] end
     if #found == 0 then list() end
     local best, col, nrm, orm = nil, nil, nil, nil
-    for _, e in ipairs(found) do
-        local c, n, o = pick(e)
-        if c then best, col, nrm, orm = e, c, n, o; break end
+    -- (build 369: 367 took Scrapmetal_Debris_Tank, a burning-scrap material: the whole Duster
+    -- glowed orange. Wrecks, debris, burnt things and suits are passed over; the clean military
+    -- ones (crates, launchers) come first)
+    local function bad(e) local l = lc(e.name); return l:find("debris", 1, true) or l:find("destroy", 1, true) or l:find("scrap", 1, true) or l:find("burn", 1, true) or l:find("suit", 1, true) or l:find("wreck", 1, true) end
+    for pass = 1, 2 do
+        for _, e in ipairs(found) do
+            local c, n, o = pick(e)
+            local l = lc(e.name)
+            if c and not bad(e) and (pass == 2 or l:find("military", 1, true) or l:find("army", 1, true)) then best, col, nrm, orm = e, c, n, o; break end
+        end
+        if best then break end
     end
     if not best then
         -- (none of the vehicles' own: any loaded game material that takes a colour picture and
@@ -206,11 +214,16 @@ function state.pictureMat(name, how)
         local l = lc(n)
         if l:find("color", 1, true) or l:find("tint", 1, true) then pcall(function() mid:SetVectorParameterValue(FName(n), { R = 1, G = 1, B = 1, A = 1 }) end) end
     end
+    -- (and no glow of its own)
+    for _, n in ipairs(best.num or {}) do
+        local l = lc(n)
+        if l:find("emiss", 1, true) or l:find("glow", 1, true) or l:find("heat", 1, true) or l:find("burn", 1, true) then pcall(function() mid:SetScalarParameterValue(FName(n), 0) end); said[#said + 1] = n .. " off" end
+    end
     log("Vehicle paint: %s picture on %s (%s)", name, OK.shortName(best.mat) or best.name, #said > 0 and table.concat(said, ", ") or "no picture set")
     picMat[name] = mid
     return mid
 end
-state.dusterFitted = "Off"
+state.dusterFitted = CFG.DUSTER_FITTED or "Colour picture only"   -- (build 369: on by default; the Test page row turns it off)
 state.trainerExtras[#state.trainerExtras + 1] = { key = "x_dusterfitted", page = 15,
     label = "TEST  Duster: the design's fitted picture (one painted picture over the whole model)",
     options = { "Off", "Colour picture only", "Colour + bumps + shine" },

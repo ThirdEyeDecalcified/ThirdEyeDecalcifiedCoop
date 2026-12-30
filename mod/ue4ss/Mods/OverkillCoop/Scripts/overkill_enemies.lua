@@ -68,8 +68,22 @@ OK.addTickJob("deathWatch", 0.1, function()
     end
 end)
 OK.onWorldChange(function() if D.hold then D.hold = nil end end)
+-- (build 369: Project 1794 kept flying and attacking with the game paused - the pause menu
+-- wasn't counted. Asked of the game five times a second)
+local gp = { at = -1, on = false }
+function state.gamePaused()
+    local c = os.clock()
+    if c - gp.at > 0.2 then
+        gp.at = c
+        local on = false
+        pcall(function() on = OK.getStatics():IsGamePaused(OK.getWorld()) == true end)
+        gp.on = on
+    end
+    return gp.on
+end
 function state.enemyPaused()
     if D.hold then return true end
+    if CFG.ENEMY_PAUSE_WITH_GAME ~= false and state.gamePaused() then return true end
     if state.trainerOpen and CFG.ENEMY_PAUSE_IN_TRAINER ~= false then return true end
     return (state.aiTimeScale or 1) <= 0
 end
