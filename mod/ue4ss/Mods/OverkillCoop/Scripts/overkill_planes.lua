@@ -232,6 +232,83 @@ OK.addTickJob("ourPlanesFollow", 0.0, function()
     end
 end)
 
+-- (build 389, Keaton: "PK on the bomber killed it and it dropped a normal jet destroyed body but
+-- not bomber body parts and the bomber model stayed in air when dead". The break-up sets each
+-- piece falling with physics, but our drawn parts have no physics body: they hung in the air,
+-- while the game's own plane (a jet underneath the bomber) fell as its wreck. Now our parts
+-- tumble down from the blast here, lie a while and go; the game's own model stays hidden)
+local debris = {}
+function state.ourPlaneBreak(jet, gz)
+    local s = planes[jet]
+    if not s then return end
+    planes[jet] = nil
+    local mine = {}
+    for _, a in ipairs(s.mine) do mine[OK.keyOf(a) or a] = true end
+    -- out of the plane's own list, so the game-physics break-up leaves them alone
+    if jet.parts then
+        local keep = {}
+        for _, b in ipairs(jet.parts) do if not mine[OK.keyOf(b) or b] then keep[#keep + 1] = b end end
+        jet.parts = keep
+    end
+    local c0 = jet.at or { X = 0, Y = 0, Z = 0 }
+    local y = math.rad(jet.yaw or 0)
+    local sp = jet.speed or 0
+    for _, a in ipairs(s.mine) do
+        if valid(a) then
+            local l = nil
+            pcall(function() l = a:K2_GetActorLocation() end)
+            l = l or c0
+            local dx, dy = l.X - c0.X, l.Y - c0.Y
+            local d = math.max(1, math.sqrt(dx * dx + dy * dy))
+            local out = CFG.JET_PIECE_SPEED or 1400
+            debris[#debris + 1] = { a = a, at = { X = l.X, Y = l.Y, Z = l.Z },
+                v = { X = dx / d * out * 0.6 + math.cos(y) * sp * 0.25 + (math.random() - 0.5) * 500, Y = dy / d * out * 0.6 + math.sin(y) * sp * 0.25 + (math.random() - 0.5) * 500, Z = 400 + math.random() * 700 },
+                spin = { P = (math.random() - 0.5) * 300, Y = (math.random() - 0.5) * 300, R = (math.random() - 0.5) * 300 },
+                gz = gz or (c0.Z - 3000), t0 = os.clock() }
+        end
+    end
+    -- the game's own model of the plane: hidden again over the next two seconds (its death shows it)
+    local a0 = jet.a
+    for _, t in ipairs({ 0.0, 0.3, 0.8, 1.5, 2.5 }) do
+        OK.later(t, "planeHide" .. tostring(OK.keyOf(a0)) .. t, function()
+            if not valid(a0) then return end
+            pcall(function()
+                for _, c in ipairs(OK.arrayToList(a0:K2_GetComponentsByClass(StaticFindObject("/Script/Engine.MeshComponent"))) or {}) do
+                    pcall(function() c:SetVisibility(false, true) end)
+                    pcall(function() c:SetHiddenInGame(true, true) end)
+                end
+            end)
+        end, true)
+    end
+    plog("%s: shot down - our %d parts fall apart, the game's model hidden", jet.bomber and "bomber" or "jet", #s.mine)
+end
+OK.addTickJob("ourPlaneDebris", 0.0, function()
+    if #debris == 0 then return end
+    local now = os.clock()
+    for k = #debris, 1, -1 do
+        local p = debris[k]
+        local dt = math.min(0.05, now - (p.last or now))
+        p.last = now
+        if not valid(p.a) then
+            table.remove(debris, k)
+        elseif now - p.t0 > (CFG.JET_WRECK_SECONDS or 25) then
+            if state.modelRelease then state.modelRelease(p.a) end
+            table.remove(debris, k)
+        elseif not p.landed and dt > 0 then
+            p.v.Z = p.v.Z - 980 * dt
+            p.at = { X = p.at.X + p.v.X * dt, Y = p.at.Y + p.v.Y * dt, Z = p.at.Z + p.v.Z * dt }
+            if p.at.Z <= p.gz + 40 then p.at.Z = p.gz + 40; p.landed = true end
+            pcall(function()
+                local r = p.a:K2_GetActorRotation()
+                local f = p.landed and 0 or dt
+                p.a:K2_SetActorLocationAndRotation(p.at, { Pitch = r.Pitch + p.spin.P * f, Yaw = r.Yaw + p.spin.Y * f, Roll = r.Roll + p.spin.R * f }, false, {}, true)
+            end)
+        end
+    end
+end)
+OK.onWorldChange(function() debris = {} end)
+if state.onPlayersDown then state.onPlayersDown("plane debris", function() for _, p in ipairs(debris) do if valid(p.a) and state.modelRelease then state.modelRelease(p.a) end end; debris = {} end) end
+
 -- the bomber's propellers turn (not once it's going down)
 local lastSpin = os.clock()
 OK.addTickJob("ourProps", 0.05, function()

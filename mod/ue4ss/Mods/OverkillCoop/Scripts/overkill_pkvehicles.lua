@@ -168,6 +168,22 @@ if state.onPlayersDown then state.onPlayersDown("PK on our vehicles", function()
 
 OK.addTickJob("pkVehicles", 0.0, function()
     if CFG.PK_VEHICLES == false then return end
+    -- (build 389: one grab takes one thing - riders locked while one of ours is held, and the
+    -- game's own PK put down if it took something else in the same press)
+    local anyHeld = next(held) ~= nil
+    if anyHeld then
+        if state.seatLockAll then pcall(state.seatLockAll, true) end
+        for i in pairs(held) do
+            local okP, other = pcall(function() return state.pkHeldOf(OK.getPawn(state.wx.controllers()[i])) end)
+            if okP and valid(other) then
+                stopGamePK(i)
+                if not state.pkOneGrabSaid then state.pkOneGrabSaid = true; plog("Player %d's PK also took %s - put down (one grab, one thing)", i, OK.shortName(other) or "?") end
+            end
+        end
+    elseif state.pkLockWas then
+        if state.seatLockAll then pcall(state.seatLockAll, false) end
+    end
+    state.pkLockWas = anyHeld
     local now = os.clock()
     local list = nil
     local pcs = (state.wx and state.wx.controllers and state.wx.controllers()) or (state.allPCs and state.allPCs()) or {}

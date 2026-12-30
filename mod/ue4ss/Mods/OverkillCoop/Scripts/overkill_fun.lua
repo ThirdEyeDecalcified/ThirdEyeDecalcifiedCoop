@@ -5088,6 +5088,7 @@ end
                     if state.gameDamage and not (state.deadChar and state.deadChar(jet.a)) then pcall(state.gameDamage, jet.a, 100000, jet.target and jet.target.pawn) end
                     if valid(jet.fire) then pcall(function() jet.fire:DeactivateSystem() end); local ff = jet.fire; OK.later(1.5, "jetFire" .. tostring(OK.keyOf(ff)), function() if valid(ff) then pcall(function() ff:K2_DestroyComponent(ff) end) end end) end
                     if wx().gameExplosion then pcall(wx().gameExplosion, { X = jet.at.X, Y = jet.at.Y, Z = math.max(gz + 100, jet.at.Z - 100) }, jet.target.pawn, true) end
+                    if state.ourPlaneBreak then pcall(state.ourPlaneBreak, jet, gz) end
                     pcall(breakApart, jet)
                     if jet.bomber and state.bigBoom then pcall(state.bigBoom, { X = jet.at.X, Y = jet.at.Y, Z = math.max(gz + 100, jet.at.Z - 100) }, 4.0) end
                     local skel = J.skelOf and J.skelOf[OK.keyOf(jet.a)]

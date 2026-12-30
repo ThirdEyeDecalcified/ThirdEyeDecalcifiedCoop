@@ -66,6 +66,30 @@ function state.seatHold(a, frame, spot, yaw, what)
     held[key] = { a = a, frame = frame, spot = { X = spot.X or 0, Y = spot.Y or 0, Z = (spot.Z or 0) + hh }, yaw = yaw or 0, what = what or (OK.shortName(a) or "a rider"), t0 = os.clock(), bad = 0 }
     return true
 end
+-- (build 389, Keaton: "when grabbing a modded vehicle I picked up other stuff too" / "the one
+-- that spins I was able to pk people out of it and lift it at same time". While any player holds
+-- one of our vehicles with PK, no seated rider can be the game's PK or mind-power target; put
+-- back as each was when it's let go)
+local locked = nil
+function state.seatLockAll(on)
+    if on then
+        locked = locked or {}
+        for key, h in pairs(held) do
+            if not locked[key] and valid(h.a) and not (state.deadChar and state.deadChar(h.a)) then
+                local was = true
+                pcall(function() was = h.a.m_bCanBeTargetedByMentalAbilities end)
+                locked[key] = { a = h.a, was = was }
+                pcall(function() h.a.m_bCanBeTargetedByMentalAbilities = false end)
+            end
+        end
+    elseif locked then
+        for _, l in pairs(locked) do
+            if valid(l.a) and l.was ~= false then pcall(function() l.a.m_bCanBeTargetedByMentalAbilities = true end) end
+        end
+        locked = nil
+    end
+end
+OK.onWorldChange(function() locked = nil end)
 function state.seatFree(a, fall)
     if a == nil then return end
     local key = OK.keyOf(a)
