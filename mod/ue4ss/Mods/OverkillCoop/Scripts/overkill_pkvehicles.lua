@@ -327,7 +327,63 @@ local function outline(e, on)
         end
     end
 end
-OK.onWorldChange(function() marked = {} end)
+-- (build 393) THE GAME'S OWN YELLOW ARCS on our vehicles. The arcs the game puts on what PK can
+-- take are its lock-on marker widget (the mind-ability component's m_pTargetMarker - the same
+-- one the mod already copies for Player 2). Each player gets a copy of it, placed on our vehicle
+-- they aim at, popped as it lands, smaller further away, in its "PK can grab this" look. The
+-- outline stays only where the copy couldn't be made. CFG.PK_VEHICLE_ARCS = false: outline only.
+state.pkArcs = state.pkArcs or {}
+function state.pkArcShow(i, pc, e)
+    local A = state.pkArcs
+    local w = A[i] and A[i].w
+    if not e then if valid(w) then pcall(function() w:SetVisibility(1) end) end; if A[i] then A[i].key = nil end; return valid(w) end
+    if CFG.PK_VEHICLE_ARCS == false then return false end
+    if not valid(w) then
+        if A[i] and A[i].failed then return false end
+        A[i] = { failed = true }
+        local mk = nil
+        pcall(function() mk = OK.getPawn(pc).m_pMentalAbilityComponent.m_pTargetMarker end)
+        if not valid(mk) then pcall(function() mk = OK.getPawn(OK.player1Controller()).m_pMentalAbilityComponent.m_pTargetMarker end) end
+        if not valid(mk) then A[i] = nil; return false end   -- (try again later)
+        local okW, made = pcall(function() return StaticFindObject("/Script/UMG.Default__WidgetBlueprintLibrary"):Create(OK.getWorld(), mk:GetClass(), pc) end)
+        if not (okW and valid(made)) then plog("the yellow arcs couldn't be copied for player %d - outline instead", i); return false end
+        w = made
+        pcall(function() w:AddToPlayerScreen(6) end)
+        pcall(function() w:SetAlignmentInViewport({ X = 0.5, Y = 0.5 }) end)
+        pcall(function()
+            local slot = w.Image_146 and w.Image_146.Slot
+            if slot then
+                pcall(function() slot:SetAnchors({ Minimum = { X = 0.5, Y = 0.5 }, Maximum = { X = 0.5, Y = 0.5 } }) end)
+                pcall(function() slot:SetAlignment({ X = 0.5, Y = 0.5 }) end)
+                pcall(function() slot:SetPosition({ X = CFG.P2_ARC_NUDGE_X or 0, Y = CFG.P2_ARC_NUDGE_Y or 0 }) end)
+            end
+        end)
+        pcall(function() w:SetDesiredSizeInViewport({ X = 100, Y = 100 }) end)
+        A[i] = { w = w }
+        plog("the game's yellow arcs copied for player %d's aim at our vehicles", i)
+    end
+    local p = e.get()
+    if not p then return state.pkArcShow(i, pc, nil) end
+    local out = {}
+    local okP, on = pcall(function() return pc:ProjectWorldLocationToScreen({ X = p.X, Y = p.Y, Z = p.Z + (CFG.PK_ARC_RAISE or 60) }, out, true) end)
+    if not (okP and on and out.X and out.X >= 0 and out.Y >= 0) then pcall(function() w:SetVisibility(1) end); A[i].key = nil; return true end
+    if A[i].key ~= e.key then
+        A[i].key = e.key
+        pcall(function() w:WeaponAndAbilitySharedTargetChanged(true) end)
+        pcall(function() w:PlayAnimation(w.Blip, 0.0, 1, 0, 1.0, false) end)
+    end
+    pcall(function() w:SetPositionInViewport({ X = out.X, Y = out.Y }, true) end)
+    pcall(function() w:SetRenderOpacity(1.0) end)
+    pcall(function() w:SetVisibility(4) end)
+    pcall(function()
+        local c = pc.PlayerCameraManager:GetCameraLocation()
+        local d = math.max(1, math.sqrt((p.X - c.X) ^ 2 + (p.Y - c.Y) ^ 2 + (p.Z - c.Z) ^ 2))
+        local sc = math.max(0.5, math.min(1.3, 2000 / d)) * (CFG.PK_ARC_SCALE or 1.4)
+        w:SetRenderScale({ X = sc, Y = sc })
+    end)
+    return true
+end
+OK.onWorldChange(function() marked = {}; state.pkArcs = {} end)
 OK.addTickJob("vehiclePKMarks", 0.1, function()
     local want = {}
     local pcs = (state.wx and state.wx.controllers and state.wx.controllers()) or {}
@@ -350,8 +406,13 @@ OK.addTickJob("vehiclePKMarks", 0.1, function()
                             if along > 0 and d < (CFG.PK_VEHICLE_RANGE or 4500) and side < (e.r or 300) + d * 0.05 and (not bd or d < bd) then best, bd = e, d end
                         end
                     end
-                    if best then want[best.key] = best end
-                end
+                    if best then
+                        -- (the arcs first; the outline only where they couldn't be made)
+                        local okA, arcs = pcall(state.pkArcShow, i, pc, best)
+                        if not (okA and arcs) or CFG.PK_MARK_OUTLINE == true then want[best.key] = best end
+                    else pcall(state.pkArcShow, i, pc, nil) end
+                elseif state.pkArcs[i] then pcall(state.pkArcShow, i, pc, nil) end
+            elseif state.pkArcs[i] then pcall(state.pkArcShow, i, pc, nil)
             end
         end
     end
