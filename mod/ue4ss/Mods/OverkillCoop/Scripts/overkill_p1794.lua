@@ -47,6 +47,22 @@ if state.bankAdd then pcall(state.bankAdd, MARK); pcall(state.bankAdd, SMOKE); f
 local function snd(key, at, vol, pitch) if state.enemySound then pcall(state.enemySound, SND[key], at, vol, pitch) end end
 local function fx(path, at, s) if state.playFx then local ok, c = pcall(state.playFx, path, at, s); return ok and c or nil end end
 
+-- (build 393, Keaton: "1794 teleport power effect could use some love". Where it vanishes and
+-- where it comes back: the jetpack's big shock wave with a swirl closing (out) or opening (in);
+-- a vapour streak behind it through the pass. CFG.P1794_WARP_FX = false: as before)
+local WARP_WAVE = "/Game/VFX/PFX/Gameplay/Jetpack/PFX_Dash_ShockWave_LVL2.PFX_Dash_ShockWave_LVL2"
+local WARP_OUT = "/Game/VFX/PFX/Gameplay/MentalAbilities/Holobob/PFX_HolobobSwirl_end.PFX_HolobobSwirl_end"
+local WARP_IN = "/Game/VFX/PFX/Gameplay/MentalAbilities/Holobob/PFX_HolobobSwirl_start.PFX_HolobobSwirl_start"
+local STREAK = "/Game/VFX/PFX/Gameplay/Dash/PFX_Armquist_Charge_windTrail.PFX_Armquist_Charge_windTrail"
+if state.bankAdd then for _, p in ipairs({ WARP_WAVE, WARP_OUT, WARP_IN, STREAK }) do pcall(state.bankAdd, p) end end
+local function warp(at, inward)
+    if CFG.P1794_WARP_FX == false or not at then return end
+    fx(WARP_WAVE, at, CFG.P1794_WARP_SCALE or 1.6)
+    local c = fx(inward and WARP_IN or WARP_OUT, at, 2.5)
+    if c then OK.later(1.2, "p1794Warp" .. (inward and "In" or "Out"), function() if valid(c) then pcall(function() c:DeactivateSystem() end) end end, true) end
+    snd("hit", at, 0.9, inward and 1.6 or 0.6)
+end
+
 local P = nil
 local HOVER = 600
 
@@ -331,6 +347,7 @@ OK.addTickJob("p1794Fly", 0.02, function()
                 for k = -3, 3 do fx(MARK, { X = T.X + u.X * k * 900, Y = T.Y + u.Y * k * 900, Z = gz + 10 }, 2.2) end
                 plog("sonic boom line shown%s", vsUFO and " (in the air, at a saucer)" or "")
                 -- hidden while it goes round to the start of the line
+                pcall(warp, { X = P.at.X, Y = P.at.Y, Z = P.at.Z }, false)
                 pcall(function() P.root:SetActorHiddenInGame(true) end)
             end
             if t > 3.6 and not B.refreshed then
@@ -344,6 +361,14 @@ OK.addTickJob("p1794Fly", 0.02, function()
             local f = (t - 4.4) / 0.7
             local s = (f - 0.5) * 20000
             local at = { X = L.c.X + L.u.X * s, Y = L.c.Y + L.u.Y * s, Z = L.c.Z + (L.air and 0 or HOVER) }
+            if not B.warpedIn then
+                B.warpedIn = true
+                pcall(warp, at, true)
+                if CFG.P1794_WARP_FX ~= false and state.playFx and valid(P.root) then
+                    local okS, c = pcall(state.playFx, STREAK, nil, 3.0, P.root:K2_GetRootComponent())
+                    if okS and c then local cc = c; OK.later(1.2, "p1794Streak", function() if valid(cc) then pcall(function() cc:DeactivateSystem() end) end end, true) end
+                end
+            end
             pcall(function() P.root:SetActorHiddenInGame(false) end)
             setAt(at, { Pitch = 0, Yaw = L.yaw, Roll = 0 })
             P.yaw = L.yaw

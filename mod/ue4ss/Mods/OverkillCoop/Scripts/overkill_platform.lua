@@ -211,6 +211,8 @@ function state.spawnPlatforms()
         end
         Q.todo[#Q.todo + 1] = { arc = "arc1" }
         Q.todo[#Q.todo + 1] = { arc = "arc2" }
+        -- (build 392: a second wire under the first, so it reads as a fence)
+        if CFG.PLATFORM_FENCE_WIRES ~= 1 then Q.todo[#Q.todo + 1] = { arc = "arc1" }; Q.todo[#Q.todo + 1] = { arc = "arc2" } end
         plog("a squad of %d coming in, 50 m ahead of P1 (%d steps to draw)", n, #Q.todo)
         state.shotWatch = state.shotWatch or {}
         state.shotWatch.platforms = function(e, powerOf)
@@ -246,11 +248,15 @@ local function arcShow(a, b, now)
     local yaw = math.deg(math.atan(dy, dx))
     local pitch = math.deg(math.atan(dz, math.sqrt(dx * dx + dy * dy)))
     local which = (math.floor(now * 16) % 2) + 1
+    -- (build 392, Keaton: "the laser attack the flying fans do is confusing". Two wires, one
+    -- 90 cm under the other, each flickering between its two shapes: a fence, not a laser)
     for k, arc in ipairs(Q.arcs) do
         if valid(arc) then
-            if k == which then
+            local wire = (k > 2) and 2 or 1
+            local low = wire == 2 and (CFG.PLATFORM_FENCE_GAP or 90) or 0
+            if (k - 1) % 2 + 1 == which then
                 pcall(function()
-                    arc:K2_SetActorLocationAndRotation(A, { Pitch = pitch, Yaw = yaw, Roll = math.random() * 360 }, false, {}, true)
+                    arc:K2_SetActorLocationAndRotation({ X = A.X, Y = A.Y, Z = A.Z - low }, { Pitch = pitch, Yaw = yaw, Roll = math.random() * 360 }, false, {}, true)
                     arc:SetActorScale3D({ X = d / 100, Y = 1, Z = 1 })
                     arc:SetActorHiddenInGame(false)
                 end)
@@ -298,6 +304,19 @@ OK.addTickJob("platformFly", 0.02, function()
         F = { a = a, b = b, t0 = now, side = (math.random() < 0.5) and -1 or 1 }
         Q.fence = F
         plog("electric fence: platforms %d and %d", a.k, b.k)
+        -- (build 392: a warning while it charges - who it's for, what it is, what to do)
+        if state.toast and CFG.PLATFORM_FENCE_WARN ~= false then pcall(state.toast, "ELECTRIC FENCE charging between two platforms - get clear or shoot one down!", 2.5, { R = 1, G = 0.55, B = 0.15, A = 1 }) end
+    end
+    -- (build 392: sparks gather at both guns during the 1.6 s charge, so you see where the wire will run)
+    if F and now - F.t0 < 1.6 and state.playFx and now >= (Q.chargeFxAt or 0) then
+        Q.chargeFxAt = now + 0.4
+        for _, p in ipairs({ F.a, F.b }) do
+            local okM, mz = pcall(muzzleOf, p)
+            if okM and mz then
+                local okF, c = pcall(state.playFx, "/Game/VFX/PFX/Gameplay/MentalAbilities/BrainExtract/PFX_BrainExtract_ripple_chargeUp.PFX_BrainExtract_ripple_chargeUp", mz, 0.6)
+                if okF and c then OK.later(0.5, "fenceCharge" .. tostring(p.k) .. math.floor(now * 10), function() if valid(c) then pcall(function() c:DeactivateSystem() end) end end, true) end
+            end
+        end
     end
     if F and (F.a.down or F.b.down or now - F.t0 > 1.6 + (CFG.PLATFORM_FENCE_SECONDS or 4)) then
         Q.fence, F = nil, nil
@@ -409,14 +428,17 @@ OK.addTickJob("platformFly", 0.02, function()
                 for _, pl in ipairs(players()) do
                     -- (his body from the knees to the head)
                     local dmin = 1e9
-                    for _, up in ipairs({ -40, 30, 90 }) do dmin = math.min(dmin, distToSeg({ X = pl.l.X, Y = pl.l.Y, Z = pl.l.Z + up }, A, B)) end
+                    for _, up in ipairs({ -40, 30, 90 }) do
+                        dmin = math.min(dmin, distToSeg({ X = pl.l.X, Y = pl.l.Y, Z = pl.l.Z + up }, A, B))
+                        if #Q.arcs > 2 then local g = CFG.PLATFORM_FENCE_GAP or 90; dmin = math.min(dmin, distToSeg({ X = pl.l.X, Y = pl.l.Y, Z = pl.l.Z + up }, { X = A.X, Y = A.Y, Z = A.Z - g }, { X = B.X, Y = B.Y, Z = B.Z - g })) end
+                    end
                     if dmin < (vsUFO and 450 or (CFG.PLATFORM_FENCE_WIDTH or 150)) and state.gameDamage then
                         pcall(state.gameDamage, pl.pawn, (CFG.PLATFORM_FENCE_DPS or 25) * 0.1, nil)
                         if not Q.zapLogged then Q.zapLogged = true; plog("the fence caught a player") end
                     end
                 end
                 if state.bossShot and now >= (Q.teslaAt or 0) then
-                    Q.teslaAt = now + 0.3
+                    Q.teslaAt = now + (CFG.PLATFORM_FENCE_BOLT_EVERY or 0.6)
                     pcall(state.bossShot, "tesla", A, B, 5000, { ignore = F.a.root })
                 end
             end
