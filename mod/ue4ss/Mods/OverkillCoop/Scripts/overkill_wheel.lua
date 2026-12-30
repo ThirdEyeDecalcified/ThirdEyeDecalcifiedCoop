@@ -11568,6 +11568,11 @@ end)()
         end)
         for k, e in pairs(rtGate.moved) do if not valid(e.sc) then rtGate.moved[k] = nil end end
     end)
+    -- (nobody has a human gun picked or is still aiming one: the gun jobs have nothing to do)
+    local function gunsAway()
+        for _, p in pairs(P) do if p.gunPick or p.gunAiming then return false end end
+        return true
+    end
     OK.addTickJob("gunSlotFire", 0.0, function()
         for i, pc in ipairs(controllers()) do
             local p = P[i]
@@ -11615,7 +11620,7 @@ end)()
                 end
             end
         end
-    end)
+    end, function() return gunsAway() end)
     -- THE GAME'S OWN WEAPON SLOT shows the human gun: its picture in the big weapon icon
     -- (tinted the HUD's cyan), its rounds left in the ammo number, the percent hidden. Put back
     -- as it was when the gun is put away. The guns are their own thing, not powers.
@@ -11767,7 +11772,7 @@ end)()
                 xhHidden[i] = hide or nil
             end
         end
-    end)
+    end, function() return gunsAway() and next(retShown) == nil and next(xhHidden) == nil end)
     OK.onWorldChange(function() retShown, xhHidden = {}, {} end)
     -- (is a human gun out for this controller? the lock-on bracket copies ask, so the cyan
     -- Crypto reticle goes away for Players 2-4 too)
@@ -11964,7 +11969,7 @@ end)()
                 end
             end
         end
-    end)
+    end, function() return gunsAway() and next(slotHud) == nil end)
     -- every frame: the held gun points where its player aims (low and forward when not firing)
     OK.addTickJob("handGunAim", 0.0, function()
         for i, h in pairs(hand) do

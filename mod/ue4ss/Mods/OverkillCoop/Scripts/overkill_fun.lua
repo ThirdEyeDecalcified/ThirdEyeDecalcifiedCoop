@@ -3782,6 +3782,8 @@ end)()
     local born = {}   -- [shot key] = first seen
     OK.addTickJob("silhouetteHurtsPeople", 0.3, function()
         if CFG.SILHOUETTE_HURTS_PEOPLE == false or not state.gameDamage then return end
+        -- (only a Silhouette on our side counts: no bodyguard and no puppet, no search for her)
+        if next(state.guards or {}) == nil and not (state.anyPuppet and state.anyPuppet()) then return end
         local sils = {}
         for _, b in ipairs(FindAllOf("BP_Character_Enemy_BossSilhouette_C") or {}) do
             if valid(b) and onOurSide(b) then sils[OK.keyOf(b)] = b end
