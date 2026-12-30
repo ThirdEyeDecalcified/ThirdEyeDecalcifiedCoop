@@ -14,7 +14,8 @@
     - the propellers turn
     - if ours can't be drawn the game's model stays, as before
 
-  (build 345: OFF unless CFG.OUR_PLANES = true. The last three crashes of Keaton's session -
+  (build 377: ON again, placed every frame rather than attached. Build 345 had turned them
+  OFF unless CFG.OUR_PLANES = true. The last three crashes of Keaton's session -
   06:06, 06:13, 06:20 - each came seconds after "fitting ours on the game's model". Back on once
   the kept-stand change has been tried.)
   CFG.OUR_PLANES = false: the game's planes. CFG.OUR_PLANE_SCALE: a size of our own instead of
@@ -77,10 +78,46 @@ local function fitOn(comp, M)
     return f
 end
 
-local function putOn(a, comp, rel, yaw, s)
-    pcall(function() a:K2_AttachToComponent(comp, FName("None"), 0, 0, 0, false) end)
-    pcall(function() a:K2_GetRootComponent():K2_SetRelativeLocationAndRotation(rel, { Pitch = 0, Yaw = yaw, Roll = 0 }, false, {}, true) end)
-    pcall(function() a:SetActorRelativeScale3D({ X = s, Y = s, Z = s }) end)
+-- (build 377: not attached any more. Ours were fixed onto the game plane's part, and the three
+-- crashes that turned them off (build 345) came seconds after they were fitted. Like every
+-- vehicle since 363, each part is placed from the plane every frame instead - see ourPlanesFollow)
+local function rotBy(v, r)
+    local p, y, ro = math.rad(r.Pitch or 0), math.rad(r.Yaw or 0), math.rad(r.Roll or 0)
+    local SP, CP, SY, CY, SR, CR = math.sin(p), math.cos(p), math.sin(y), math.cos(y), math.sin(ro), math.cos(ro)
+    return {
+        X = v.X * CP * CY + v.Y * (SR * SP * CY - CR * SY) + v.Z * -(CR * SP * CY + SR * SY),
+        Y = v.X * CP * SY + v.Y * (SR * SP * SY + CR * CY) + v.Z * (CY * SR - CR * SP * SY),
+        Z = v.X * SP + v.Y * -(SR * CP) + v.Z * (CR * CP),
+    }
+end
+local KML = nil
+local function compose(a, b)
+    if not KML then KML = StaticFindObject("/Script/Engine.Default__KismetMathLibrary") end
+    local ok, out = pcall(function() return KML:ComposeRotators(a, b) end)
+    if ok and out and type(out.Yaw) == "number" then return { Pitch = out.Pitch, Yaw = out.Yaw, Roll = out.Roll } end
+    return { Pitch = b.Pitch, Yaw = b.Yaw + a.Yaw, Roll = b.Roll + a.Roll }
+end
+local function placeAll(s)
+    if not valid(s.comp) then return end
+    local at, rot, sc
+    local ok = pcall(function()
+        local l = s.comp:K2_GetComponentLocation(); at = { X = l.X, Y = l.Y, Z = l.Z }
+        local r = s.comp:K2_GetComponentRotation(); rot = { Pitch = r.Pitch, Yaw = r.Yaw, Roll = r.Roll }
+        local c = s.comp:K2_GetComponentScale(); sc = { X = c.X, Y = c.Y, Z = c.Z }
+    end)
+    if not ok or not at then return end
+    for _, e in ipairs(s.place) do
+        if valid(e.a) then
+            local v = rotBy({ X = e.rel.X * sc.X, Y = e.rel.Y * sc.Y, Z = e.rel.Z * sc.Z }, rot)
+            local wr = compose({ Pitch = 0, Yaw = e.yaw, Roll = e.prop and (s.spin or 0) or 0 }, rot)
+            pcall(function() e.a:K2_SetActorLocationAndRotation({ X = at.X + v.X, Y = at.Y + v.Y, Z = at.Z + v.Z }, wr, false, {}, true) end)
+            if not e.scaled then e.scaled = true; pcall(function() e.a:SetActorScale3D({ X = e.s * sc.X, Y = e.s * sc.Y, Z = e.s * sc.Z }) end) end
+        end
+    end
+end
+local function putOn(a, s, rel, yaw, sz, prop)
+    s.place[#s.place + 1] = { a = a, rel = rel, yaw = yaw, s = sz, prop = prop }
+    placeAll(s)
 end
 
 local planes = {}   -- jet table -> our state
@@ -101,7 +138,7 @@ local function start(jet)
     local f = fitOn(comp, M)
     local todo = { "body", "wing_left", "wing_right", "tail" }
     if jet.bomber and M.parts.propeller then for h = 1, #(M.hubs or {}) do todo[#todo + 1] = "prop" .. h end end
-    planes[jet] = { comp = comp, M = M, P = P, f = f, todo = todo, props = {}, mine = {} }
+    planes[jet] = { comp = comp, M = M, P = P, f = f, todo = todo, props = {}, mine = {}, place = {}, spin = 0 }
     plog("%s: fitting ours on the game's model (%s cm; ours scaled %.2f, turned %.0f)", jet.bomber and "bomber" or "jet", f.box or "?", f.s, f.yaw)
     return true
 end
@@ -133,7 +170,7 @@ local function drawNext(jet, s)
         rel = { X = f.at.X + v.X, Y = f.at.Y + v.Y, Z = f.at.Z + v.Z }
         s.props[#s.props + 1] = a
     end
-    putOn(a, s.comp, rel, f.yaw, f.s)
+    putOn(a, s, rel, f.yaw, f.s, prop and true or false)
     s.mine[#s.mine + 1] = a
     -- (in the plane's parts: thrown apart when it's shot down, taken away with it)
     jet.parts = jet.parts or {}
@@ -146,7 +183,7 @@ local function drawNext(jet, s)
 end
 
 OK.addTickJob("ourPlanes", 0.15, function()
-    if CFG.OUR_PLANES ~= true or not state.modelParts then return end
+    if CFG.OUR_PLANES == false or not state.modelParts then return end   -- (build 377: on again)
     local J = state.area42J
     if not J or not J.jets then return end
     local alive = {}
@@ -154,10 +191,25 @@ OK.addTickJob("ourPlanes", 0.15, function()
         alive[jet] = true
         if not planes[jet] and jet.modelDone and jet.mode ~= "down" and valid(jet.a) then pcall(start, jet) end
     end
-    for jet in pairs(planes) do if not alive[jet] then planes[jet] = nil end end
+    for jet, s in pairs(planes) do
+        if not alive[jet] then
+            -- (not attached now, so they don't go with it: ours are let go here; the break-up
+            -- already took them over if it crashed)
+            if jet.parts then for _, a in ipairs(s.mine) do if state.modelRelease then state.modelRelease(a) end end end
+            planes[jet] = nil
+        end
+    end
     -- one part a tick, for all the planes together
     for jet, s in pairs(planes) do
         if #s.todo > 0 and jet.mode ~= "down" then pcall(drawNext, jet, s); break end
+    end
+end)
+
+-- every frame: ours follow the plane (not once it's going down - then the break-up has them)
+OK.addTickJob("ourPlanesFollow", 0.0, function()
+    if not next(planes) then return end
+    for jet, s in pairs(planes) do
+        if jet.mode ~= "down" and not s.failed and jet.parts then placeAll(s) end
     end
 end)
 
@@ -172,9 +224,7 @@ OK.addTickJob("ourProps", 0.05, function()
     local deg = (CFG.PROP_SPIN or 6) * 360 * dt
     for jet, s in pairs(planes) do
         if jet.mode ~= "down" then
-            for _, p in ipairs(s.props) do
-                if valid(p) then pcall(function() p:K2_AddActorLocalRotation({ Pitch = 0, Yaw = 0, Roll = deg }, false, {}, true) end) end
-            end
+            s.spin = ((s.spin or 0) + deg) % 360
         end
     end
 end)
