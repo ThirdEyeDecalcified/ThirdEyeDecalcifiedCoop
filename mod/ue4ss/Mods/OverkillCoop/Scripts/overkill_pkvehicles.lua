@@ -1,0 +1,198 @@
+--[[
+  PK ON OUR VEHICLES (build 366)
+
+  Keaton: "Want to ensure all these modded vehicles can be PK like any other vehicle." The
+  game's own PK only picks up things the game made PK-able; our vehicles are our own drawn
+  shapes, so it never sees them (the Area 42 jet and bomber are the game's own planes under our
+  paint, and PK already takes those). This is PK for ours, the way the mod's PK on players
+  works: hold RB with one of our vehicles in the aim (within 45 m) and it's lifted - it floats
+  where you look, at the distance you took it from; L3 pulls it in, R3 pushes it out. Let go of
+  RB and it's thrown the way you're looking. The game's own PK stays off while you hold one.
+
+  While held it does nothing of its own: no driving, flying or shooting; the soldiers aboard
+  stay aboard. Thrown, it flies and falls until it hits the ground or a wall: the harder the
+  hit, the more it's hurt (a hard enough throw wrecks it), with a blast where it lands. Then it
+  goes back to fighting if it can.
+
+  Each vehicle offers itself through state.pkReg[name] = function() returning a list of
+  { key, name, r (its size), root, get() -> position, set(pos), hurt(dmg, what, at),
+    flag (the table its own code checks .pk on), heavy (0..1, slower to lift) }.
+  CFG.PK_VEHICLES = false: off.
+]]
+local OK = OverkillCoop
+if not OK then return end
+local state, CFG, log, valid = OK.state, OK.CFG, OK.log, OK.valid
+local function plog(fmt, ...) log("PK vehicles: " .. fmt, ...) end
+
+state.pkReg = state.pkReg or {}
+local held = {}       -- player slot -> { e, dist, fwd, last }
+local thrown = {}     -- key -> { e, vel }
+local was = {}
+local NONE = { R = 0, G = 0, B = 0, A = 0 }
+
+local function camOf(pc)
+    local from, f = nil, nil
+    pcall(function()
+        local cm = pc.PlayerCameraManager
+        from = cm:GetCameraLocation()
+        local r = cm:GetCameraRotation()
+        local y, p = math.rad(r.Yaw), math.rad(r.Pitch)
+        f = { X = math.cos(p) * math.cos(y), Y = math.cos(p) * math.sin(y), Z = math.sin(p) }
+    end)
+    return from, f
+end
+local function everyone()
+    local out = {}
+    for _, reg in pairs(state.pkReg) do
+        local ok, list = pcall(reg)
+        if ok and type(list) == "table" then for _, e in ipairs(list) do out[#out + 1] = e end end
+    end
+    return out
+end
+local function takenBy(key)
+    for s, h in pairs(held) do if h.e.key == key then return s end end
+    return nil
+end
+local function trace(a, b, ign)
+    local hp = nil
+    pcall(function()
+        local h = {}
+        local ks = StaticFindObject("/Script/Engine.Default__KismetSystemLibrary")
+        if ks:LineTraceSingleForObjects(OK.getWorld(), a, b, { 0 }, false, ign or {}, 0, h, true, NONE, NONE, 0) then
+            local p = h.ImpactPoint or h.Location
+            if p and type(p.X) == "number" then hp = { X = p.X, Y = p.Y, Z = p.Z } end
+        end
+    end)
+    return hp
+end
+local function place(e, p)
+    pcall(function() e.root:K2_SetActorLocation(p, false, {}, true) end)
+    pcall(e.set, p)
+end
+local function stopGamePK(i)
+    pcall(function()
+        local ab = state.pkAbility and state.pkAbility[i]
+        if valid(ab) and ab.m_eAbilityState ~= 0 then
+            pcall(function() ab:OnAbilityEnd() end)
+            pcall(function() ab:SetState(0, true) end)
+        end
+    end)
+end
+local function release(i, throw)
+    local h = held[i]
+    held[i] = nil
+    if not h then return end
+    local e = h.e
+    if not (e.flag and valid(e.root)) then return end
+    if throw then
+        local k = (CFG.PK_VEHICLE_THROW or 2600) * (1 - 0.5 * (e.heavy or 0))
+        local f = h.fwd or { X = 0, Y = 0, Z = 0 }
+        local v = h.vel or { X = 0, Y = 0, Z = 0 }
+        thrown[e.key] = { e = e, vel = { X = f.X * k + v.X * 0.5, Y = f.Y * k + v.Y * 0.5, Z = f.Z * k + 300 + v.Z * 0.5 }, t0 = os.clock() }
+        e.flag.pk = "thrown"
+        plog("Player %d threw the %s", i, e.name)
+    else
+        thrown[e.key] = { e = e, vel = { X = 0, Y = 0, Z = 0 }, t0 = os.clock() }
+        e.flag.pk = "thrown"
+        plog("Player %d dropped the %s", i, e.name)
+    end
+end
+OK.onWorldChange(function() held, thrown, was = {}, {}, {} end)
+if state.onPlayersDown then state.onPlayersDown("PK on our vehicles", function() held, thrown = {}, {} end) end
+
+OK.addTickJob("pkVehicles", 0.0, function()
+    if CFG.PK_VEHICLES == false then return end
+    local now = os.clock()
+    local list = nil
+    local pcs = (state.wx and state.wx.controllers and state.wx.controllers()) or (state.allPCs and state.allPCs()) or {}
+    for i, me in ipairs(pcs) do
+        -- (on foot only: in the saucer RB is its own)
+        local pw = valid(me) and OK.getPawn(me) or nil
+        local onFoot = valid(pw) and not (OK.nameOf(pw) or ""):find("UFO", 1, true)
+        local holding = onFoot and ((state.pkRB and state.pkRB[i]) or (state.pkHolding and state.pkHolding[i]))
+        local wasH = was[i]
+        was[i] = holding
+        local h = held[i]
+        if h then
+            local alive = valid(h.e.root) and h.e.flag and h.e.flag.pk == "held"
+            if not holding or not alive then release(i, alive and true or false)
+            else
+                stopGamePK(i)
+                local cl, fwd = camOf(me)
+                local p = cl and h.e.get()
+                if cl and p then
+                    -- L3 in, R3 out
+                    if OK.kbDown(me, "Gamepad_LeftThumbstick") then h.dist = math.max(600, h.dist - 1500 * (now - (h.last or now))) end
+                    if OK.kbDown(me, "Gamepad_RightThumbstick") then h.dist = math.min(5000, h.dist + 1500 * (now - (h.last or now))) end
+                    local dt = math.max(0.001, now - (h.last or now))
+                    h.last = now
+                    h.fwd = fwd
+                    local to = { X = cl.X + fwd.X * h.dist, Y = cl.Y + fwd.Y * h.dist, Z = cl.Z + fwd.Z * h.dist }
+                    local k = math.min(1, dt * (CFG.PK_VEHICLE_PULL or 6) * (1 - 0.6 * (h.e.heavy or 0)))
+                    local np = { X = p.X + (to.X - p.X) * k, Y = p.Y + (to.Y - p.Y) * k, Z = p.Z + (to.Z - p.Z) * k }
+                    -- (not into the ground)
+                    local g = trace({ X = np.X, Y = np.Y, Z = np.Z + 300 }, { X = np.X, Y = np.Y, Z = np.Z - 120 }, h.e.ign)
+                    if g and np.Z < g.Z + 120 then np.Z = g.Z + 120 end
+                    h.vel = { X = (np.X - p.X) / dt, Y = (np.Y - p.Y) / dt, Z = (np.Z - p.Z) / dt }
+                    place(h.e, np)
+                end
+            end
+        elseif holding and not wasH and not (state.pvpGrab and state.pvpGrab[i]) then
+            -- RB just pressed: one of ours in the aim?
+            local cl, fwd = camOf(me)
+            if cl then
+                list = list or everyone()
+                local best, bd = nil, nil
+                for _, e in ipairs(list) do
+                    local p = e.get()
+                    if p and valid(e.root) and not takenBy(e.key) then
+                        local dx, dy, dz = p.X - cl.X, p.Y - cl.Y, p.Z - cl.Z
+                        local d = math.sqrt(dx * dx + dy * dy + dz * dz)
+                        local along = dx * fwd.X + dy * fwd.Y + dz * fwd.Z
+                        -- (the bigger it is, the wider the aim that catches it)
+                        local side = math.sqrt(math.max(0, d * d - along * along))
+                        if along > 0 and d < (CFG.PK_VEHICLE_RANGE or 4500) and side < (e.r or 300) + d * 0.05 and (not bd or d < bd) then best, bd = e, d end
+                    end
+                end
+                if best then
+                    stopGamePK(i)
+                    thrown[best.key] = nil
+                    best.flag.pk = "held"
+                    held[i] = { e = best, dist = math.max(800, bd), last = now }
+                    plog("Player %d lifted the %s (%.0f m away)", i, best.name, bd / 100)
+                end
+            end
+        end
+    end
+    -- thrown or dropped: flies and falls until it hits something
+    for key, t in pairs(thrown) do
+        local e = t.e
+        if not (valid(e.root) and e.flag and e.flag.pk == "thrown") then thrown[key] = nil
+        else
+            local p = e.get()
+            local dt = math.min(0.05, now - (t.last or now))
+            t.last = now
+            if p and dt > 0 then
+                t.vel.Z = t.vel.Z - 980 * dt
+                local np = { X = p.X + t.vel.X * dt, Y = p.Y + t.vel.Y * dt, Z = p.Z + t.vel.Z * dt }
+                local lead = { X = np.X + t.vel.X * 0.03, Y = np.Y + t.vel.Y * 0.03, Z = np.Z - 100 + math.min(0, t.vel.Z * 0.03) }
+                local hit = trace(p, lead, e.ign)
+                if hit or now - t.t0 > 8 then
+                    local sp = math.sqrt(t.vel.X ^ 2 + t.vel.Y ^ 2 + t.vel.Z ^ 2)
+                    if hit then np = { X = hit.X, Y = hit.Y, Z = hit.Z + 100 } end
+                    place(e, np)
+                    thrown[key] = nil
+                    e.flag.pk = nil
+                    local full = CFG.PK_VEHICLE_WRECK_SPEED or 3200
+                    local f = math.max(0, math.min(1, (sp - 500) / (full - 500)))
+                    if f > 0 and e.hurt and e.hpMax then pcall(e.hurt, e.hpMax() * f * 1.05, "being thrown with PK", np) end
+                    if sp > 1500 and state.wx and state.wx.gameExplosion then pcall(state.wx.gameExplosion, np, nil) end
+                    plog("the %s hit %s at %.0f m/s (%.0f%% of its health)", e.name, hit and "the ground" or "nothing", sp / 100, f * 105)
+                else
+                    place(e, np)
+                end
+            end
+        end
+    end
+end)
+plog("ready")

@@ -247,6 +247,7 @@ OK.addTickJob("avrocarFly", 0.02, function()
             end
         end
     end
+    if A.pk and not A.flip then A.hop, A.rev = nil, nil; return end   -- (held or thrown with PK)
     if A.flip then
         local t = now - A.flip
         local roll = math.min(180, t / 1.1 * 180)
@@ -378,3 +379,13 @@ state.ourEnemies.avrocar = function()
     return { { n = "Avrocar", f = A.hp / A.hpMax, l = A.at } }
 end
 alog("ready")
+-- (build 366: PK lifts and throws it - overkill_pkvehicles.lua)
+state.pkReg = state.pkReg or {}
+state.pkReg.avrocar = function()
+    if not (A and valid(A.root) and not A.flip and #A.todo == 0) then return nil end
+    return { { key = "avrocar", name = "Avrocar", r = 300, root = A.root, flag = A, ign = A.parts, heavy = CFG.PK_HEAVY_AVROCAR or 0,
+        get = function() return A and A.at end,
+        set = function(p) if A then A.at = { X = p.X, Y = p.Y, Z = p.Z }; A.hop, A.rev = nil, nil end end,
+        hurt = function(d, w, at) damage(d, w, at) end,
+        hpMax = function() return A.hpMax end } }
+end

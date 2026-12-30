@@ -267,6 +267,7 @@ OK.addTickJob("ontosDrive", 0.02, function()
         if now - O.down > (CFG.ONTOS_WRECK_SECONDS or 20) then clear("wreck gone") end
         return
     end
+    if O.pk then O.speed = 0; return end   -- (held or thrown with PK)
     if state.enemyPaused and state.enemyPaused() then return end
     if now >= (O.pickAt or 0) then
         O.pickAt = now + 6
@@ -434,3 +435,13 @@ state.ourEnemies.ontos = function()
     return { { n = "M50 Ontos", f = O.hp / O.hpMax, l = O.at } }
 end
 olog("ready")
+-- (build 366: PK lifts and throws it - overkill_pkvehicles.lua)
+state.pkReg = state.pkReg or {}
+state.pkReg.ontos = function()
+    if not (O and valid(O.root) and not O.down and #O.todo == 0) then return nil end
+    return { { key = "ontos", name = "M50 Ontos", r = 260, root = O.root, flag = O, ign = O.parts, heavy = CFG.PK_HEAVY_ONTOS or 0,
+        get = function() return O and O.at end,
+        set = function(p) if O then O.at = { X = p.X, Y = p.Y, Z = p.Z }; O.speed = 0 end end,
+        hurt = function(d, w, at) damage(d, w, at) end,
+        hpMax = function() return O.hpMax end } }
+end

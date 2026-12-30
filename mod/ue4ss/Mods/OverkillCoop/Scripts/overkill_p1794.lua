@@ -247,6 +247,11 @@ OK.addTickJob("p1794Fly", 0.02, function()
             end
         end
     end
+    if P.pk and not P.down then   -- (held or thrown with PK: no attack, seen again if it was going round)
+        P.boom = nil
+        pcall(function() P.root:SetActorHiddenInGame(false) end)
+        return
+    end
     if P.down then
         local d = P.down
         local t = now - d.at
@@ -420,3 +425,13 @@ state.ourEnemies.p1794 = function()
     return { { n = "Project 1794", f = P.hp / P.hpMax, l = P.at } }
 end
 plog("ready")
+-- (build 366: PK lifts and throws it - overkill_pkvehicles.lua)
+state.pkReg = state.pkReg or {}
+state.pkReg.p1794 = function()
+    if not (P and valid(P.root) and not P.down and #P.todo == 0) then return nil end
+    return { { key = "p1794", name = "Project 1794", r = 600, root = P.root, flag = P, ign = P.parts, heavy = CFG.PK_HEAVY_P1794 or 0,
+        get = function() return P and P.at end,
+        set = function(p) if P then P.at = { X = p.X, Y = p.Y, Z = p.Z }; P.boom = nil end end,
+        hurt = function(d, w, at) damage(d, w, at) end,
+        hpMax = function() return P.hpMax end } }
+end

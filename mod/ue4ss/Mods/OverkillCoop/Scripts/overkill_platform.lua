@@ -286,7 +286,7 @@ OK.addTickJob("platformFly", 0.02, function()
     -- the fence: who, and how far along
     local F = Q.fence
     local alive = {}
-    for _, p in ipairs(Q.list) do if valid(p.root) and not p.down and not p.dead and #Q.todo == 0 then alive[#alive + 1] = p end end
+    for _, p in ipairs(Q.list) do if valid(p.root) and not p.down and not p.dead and not p.pk and #Q.todo == 0 then alive[#alive + 1] = p end end
     if not F and T and not paused and #alive >= 2 and now >= Q.fenceAt then
         local a, b = alive[1], alive[2]
         F = { a = a, b = b, t0 = now, side = (math.random() < 0.5) and -1 or 1 }
@@ -340,7 +340,7 @@ OK.addTickJob("platformFly", 0.02, function()
                     p.at = nxt
                     pcall(function() p.root:K2_SetActorLocationAndRotation(nxt, { Pitch = 20, Yaw = p.yaw, Roll = 25 }, false, {}, true) end)
                 end
-            elseif T and not paused then
+            elseif T and not paused and not p.pk then
                 -- where it wants to be: its slot round the target, or its place in the fence
                 local want
                 local R = vsUFO and (CFG.PLATFORM_VS_SAUCER_RANGE or 1400) or (CFG.PLATFORM_RANGE or 1600)
@@ -454,3 +454,20 @@ state.ourEnemies.platforms = function()
     return out
 end
 plog("ready")
+-- (build 366: PK lifts and throws it - overkill_pkvehicles.lua)
+state.pkReg = state.pkReg or {}
+state.pkReg.platforms = function()
+    if not (Q and #Q.todo == 0) then return nil end
+    local out = {}
+    for _, p in ipairs(Q.list) do
+        if valid(p.root) and not p.down and not p.dead then
+            local me = p
+            out[#out + 1] = { key = "platform" .. p.k, name = "flying platform " .. p.k, r = 170, root = p.root, flag = p, ign = Q.parts, heavy = 0,
+                get = function() return me.at end,
+                set = function(pos) me.at = { X = pos.X, Y = pos.Y, Z = pos.Z }; me.vel = { X = 0, Y = 0, Z = 0 } end,
+                hurt = function(d, w, at) damage(me, d, w, at) end,
+                hpMax = function() return CFG.PLATFORM_HP or 60 end }
+        end
+    end
+    return out
+end

@@ -851,6 +851,7 @@ OK.addTickJob("heliFly", 0.02, function()
     if state.enemyPaused and state.enemyPaused() then rig.last = now; return end
     local dt = math.min(0.1, now - (rig.last or now))
     rig.last = now
+    if rig.pk and not rig.down then return end   -- (build 366: held or thrown with PK)
     local age = now - rig.t0
     local rpm = math.min(1, age / 3)
     if rig.down then
@@ -1216,4 +1217,18 @@ state.ourEnemies.heli = function()
     if not (made and valid(made) and rig.enemy and rig.hp and rig.hpMax and rig.hp > 0 and not rig.down) then return nil end
     local ok, l = pcall(function() return made:K2_GetActorLocation() end)
     if ok and l then return { { n = "Army helicopter", f = rig.hp / rig.hpMax, l = l } } end
+end
+-- (build 366: PK lifts and throws it - overkill_pkvehicles.lua)
+state.pkReg = state.pkReg or {}
+state.pkReg.helicopter = function()
+    if not (made and valid(made) and rig.enemy and rig.hp and rig.hp > 0 and not rig.down and rig.t0) then return nil end
+    return { { key = "helicopter", name = "helicopter", r = 650, root = made, flag = rig, heavy = CFG.PK_HEAVY_HELICOPTER or 0,
+        get = function()
+            if rig.pos then return rig.pos end
+            local ok, l = pcall(function() return made:K2_GetActorLocation() end)
+            return ok and l and { X = l.X, Y = l.Y, Z = l.Z } or nil
+        end,
+        set = function(p) rig.pos = { X = p.X, Y = p.Y, Z = p.Z } end,
+        hurt = function(d, w, at) heliDamage(d, OK.getPawn(OK.player1Controller()), w, at, rig.pos or at) end,
+        hpMax = function() return rig.hpMax end } }
 end

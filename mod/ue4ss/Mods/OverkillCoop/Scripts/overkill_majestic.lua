@@ -319,6 +319,7 @@ OK.addTickJob("majesticFly", 0.02, function()
         if valid(s.a) then pcall(function() s.a:K2_GetRootComponent():K2_SetRelativeLocationAndRotation(s.rel, { Pitch = 0, Yaw = s.yaw, Roll = 0 }, false, {}, true) end) end
     end
     local c = S.at
+    if S.pk and not S.down then return end   -- (held or thrown with PK)
     if S.down then
         -- falling, spinning; on the ground: a blast, gone 8 s later
         local d = S.down
@@ -467,4 +468,14 @@ state.ourEnemies = state.ourEnemies or {}
 state.ourEnemies.majestic = function()
     if not (S and S.hp and S.hp > 0 and S.at and not S.down) then return nil end
     return { { n = "Majestic saucer", f = S.hp / (CFG.MAJESTIC_HP or 250), l = S.at } }
+end
+-- (build 366: PK lifts and throws it - overkill_pkvehicles.lua)
+state.pkReg = state.pkReg or {}
+state.pkReg.majestic = function()
+    if not (S and S.root and valid(S.root) and S.hp and S.hp > 0 and not S.down) then return nil end
+    return { { key = "majestic", name = "Majestic saucer", r = 500, root = S.root, flag = S, ign = S.parts, heavy = CFG.PK_HEAVY_MAJESTIC or 0,
+        get = function() return S and S.at end,
+        set = function(p) if S then S.at = { X = p.X, Y = p.Y, Z = p.Z } end end,
+        hurt = function(d, w, at) damage(d, w, at) end,
+        hpMax = function() return S.hpMax or CFG.MAJESTIC_HP or 250 end } }
 end

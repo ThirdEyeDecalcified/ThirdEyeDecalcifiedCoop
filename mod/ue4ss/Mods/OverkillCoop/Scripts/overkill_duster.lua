@@ -280,6 +280,7 @@ OK.addTickJob("dusterDrive", 0.02, function()
         if now - D.down > (CFG.DUSTER_WRECK_SECONDS or 20) then clear("wreck gone") end
         return
     end
+    if D.pk then D.speed = 0; return end   -- (held or thrown with PK)
     if state.enemyPaused and state.enemyPaused() then return end
     if now >= (D.pickAt or 0) then
         D.pickAt = now + 6
@@ -455,3 +456,13 @@ state.ourEnemies.duster = function()
     return { { n = "M42 Duster", f = D.hp / D.hpMax, l = D.at } }
 end
 dlog("ready")
+-- (build 366: PK lifts and throws it - overkill_pkvehicles.lua)
+state.pkReg = state.pkReg or {}
+state.pkReg.duster = function()
+    if not (D and valid(D.root) and not D.down and #D.todo == 0) then return nil end
+    return { { key = "duster", name = "M42 Duster", r = 330, root = D.root, flag = D, ign = D.parts, heavy = CFG.PK_HEAVY_DUSTER or 0,
+        get = function() return D and D.at end,
+        set = function(p) if D then D.at = { X = p.X, Y = p.Y, Z = p.Z }; D.speed = 0 end end,
+        hurt = function(d, w, at) damage(d, w, at) end,
+        hpMax = function() return D.hpMax end } }
+end

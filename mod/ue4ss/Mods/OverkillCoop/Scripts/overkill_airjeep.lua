@@ -243,6 +243,7 @@ OK.addTickJob("airjeepFly", 0.02, function()
         if valid(f.a) then pcall(function() f.a:K2_GetRootComponent():K2_SetRelativeLocationAndRotation((J.M.spots or {}).fan or { X = 0, Y = 0, Z = 12 }, { Pitch = 0, Yaw = f.yaw, Roll = 0 }, false, {}, true) end) end
     end
     if J.jam and not J.dead and now - J.jam.t >= 2.7 then boom("a fan jammed") end
+    if J.pk and not J.dead then J.trap = nil; windsOff(); return end   -- (held or thrown with PK)
     if J.dead then
         local t = now - J.dead
         if not J.landed then
@@ -379,3 +380,13 @@ state.ourEnemies.airjeep = function()
     return { { n = "Flying jeep", f = J.hp / J.hpMax, l = J.at } }
 end
 jlog("ready")
+-- (build 366: PK lifts and throws it - overkill_pkvehicles.lua)
+state.pkReg = state.pkReg or {}
+state.pkReg.airjeep = function()
+    if not (J and valid(J.root) and not J.dead and #J.todo == 0) then return nil end
+    return { { key = "airjeep", name = "flying jeep", r = 400, root = J.root, flag = J, ign = J.parts, heavy = CFG.PK_HEAVY_AIRJEEP or 0,
+        get = function() return J and J.at end,
+        set = function(p) if J then J.at = { X = p.X, Y = p.Y, Z = p.Z }; J.trap = nil end end,
+        hurt = function(d, w, at) damage(d, w, at) end,
+        hpMax = function() return J.hpMax end } }
+end

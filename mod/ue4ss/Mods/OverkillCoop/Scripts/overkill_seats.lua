@@ -97,6 +97,18 @@ OK.addTickJob("seatsHold", 0.0, function()
                 -- twice a second: movement off again, and is he where he was put?
                 if now >= (e.checkAt or 0) then
                     e.checkAt = now + 0.5
+                    -- (build 366: taken with the game's PK - he's theirs now, off the seat)
+                    if state.pkHeldOf then
+                        local pcs = (state.wx and state.wx.controllers and state.wx.controllers()) or (state.allPCs and state.allPCs()) or {}
+                        for _, pc in ipairs(pcs) do
+                            local okH, t = pcall(state.pkHeldOf, OK.getPawn(pc))
+                            if okH and valid(t) and OK.keyOf(t) == key then
+                                log("Seats: %s taken off his seat with PK", e.what)
+                                state.seatFree(e.a, true)
+                                goto nextRider
+                            end
+                        end
+                    end
                     stillOff(e.a)
                     local l = nil
                     pcall(function() l = e.a:K2_GetActorLocation() end)
@@ -116,6 +128,7 @@ OK.addTickJob("seatsHold", 0.0, function()
                 end
             end
         end
+        ::nextRider::
     end
 end)
 log("Seats: ready")
