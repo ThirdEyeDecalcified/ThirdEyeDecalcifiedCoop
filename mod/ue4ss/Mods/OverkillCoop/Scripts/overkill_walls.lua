@@ -93,6 +93,15 @@ local function downAt(x, y, z)
 end
 function state.groundSpot(p, dist, yaw, radius)
     local feet = downAt(p.X, p.Y, p.Z + 50) or (p.Z - 90)
+    -- (build 379: Keaton stood on a roof, so "level with his feet" was the roof. The street is
+    -- the lowest ground round him: take that)
+    for k = 0, 7 do
+        local a = k * math.pi / 4
+        for _, rr in ipairs({ 1200, 2500 }) do
+            local gz = downAt(p.X + math.cos(a) * rr, p.Y + math.sin(a) * rr, p.Z + 2000)
+            if gz and gz < feet then feet = gz end
+        end
+    end
     radius = radius or 400
     for _, dmul in ipairs({ 1, 0.7, 1.4, 0.45 }) do
         for k = 0, 11 do

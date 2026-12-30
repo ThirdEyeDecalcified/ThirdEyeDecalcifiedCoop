@@ -107,7 +107,7 @@ local function draw(c, section, what, d, at, rot, plain)
     solidNext = false
     c:CreateMeshSection_LinearColor(section, P, T, N, U, {}, {}, {}, {}, G, solid)
     if solid then
-        pcall(function() c:SetCollisionProfileName(FName("BlockAllDynamic"), true) end)
+        pcall(function() c:SetCollisionProfileName(FName("BlockAllDynamic")) end)
         pcall(function() c:SetCollisionEnabled(3) end)
         if not quiet then log("model: %s: solid (shots and people bump into it)", what) end
     end
@@ -265,10 +265,15 @@ function state.wreckBlock(at, yaw, lx, wy, hz)
         if not valid(cube) then return end
         a = OK.getWorld():SpawnActor(StaticFindObject("/Script/Engine.StaticMeshActor"), { X = at.X, Y = at.Y, Z = at.Z + hz / 2 }, { Pitch = 0, Yaw = yaw or 0, Roll = 0 })
         local sm = a.StaticMeshComponent
+        -- (build 379: hidden FIRST. The profile call below took one value and was given two, so it
+        -- failed and every hiding line after it was skipped: Keaton's grey box over each wreck)
+        pcall(function() a:SetActorHiddenInGame(true) end)
+        pcall(function() sm:SetHiddenInGame(true, false) end)
+        pcall(function() sm:SetVisibility(false, false) end)
         sm:SetMobility(2)
         sm:SetStaticMesh(cube)
         a:SetActorScale3D({ X = lx / 100, Y = wy / 100, Z = hz / 100 })
-        sm:SetCollisionProfileName(FName("BlockAll"), true)
+        pcall(function() sm:SetCollisionProfileName(FName("BlockAll")) end)
         sm:SetCollisionEnabled(3)
         sm:SetHiddenInGame(true, false)
         -- (build 369: it showed - a grey grid box under every wreck, the "black box". Hidden

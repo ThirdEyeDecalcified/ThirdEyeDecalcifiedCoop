@@ -78,7 +78,7 @@ local function piece(path, s)
         c:SetStaticMesh(mesh)
         c:SetCastShadow(true)
         -- (solid, so shots stop on it; people bump into it)
-        c:SetCollisionProfileName(FName("BlockAllDynamic"), true)
+        c:SetCollisionProfileName(FName("BlockAllDynamic"))
         local mid = c:CreateDynamicMaterialInstance(0, c:GetMaterial(0))
         if valid(mid) then
             mid:SetVectorParameterValue(FName("Color"), CFG.DRAGON_COLOR or { R = 0.55, G = 0.02, B = 0.02, A = 1 })

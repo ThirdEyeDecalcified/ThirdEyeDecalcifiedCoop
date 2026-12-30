@@ -3664,7 +3664,7 @@ end)()
                     pcall(function() b.CapsuleComponent:SetCollisionEnabled(0) end)
                     local okR = pcall(function()
                         local m = b.Mesh
-                        m:SetCollisionProfileName(FName("Ragdoll"), true)
+                        m:SetCollisionProfileName(FName("Ragdoll"))
                         m:SetAllBodiesSimulatePhysics(true)
                         m:SetSimulatePhysics(true)
                         m:WakeAllRigidBodies()

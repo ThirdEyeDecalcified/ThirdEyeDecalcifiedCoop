@@ -5504,7 +5504,7 @@ state.dsRagdoll = function(pawn, on, entry)
         local okG = cp and pcall(function() cp:SetPhysicsSimulationState(true, false) end)
         entry.gameRagdoll = okG and cp or nil
         if not okG then
-            pcall(function() mesh:SetCollisionProfileName(FName("Ragdoll"), true) end)
+            pcall(function() mesh:SetCollisionProfileName(FName("Ragdoll")) end)
             pcall(function() mesh:SetAllBodiesSimulatePhysics(true) end)
             pcall(function() mesh:SetSimulatePhysics(true) end)
         end
@@ -5524,7 +5524,7 @@ state.dsRagdoll = function(pawn, on, entry)
         pcall(function() pawn.CharacterMovement:SetMovementMode(1, 0) end)
         pcall(function() mesh:SetSimulatePhysics(false) end)
         pcall(function() mesh:SetAllBodiesSimulatePhysics(false) end)
-        pcall(function() mesh:SetCollisionProfileName(FName("CharacterMesh"), true) end)
+        pcall(function() mesh:SetCollisionProfileName(FName("CharacterMesh")) end)
         pcall(function() mesh:K2_AttachToComponent(pawn.CapsuleComponent, FName("None"), 0, 0, 0, false) end)
         if entry.meshLoc then
             pcall(function() mesh:K2_SetRelativeLocationAndRotation(entry.meshLoc, entry.meshRot, false, {}, true) end)

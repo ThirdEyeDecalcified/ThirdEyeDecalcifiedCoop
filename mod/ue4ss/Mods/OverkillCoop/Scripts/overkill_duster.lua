@@ -100,7 +100,7 @@ local function throwCrew()
             if state.seatFree then state.seatFree(a, false) end
             pcall(function()
                 local m = a.Mesh
-                m:SetCollisionProfileName(FName("Ragdoll"), true)
+                m:SetCollisionProfileName(FName("Ragdoll"))
                 m:SetCollisionEnabled(3)
                 m:SetAllBodiesSimulatePhysics(true)
                 m:AddImpulse({ X = (math.random() - 0.5) * 1200, Y = (math.random() - 0.5) * 1200, Z = 1100 }, FName("None"), true)

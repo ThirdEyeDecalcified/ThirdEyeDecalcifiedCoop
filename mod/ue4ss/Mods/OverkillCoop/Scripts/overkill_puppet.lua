@@ -191,7 +191,7 @@ local function standUp(n, pp)
             if type(o.X) == "number" then at = { X = o.X, Y = o.Y, Z = o.Z - (e.Z or 0) } end
         end) end
         pcall(function() n.Mesh:SetSimulatePhysics(false) end)
-        pcall(function() n.Mesh:SetCollisionProfileName(FName("CharacterMesh"), true) end)
+        pcall(function() n.Mesh:SetCollisionProfileName(FName("CharacterMesh")) end)
         pcall(function() n.Mesh:SetAllBodiesSimulatePhysics(false) end)
         if at and type(at.X) == "number" and (at.X ~= 0 or at.Y ~= 0) then
             local hh = 90
@@ -1333,7 +1333,7 @@ OK.addTickJob("puppet", 0.0, function()
                         local limp = state.wIsLimp and state.wIsLimp(n)
                         if not limp then
                             pcall(function() n.CharacterMovement:DisableMovement() end)
-                            pcall(function() n.Mesh:SetCollisionProfileName(FName("Ragdoll"), true) end)
+                            pcall(function() n.Mesh:SetCollisionProfileName(FName("Ragdoll")) end)
                             pcall(function() n.Mesh:SetAllBodiesSimulatePhysics(true) end)
                             pcall(function() n.Mesh:SetSimulatePhysics(true) end)
                             pcall(function() n.Mesh:WakeAllRigidBodies() end)
@@ -1670,7 +1670,7 @@ OK.addTickJob("bossOnFoot", 0.25, function()
             bossDown[k] = true
             pcall(function() b:GetController().BrainComponent:StopLogic("dead") end)
             pcall(function() b.CharacterMovement:DisableMovement() end)
-            pcall(function() b.Mesh:SetCollisionProfileName(FName("Ragdoll"), true) end)
+            pcall(function() b.Mesh:SetCollisionProfileName(FName("Ragdoll")) end)
             pcall(function() b.Mesh:SetAllBodiesSimulatePhysics(true) end)
             pcall(function() b.Mesh:SetSimulatePhysics(true) end)
             pcall(function() b.CapsuleComponent:SetCollisionEnabled(0) end)

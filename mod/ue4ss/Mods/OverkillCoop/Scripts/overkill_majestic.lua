@@ -185,7 +185,7 @@ local function throwDriver()
     pcall(function() a:K2_DetachFromActor(1, 1, 1) end)
     local okR = pcall(function()
         local m = a.Mesh
-        m:SetCollisionProfileName(FName("Ragdoll"), true)
+        m:SetCollisionProfileName(FName("Ragdoll"))
         m:SetCollisionEnabled(3)
         m:SetAllBodiesSimulatePhysics(true)
         local y = math.rad(S.yaw + 90 + math.random(-40, 40))

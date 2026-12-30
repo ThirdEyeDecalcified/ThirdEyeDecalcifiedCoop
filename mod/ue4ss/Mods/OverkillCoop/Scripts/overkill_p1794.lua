@@ -90,7 +90,7 @@ local function pilotOut()
     if state.seatFree then state.seatFree(a, false) end
     pcall(function()
         local m = a.Mesh
-        m:SetCollisionProfileName(FName("Ragdoll"), true)
+        m:SetCollisionProfileName(FName("Ragdoll"))
         m:SetCollisionEnabled(3)
         m:SetAllBodiesSimulatePhysics(true)
         m:AddImpulse({ X = (math.random() - 0.5) * 800, Y = (math.random() - 0.5) * 800, Z = 1200 }, FName("None"), true)
