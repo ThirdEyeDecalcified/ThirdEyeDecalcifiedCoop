@@ -315,6 +315,25 @@ OK.addTickJob("avrocarFly", 0.02, function()
     if not T then return end
     local vsUFO = (OK.nameOf(A.tgt.pawn) or ""):find("UFO", 1, true) ~= nil
     local dizzy = A.dizzyUntil and now < A.dizzyUntil
+    -- (build 391, Keaton: "would be interesting if the fan inside it did damage if you stand on
+    -- it". A player on top of it, over the fan, is cut and thrown off - every half second while
+    -- he stays. CFG.AVROCAR_FAN_DAMAGE, 0 = off)
+    if (CFG.AVROCAR_FAN_DAMAGE or 6) > 0 and not A.flip and not A.boomed then
+        for _, p in ipairs(ps) do
+            local dx, dy = p.l.X - A.at.X, p.l.Y - A.at.Y
+            local dh = math.sqrt(dx * dx + dy * dy)
+            local up = p.l.Z - A.at.Z
+            local key = tostring(p.pawn)
+            A.fanHit = A.fanHit or {}
+            if dh < (CFG.AVROCAR_FAN_RADIUS or 230) and up > 20 and up < 260 and now >= (A.fanHit[key] or 0) then
+                A.fanHit[key] = now + 0.5
+                if state.gameDamage then pcall(state.gameDamage, p.pawn, CFG.AVROCAR_FAN_DAMAGE or 6, nil) end
+                local d = math.max(1, dh)
+                pcall(function() p.pawn:LaunchCharacter({ X = dx / d * 700, Y = dy / d * 700, Z = 650 }, true, true) end)
+                if not A.fanSaid then A.fanSaid = true; alog("the fan cuts someone standing on it") end
+            end
+        end
+    end
     local wob = (dizzy and 10 or 5)
     local pitch, roll = math.sin(now * 2.3) * wob, math.cos(now * 1.9) * wob
     local nx, ny = A.at.X, A.at.Y
@@ -329,6 +348,19 @@ OK.addTickJob("avrocarFly", 0.02, function()
             h.n = h.n + 1
             local gz = groundUnder(nx, ny, A.at.Z + 500, A.parts) or (A.at.Z - HOVER)
             ringOut({ X = nx, Y = ny, Z = gz }, now)
+            -- (build 391, Keaton: "it jumps on crypto and would be nice to do damage and make you
+            -- get pushed away". Landing on someone: a hard hit and knocked away from it)
+            for _, p in ipairs(ps) do
+                local dx, dy = p.l.X - nx, p.l.Y - ny
+                local dh = math.sqrt(dx * dx + dy * dy)
+                if dh < (CFG.AVROCAR_LAND_RADIUS or 380) and math.abs(p.l.Z - gz) < 300 then
+                    if state.gameDamage then pcall(state.gameDamage, p.pawn, CFG.AVROCAR_LAND_DAMAGE or 20, nil) end
+                    local d = math.max(1, dh)
+                    local push = CFG.AVROCAR_LAND_PUSH or 1300
+                    pcall(function() p.pawn:LaunchCharacter({ X = dx / d * push, Y = dy / d * push, Z = 600 }, true, true) end)
+                    alog("landed on a player: hit and knocked away")
+                end
+            end
             if h.n >= 3 then
                 A.hop = nil
                 A.dizzyUntil = now + 2.5
