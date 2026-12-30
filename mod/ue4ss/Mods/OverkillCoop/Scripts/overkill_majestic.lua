@@ -126,6 +126,8 @@ local function makeDriver()
     pcall(function() a:SetActorEnableCollision(false) end)
     pcall(function() a.CapsuleComponent:SetCollisionEnabled(0) end)
     pcall(function() a.Mesh:SetCollisionEnabled(0) end)
+    -- (build 368: sealed in the dome - PK and the mind powers can't reach him; PK takes the whole saucer)
+    pcall(function() a.m_bCanBeTargetedByMentalAbilities = false end)
     pcall(function() a:K2_AttachToActor(S.root, FName("None"), 2, 2, 1, false) end)
     local sp = S.M.spots and S.M.spots.seat or { X = -22, Y = 0, Z = 158 }
     S.seatRel = { X = sp.X, Y = sp.Y, Z = sp.Z + (CFG.MAJESTIC_SEAT_UP or 0) }

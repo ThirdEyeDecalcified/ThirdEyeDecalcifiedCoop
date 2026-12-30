@@ -69,6 +69,7 @@ local function beltOff(m, why)
     for _, a in ipairs({ m.pack, m.fl1, m.fl2 }) do release(a) end
     m.pack, m.fl1, m.fl2 = nil, nil, nil
     if valid(m.a) and not dead(m.a) then
+        pcall(function() m.a.m_bCanBeTargetedByMentalAbilities = true end)
         pcall(function() m.a:SetActorHiddenInGame(false) end)
         pcall(function() m.a.CharacterMovement:SetMovementMode(3, 0) end)
     end
@@ -108,10 +109,12 @@ local function wear(m)
     local hh = 92
     pcall(function() hh = m.a.CapsuleComponent:GetScaledCapsuleHalfHeight() end)
     local st = (R.M.spots and R.M.spots.stand) or { X = 24, Y = 0, Z = -130 }
-    pcall(function() pack:K2_AttachToActor(m.a, FName("None"), 0, 0, 0, false) end)
-    pcall(function() pack:K2_SetActorRelativeLocation({ X = -st.X, Y = -st.Y, Z = -hh - st.Z }, false, {}, true) end)
-    pcall(function() pack:K2_SetActorRelativeRotation({ Pitch = 0, Yaw = 0, Roll = 0 }, false, {}, true) end)
+    -- (build 368: not attached to him any more - the game's PK took the game down grabbing a man
+    -- with our (partly hidden) belt parts attached; it follows him every frame instead)
+    m.packRel = { X = -st.X, Y = -st.Y, Z = -hh - st.Z }
     m.pack = pack
+    -- (and while the belt's on, PK and the other mind powers can't take him - CFG.ROCKETBELT_PK = true lets them)
+    if CFG.ROCKETBELT_PK ~= true then pcall(function() m.a.m_bCanBeTargetedByMentalAbilities = false end) end
     for k, nz in ipairs((R.M.spots and R.M.spots.nozzles) or {}) do
         local f = draw("flame")
         if f then
@@ -186,6 +189,21 @@ function state.spawnRocketBelts()
     return true
 end
 
+-- the belt follows his back every frame
+OK.addTickJob("rocketBeltPacks", 0.0, function()
+    if not R then return end
+    for _, m in ipairs(R.men) do
+        if m.pack and m.packRel and valid(m.pack) and valid(m.a) then
+            pcall(function()
+                local l, r = m.a:K2_GetActorLocation(), m.a:K2_GetActorRotation()
+                local y = math.rad(r.Yaw)
+                local c, sn = math.cos(y), math.sin(y)
+                local o = m.packRel
+                m.pack:K2_SetActorLocationAndRotation({ X = l.X + o.X * c - o.Y * sn, Y = l.Y + o.X * sn + o.Y * c, Z = l.Z + o.Z }, { Pitch = 0, Yaw = r.Yaw, Roll = 0 }, false, {}, true)
+            end)
+        end
+    end
+end)
 OK.addTickJob("rocketBelts", 0.03, function()
     if not R then return end
     local now = clk()
