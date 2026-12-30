@@ -415,7 +415,7 @@ heliDamage = function(dmg, by, what, at, c)
         rig.down = { at = clk(), vz = 0, spin = 0, by = e.by }
         gunnersOff(true)
         hsnd("die", c, 1.0)
-        hfx("boom", { X = c.X, Y = c.Y, Z = c.Z + 250 }, 1.3)
+        hfx(CFG.HELI_BIG_FIRE and "boom" or "hit", { X = c.X, Y = c.Y, Z = c.Z + 250 }, CFG.HELI_BIG_FIRE and 1.3 or 1.4)   -- (build 380: the truck blast read as solid blocks of fire; the grenade burst unless CFG.HELI_BIG_FIRE)
         pcall(state.playSound, HFX.sound, c, 1.0)
         log("model: helicopter shot down")
     end
@@ -927,9 +927,9 @@ OK.addTickJob("heliFly", 0.02, function()
         if d.groundZ and nxt.Z <= d.groundZ then
             nxt.Z = d.groundZ
             d.landed = now
-            hfx("boom", { X = nxt.X, Y = nxt.Y, Z = nxt.Z + 150 }, 1.6)
+            hfx(CFG.HELI_BIG_FIRE and "boom" or "hit", { X = nxt.X, Y = nxt.Y, Z = nxt.Z + 150 }, CFG.HELI_BIG_FIRE and 1.6 or 1.6)
             pcall(state.playSound, HFX.sound, nxt, 1.0)
-            hfx("fire", nil, 1.2, made:K2_GetRootComponent())
+            hfx("fire", nil, CFG.HELI_BIG_FIRE and 1.2 or 0.6, made:K2_GetRootComponent())
             -- (the people and things where it comes down get the blast, as a smashed building does)
             if state.smashAround then pcall(state.smashAround, valid(d.by) and d.by or OK.getPawn(OK.player1Controller()), nxt, 1.0) end
             log("model: helicopter crashed")
