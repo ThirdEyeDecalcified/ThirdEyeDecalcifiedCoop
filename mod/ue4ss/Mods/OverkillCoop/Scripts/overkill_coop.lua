@@ -190,6 +190,9 @@ local CFG = {
     DEATHRAY_TILT = 90,               -- saucer Death Ray on foot: turned this many degrees so it fires forward
     TRAINER_PAD = true,               -- Player 1's Select + R3 opens the trainer menu (D-pad + A to use it)
     TRAINER_PAD_COMBO = { "Gamepad_Special_Left", "Gamepad_RightThumbstick" },   -- Select + R3 (Start stays the pause menu)
+    TRAINER_KM = true,                -- the trainer's keyboard and mouse controls (overkill_trainerkm.lua); false = keys as pad buttons
+    TRAINER_KM_UI_ONLY = false,       -- true = the game hears no keys at all while it's open (then no typing, no held keys)
+    TRAINER_KM_HOLD_PC = true,        -- Player 1's own key actions (pause, map...) wait while the trainer has the keyboard
     P2_PROBE_RELOAD = true,
     P2_PROBE_RETURN_AFTER = 1.5,
     P2_PROBE_TIMER = 0.6,             -- seconds until a missed Player 2 probe comes back      -- seconds a missed Player 2 probe may hang around before it's sent home           -- Player 2's probe gun: reload it when a missed probe never comes back              -- log what both players' yellow lock-on markers are doing (for bug hunting)
@@ -1861,6 +1864,17 @@ do
     kbDown = function(controller, keyName)
         -- (only the key's name is kept; the call is wrapped the way it always was - calling it
         -- through a shared helper gave an empty error in the saucer's free look, every frame)
+        -- (the trainer has the keyboard and mouse: nothing else in the mod hears them, so a
+        -- click in the menu never fires a mod gun. Pads and Ctrl / Shift / Alt still count)
+        if state.trKmOpen and state.trKmTakes(keyName) then return false end
+        local ok, v = pcall(function() return controller:IsInputKeyDown({ KeyName = FName(keyName) }) end)
+        return ok and v == true
+    end
+    state.trKmTakes = function(k)
+        return k:sub(1, 8) ~= "Gamepad_" and not (k:find("Control$") or k:find("Shift$") or k:find("Alt$"))
+    end
+    -- (the trainer's own reading of a key)
+    state.keyDownRaw = function(controller, keyName)
         local ok, v = pcall(function() return controller:IsInputKeyDown({ KeyName = FName(keyName) }) end)
         return ok and v == true
     end
@@ -3879,7 +3893,7 @@ for _, e in ipairs({ { { "DEL", "DELETE" }, function() cycleSkin(state.p2, -1, "
                      { { "INSERT", "INS" }, function() state.extraSkin(4, -1) end } }) do
     for _, kn in ipairs(e[1]) do
         if Key[kn] then
-            local okB = pcall(RegisterKeyBind, Key[kn], { ModifierKey.SHIFT }, function() runGame("skin", e[2]) end)
+            local okB = pcall(RegisterKeyBind, Key[kn], { ModifierKey.SHIFT }, function() if not state.trKmOpen then runGame("skin", e[2]) end end)
             if okB then break end
         end
     end
@@ -4138,6 +4152,7 @@ local boundNames = {}
 for _, entry in ipairs(skinKeys) do
     local action = entry[2]
     local bound = bindFirstAvailable(entry[1], function()
+        if state.trKmOpen then return end   -- (Delete / End are the trainer's while it has the keyboard)
         log("Skin key pressed: %s", tostring(entry[1][1]))
         runGame("skin", action)
     end)
@@ -9832,8 +9847,9 @@ end)
 log("Third Eye Decalcified Co-op build " .. tostring(state.build) .. " loaded. Pads: Start on pad 2 = join | Select + L3 = bring the other player to you")
 log("Keys: Ctrl+Y add Player 2 | Ctrl+I remove Player 2 | Ctrl+T bring P2 to P1 | Ctrl+Shift+T bring P1 to P2")
 ------------------------------------------------------------------------------------------
--- TRAINER MENU (Ctrl+Shift+M): drop-down lists clicked with the mouse. Player 1's controller
--- owns it; while it's open the mouse is shown and Player 1's game input pauses.
+-- TRAINER MENU. Opened with the pad (Select + R3) the pad drives it; opened with the keyboard
+-- (F1, Ctrl+Shift+M) the keyboard and mouse do: overkill_trainerkm.lua. Whichever you touch
+-- next takes over. Player 1's game input pauses while it's open.
 -- Uses the map's own sky actor (BP_Tool_Skydome: sun, sky light, height fog), the world
 -- settings (gravity), global time dilation and the UFO landing sites.
 ------------------------------------------------------------------------------------------
@@ -12030,20 +12046,36 @@ log("Keys: Ctrl+Y add Player 2 | Ctrl+I remove Player 2 | Ctrl+T bring P2 to P1 
         pcall(function() pc.bShowMouseCursor = false end)
         -- the button that closed the menu (B) would also boost: hand the controls back only
         -- once it's let go
-        if menu.pad then state.trGiveBack = { pc = pc, at = os.clock() } end
+        if menu.pad or menu.km then state.trGiveBack = { pc = menu.pc or pc, at = os.clock() } end
+        state.trKmOpen = nil
         menu = nil
         log("Trainer menu closed")
     end
     state.trainerCloseMenu = closeMenu
+    -- the controller's own actions (pause, map...) off or back on; which one is off is
+    -- remembered, so it always gets them back. Its keys can still be read.
+    state.trHoldPc = function(pc)
+        local was = state.trPcOff
+        if was and (not pc or not valid(was) or keyOf(was) ~= keyOf(pc)) then
+            state.trPcOff = nil
+            if valid(was) then pcall(function() was:EnableInput(was) end) end
+        end
+        if pc and not state.trPcOff and CFG.TRAINER_KM_HOLD_PC ~= false then
+            state.trPcOff = pc
+            pcall(function() pc:DisableInput(pc) end)
+        end
+    end
     addTickJob("trainerGiveBack", 0, function()
         local g = state.trGiveBack
         if not g then return end
         local held = false
-        for _, k in ipairs({ "Gamepad_FaceButton_Bottom", "Gamepad_FaceButton_Right", "Gamepad_FaceButton_Left", "Gamepad_FaceButton_Top" }) do
+        for _, k in ipairs({ "Gamepad_FaceButton_Bottom", "Gamepad_FaceButton_Right", "Gamepad_FaceButton_Left", "Gamepad_FaceButton_Top",
+                               "Escape", "Enter", "LeftMouseButton", "RightMouseButton" }) do
             if kbDown(g.pc, k) then held = true end
         end
         if held and os.clock() - g.at < 3 then return end
         state.trGiveBack = nil
+        if not state.trainerOpen then state.trHoldPc(false) end
         local pw = valid(g.pc) and getPawn(g.pc)
         if valid(pw) and not state.trainerOpen then pcall(function() pw:EnableInput(g.pc) end) end
     end)
@@ -12128,13 +12160,16 @@ log("Keys: Ctrl+Y add Player 2 | Ctrl+I remove Player 2 | Ctrl+T bring P2 to P1 
             f:close()
         end)
     end
-    local function highlight()
+    -- only1: just that row; noScroll: leave the list where it is (the mouse picked the row)
+    local function highlight(only1, noScroll)
         if not menu then return end
         state.trCursorOf = state.trCursorOf or {}
         state.trCursorOf[menu.page] = menu.cursor
-        for i, key in ipairs(menu.order) do
+        for i = only1 or 1, only1 or #menu.order do
+            local key = menu.order[i]
+            if not key then break end
             local t = menu.labels[key]
-            local on = (menu.pad or menu.kb) and i == menu.cursor
+            local on = i == menu.cursor
             local kept = state.trIsSaved and state.trIsSaved(key)
             local mk = state.trMarks and state.trMarks[key] and state.trMarks[key].kind
             pcall(function() t:SetText(FText((mk == "delete" and "[DELETE]  " or mk == "move" and "[MOVE]  " or "") .. menu.titles[key] .. (kept and "   (saved)" or ""))) end)
@@ -12159,11 +12194,21 @@ log("Keys: Ctrl+Y add Player 2 | Ctrl+I remove Player 2 | Ctrl+T bring P2 to P1 
             local c = menu.combos[key]
             if vt and c then
                 local okS, cur = pcall(function() return c:GetSelectedOption():ToString() end)
-                pcall(function() vt:SetText(FText(okS and cur and ((on and "<  " or "") .. cur .. (on and "  >" or "")) or "")) end)
+                -- (keyboard: a value stepped to with left / right, not put on until Enter)
+                local pend = menu.km and state.trPend and state.trPend.key == key and state.trPend.val
+                if pend then cur = pend .. "  >   (Enter)" elseif okS and cur and on then cur = cur .. "  >" end
+                pcall(function() vt:SetText(FText((pend or okS) and cur and ((on and "<  " or "") .. cur) or "")) end)
+            end
+            local sv = menu.saves and menu.saves[key]
+            if sv then
+                pcall(function() sv.t:SetText(FText(kept and "SAVED" or "SAVE")) end)
+                pcall(function() sv.t:SetColorAndOpacity({ SpecifiedColor = kept and { R = 0.45, G = 1, B = 0.45, A = 1 }
+                    or on and { R = 1, G = 1, B = 1, A = 1 } or (TH.dim or { R = 0.25, G = 0.6, B = 0.68, A = 1 }), ColorUseRule = 0 }) end)
             end
         end
+        if noScroll then return end
         -- keep the picked row on screen
-        local ck = (menu.pad or menu.kb) and menu.order[menu.cursor]
+        local ck = menu.order[menu.cursor]
         local cb = ck and menu.bars and menu.bars[ck]
         if cb and menu.scroll and valid(menu.scroll) and menu.cursor == 1 then
             pcall(function() menu.scroll:ScrollToStart() end)   -- back at the top: the page's text shows again
@@ -12226,6 +12271,7 @@ log("Keys: Ctrl+Y add Player 2 | Ctrl+I remove Player 2 | Ctrl+T bring P2 to P1 
         { "Press Start on a second controller to bring in Player 2. Hold Start on that pad (2 s) to drop out." },
         { "Hold LB for the mind & weapons wheel: A / B / X / Y pick a weapon, the D-pad picks a power, LT uses it." },
         { "LB / RB flip through these pages. Trainer choices saved with X come back every time and never touch your save." },
+        { "Keyboard and mouse: F1 opens this menu. Type a word to find any option on any page, or click things. Esc goes back." },
         { "EARLY ACCESS", true },
         { "Everything here is a work in progress and may change between versions." },
         { "Made for two players. Players 3 and 4 are an early test and not ready yet: four players will come in time." },
@@ -12254,9 +12300,14 @@ log("Keys: Ctrl+Y add Player 2 | Ctrl+I remove Player 2 | Ctrl+T bring P2 to P1 
         { "Pad 2 Select + D-pad left/right: Player 2 skin       Keyboard skins: Delete = P2, End = P3, Insert = P4" },
         { "Partner down: stand next to them for 3 s to revive (they get up on their own after 45 s)" },
         { "TRAINER MENU", true },
-        { "Pad 1 Select + R3 or Ctrl+Shift+M: open / close (pick another pad pair or key on the Welcome page)" },
-        { "D-pad up/down: pick   left/right: change   A: apply   Y: back to default   X: save / forget   B: close   LB/RB: page" },
+        { "Pad 1 Select + R3, F1 or Ctrl+Shift+M: open / close (pick another pad pair or key on the Welcome page)" },
+        { "Pad: D-pad up/down: pick   left/right: change   A: apply   Y: back to default   X: save / forget   B: close   LB/RB: page" },
         { "Saved rows are green and come back every time you play (per map for time, lighting and pad)" },
+        { "TRAINER: KEYBOARD AND MOUSE", true },
+        { "Just start typing to search every page (try: size, sunset, cow). Up / down picks, Enter uses it, Backspace or Esc clears it" },
+        { "Mouse: click a row to switch it or see its choices   right-click: back to default   SAVE: keep it   wheel: scroll   click a tab: that page" },
+        { "Up / down: pick   Enter: switch it or see its choices   left / right: step through the choices, then Enter   Tab / Shift+Tab: page" },
+        { "Delete: back to default   Ctrl+S: save / forget   Page Up / Down, Home, End: jump   Shift+up / down: move the row   Esc: back / close" },
         { "PK", true },
         { "RB tap: PK on (blue)   RB hold: RELEASE TO THROW (red; LB = blue RELEASE, sets it down)" },
         { "While holding RB, LB: RELEASE (blue) - let go of RB to drop it instead of throwing" },
@@ -12280,11 +12331,28 @@ log("Keys: Ctrl+Y add Player 2 | Ctrl+I remove Player 2 | Ctrl+T bring P2 to P1 
     -- (the Menu look page: the menu is built again at once, so a new colour or font shows)
     state.trRefresh = function()
         later(0.15, "trainerRefresh", function()
-            if menu then switchPage(menu.pad, menu.page) end
+            if menu then state.trCursorKey = menu.order[menu.cursor]; state.trKmKeep = os.clock(); switchPage(menu.pad, menu.page) end
         end)
     end
 
+    -- the cursor shown and the menu clickable, with the keys still readable (held keys, typing).
+    -- The game's own actions are held off in state.trHoldPc instead.
+    state.trTakeMouse = function()
+        if not (menu and menu.km) then return end
+        local pc, w = menu.pc, menu.widget
+        if not valid(pc) then return end
+        local wbl = StaticFindObject("/Script/UMG.Default__WidgetBlueprintLibrary")
+        pcall(function()
+            if CFG.TRAINER_KM_UI_ONLY == true then wbl:SetInputMode_UIOnlyEx(pc, w, 0)
+            else wbl:SetInputMode_GameAndUIEx(pc, w, 0, false) end
+        end)
+        pcall(function() pc.bShowMouseCursor = true end)
+        state.trHoldPc(pc)
+        state.trKmOpen = true
+    end
+
     function openMenu(padMode, page, collect)
+        if not state.trKm and not collect then padMode = true end   -- (its file didn't load: the pad's way, keys as buttons)
         page = page or state.trPage or 1
         local pc = player1Controller()
         local world = getWorld()
@@ -12326,9 +12394,10 @@ log("Keys: Ctrl+Y add Player 2 | Ctrl+I remove Player 2 | Ctrl+T bring P2 to P1 
                         local sz, sc = lib:GetViewportSize(world), lib:GetViewportScale(world)
                         local vh = (sz.Y or 0) / ((type(sc) == "number" and sc > 0) and sc or 1)
                         if party then vh = vh / 2 end
-                        local fit = vh - (CFG.TRAINER_CHROME or 300) - (page == 1 and (CFG.TRAINER_LOGO_SPACE or 170) or 0)
+                        local fit = vh - (CFG.TRAINER_CHROME or 300) - (page == 1 and (CFG.TRAINER_LOGO_SPACE or 170) or 0) - (menu.km and 34 or 0)   -- (34: the search line)
                         if fit > 250 then h = fit end
                     end)
+                    menu.listSb = sb
                     pcall(function() sb:SetMaxDesiredHeight(h) end)
                     pcall(function() sb:SetContent(sc) end)
                     pcall(function() box:AddChildToVerticalBox(sb) end)
@@ -12373,7 +12442,8 @@ log("Keys: Ctrl+Y add Player 2 | Ctrl+I remove Player 2 | Ctrl+T bring P2 to P1 
             return t
         end
         local hint = padMode and "D-pad: pick / change     A: apply     Y: default     X: save (green) / forget     LB / RB: page     B: back"
-            or "Click a list to change it.     F1: close"
+            or "Type: search   Click / Enter: change   Right-click / Del: default   Ctrl+S: save   Tab: page   Esc: back"
+        local logo, kmHits = nil, {}
         do
             -- the mod's logo on the Welcome page (Mods/OverkillCoop/logo.png)
             if page == 1 and CFG.TRAINER_LOGO ~= false then
@@ -12411,6 +12481,7 @@ log("Keys: Ctrl+Y add Player 2 | Ctrl+I remove Player 2 | Ctrl+T bring P2 to P1 
                     img:SetBrushSize({ X = 480, Y = 270 })
                     local sl = box:AddChildToVerticalBox(img)
                     sl:SetHorizontalAlignment(2)
+                    logo = img
                 end)
             end
             local head = U("HorizontalBox", tree, "OK_TrainerHead")
@@ -12446,6 +12517,15 @@ log("Keys: Ctrl+Y add Player 2 | Ctrl+I remove Player 2 | Ctrl+T bring P2 to P1 
                     pcall(function() t:SetContent(text("OK_Tab" .. pi, " " .. string.upper(pn) .. " ", #TAB_ORDER > 15 and 12 or 14, { R = 0.05, G = 0.05, B = 0.02, A = 1 })) end)
                 else
                     t = text("OK_Tab" .. pi, string.upper(pn) .. " ", #TAB_ORDER > 15 and 11 or 13, CYD)
+                    -- (the mouse clicks tabs: each in a see-through frame that notices the mouse)
+                    if not padMode then
+                        local tx = t
+                        t = U("Border", tree, "OK_TabHit" .. pi)
+                        pcall(function() t:SetBrushColor({ R = 0, G = 0, B = 0, A = 0 }) end)
+                        pcall(function() t:SetPadding({ Left = 0, Top = 3, Right = 0, Bottom = 3 }) end)
+                        pcall(function() t:SetContent(tx) end)
+                        kmHits[#kmHits + 1] = { w = t, kind = "tab", page = pi, t = tx, col = CYD }
+                    end
                 end
                 pcall(function() local sl = tabs:AddChildToHorizontalBox(t); sl:SetVerticalAlignment(2) end)
             end
@@ -12456,11 +12536,19 @@ log("Keys: Ctrl+Y add Player 2 | Ctrl+I remove Player 2 | Ctrl+T bring P2 to P1 
             end)
         end
         menu = { widget = w, combos = {}, last = {}, actions = {}, order = {}, labels = {}, titles = {}, opts = {}, cursor = 1, pad = padMode, page = page,
-            pending = (CFG.TRAINER_ROW_ORDER ~= false and not collect) and {} or nil }
+            pending = (CFG.TRAINER_ROW_ORDER ~= false and not collect) and {} or nil,
+            km = not padMode, pc = pc, hits = kmHits, saves = {}, all = {}, plain = { logo } }
+        -- (the search line and the list of choices / search results, shown when wanted)
+        if menu.km and not collect and state.trKm then
+            local ok, err = pcall(state.trKm.build, { menu = menu, U = U, tree = tree, box = box, text = text, world = world,
+                CY = CY, CYD = CYD, YE = YE, YEP = YEP })
+            if not ok then log("Trainer: search line failed: %s", tostring(err)) end
+        end
         local function row(key, label, options, current, action)
             state.trApply = state.trApply or {}
             state.trOpts = state.trOpts or {}
             state.trApply[key], state.trOpts[key] = action, options
+            if menu and not menu.flushing then menu.all[#menu.all + 1] = key end
             if key:sub(1, 4) ~= "act_" then
                 state.trNow = state.trNow or {}
                 state.trLabel = state.trLabel or {}
@@ -12494,7 +12582,21 @@ log("Keys: Ctrl+Y add Player 2 | Ctrl+I remove Player 2 | Ctrl+T bring P2 to P1 
             local vt = text("DAH2P_TrainerV_" .. key, "", 14, YE)
             pcall(function() vt:SetWrapTextAt(CFG.TRAINER_VALUE_WRAP or 380) end)
             pcall(function() local sl = hb:AddChildToHorizontalBox(lt); sl:SetSize({ SizeRule = 1, Value = 1 }); sl:SetVerticalAlignment(2); sl:SetPadding({ Left = 0, Top = 0, Right = 16, Bottom = 0 }) end)
-            if padMode then pcall(function() local sl = hb:AddChildToHorizontalBox(vt); sl:SetVerticalAlignment(2) end) end
+            pcall(function() local sl = hb:AddChildToHorizontalBox(vt); sl:SetVerticalAlignment(2) end)
+            if menu.km then
+                menu.hits[#menu.hits + 1] = { w = bar, kind = "row", key = key, at = #menu.order + 1 }
+                -- the row's SAVE button (the pad's X)
+                if state.trCanSave and state.trCanSave(key) then
+                    local sb = U("Border", tree, "DAH2P_TrainerS_" .. key)
+                    local st = text("DAH2P_TrainerST_" .. key, "SAVE", 11, CYD)
+                    pcall(function() sb:SetBrushColor({ R = 0, G = 0, B = 0, A = 0.35 }) end)
+                    pcall(function() sb:SetPadding({ Left = 6, Top = 2, Right = 6, Bottom = 2 }) end)
+                    pcall(function() sb:SetContent(st) end)
+                    pcall(function() local sl = hb:AddChildToHorizontalBox(sb); sl:SetVerticalAlignment(2); sl:SetPadding({ Left = 14, Top = 0, Right = 0, Bottom = 0 }) end)
+                    menu.saves[key] = { w = sb, t = st }
+                    menu.hits[#menu.hits + 1] = { w = sb, kind = "save", key = key, at = #menu.order + 1 }
+                end
+            end
             pcall(function() bar:SetContent(hb) end)
             pcall(function() local sl = addToList(bar); sl:SetPadding({ Left = 0, Top = 1, Right = 0, Bottom = 1 }) end)
             menu.order[#menu.order + 1] = key
@@ -12508,8 +12610,8 @@ log("Keys: Ctrl+Y add Player 2 | Ctrl+I remove Player 2 | Ctrl+T bring P2 to P1 
             pcall(function() c:SetSelectedOption(current or options[1]) end)
             local slot = addToList(c)
             if slot then pcall(function() slot:SetPadding({ Left = 10, Top = 1, Right = 0, Bottom = 5 }) end) end
-            -- on the controller the value is shown on the row itself (the list stays, hidden)
-            if padMode then pcall(function() c:SetVisibility(1) end) end
+            -- the value is shown on the row itself (the list stays, hidden)
+            pcall(function() c:SetVisibility(1) end)
             menu.combos[key] = c
             menu.last[key] = current or options[1]
             menu.actions[key] = action
@@ -12537,6 +12639,7 @@ log("Keys: Ctrl+Y add Player 2 | Ctrl+I remove Player 2 | Ctrl+T bring P2 to P1 
                     n = n + 1
                     local t = text("DAH2P_TrainerHelp" .. n, part, h[2] and 16 or 13, col)
                     pcall(function() t:SetJustification(0) end)
+                    if page ~= 1 then menu.plain[#menu.plain + 1] = t end
                     -- the Welcome page has rows under its text: the text goes in the scrolling
                     -- list too, so the whole page scrolls (it ran off the bottom)
                     local okS, slot
@@ -12545,11 +12648,6 @@ log("Keys: Ctrl+Y add Player 2 | Ctrl+I remove Player 2 | Ctrl+T bring P2 to P1 
                     if okS and slot and h[2] then pcall(function() slot:SetPadding({ Left = 0, Top = 10, Right = 0, Bottom = 2 }) end) end
                 end
             end
-        end
-        if not padMode then
-            row("page", "Page", PAGES, PAGES[page], function(v)
-                for i, n in ipairs(PAGES) do if n == v then switchPage(false, i) end end
-            end)
         end
         row("save", "Remember trainer settings (own file, never your game save)", { "On", "Off" },
             state.trSaveOn == false and "Off" or "On", function() end)
@@ -12721,13 +12819,9 @@ log("Keys: Ctrl+Y add Player 2 | Ctrl+I remove Player 2 | Ctrl+T bring P2 to P1 
         pcall(function() w:SetPositionInViewport({ X = 40, Y = 20 }, true) end)
         local okIn, inVp = pcall(function() return w:IsInViewport() end)
         log("Trainer menu: added %s, in viewport %s", tostring(okA), okIn and tostring(inVp) or "?")
-        if padMode then
-            local pw = getPawn(pc)
-            if valid(pw) then pcall(function() pw:DisableInput(pc) end) end   -- Player 1 stands still while choosing
-        else
-            pcall(function() wbl:SetInputMode_UIOnlyEx(pc, w, 0) end)
-            pcall(function() pc.bShowMouseCursor = true end)
-        end
+        local pw = getPawn(pc)
+        if valid(pw) then pcall(function() pw:DisableInput(pc) end) end   -- Player 1 stands still while choosing
+        if padMode then state.trHoldPc(false) else state.trTakeMouse() end
         -- back on the row you were on last time on this page
         local sc0 = state.trCursorOf and state.trCursorOf[page]
         if type(sc0) == "number" and sc0 >= 1 and sc0 <= #menu.order then menu.cursor = sc0 end
@@ -12738,6 +12832,7 @@ log("Keys: Ctrl+Y add Player 2 | Ctrl+I remove Player 2 | Ctrl+T bring P2 to P1 
         end
         highlight()
         state.trainerOpen = true
+        if menu.km and state.trKm then state.trKm.opened(menu) end
         -- (the world holds still while the trainer is open: things kept happening behind it)
         if CFG.TRAINER_PAUSE ~= false and not collect and not state.trPausedFrom then
             local cur = 1.0
@@ -12746,21 +12841,17 @@ log("Keys: Ctrl+Y add Player 2 | Ctrl+I remove Player 2 | Ctrl+T bring P2 to P1 
             pcall(function() getStatics():SetGlobalTimeDilation(getWorld(), 0.0001) end)
         end
         state.trainerWidget = w
-        log("Trainer menu open (%s, %d landing pads)", padMode and "controller" or "mouse", #pads - 1)
+        log("Trainer menu open (%s, %d landing pads)", padMode and "controller" or "keyboard and mouse", #pads - 1)
     end
 
     addTickJob("trainerMenu", 0.1, function()
         if not menu then return end
-        if not valid(menu.widget) then menu = nil return end
+        if not valid(menu.widget) then if menu.km then closeMenu() else menu = nil end return end
         local pc = player1Controller()
-        if not menu.pad then
+        if menu.km then
             -- the game switches back to game-only input every so often: take the mouse back
             local okC, shown = pcall(function() return pc.bShowMouseCursor end)
-            if okC and not shown then
-                local wbl = StaticFindObject("/Script/UMG.Default__WidgetBlueprintLibrary")
-                pcall(function() wbl:SetInputMode_UIOnlyEx(pc, menu.widget, 0) end)
-                pcall(function() pc.bShowMouseCursor = true end)
-            end
+            if okC and not shown then state.trTakeMouse() end
         end
         pcall(function() if not menu.widget:IsVisible() then menu.widget:SetVisibility(0); menu.widget:SetRenderOpacity(1.0) end end)
         for key, c in pairs(menu.combos) do
@@ -12951,8 +13042,16 @@ log("Keys: Ctrl+Y add Player 2 | Ctrl+I remove Player 2 | Ctrl+T bring P2 to P1 
         end)
     end
 
+    -- (one press can arrive twice, from the key's own bind and from the picked open key: the
+    -- second within 0.35 s is the same press)
+    local function toggle(padMode)
+        local now = os.clock()
+        if now - (state.trToggleAt or -1) < 0.35 then return end
+        state.trToggleAt = now
+        if menu then closeMenu() else openMenu(padMode) end
+    end
     state.trainerToggle = function()
-        runGame("trainerMenu", function() if menu then closeMenu() else openMenu(false) end end)
+        runGame("trainerMenu", function() toggle(false) end)
     end
     RegisterKeyBind(Key.M, { ModifierKey.CONTROL, ModifierKey.SHIFT }, function() state.trainerToggle() end)
 
@@ -13020,9 +13119,10 @@ log("Keys: Ctrl+Y add Player 2 | Ctrl+I remove Player 2 | Ctrl+T bring P2 to P1 
         local bar = menu and menu.bars and menu.bars[key]
         if not bar then return end
         pcall(function() bar:SetBrushColor({ R = 0.15, G = 0.85, B = 0.3, A = 0.8 }) end)
-        later(0.35, "trainerFlash", function() if menu then highlight() end end)
+        later(0.35, "trainerFlash", function() if menu then highlight(nil, menu.km) end end)
     end
-    -- the keyboard works the menu too: each pad button has keys that do the same
+    -- the keyboard and mouse have their own controls (overkill_trainerkm.lua). Only if those are
+    -- off or didn't load does each pad button have keys that do the same.
     local KEYS_FOR = {
         Gamepad_DPad_Up = { "Up", "W" }, Gamepad_DPad_Down = { "Down", "S" },
         Gamepad_DPad_Left = { "Left", "A" }, Gamepad_DPad_Right = { "Right", "D" },
@@ -13032,34 +13132,9 @@ log("Keys: Ctrl+Y add Player 2 | Ctrl+I remove Player 2 | Ctrl+T bring P2 to P1 
         Gamepad_LeftTrigger = { "X" }, Gamepad_RightTrigger = { "M" },
     }
     local padDown = kbDown
-    -- keys pressed while the menu has the mouse (UI-only input) don't reach the game,
-    -- so UE4SS key binds stand in: each press counts as a short tap of its pad button
-    local virt = {}
-    if CFG.TRAINER_KEYBOARD ~= false then
-        local BINDS = {
-            UP_ARROW = "Gamepad_DPad_Up", W = "Gamepad_DPad_Up",
-            DOWN_ARROW = "Gamepad_DPad_Down", S = "Gamepad_DPad_Down",
-            LEFT_ARROW = "Gamepad_DPad_Left", A = "Gamepad_DPad_Left",
-            RIGHT_ARROW = "Gamepad_DPad_Right", D = "Gamepad_DPad_Right",
-            RETURN = "Gamepad_FaceButton_Bottom", SPACE = "Gamepad_FaceButton_Bottom",
-            BACKSPACE = "Gamepad_FaceButton_Right", F = "Gamepad_FaceButton_Left",
-            R = "Gamepad_FaceButton_Top", DEL = "Gamepad_FaceButton_Top",
-            Q = "Gamepad_LeftShoulder", PAGE_UP = "Gamepad_LeftShoulder",
-            E = "Gamepad_RightShoulder", PAGE_DOWN = "Gamepad_RightShoulder",
-            X = "Gamepad_LeftTrigger", M = "Gamepad_RightTrigger",
-        }
-        for kname, padKey in pairs(BINDS) do
-            if Key[kname] then
-                pcall(state.realBind or RegisterKeyBind, Key[kname], function()
-                    if menu and not menu.pad then virt[padKey] = os.clock(); menu.kb = true end
-                end)
-            end
-        end
-    end
     local function kbDown(pc, k)
-        if virt[k] and os.clock() - virt[k] < 0.06 then return true end
         if padDown(pc, k) then return true end
-        if not (menu and CFG.TRAINER_KEYBOARD ~= false) then return false end
+        if state.trKm or not (menu and CFG.TRAINER_KEYBOARD ~= false) then return false end
         for _, kk in ipairs(KEYS_FOR[k] or {}) do if padDown(pc, kk) then return true end end
         return false
     end
@@ -13069,6 +13144,45 @@ log("Keys: Ctrl+Y add Player 2 | Ctrl+I remove Player 2 | Ctrl+T bring P2 to P1 
         held[k] = d
         return d and not was
     end
+    -- the picked row one place up (-1) or down (1), kept in the page's order; true if it moved
+    local function moveRow(dir)
+        local i = menu.cursor
+        local list, at = {}, nil
+        for _, k in ipairs(menu.order) do if k ~= "page" then list[#list + 1] = k end end
+        local ki = menu.order[i]
+        for x, k in ipairs(list) do if k == ki then at = x end end
+        local to = at and at + dir
+        if not at or to < 1 or to > #list then return false end
+        list[at], list[to] = list[to], list[at]
+        state.trOrder[tostring(PAGES[menu.page])] = list
+        state.trSaveOrder()
+        state.trCursorKey = ki
+        log("Trainer: row %s moved %s on %s", ki, dir > 0 and "down" or "up", tostring(PAGES[menu.page]))
+        switchPage(menu.pad, menu.page)
+        return true
+    end
+    -- clean-up mark on a row ("delete" or "move"; the same again takes it off)
+    local function markRow(key, kind)
+        local cur = state.trMarks[key]
+        local pg = tostring(PAGES[PAGE_OF[key] or menu.page] or menu.page)
+        if cur and cur.kind == kind then
+            state.trMarks[key] = nil
+            log("Trainer mark: %s - mark taken off", key)
+        else
+            local title = (menu.titles[key] or (state.trLabel and state.trLabel[key]) or key):gsub("|", "/")
+            state.trMarks[key] = { kind = kind, line = string.format("%s|%s|%s|%s", key, kind, pg, title) }
+            log("Trainer mark: %s (%s, page %s) marked to %s", key, title, pg, kind)
+        end
+        saveMarks()
+        highlight()
+    end
+    -- what overkill_trainerkm.lua works with
+    state.trCtx = { menu = function() return menu end, close = closeMenu, highlight = highlight, flash = flashRow,
+        moveRow = moveRow, markRow = markRow, switchPage = switchPage, tabStep = tabStep, PAGES = PAGES, PAGE_OF = PAGE_OF, NO_DEFAULT = NO_DEFAULT }
+
+    local PAD_KEYS = { "Gamepad_DPad_Up", "Gamepad_DPad_Down", "Gamepad_DPad_Left", "Gamepad_DPad_Right",
+        "Gamepad_FaceButton_Bottom", "Gamepad_FaceButton_Right", "Gamepad_FaceButton_Left", "Gamepad_FaceButton_Top",
+        "Gamepad_LeftShoulder", "Gamepad_RightShoulder", "Gamepad_LeftTrigger", "Gamepad_RightTrigger" }
     addTickJob("trainerPad", 0.0, function()
         if not CFG.TRAINER_PAD then return end
         local pc = player1Controller()
@@ -13076,21 +13190,43 @@ log("Keys: Ctrl+Y add Player 2 | Ctrl+I remove Player 2 | Ctrl+T bring P2 to P1 
         local combo = CFG.TRAINER_PAD_COMBO
         local both = (combo and kbDown(pc, combo[1]) and kbDown(pc, combo[2])) or false
         -- (the keyboard key picked on the Welcome page, if any)
-        if not both and state.trainerOpenKey and not menu then both = padDown(pc, state.trainerOpenKey) == true end
+        local byKey = false
+        if not both and state.trainerOpenKey and (not menu or menu.km) then
+            both = (menu and state.keyDownRaw or padDown)(pc, state.trainerOpenKey) == true
+            byKey = both
+        end
         if both and not held.combo then
             held.combo = true
             -- (what's held right now is noted only as it opens - it used to be read every frame
             -- while the menu was shut, 15 ms a second for nothing)
             if not menu then
-                for _, k in ipairs({ "Gamepad_DPad_Up", "Gamepad_DPad_Down", "Gamepad_DPad_Left", "Gamepad_DPad_Right",
-                                     "Gamepad_FaceButton_Bottom", "Gamepad_FaceButton_Right", "Gamepad_FaceButton_Left", "Gamepad_FaceButton_Top",
-                                     "Gamepad_LeftShoulder", "Gamepad_RightShoulder", "Gamepad_LeftTrigger", "Gamepad_RightTrigger" }) do held[k] = kbDown(pc, k) end
+                for _, k in ipairs(PAD_KEYS) do held[k] = kbDown(pc, k) end
             end
-            if menu then closeMenu() else openMenu(true) end
+            if byKey then toggle(false) elseif menu then closeMenu() else openMenu(true) end
             return
         end
         if not both then held.combo = false end
         if not menu then return end
+        if menu.km then
+            -- a pad button: the pad takes over, on the same page and row (that press only wakes it)
+            for _, k in ipairs(PAD_KEYS) do
+                if edge(pc, k) then
+                    for _, k2 in ipairs(PAD_KEYS) do held[k2] = kbDown(pc, k2) end
+                    state.trCursorKey = menu.order[menu.cursor]
+                    switchPage(true, menu.page)
+                    return
+                end
+            end
+            local ok, err = pcall(state.trKm.tick, pc)
+            if not ok and not state.trKmErr then state.trKmErr = true; log("Trainer keyboard: LUA ERROR: %s", tostring(err)) end
+            return
+        end
+        -- an arrow, Enter or a click: the keyboard and mouse take over
+        if state.trKm and state.trKm.wake(pc, function() for _, k in ipairs(PAD_KEYS) do if padDown(pc, k) then return true end end return false end) then
+            state.trCursorKey = menu.order[menu.cursor]
+            switchPage(false, menu.page)
+            return
+        end
         if edge(pc, "Gamepad_RightShoulder") then switchPage(true, tabStep(menu.page, 1)) return end
         if edge(pc, "Gamepad_LeftShoulder") then switchPage(true, tabStep(menu.page, -1)) return end
         local n = #menu.order
@@ -13113,27 +13249,7 @@ log("Keys: Ctrl+Y add Player 2 | Ctrl+I remove Player 2 | Ctrl+T bring P2 to P1 
         -- Select (or Shift) held: up / down moves the picked row instead, and it's kept
         local moving = CFG.TRAINER_ROW_ORDER ~= false and (padDown(pc, "Gamepad_Special_Left") or padDown(pc, "LeftShift") or padDown(pc, "RightShift"))
         if moving and (goDown or goUp) and n > 1 then
-            local i = menu.cursor
-            local j = goDown and i + 1 or i - 1
-            if j >= 1 and j <= n then
-                local list = {}
-                for _, k in ipairs(menu.order) do if k ~= "page" then list[#list + 1] = k end end
-                local ki = menu.order[i]
-                local ii, jj = nil, nil
-                for x, k in ipairs(list) do if k == ki then ii = x end end
-                if ii then
-                    jj = goDown and ii + 1 or ii - 1
-                    if jj >= 1 and jj <= #list then
-                        list[ii], list[jj] = list[jj], list[ii]
-                        state.trOrder[tostring(PAGES[menu.page])] = list
-                        state.trSaveOrder()
-                        state.trCursorKey = ki
-                        log("Trainer: row %s moved %s on %s", ki, goDown and "down" or "up", tostring(PAGES[menu.page]))
-                        switchPage(menu.pad, menu.page)
-                        return
-                    end
-                end
-            end
+            if moveRow(goDown and 1 or -1) then return end
             goDown, goUp = false, false
         end
         local goRight = pressRepeat("Gamepad_DPad_Right")
@@ -13200,17 +13316,7 @@ log("Keys: Ctrl+Y add Player 2 | Ctrl+I remove Player 2 | Ctrl+T bring P2 to P1 
         -- LT / RT: clean-up marks on the picked row (again: off)
         for _, mb in ipairs({ { "Gamepad_LeftTrigger", "delete" }, { "Gamepad_RightTrigger", "move" } }) do
             if edge(pc, mb[1]) and key and CFG.TRAINER_MARKS ~= false then
-                local cur = state.trMarks[key]
-                if cur and cur.kind == mb[2] then
-                    state.trMarks[key] = nil
-                    log("Trainer mark: %s - mark taken off", key)
-                else
-                    local title = (menu.titles[key] or key):gsub("|", "/")
-                    state.trMarks[key] = { kind = mb[2], line = string.format("%s|%s|%s|%s", key, mb[2], tostring(PAGES[menu.page] or menu.page), title) }
-                    log("Trainer mark: %s (%s, page %s) marked to %s", key, title, tostring(PAGES[menu.page] or menu.page), mb[2] == "delete" and "delete" or "move")
-                end
-                saveMarks()
-                highlight()
+                markRow(key, mb[2])
             end
         end
         if edge(pc, "Gamepad_FaceButton_Right") then closeMenu() end
@@ -14591,6 +14697,7 @@ end)()
                     for _, m in ipairs({ "LeftControl", "RightControl", "LeftShift", "RightShift", "LeftAlt", "RightAlt" }) do
                         if valid(pc) and kbDown(pc, m) then return end
                     end
+                    if state.trKmOpen then return end   -- (a number typed in the trainer's search)
                     if state.shuffleLooksMode then pcall(state.shuffleLooksMode, e[3]) end
                 end)
             end)

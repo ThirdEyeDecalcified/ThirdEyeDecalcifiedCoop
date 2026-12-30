@@ -5,6 +5,7 @@
 
     This file only loads the parts of the mod:
       overkill_coop.lua      split screen, Player 2, HUD, trainer
+      overkill_trainerkm.lua the trainer's keyboard and mouse controls (search, clicks)
       overkill_pk.lua        PK overhaul (settings in overkill_pk_settings.lua)
       overkill_padlink.lua   tells the controller DLL (xinput1_3/1_4/9_1_0.dll) about the game
       overkill_tidy.lua      each trainer row's plan (keep, move, still testing...) shown after its name
@@ -46,6 +47,7 @@ end
 local realBind = RegisterKeyBind
 load("overkill_coop")
 RegisterKeyBind = realBind
+load("overkill_trainerkm") -- the trainer's keyboard and mouse controls
 load("overkill_pk")
 load("overkill_padlink")
 load("overkill_tidy")
