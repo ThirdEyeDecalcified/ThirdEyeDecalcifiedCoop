@@ -54,11 +54,12 @@ local logAt, said = 0, nil
 OK.addTickJob("crowdAll", 5.0, function()
     local t = readAnswer()
     if t then
-        local on = tonumber(t.token) == state.crowdToken and (tonumber(t.percent) or 0) > 0 and state.crowdPercent > 0
+        -- (with one player in, the DLL is told 0 and only answers that it's there)
+        local on = tonumber(t.token) == state.crowdToken and state.crowdPercent > 0
         state.crowdDll = on
         if on ~= said then
             said = on
-            log("Crowd for every player: %s", on and "the pad DLL has it (the older workarounds rest)" or "off")
+            log("Crowd for every player: %s", on and "the pad DLL has it, from two players on (the older workarounds rest)" or "off")
         end
     end
     local n = t and tonumber(t.players) or 0

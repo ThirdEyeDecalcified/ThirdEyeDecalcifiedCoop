@@ -256,7 +256,8 @@ local function writeHandshake()
     local function join(list) local t = {} for i, a in ipairs(list) do t[i] = string.format("%X", a) end return table.concat(t, ",") end
     -- (the crowd for every player: how full, and this session's number so the DLL can answer)
     local st = OverkillCoop and OverkillCoop.state or {}
-    local crowd, crowdToken = st.crowdPercent or 0, st.crowdToken or 0
+    -- (0 with one player in: the DLL then leaves the game's crowd code entirely alone)
+    local crowd, crowdToken = p2 ~= 0 and st.crowdPercent or 0, st.crowdToken or 0
     local signature = string.format("%d/%d/%X/%X/%X/%X/%X/%s/%X/%s/%s/%X/%X/%X/%X/%X/%X/%s/%s", crowd, crowdToken, address, p1, p2, t1, t2, layout, c2, join(o1), join(o2), p3, p4,
         t3, t4, c3, c4, join(o3), join(o4))
     if signature == lastWritten then return end

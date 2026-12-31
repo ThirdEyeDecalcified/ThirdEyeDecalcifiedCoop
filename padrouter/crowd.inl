@@ -136,7 +136,8 @@ static void CrowdLook(uint8_t* gs)
         if (world)
         {
             const int count = *reinterpret_cast<int32_t*>(world + g_OffPcCount);
-            uint8_t* list = CrowdPtr(world + g_OffPcList);
+            // (one player: nothing past the count is read or called)
+            uint8_t* list = count >= 2 ? CrowdPtr(world + g_OffPcList) : nullptr;
             for (int i = 0; list && i < count && i < 8 && n < 4; ++i)
             {
                 auto pc = static_cast<uint8_t*>(reinterpret_cast<WeakGetFn>(g_GfpcWeakGet)(list + i * 8));
@@ -274,6 +275,8 @@ static void CrowdQueue(CrowdElem* rows, int n, const int32_t* base, float percen
     for (int i = 0; i < n; ++i)
     {
         const uint8_t* agent = CrowdPtr(rows[i].entity + 0x2a8);
+        // (never seen: the game reads it for every row itself, just before and after. Last, uncounted)
+        if (!agent) { rows[i].dist = 1.0e30f; rows[i].visible = 0; continue; }
         FVec3 at;
         std::memcpy(&at, agent + 0x4d0, sizeof(at));
         float dd = 0;
@@ -326,7 +329,7 @@ static void CrowdSortHook(CrowdElem* rows, int64_t count, uint8_t less, void* pr
         for (int64_t i = 0; i < count; ++i)
         {
             const uint8_t* agent = CrowdPtr(rows[i].entity + 0x2a8);
-            if (agent[0x79] != 1) { continue; }
+            if (!agent || agent[0x79] != 1) { continue; }
             FVec3 at;
             std::memcpy(&at, agent + 0x4d0, sizeof(at));
             for (int p = 0; p < g_CrowdN; ++p)
