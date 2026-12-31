@@ -4885,7 +4885,7 @@ end)
 addTickJob("p2AutoAim", 1.0, function() if state.p2AutoAimOff then setP2AutoAim() end end)
 
 ------------------------------------------------------------------------------------------
--- Co-op "downed" system: while both players are on foot, a player whose shield is broken
+-- Co-op "downed" system: with two or more players in, a player on foot whose shield is broken
 -- goes down from the next hit instead of dying (which would reload the checkpoint). Their
 -- character freezes where it fell, their half of the screen goes dark with a message, and
 -- their partner revives them by standing next to them for a few seconds. If nobody comes,
@@ -4896,6 +4896,8 @@ local down = {}    -- [slot] = { since, widget, text, reviveTime }
 state.dsIsDown = function(slot) return down[slot] ~= nil end
 local armed = {}   -- [slot] = health ratio last tick
 local hints = {}   -- [slot] = { widget, text } message on the partner's screen
+-- (someone in a saucer can't go down and can't revive from up there, but counts as standing)
+state.dsFlying = function(pawn) return valid(pawn) and (nameOf(pawn) or ""):find("UFO") ~= nil end
 
 local function stat(pawn, field)
     local stats = subObj(pawn, "m_pStatsComponent")
@@ -5459,15 +5461,17 @@ local function setTargetable(pawn, on)
     local gs = FindFirstOf("GameStateBase")
     if valid(gs) and not on then
         local partner = samePawn(pawn, getPawn(player1Controller())) and getPawn(state.p2) or getPawn(player1Controller())
+        if state.dsFlying(partner) then partner = nil end   -- (never a saucer: the game's pick stays then)
         -- (with 3 or 4 players that partner can be down too: the first one still standing then)
         for _, slot in ipairs(state.dsSlots()) do
             local o = getPawn(state.dsCtrl(slot))
-            if not down[slot] and valid(o) and not samePawn(o, pawn) then partner = o; break end
+            if not down[slot] and valid(o) and not state.dsFlying(o) and not samePawn(o, pawn) then partner = o; break end
         end
         if valid(partner) then pcall(function() gs.m_pLastKnownPrimaryPlayerPawn = partner end) end
     elseif valid(gs) and on then
         local p1pawn = getPawn(player1Controller())
-        if down[1] then p1pawn = pawn end   -- (Player 1 still down: the one getting up)
+        -- (Player 1 still down, or in a saucer: the one getting up)
+        if down[1] or state.dsFlying(p1pawn) then p1pawn = pawn end
         if valid(p1pawn) then pcall(function() gs.m_pLastKnownPrimaryPlayerPawn = p1pawn end) end
     end
 end
@@ -5561,7 +5565,7 @@ end
 state.dsBuddy = function(slot, pawns)
     local best, bd = nil, math.huge
     for _, o in ipairs(state.dsSlots()) do
-        if o ~= slot and not down[o] and valid(pawns[o]) then
+        if o ~= slot and not down[o] and valid(pawns[o]) and not state.dsFlying(pawns[o]) then
             local d = distance(pawns[o], pawns[slot])
             if d < bd then best, bd = o, d end
         end
@@ -5573,14 +5577,17 @@ local function goDown(slot)
     local pc = state.dsCtrl(slot)
     local pawn = getPawn(pc)
     if not valid(pawn) then return end
-    local entry = { since = os.clock(), reviveTime = 0 }
+    local entry = { since = os.clock(), reviveTime = 0, pawn = pawn }
     down[slot] = entry
     armed[slot] = nil
     log("Downed system: Player %d is down", slot)
     if state.trainerOnDown and valid(state.p2) then
         -- a player went down in co-op: close the menu, saucers / saucer weapons off (they crashed
         -- on respawn); everything else (size, god mode...) stays as chosen
-        pcall(state.trainerOnDown)
+        -- (someone else flying stays up there: nothing reloads, they can land and help)
+        local flying = false
+        for _, o in ipairs(state.dsSlots()) do if state.dsFlying(getPawn(state.dsCtrl(o))) then flying = true end end
+        pcall(state.trainerOnDown, flying)
     end
     setFrozen(pawn, pc, true)
     if slot == 1 then state.p1Down = true end
@@ -5598,6 +5605,8 @@ local function getUp(slot, revived)
     removeWidget(hints[slot]); hints[slot] = nil
     local pc = state.dsCtrl(slot)
     local pawn = getPawn(pc)
+    -- (got into a saucer while down: it's the body that went down that gets up)
+    if state.dsFlying(pawn) and entry and valid(entry.pawn) then pawn = entry.pawn; revived = true end
     if not valid(pawn) then return end
     pcall(state.dsRagdoll, pawn, false, entry)
     if not revived then
@@ -5741,8 +5750,23 @@ local function downedTick()
     local pawns = {}
     for _, slot in ipairs(slots) do pawns[slot] = getPawn(state.dsCtrl(slot)) end
     local isChar = function(p) return valid(p) and subObj(p, "m_pStatsComponent") ~= nil and subObj(p, "CharacterMovement") ~= nil end
-    local allChars = #slots >= 2
-    for _, slot in ipairs(slots) do if not isChar(pawns[slot]) then allChars = false end end
+    -- (players in a saucer are left out, one by one: it used to switch this off for everyone, and
+    -- then anybody's death was the game's own game over. Anything else that isn't a player's
+    -- body - a cutscene, a reload - still switches it off, after a moment: getting in or out of
+    -- a saucer leaves a player without a body for a few frames)
+    local allChars, missing, flying = #slots >= 2, false, {}
+    for _, slot in ipairs(slots) do
+        if CFG.DOWNED_WHILE_FLYING ~= false and state.dsFlying(pawns[slot]) then flying[slot] = true
+        elseif isChar(pawns[slot]) then   -- (on foot)
+        elseif CFG.DOWNED_WHILE_FLYING ~= false and not valid(pawns[slot]) then missing = true
+        else allChars = false end
+    end
+    if missing and allChars then
+        state.dsMissingAt = state.dsMissingAt or os.clock()
+        if os.clock() - state.dsMissingAt < 1.0 then return end
+        allChars = false
+    end
+    if not missing then state.dsMissingAt = nil end
     if not allChars then
         for slot = 1, 4 do if down[slot] then getUp(slot, false) end end
         armed = {}
@@ -5755,7 +5779,10 @@ local function downedTick()
         local entry = down[slot]
         -- god mode: this player can't be downed at all (it used to end in a game over)
         local godOn = g == "On" or g == "Both players" or g == "All players" or g == ("Player " .. slot .. " only")
-        if godOn and not entry then
+        if flying[slot] then
+            armed[slot] = nil
+            if entry then getUp(slot, true) end
+        elseif godOn and not entry then
             fillStat(stat(pawn, "m_pShieldStat"), 1.0)
             fillStat(stat(pawn, "m_pHealthStat"), 1.0)
             armed[slot] = 1.0
@@ -5797,6 +5824,9 @@ local function downedTick()
             local near = buddy and bd <= CFG.REVIVE_RADIUS
             if near then entry.reviveTime = entry.reviveTime + (now - (entry.last or now)) else entry.reviveTime = 0 end
             entry.last = now
+            -- (nobody else on foot: the message goes to whoever is flying, who can land)
+            local fromAir = false
+            if not buddy then for _, o in ipairs(slots) do if flying[o] then buddy, fromAir = o, true break end end end
             -- the helper message goes on the nearest standing player's screen
             if buddy and (not hints[slot] or hints[slot].on ~= buddy) then
                 removeWidget(hints[slot]); hints[slot] = nil
@@ -5811,13 +5841,14 @@ local function downedTick()
             else
                 setText(entry, string.format(
                     "YOU ARE DOWN\n\nAnother player can revive you by standing next to you for %d seconds%s.\n" ..
-                    "Otherwise you'll get back up next to them in %d s.\n\nIf everyone goes down, the game reloads the checkpoint.",
+                    "Otherwise you'll get back up %s in %d s.\n\nIf everyone goes down, the game reloads the checkpoint.",
                     CFG.REVIVE_SECONDS,
                     near and string.format(" (reviving... %.1f s)", math.max(0, CFG.REVIVE_SECONDS - entry.reviveTime)) or "",
-                    math.max(0, math.ceil(CFG.RESPAWN_MAX_SECONDS - waited))))
+                    fromAir and "here" or "next to them", math.max(0, math.ceil(CFG.RESPAWN_MAX_SECONDS - waited))))
                 setText(hints[slot], near
                     and string.format("Reviving Player %d... %.1f s", slot, math.max(0, CFG.REVIVE_SECONDS - entry.reviveTime))
-                    or string.format("Player %d is down! Stand next to them for %d s to revive them.", slot, CFG.REVIVE_SECONDS))
+                    or string.format(fromAir and "Player %d is down! Land and stand next to them for %d s to revive them."
+                        or "Player %d is down! Stand next to them for %d s to revive them.", slot, CFG.REVIVE_SECONDS))
             end
         end
     end
@@ -12938,10 +12969,12 @@ log("Keys: Ctrl+Y add Player 2 | Ctrl+I remove Player 2 | Ctrl+T bring P2 to P1 
         end
     end)
 
-    state.trainerOnDown = function()
+    state.trainerOnDown = function(someoneFlying)
         if menu then pcall(closeMenu) end
-        pcall(function() if state.p2SaucerOff then state.p2SaucerOff() end end)
-        pcall(function() applyP1Saucer("On foot") end)
+        if not someoneFlying then
+            pcall(function() if state.p2SaucerOff then state.p2SaucerOff() end end)
+            pcall(function() applyP1Saucer("On foot") end)
+        end
         if state.trUfoWeap and state.trUfoWeap ~= "Off" then pcall(function() setSaucerWeapons(false) end); state.trUfoWeap = nil end
     end
     -- re-apply sizes to a new body after a respawn (the game swaps the character)

@@ -7895,6 +7895,7 @@ end)()
         local fn = state.saucerFor and state.saucerFor(i) or ((i == 1) and state.trP1Saucer or state.trP2Saucer)
         if not fn then wlog("P%d Call Saucer: not available here", i) return end
         local inSaucer = state.wheelInSaucer and state.wheelInSaucer(pawn)
+        if not inSaucer and state.dsIsDown and state.dsIsDown(i) then return end   -- (not while down)
         local ok, err = pcall(fn, inSaucer and "On foot" or "Fly a saucer")
         wlog("P%d Call Saucer: %s (%s)", i, inSaucer and "back on foot" or "saucer called", ok and "ok" or tostring(err))
     end
