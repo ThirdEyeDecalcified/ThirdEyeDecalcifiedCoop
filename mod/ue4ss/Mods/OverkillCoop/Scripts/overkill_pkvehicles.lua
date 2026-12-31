@@ -336,7 +336,7 @@ state.pkArcs = state.pkArcs or {}
 function state.pkArcShow(i, pc, e)
     local A = state.pkArcs
     local w = A[i] and A[i].w
-    if not e then if valid(w) then pcall(function() w:SetVisibility(1) end) end; if A[i] then A[i].key = nil end; return valid(w) end
+    if not e then if valid(w) then pcall(function() w:SetVisibility(1) end) end; if A[i] then A[i].key, A[i].e = nil, nil end; return valid(w) end
     if CFG.PK_VEHICLE_ARCS == false then return false end
     if not valid(w) then
         if A[i] and A[i].failed then return false end
@@ -367,8 +367,10 @@ function state.pkArcShow(i, pc, e)
     local out = {}
     local okP, on = pcall(function() return pc:ProjectWorldLocationToScreen({ X = p.X, Y = p.Y, Z = p.Z + (CFG.PK_ARC_RAISE or 60) }, out, true) end)
     if not (okP and on and out.X and out.X >= 0 and out.Y >= 0) then pcall(function() w:SetVisibility(1) end); A[i].key = nil; return true end
+    A[i].e, A[i].pc, A[i].lastX, A[i].lastY = e, pc, out.X, out.Y
     if A[i].key ~= e.key then
         A[i].key = e.key
+        A[i].since = A[i].since or os.clock()
         pcall(function() w:WeaponAndAbilitySharedTargetChanged(true) end)
         pcall(function() w:PlayAnimation(w.Blip, 0.0, 1, 0, 1.0, false) end)
     end
@@ -383,6 +385,29 @@ function state.pkArcShow(i, pc, e)
     end)
     return true
 end
+-- (build 394: 393's copy was made - "the game's yellow arcs copied for player 1" - but Keaton saw
+-- no arcs. Kept up every frame now, not ten times a second (the marker's own animation may fade
+-- it between), and what it's doing is logged once 0.6 s after it first goes on a vehicle)
+OK.addTickJob("vehiclePKArcFollow", 0.0, function()
+    for i, A in pairs(state.pkArcs) do
+        if A.key and A.e and valid(A.w) and valid(A.pc) then
+            pcall(state.pkArcShow, i, A.pc, A.e)
+            if not A.told and A.since and os.clock() - A.since > 0.6 then
+                A.told = true
+                local w = A.w
+                local vis, op, inv, pos, sz, img = "?", "?", "?", "?", "?", "?"
+                pcall(function() vis = tostring(w:GetVisibility()) end)
+                pcall(function() op = string.format("%.2f", w:GetRenderOpacity()) end)
+                pcall(function() inv = tostring(w:IsInViewport()) end)
+                pcall(function() local p = w.Slot and w.Slot:GetPosition(); pos = p and string.format("%.0f, %.0f", p.X, p.Y) or "no slot" end)
+                pcall(function() local d = w:GetDesiredSize(); sz = string.format("%.0f x %.0f", d.X, d.Y) end)
+                pcall(function() local im = w.Image_146; img = valid(im) and string.format("image vis %s, opacity %.2f", tostring(im:GetVisibility()), im:GetRenderOpacity()) or "no Image_146" end)
+                plog("P%d arcs on %s: visibility %s, opacity %s, in viewport %s, placed at %s (asked %.0f, %.0f), size %s, %s",
+                    i, tostring(A.e.name), vis, op, inv, pos, A.lastX or -1, A.lastY or -1, sz, img)
+            end
+        end
+    end
+end)
 OK.onWorldChange(function() marked = {}; state.pkArcs = {} end)
 OK.addTickJob("vehiclePKMarks", 0.1, function()
     local want = {}

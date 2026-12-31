@@ -194,6 +194,10 @@ local function have(file) local f = io.open(DIR .. file, "rb"); if f then f:clos
 -- the fitted model for <name>, filled out from the plain one (sizes, and any piece it lacks); nil = plain
 function state.fittedModel(name, plain)
     if not state.dusterFitted or state.dusterFitted == "Off" then return nil end
+    -- (build 394, Keaton: "1794 looks wrong" - its picture is navy with a scorched rainbow rim,
+    -- nothing like the silver saucer. Plain paint until it has a better picture.
+    -- CFG.FITTED_SKIP = {} wears every picture)
+    if (CFG.FITTED_SKIP or { p1794 = true })[name] then return nil end
     if fittedModels[name] ~= nil then return fittedModels[name] or nil end
     fittedModels[name] = false
     if not have("Textures/" .. name .. "_color.png") then log("Vehicle paint: no Textures/%s_color.png - %s keeps its plain paint", name, name); return nil end

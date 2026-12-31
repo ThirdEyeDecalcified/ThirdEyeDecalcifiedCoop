@@ -183,7 +183,10 @@ local function drawNext(jet, s)
 end
 
 OK.addTickJob("ourPlanes", 0.15, function()
-    if CFG.OUR_PLANES == false or not state.modelParts then return end   -- (build 377: on again)
+    -- (build 394: off again. The 07:44 crash (UE4SS+b59fb5, outside every mod job) came 2 s after a
+    -- jet with our parts on it was shot down - the same crash signature as the three in a row
+    -- right after our planes were fitted on 12-29 that turned them off in 345. CFG.OUR_PLANES = true: on)
+    if CFG.OUR_PLANES ~= true or not state.modelParts then return end
     local J = state.area42J
     if not J or not J.jets then return end
     local alive = {}

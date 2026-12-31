@@ -1290,6 +1290,7 @@ local function dumpClassToFile(tag, obj)
         log("dump %s: could not open a file for writing (%d lines lost).", tag, #lines)
     end
 end
+state.dumpClassToFile = dumpClassToFile
 
 local function dumpClasses()
     log("=== CLASS DUMPS (look for health / input / HUD variables) ===")

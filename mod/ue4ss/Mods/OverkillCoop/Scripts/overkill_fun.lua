@@ -4684,7 +4684,7 @@ end
             pcall(function() tree.RootWidget = card end)
             pcall(function() w:SetVisibility(4) end)
             if not pcall(function() w:AddToPlayerScreen(6) end) then return end
-            pcall(function() w:SetAlignmentInViewport({ X = 0, Y = 1 }) end)
+            pcall(function() w:SetAlignmentInViewport({ X = 0.5, Y = 1 }) end)   -- (build 394: bottom middle)
             pu.hud = { w = w, stat = stat, ctl = ctl, shown = {}, nextAt = 0, placeAt = 0 }
             flog("P%d jet HUD up (in viewport %s)", i, tostring(w:IsInViewport()))
         end)
@@ -4705,7 +4705,7 @@ end
                 local sc = wbl:GetViewportScale(OK.getWorld())
                 sc = (type(sc) == "number" and sc > 0) and sc or 1
                 local aw, ah = ui.areaOf(i, size)
-                h.w:SetPositionInViewport({ X = aw * (CFG.PUPPET_HUD_X or 0.14), Y = ah - (CFG.PUPPET_HUD_BOTTOM or 30) * sc }, true)
+                h.w:SetPositionInViewport({ X = aw * (CFG.PUPPET_HUD_X or 0.5), Y = ah - (CFG.PUPPET_HUD_BOTTOM or 30) * sc }, true)
             end)
         end
         local hp = 1

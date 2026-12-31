@@ -312,7 +312,7 @@ function HUD.build(i, pp)
         pcall(function() tree.RootWidget = card end)
         pcall(function() w:SetVisibility(4) end)          -- (never takes clicks)
         if not pcall(function() w:AddToPlayerScreen(6) end) then plog("P%d puppet HUD: couldn't put it on screen", i) return end
-        pcall(function() w:SetAlignmentInViewport({ X = 0, Y = 1 }) end)
+        pcall(function() w:SetAlignmentInViewport({ X = 0.5, Y = 1 }) end)
         HUD[i] = { w = w, gun = gun, status = status, ctl = ctl, pills = pills, bolts = bolts, bar = BAR, shown = {}, nextAt = 0, placeAt = 0 }
         plog("P%d puppet HUD up for %s", i, niceBody(pp.n))
     end)
@@ -344,8 +344,10 @@ function HUD.update(i, pp, now)
             local sc = wbl:GetViewportScale(OK.getWorld())
             sc = (type(sc) == "number" and sc > 0) and sc or 1
             local aw, ah = state.wheelUI.areaOf(i, size)
-            -- (beside the radar, where the driving card sits: at the far left it covered the radar)
-            local x, y = aw * (CFG.PUPPET_HUD_X or 0.14), ah - (CFG.PUPPET_HUD_BOTTOM or 30) * sc
+            -- (build 394, Keaton: "pilot on bomber card blocked ui" - beside the radar it still
+            -- covered the health and radar on a narrow view. Bottom middle of this player's view,
+            -- where Crypto's HUD has nothing)
+            local x, y = aw * (CFG.PUPPET_HUD_X or 0.5), ah - (CFG.PUPPET_HUD_BOTTOM or 30) * sc
             h.w:SetPositionInViewport({ X = x, Y = y }, true)
             if not h.placedLogged then
                 h.placedLogged = true
@@ -944,7 +946,7 @@ OK.addTickJob("puppet", 0.0, function()
                     -- (not while their own attack runs: stopping their mind every quarter second
                     -- cut the attack routine off before it got going)
                     if not pp.aiUntil then brain(n, false) end
-                    pcall(function() pawn:DisableInput(pc) end)
+                    if not (state.startPauseOn and state.startPauseOn(pc)) then pcall(function() pawn:DisableInput(pc) end) end
                 end
                 -- Crypto can't be hurt in there
                 if pp.hp then pcall(function() OK.setRatio(OK.stat(pawn, "m_pHealthStat"), pp.hp) end) end
@@ -1608,6 +1610,52 @@ state.puppetR3Free = function(i)
     return true
 end
 -- (is this body someone's puppet right now: bodyguard upkeep leaves it alone meanwhile)
+-- (build 394, Keaton: "I could not pause game in puppet". While you drive someone - Puppet, a
+-- jet, a car - Crypto's own buttons are off, and the game's pause is one of them. Start, while
+-- your view is away from Crypto, hands his buttons back for 2 s so the game hears it (a second
+-- press opens the menu if the first only woke them), then takes them away again if you're still
+-- driving. The game's pause and menu managers are written to dump files once, to open the menu
+-- directly later. CFG.PUPPET_START_PAUSE = false: off)
+state.startPause = state.startPause or {}
+function state.startPauseOn(pc)
+    local e = state.startPause[OK.keyOf(pc) or "?"]
+    return e ~= nil and os.clock() < e.untilT
+end
+OK.onWorldChange(function() state.startPause = {} end)
+OK.addTickJob("startPauseWhileDriving", 0.0, function()
+    if CFG.PUPPET_START_PAUSE == false or state.trainerOpen then return end
+    local now = os.clock()
+    for _, pc in ipairs((state.wx and state.wx.controllers and state.wx.controllers()) or {}) do
+        local k = OK.keyOf(pc) or "?"
+        local e = state.startPause[k]
+        local d = OK.kbDown(pc, "Gamepad_Special_Right")
+        local pawn = OK.getPawn(pc)
+        if valid(pawn) then
+            local away = false
+            pcall(function() away = OK.keyOf(pc:GetViewTarget()) ~= OK.keyOf(pawn) end)
+            if d and not (e and e.down) and away then
+                e = { untilT = now + (CFG.PUPPET_START_SECONDS or 2.0), pawn = pawn, pc = pc }
+                state.startPause[k] = e
+                pcall(function() pawn:EnableInput(pc) end)
+                plog("Start while driving: Crypto's buttons back for %.0f s so the pause menu can open", CFG.PUPPET_START_SECONDS or 2.0)
+                if not state.puppetPauseDumped and state.dumpClassToFile then
+                    state.puppetPauseDumped = true
+                    pcall(function()
+                        local gi = OK.getWorld().OwningGameInstance
+                        pcall(state.dumpClassToFile, "PauseManager", gi:GetPauseManager())
+                        pcall(state.dumpClassToFile, "MenuFactory", gi:GetMenuFactory())
+                        pcall(state.dumpClassToFile, "MenuLifetimeManager", gi:GetMenuLifetimeManager())
+                    end)
+                end
+            elseif e and now >= e.untilT and not e.done then
+                e.done = true
+                if away and valid(e.pawn) then pcall(function() e.pawn:DisableInput(pc) end) end
+            end
+        end
+        if e then e.down = d end
+    end
+end)
+
 state.isPuppet = function(a)
     local k = OK.keyOf(a)
     for _, pp in pairs(active) do if pp and pp.n and OK.keyOf(pp.n) == k then return true end end
