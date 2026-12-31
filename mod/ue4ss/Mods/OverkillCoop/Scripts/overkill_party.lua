@@ -117,7 +117,7 @@ local function removePlayer(slot)
     if valid(tags[slot]) then pcall(function() tags[slot]:K2_DestroyActor() end) end
     tags[slot] = nil
     if not valid(pc) then return end
-    pcall(function() OK.getStatics():RemovePlayer(pc, true) end)
+    pcall(function() state.okNow = nil; OK.getStatics():RemovePlayer(pc, true) end)
     log("=== Player %d left ===", slot)
 end
 -- after a game over: a Player 3 / 4 with no living body gets a fresh one from the game

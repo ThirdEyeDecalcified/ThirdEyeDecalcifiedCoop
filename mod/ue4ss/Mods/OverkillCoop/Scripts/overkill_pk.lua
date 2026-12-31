@@ -48,14 +48,12 @@ local function clamp(x, lo, hi) if x < lo then return lo elseif x > hi then retu
 ------------------------------------------------------------------------
 -- Safe UObject access
 ------------------------------------------------------------------------
-local function isValidOf(o) return o:IsValid() end
 local function valid(o)
     if o == nil or type(o) ~= "userdata" then return false end
     local ok, r = pcall(function() return o:IsValid() end)
     return ok and r
 end
 
-local function fieldOf(o, f) return o[f] end
 local function tryGet(obj, name)
     local ok, v = pcall(function() return obj[name] end)
     if ok then return v end
@@ -1368,6 +1366,9 @@ local function runTick()
     local now = os.clock()
     if (now - lastTick) * 1000 < Config.TickMs then return end
     lastTick = now
+    -- (written to last_job.txt like the other jobs, so a crash in here can be told apart)
+    local crumb = OverkillCoop and OverkillCoop.state and OverkillCoop.state.jobCrumb
+    if crumb then crumb("(pk tick)") end
     local pcs = players()
     for i = 1, 4 do
         -- a different controller in this slot (Player 2 left and came back): start that player
@@ -1414,6 +1415,7 @@ local function runTick()
         pcall(runDump, pcs[who])
         State = States[1]
     end
+    if crumb then crumb("idle (after (pk tick))") end
 end
 -- (its time goes into the once-a-minute job cost line as "(pk tick)")
 local function timedTick()

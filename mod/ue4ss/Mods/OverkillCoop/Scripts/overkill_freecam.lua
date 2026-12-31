@@ -1032,25 +1032,6 @@ pcall(function()
     lt.bank = tonumber(t:match("bank=([%d%.]+)")) or lt.bank
     lt.warm = tonumber(t:match("warm=([%d%.]+)")) or lt.warm
 end)
-local function etaText()
-    local now = os.clock()
-    local pr, wp = state.bankProgress, state.warmProgress
-    local left
-    if state.bankWarming and wp and wp.done > 0 and state.loadWarmAt then
-        local per = (now - state.loadWarmAt) / wp.done
-        left = per * math.max(0, wp.total - wp.done) + 1
-    elseif state.bankWarming then
-        left = lt.warm - (now - (state.loadWarmAt or now))
-    elseif pr and pr.total > 0 and pr.done > 0 and state.loadBankAt then
-        local per = (now - state.loadBankAt) / pr.done
-        left = per * math.max(0, pr.total - pr.done) + lt.warm
-    else
-        left = lt.bank + lt.warm - (now - (state.loadScreenAt or now))
-    end
-    left = math.max(1, math.floor(left + 0.5))
-    if left >= 60 then return string.format("about %d:%02d left", left // 60, left % 60) end
-    return string.format("about %d s left", left)
-end
 local function lockMenu()
     local now = os.clock()
     -- (every 50 ms: spamming A got through in the quarter second between a new menu screen

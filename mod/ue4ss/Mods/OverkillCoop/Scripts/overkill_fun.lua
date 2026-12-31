@@ -62,14 +62,6 @@ local function playerLocs()
     end
     return out
 end
-local function nearestPlayer(l)
-    local best, bd = nil, math.huge
-    for _, e in ipairs(playerLocs()) do
-        local d = dist2(e.l, l)
-        if d < bd then best, bd = e, d end
-    end
-    return best, math.sqrt(bd)
-end
 local function allOf(className)
     local out = {}
     pcall(function()
@@ -1402,27 +1394,6 @@ end)
             pcall(function() c.VolumeMultiplier = on and 0.0 or (horn.vol[k] or 1.0) end)
         end
         flog("car horns %s (%d horn sounds)", on and "muted" or "back", #hornCues())
-    end
-    local function hookHonk()
-        if horn.hooked then return end
-        horn.hooked = true
-        for _, fn in ipairs({ "/Script/BFGCore.BFGBasicVehicle:HonkAtObstacleInFront", "/Script/BFGCore.BFGWheeledVehicle:HonkAtObstacleInFront" }) do
-            local okH, err = pcall(RegisterHook, fn, function(ctx)
-                if horn.mode ~= "Honk and get thrown" then return end
-                local v = nil
-                pcall(function() v = ctx:get() end)
-                if not valid(v) then return end
-                local k = OK.keyOf(v)
-                if os.clock() < (horn.last[k] or 0) then return end
-                horn.last[k] = os.clock() + (CFG.HONK_THROW_COOLDOWN or 6)
-                OK.later(0, "honkThrow", function()
-                    if valid(v) and wx().fling then
-                        pcall(wx().fling, v, { X = math.random(-300, 300), Y = math.random(-300, 300), Z = CFG.HONK_THROW_UP or 1800 }, true)
-                    end
-                end)
-            end)
-            flog("car horns: watching %s %s", fn:match(":(.+)$"), okH and "" or ("(couldn't: " .. tostring(err) .. ")"))
-        end
     end
     -- the game sounds its horns from inside its own code (the honk call never reaches the
     -- mod), so a car is caught honking by its horn sound playing
@@ -4645,7 +4616,7 @@ end
             pcall(function() pu.pawn:EnableInput(pu.pc) end)
         end
         if valid(pu.cam) then pcall(function() pu.cam:K2_DestroyActor() end) end
-        pcall(pupThrust, pu, false)
+        if J.pupThrust then pcall(J.pupThrust, pu, false) end   -- (made further down)
         if pu.hud and valid(pu.hud.w) then pcall(function() pu.hud.w:RemoveFromParent() end) end
         if pu.jet and pu.jet.mode == "puppet" then pu.jet.mode, pu.jet.modeAt, pu.jet.spin = "outbound", clk(), 0; pu.jet.outFrom = { X = pu.jet.at.X, Y = pu.jet.at.Y } end
         if pu.jet then pu.jet.pup = nil end
@@ -4729,9 +4700,10 @@ end
             local c = pu.thrust
             pu.thrust = nil
             pcall(function() c:Deactivate() end)
-            OK.later(1.0, "jetFlameOff" .. tostring(OK.keyOf(c)), function() pcall(function() c:K2_DestroyComponent(c) end) end)
+            OK.later(1.0, "jetFlameOff" .. tostring(OK.keyOf(c)), function() if valid(c) then pcall(function() c:K2_DestroyComponent(c) end) end end)
         end
     end
+    J.pupThrust = pupThrust
     state.jetPuppet = function(i, p, pc, pawn)
         if J.pup[i] then pupStop(i, "Puppet again"); return true end
         if CFG.JET_PUPPET == false or #J.jets == 0 then return false end

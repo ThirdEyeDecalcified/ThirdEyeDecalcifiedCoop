@@ -301,6 +301,9 @@ end
 -- and keyOf below)
 local function valid(obj)
     if obj == nil then return false end
+    -- (the players' controllers are checked once per pass of the jobs, see runTickJobs)
+    local okNow = state.okNow
+    if okNow and okNow[obj] then return true end
     local ok, res = pcall(function() return obj:IsValid() end)
     return ok and res == true
 end
@@ -548,6 +551,16 @@ local function runTickJobs(now)
     -- were being torn down (crashes going to the mothership right after loading in)
     local quiet = state.mapQuietUntil and (state.mapQuietUntil == math.huge or now < state.mapQuietUntil)
     state.jobsRanThisPass = false
+    -- (nearly every job starts by asking whether each player's controller still exists: thousands
+    -- of the same question a second with four players. Asked once here, for this pass only;
+    -- dropped at once when the mod takes a player out)
+    state.okNow = nil
+    do
+        local ok = {}
+        local xp = state.extraPlayers
+        for _, pc in pairs({ state.p1Cache, state.p2, xp and xp[3], xp and xp[4] }) do if valid(pc) then ok[pc] = true end end
+        state.okNow, state.hudNow = ok, {}
+    end
     for _, j in ipairs(tickJobs) do
         if quiet and not state.QUIET_OK[j.name] then goto skip end
         if state.SKIP_JOBS[j.name] then goto skip end
@@ -596,6 +609,7 @@ local function runTickJobs(now)
         end
         ::skip::
     end
+    state.okNow = nil
     -- ("idle" only after a pass that ran something: the file already says idle otherwise)
     if state.jobsRanThisPass and state.crumbMark ~= nil then state.crumbMark = nil; state.jobCrumb("idle (after " .. tostring(state.lastRanJob) .. ")") end
     -- once a minute: the jobs that took the most time (for performance work)
@@ -689,6 +703,11 @@ local function getWorld(fresh)
     local w = state.worldCache
     if not fresh and w and now - state.worldCacheAt < 0.5 and valid(w) then return w end
     local ok
+    -- (Player 1's controller knows its world: no search needed while it's there)
+    if not fresh and state.p1Cache and valid(state.p1Cache) then
+        ok, w = pcall(function() return state.p1Cache:GetWorld() end)
+        if ok and valid(w) then state.worldCache, state.worldCacheAt = w, now; return w end
+    end
     ok, w = pcall(function() return UEHelpers.GetWorld() end)
     if not (ok and valid(w)) then
         w = FindFirstOf("World")
@@ -697,6 +716,7 @@ local function getWorld(fresh)
     state.worldCache, state.worldCacheAt = w, now
     return w
 end
+state.getWorld, state.getStatics = getWorld, getStatics
 -- engine classes never go away: each "/Script/..." look-up is done once
 if type(StaticFindObject) == "function" and not state.sfoWrapped then
     state.sfoWrapped = true
@@ -730,7 +750,57 @@ do
             gsCache, gsAt = realFindFirstOf(name, ...), now
             return gsCache
         end
+        if state.QUICK_ACTORS[name] then
+            local list = state.quickActors(name)
+            if list then return list[1] end
+        end
         return realFindFirstOf(name, ...)
+    end
+    -- FindAllOf looks through every object in the game. For the actors some job looks for all the
+    -- time, the world's own list of that kind is asked instead (the engine keeps one per class).
+    -- Not known to the engine = none in this map; a full search still checks that every 20 s, and
+    -- if that finds one after all, the name goes back to full searches for good (and says so).
+    local realFindAllOf = FindAllOf
+    local P = "/Game/Blueprints/Projectiles/"
+    state.QUICK_ACTORS = {
+        BP_ProjectileAnalProbe_C = P .. "BP_ProjectileAnalProbe.BP_ProjectileAnalProbe_C",
+        BFGProjectile_NasalProbe = "/Script/BFGCore.BFGProjectile_NasalProbe",
+        BP_Character_Enemy_BossSilhouette_C = "/Game/Blueprints/Character/Humanoids/Enemies/BP_Character_Enemy_BossSilhouette.BP_Character_Enemy_BossSilhouette_C",
+        BP_Transmog_Link_C = "/Game/Blueprints/Weapon/PSI/BP_Transmog_Link.BP_Transmog_Link_C",
+    }
+    local checkAt = {}
+    state.quickActors = function(name)
+        local cls, now = StaticFindObject(state.QUICK_ACTORS[name]), os.clock()
+        if not valid(cls) then
+            if now < (checkAt[name] or 0) then return {} end
+            checkAt[name] = now + 20
+            local found = realFindAllOf(name)
+            if found and #found > 0 then
+                state.QUICK_ACTORS[name] = nil
+                log("search: %s isn't where it was expected - full searches again", name)
+            end
+            return found or {}
+        end
+        local w, s = state.getWorld(), state.getStatics()
+        if not (w and s) then return nil end
+        local out = {}
+        if not pcall(function() s:GetAllActorsOfClass(w, cls, out) end) then return nil end
+        return state.unwrapActors(out)
+    end
+    FindAllOf = function(name, ...)
+        if state.QUICK_ACTORS[name] then
+            local list = state.quickActors(name)
+            if list then return #list > 0 and list or nil end
+        end
+        return realFindAllOf(name, ...)
+    end
+    -- the game's button schemes (three jobs asked for them, a full search each time)
+    local schemes, schemesAt = {}, -10
+    onWorldChange(function() schemes, schemesAt = {}, -10; checkAt = {} end)
+    state.inputSchemes = function()
+        local now = os.clock()
+        if now - schemesAt >= 4 or #schemes == 0 and now - schemesAt >= 1 then schemes, schemesAt = realFindAllOf("BFGInputScheme") or {}, now end
+        return schemes
     end
 end
 
@@ -1051,7 +1121,7 @@ local function removePlayer2()
 
     local removed = false
     if statics then
-        local ok, err = pcall(function() statics:RemovePlayer(ctrl, true) end)
+        local ok, err = pcall(function() state.okNow = nil; statics:RemovePlayer(ctrl, true) end)
         log("GameplayStatics:RemovePlayer(controller, destroyPawn=true): %s",
             ok and "called" or ("failed: " .. tostring(err)))
         removed = ok
@@ -1075,32 +1145,6 @@ local function removePlayer2()
         if valid(state.p2) then return end
         if state.reseatP1Hud then pcall(state.reseatP1Hud) end
     end)
-end
-
-local function dumpInfo()
-    log("=== DEBUG DUMP ===")
-    log("World: %s", nameOf(getWorld()))
-    local pcs = FindAllOf("PlayerController")
-    if pcs then
-        log("PlayerControllers: %d", #pcs)
-        for i, pc in ipairs(pcs) do
-            if valid(pc) then
-                log("  [%d] %s  pawn=%s", i, nameOf(pc), nameOf(getPawn(pc)))
-            end
-        end
-    else
-        log("PlayerControllers: none found")
-    end
-    local lps = FindAllOf("LocalPlayer")
-    if lps then
-        log("LocalPlayers: %d", #lps)
-        for i, lp in ipairs(lps) do
-            if valid(lp) then log("  [%d] %s", i, nameOf(lp)) end
-        end
-    else
-        log("LocalPlayers: none found")
-    end
-    log("Tracked Player 2: %s", valid(state.p2) and nameOf(state.p2) or "none")
 end
 
 ------------------------------------------------------------------------------------------
@@ -1736,10 +1780,16 @@ end
 
 local function hudWidgetsOf(pc)
     if not valid(pc) then return {} end
+    -- (several jobs ask for the same list in one pass: read once per player and pass, and handed
+    -- out as a fresh list each time)
+    local memo = state.okNow and state.hudNow
+    if memo and memo[pc] then return { table.unpack(memo[pc]) } end
     local hud = subObj(pc, "MyHUD")
     if not hud then return {} end
     local ok, arr = pcall(function() return hud.m_apHUDInstances end)
-    return ok and arrayToList(arr) or {}
+    local list = ok and arrayToList(arr) or {}
+    if memo then memo[pc] = { table.unpack(list) } end
+    return list
 end
 
 -- Ctrl+U (experimental): the game's HUD is laid out for the whole window, so both players'
@@ -1817,61 +1867,7 @@ local function placeHudPerPlayer(p1Only)
     end
 end
 
--- Ctrl+E (experimental): P2's PlayerState starts empty (no upgrades/unlocks, so no jetpack).
--- Point it at P1's upgrade/unlock objects, then give P2 a fresh pawn so its components
--- initialise with them.
-local function shareProgressAndRespawnP2()
-    log("=== SHARE P1 UPGRADES/UNLOCKS WITH P2, THEN RESPAWN P2'S PAWN (experimental) ===")
-    local world, statics = getWorld(), getStatics()
-    if not (world and statics) then log("No world."); return end
-    if not valid(state.p2) then log("Spawn Player 2 first (Ctrl+Y)."); return end
-    local p1 = getP1(world, statics)
-    local p1ps, p2ps = subObj(p1, "PlayerState"), subObj(state.p2, "PlayerState")
-    if not (p1ps and p2ps) then log("A PlayerState is missing."); return end
 
-    for _, f in ipairs({ "m_pUpgradesTable", "m_pUpgrades", "m_pUnlocks" }) do
-        local ok, v = pcall(function() return p1ps[f] end)
-        if ok and valid(v) then
-            local ok2, err = pcall(function() p2ps[f] = v end)
-            log("  PlayerState.%s <- P1's object: %s", f, ok2 and "ok" or ("failed: " .. tostring(err)))
-        else
-            log("  PlayerState.%s: P1 value not readable/nil", f)
-        end
-    end
-    pcall(function() p2ps.m_iDNA = p1ps.m_iDNA end)
-
-    local p1Pawn, oldPawn = getPawn(p1), getPawn(state.p2)
-    if not valid(p1Pawn) then log("Player 1 has no pawn."); return end
-    local newPawn = spawnClonePawn(world, p1Pawn, state.p2)
-    if not valid(newPawn) then
-        log("Could not spawn a replacement pawn - keeping P2's existing pawn.")
-        return
-    end
-    if valid(oldPawn) then
-        pcall(function() state.p2:UnPossess() end)
-        pcall(function() oldPawn:K2_DestroyActor() end)
-    end
-    local okP, errP = pcall(function() state.p2:Possess(newPawn) end)
-    log("  Possess new pawn: %s", okP and "ok" or ("failed: " .. tostring(errP)))
-    log("  P2 pawn is now: %s", nameOf(getPawn(state.p2)))
-end
-
--- (old, no longer bound) make Player 2's HUD widgets belong to Player 2's controller.
--- Watch whether the health bar / reticle changes.
-local function reownP2Hud()
-    log("=== RE-OWN PLAYER 2 HUD WIDGETS (experimental) ===")
-    if not valid(state.p2) then log("No Player 2."); return end
-    local list = p2HudWidgets()
-    if #list == 0 then log("Player 2's HUD actor has no widget instances."); return end
-    for _, w in ipairs(list) do
-        if valid(w) then
-            local ok, err = pcall(function() w:SetOwningPlayer(state.p2) end)
-            local okO, owner = pcall(function() return w:GetOwningPlayer() end)
-            log("  %s: SetOwningPlayer %s -> owner now %s", shortName(w),
-                ok and "ok" or ("failed: " .. tostring(err)), okO and shortName(owner) or "<n/a>")
-        end
-    end
-end
 
 ------------------------------------------------------------------------------------------
 -- Keyboard fallback: drive Player 2's pawn from keyboard keys (movement only).
@@ -1945,70 +1941,6 @@ do
     end
 end
 
-local function kbTickLegacy(gen) -- old 30 Hz timer version, no longer used
-    if not state.kbOn or gen ~= kbGen then return end
-    if not valid(state.p2) then
-        state.kbOn = false
-        log("Keyboard control stopped: Player 2 no longer exists.")
-        return
-    end
-
-    local world, statics = getWorld(), getStatics()
-    local p1 = (world and statics) and getP1(world, statics) or nil
-    local pawn = getPawn(state.p2)
-    if valid(p1) and valid(pawn) then
-        local K = CFG.KB
-        local f = (kbDown(p1, K.forward) and 1 or 0) - (kbDown(p1, K.back) and 1 or 0)
-        local r = (kbDown(p1, K.right) and 1 or 0) - (kbDown(p1, K.left) and 1 or 0)
-        local t = (kbDown(p1, K.turnRight) and 1 or 0) - (kbDown(p1, K.turnLeft) and 1 or 0)
-        local jump = kbDown(p1, K.jump)
-
-        local ok, err = pcall(function()
-            if t ~= 0 then state.p2:AddYawInput(t * CFG.KB_TURN_RATE) end
-            if f ~= 0 or r ~= 0 then
-                local rot = state.p2:GetControlRotation()
-                local yaw = math.rad(rot.Yaw)
-                local c, s = math.cos(yaw), math.sin(yaw)
-                local dx = c * f - s * r
-                local dy = s * f + c * r
-                local len = math.sqrt(dx * dx + dy * dy)
-                if len > 0 then
-                    if CFG.KB_WALK_SPEED_OVERRIDE then
-                        local mc = moveComp(pawn)
-                        if mc then mc.MaxWalkSpeed = CFG.KB_WALK_SPEED_OVERRIDE end
-                    end
-                    pawn:AddMovementInput({ X = dx / len, Y = dy / len, Z = 0.0 }, 1.0, false)
-                end
-            end
-            if jump and not kbJumpHeld then
-                pawn:Jump()
-            elseif (not jump) and kbJumpHeld then
-                pawn:StopJumping()
-            end
-        end)
-        kbJumpHeld = jump
-        if CFG.KB_LOG_SPEED and (f ~= 0 or r ~= 0) and (os.clock() - kbLastSpeedLog) > 1.0 then
-            kbLastSpeedLog = os.clock()
-            pcall(function()
-                local v = pawn:GetVelocity()
-                local m2 = moveComp(pawn)
-                local m1 = moveComp(getPawn(p1))
-                log("P2 real speed %.0f | P2 MaxWalkSpeed %s | P1 MaxWalkSpeed %s",
-                    math.sqrt(v.X * v.X + v.Y * v.Y),
-                    m2 and tostring(m2.MaxWalkSpeed) or "?", m1 and tostring(m1.MaxWalkSpeed) or "?")
-            end)
-        end
-        if not ok and not kbErrLogged then
-            kbErrLogged = true
-            log("Keyboard control error (logged once): %s", tostring(err))
-        end
-    end
-
-    ExecuteWithDelay(CFG.KB_TICK_MS, function()
-        runGame("kbTick", function() kbTick(gen) end)
-    end)
-end
-
 ------------------------------------------------------------------------------------------
 -- Per-frame keyboard driver. Movement input has to be applied EVERY game frame, because the
 -- character movement component consumes it each frame. A slower timer made Player 2 crawl.
@@ -2046,33 +1978,6 @@ local function edge(name, down, onPress, onRelease)
         runAction(name .. "(release)", onRelease)
     end
     state.kbHeld[name] = down
-end
-
-local function crosshairFix()
-    if not (CFG.AIM_CENTER_FIX and state.splitVertical and valid(state.p2) and valid(state.p1ctrl)) then return end
-    for _, e in ipairs({ { "P1", state.p1ctrl, 0.25 }, { "P2", state.p2, 0.75 } }) do
-        local g = subObj(e[2], "m_pGameplayToHud")
-        if g then
-            local okV, v = pcall(function() return g.m_vCrosshairScreenLocation end)
-            local x, y = nil, nil
-            if okV and v then
-                local okX, xx, yy = pcall(function() return v.X, v.Y end)
-                if okX then x, y = xx, yy end
-            end
-            if type(x) == "number" then
-                -- remember the game's own full-screen centre the first time we see it
-                state.fullCx = state.fullCx or x
-                state.fullCy = state.fullCy or y
-                local ov = (e[1] == "P2") and state.p2AimOverride or nil
-                if ov and os.clock() < ov.untilT then
-                    -- Player 2's PK is reaching for the yellow target: aim at it (camera stays put)
-                    pcall(function() g.m_vCrosshairScreenLocation = { X = ov.x, Y = ov.y } end)
-                elseif math.abs(x - state.fullCx * 2 * e[3]) > 1 or math.abs(y - state.fullCy) > 1 then
-                    pcall(function() g.m_vCrosshairScreenLocation = { X = state.fullCx * 2 * e[3], Y = state.fullCy } end)
-                end
-            end
-        end
-    end
 end
 
 local function kbStep(pawn, dt)
@@ -6517,13 +6422,6 @@ state.withSlot = function(slot, fn, ...)
 end
 
 state.slotBlocks[#state.slotBlocks + 1] = function(addTickJob)
-    local function asActorObj(o)
-        if not valid(o) then return nil end
-        local okA, isA = pcall(function() return o:IsA(StaticFindObject("/Script/Engine.Actor")) end)
-        if okA and isA then return o end
-        local okO, ow = pcall(function() return o:GetOwner() end)
-        return (okO and valid(ow)) and ow or nil
-    end
     local shown = nil
     -- The game never gives Player 2 a lock-on target of its own (it works it out with Player 1's
     -- camera), so pick one the way the game does for Player 1: the nearest person or animal close
@@ -7465,7 +7363,7 @@ do
             local statics = getStatics()
             local ok2, pc2 = pcall(function() return statics:GetPlayerController(w, 1) end)
             if ok2 and valid(pc2) and not valid(state.p2) then
-                local ok, err = pcall(function() statics:RemovePlayer(pc2, true) end)
+                local ok, err = pcall(function() state.okNow = nil; statics:RemovePlayer(pc2, true) end)
                 log("  leftover Player 2 from the last map removed: %s", ok and "ok" or tostring(err))
             end
         end
@@ -8286,6 +8184,8 @@ do
         end
         return nil
     end
+    state.tagTryAt, state.dotTryAt = {}, {}
+    onWorldChange(function() state.tagTryAt, state.dotTryAt = {}, {} end)
     addTickJob("partnerMarkers", CFG.PARTNER_MARKER_EVERY or 0.033, function()
         local players = { player1Controller(), state.p2 }
         if not (CFG.PARTNER_MARKERS and valid(players[1]) and valid(players[2])) then
@@ -8332,7 +8232,17 @@ do
                     local dist = math.sqrt(dx * dx + dy * dy + dz * dz)
                     -- tag over the partner's head
                     local t = tags[slot]
-                    if not (t and valid(t.widget)) then local ok, m = pcall(makeTag, viewer, "P" .. oi); t = ok and m or nil; tags[slot] = t end
+                    -- (one that can't be made, on a map without a radar say, is tried again every 2 s:
+                    -- with four players it was tried 360 times a second)
+                    if not (t and valid(t.widget)) then
+                        t = nil
+                        if os.clock() >= (state.tagTryAt[slot] or 0) then
+                            state.tagTryAt[slot] = os.clock() + 2
+                            local ok, m = pcall(makeTag, viewer, "P" .. oi)
+                            t = ok and m or nil
+                        end
+                        tags[slot] = t
+                    end
                     if t then
                         -- the skin icon: only after a skin change (and every 10 s just in case)
                         if CFG.TAG_SKIN_ICON and ((t.iconAt or 0) < os.clock() or t.skinGen ~= state.skinGen) then
@@ -8372,7 +8282,8 @@ do
                     local d = CFG.PARTNER_RADAR_DOT and dots[slot] or nil
                     if not CFG.PARTNER_RADAR_DOT then dots[slot] = nil end
                     if d and (not valid(d.img) or not valid(d.canvas)) then d = nil end
-                    if not d and CFG.PARTNER_RADAR_DOT then
+                    if not d and CFG.PARTNER_RADAR_DOT and os.clock() >= (state.dotTryAt[slot] or 0) then
+                        state.dotTryAt[slot] = os.clock() + 2
                         local ok, m = pcall(makeDot, viewer)
                         d = ok and m or nil
                         dots[slot] = d
@@ -11726,20 +11637,6 @@ log("Keys: Ctrl+Y add Player 2 | Ctrl+I remove Player 2 | Ctrl+T bring P2 to P1 
     local ufoSwaps = {}
     onWorldChange(function() ufoSwaps = {} end)
     local paramsLogged = false
-    local function fnParams(path)
-        local f = StaticFindObject(path)
-        if not valid(f) then return "not found" end
-        local parts = {}
-        pcall(function() f:ForEachProperty(function(pp) parts[#parts + 1] = pp:GetClass():GetFName():ToString() .. " " .. pp:GetFName():ToString() end) end)
-        return table.concat(parts, ", ")
-    end
-    local function tryCalls(label, shapes)
-        for _, fn in ipairs(shapes) do
-            local ok, err = pcall(fn)
-            if ok then return true end
-        end
-        return false
-    end
     -- How it works now: the game keeps equipping Crypto's own guns as usual (switching works
     -- normally); whatever gun is in hand is swapped, in the "equipped" list only, for its saucer
     -- version (the probe gun gets the last saucer weapon used). Nothing else is changed, so

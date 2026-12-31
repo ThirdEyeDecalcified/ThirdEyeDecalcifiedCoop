@@ -62,12 +62,6 @@ local function compsOf(a, cpath)
     return state.partsOf(a, cpath)
 end
 
-local function isVehicle(a)
-    if not valid(a) then return false end
-    local cn = ""
-    pcall(function() cn = OK.nameOf(a:GetClass()) end)
-    return cn:find("Vehicle", 1, true) ~= nil and not cn:find("UFO", 1, true) and not cn:find("Saucer", 1, true)
-end
 local function isDead(v)
     local ok, d = pcall(function() return v.m_bIsDead end)
     if ok and d == true then return true end

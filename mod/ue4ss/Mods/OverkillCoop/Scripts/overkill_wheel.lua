@@ -3128,7 +3128,7 @@ CAST.kinetic = function(i, p, pc, pawn, pressed, held, dt)
             if car then
                 fling(a, { X = fx0 * 1300 - fy0 * side * 600, Y = fy0 * 1300 + fx0 * side * 600, Z = 600 }, true)
                 pcall(function() hurt(a, CFG.BALL_CAR_DAMAGE or 5000, pawn) end)
-                pcall(gameExplosion, l, pawn)
+                pcall(function() state.wx.gameExplosion(l, pawn) end)   -- (made further down this file)
             else
                 pcall(function() OK.setRatio(OK.stat(a, "m_pHealthStat"), 0.0) end)
                 hurt(a, CFG.BALL_DAMAGE_KILL or 9999, pawn)
@@ -5409,39 +5409,6 @@ local function aimedCar(pc, pawn, range)
     end
     return best
 end
--- drive a limp body toward a moving point until it gets there (or time runs out)
-local function pullTo(n, pointFn, seconds, onArrive, maxSpeed)
-    goLimp(n)
-    local t0 = os.clock()
-    -- (a limp person's body flies, their capsule stays put: the body is what's followed, and
-    -- the time allowed grows with how far they are)
-    local function bodyAt()
-        local okM, ml = pcall(function() return n.Mesh:GetSocketLocation(FName("pelvis")) end)
-        if okM and ml and type(ml.X) == "number" and (ml.X ~= 0 or ml.Y ~= 0) then return { X = ml.X, Y = ml.Y, Z = ml.Z } end
-        local okC, cl = pcall(function() return n.Mesh:K2_GetComponentLocation() end)
-        if okC and cl and type(cl.X) == "number" then return { X = cl.X, Y = cl.Y, Z = cl.Z } end
-        return locOf(n)
-    end
-    do
-        local l0, a0 = bodyAt(), pointFn()
-        if l0 and a0 and maxSpeed then seconds = math.max(seconds or 2.0, dist(l0, a0) / maxSpeed * 2.5 + 1.0) end
-    end
-    addJob("pull", function()
-        if not valid(n) then return false end
-        local l, at = bodyAt(), pointFn()
-        if not (l and at) then return false end
-        local d = dist(l, at)
-        if d < 130 then
-            pcall(function() n.Mesh:SetAllPhysicsLinearVelocity({ X = 0, Y = 0, Z = 0 }, false) end)
-            if onArrive then pcall(onArrive) end
-            return false
-        end
-        local sp = math.min(maxSpeed or 2200, 300 + d * (maxSpeed and 10 or 4))
-        local v = { X = (at.X - l.X) / d * sp, Y = (at.Y - l.Y) / d * sp, Z = (at.Z - l.Z) / d * sp + 120 }
-        fling(n, v, false)
-        return os.clock() - t0 < (seconds or 2.0)
-    end)
-end
 -- Psychic Tether = a psychic grapple: LT fires it straight where you're looking (no lock-on),
 -- up to TETHER_RANGE away, and pulls Crypto to whatever it hits. LT again lets go.
 CAST.tether = function(i, p, pc, pawn, pressed, lt)
@@ -6224,7 +6191,7 @@ CAST.sentry = function(i, p, pc, pawn, pressed, held, dt)
                     local cls = StaticFindObject(dg.proj)
                     local bl = locOf(best)
                     if valid(cls) and bl and pos then
-                        fireProjectile(cls, pos, { X = bl.X, Y = bl.Y, Z = bl.Z + 50 }, myPawn, projSpeed and projSpeed(cls, dg.proj) or 4000, 0)
+                        fireProjectile(cls, pos, { X = bl.X, Y = bl.Y, Z = bl.Z + 50 }, myPawn, state.gunProjSpeed and state.gunProjSpeed(cls, dg.proj) or 4000, 0)
                         if dg.sound then playSound(dg.sound, pos, 0.6) end
                     end
                 end) elseif CFG.SENTRY_BOLT ~= false and (not rapid or s.boltN % 3 == 1) then pcall(function()
@@ -6731,7 +6698,7 @@ local function schemeTick()
     schemeGate.at = os.clock() + 1.0
     for _, pc in ipairs(controllers()) do if valid(pc) and kbDown(pc, LB_KEY) then return end end
     pcall(function()
-        for _, sc in ipairs(FindAllOf("BFGInputScheme") or {}) do
+        for _, sc in ipairs(state.inputSchemes()) do
             if valid(sc) then
                 schemeSet(sc, CFG.LB_TAKE_FROM_GAME ~= false and CFG.MIND_WHEEL and schemeWanted(sc) or false)
             end
@@ -6804,7 +6771,7 @@ OK.addTickJob("ltSchemes", 0.25, function()
         if want == ltGate.want and os.clock() < ltGate.at then return end
         ltGate.want = want
         ltGate.at = os.clock() + 2.0           -- (new schemes after a map change get it too)
-        for _, sc in ipairs(FindAllOf("BFGInputScheme") or {}) do
+        for _, sc in ipairs(state.inputSchemes()) do
             if valid(sc) then
                 local n = schemeName(sc)
                 ltSet(sc, want and not n:find("UFO", 1, true) or false)
@@ -11541,7 +11508,7 @@ end)()
         end
         rtGate.want, rtGate.at = want, os.clock() + 2.0
         pcall(function()
-            for _, sc in ipairs(FindAllOf("BFGInputScheme") or {}) do
+            for _, sc in ipairs(state.inputSchemes()) do
                 if valid(sc) then
                     local n = OK.shortName(sc) or ""
                     rtSet(sc, want and n:find("Focus", 1, true) ~= nil and not n:find("UFO", 1, true))

@@ -31,7 +31,9 @@ When adding anything for Player 2, add it for 3/4 the same way.
   `IsInputKeyDown` caused errors escaping pcall and the crashes fixed in 303. Keep the closure form.
 - Never compare UE4SS userdata with `==`/`~=`; compare `keyOf(x)` (address).
 - Keeping the game's "primary player" on P1 crashed before (test switch on the Test run page).
-- `K2_GetComponentsByClass` is empty right after spawning; parts appear a moment later.
+- This engine is UE 4.22: `K2_GetComponentsByClass`, `DeactivateSystem`, `SetBrushResourceObject`, `GetSkeleton()` and
+  `SetRenderTransformAngle` do not exist and fail silently inside pcall. Use `state.partsOf`, `Deactivate`, `state.setPic`,
+  `.Skeleton`, `SetRenderAngle`. Put materials on with `state.setMat`.
 - `FindAllOf` scans every object: never per frame; cache lists for seconds.
 
 ## Layout

@@ -339,6 +339,9 @@ local function clear()
     made, shape = nil, nil
 end
 OK.onWorldChange(function() made, shape = nil, nil; unblock(); rig = { fly = false }; state.shotWatch.heli = nil; turn = turn + 1 end)
+-- (made here, before its first use: made further down, the wait after a defeat went into a
+-- different value and was never kept)
+local heliMode, heliNextAt = "Off", 0
 -- (build 337: gone when every player is down; the next one a minute after they're up)
 if state.onPlayersDown then state.onPlayersDown("helicopter", function()
     if made or rig.rotor then clear() end
@@ -550,7 +553,6 @@ local HGUN = "/Game/Blueprints/Projectiles/BP_ProjectileBullet_ArmquistMachineGu
 local HMIS = "/Game/Blueprints/Projectiles/BP_Projectile_HomingMissile.BP_Projectile_HomingMissile_C"
 local HGUNSND = "/Game/Audio/Cues/Weapon/NPC/s_weap_armquist_machinegun_shoot_cue.s_weap_armquist_machinegun_shoot_cue"
 if state.bankAdd then for _, p in ipairs({ HGUN, HMIS, HGUNSND }) do pcall(state.bankAdd, p) end end
-local heliMode, heliNextAt = "Off", 0
 local function heliPlayers()
     local out = {}
     for _, pc in ipairs(state.allPCs and state.allPCs() or {}) do

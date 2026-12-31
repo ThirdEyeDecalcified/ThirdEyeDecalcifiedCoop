@@ -330,7 +330,10 @@ local function tryHook()
             local now = os.clock()
             if now - lastWrite >= 1.0 then
                 lastWrite = now
+                local cs = OverkillCoop and OverkillCoop.state
+                if cs and cs.jobCrumb then cs.jobCrumb("(pad link)") end
                 safeWrite()
+                if cs and cs.jobCrumb then cs.jobCrumb("idle (after (pad link))") end
                 -- (its time goes into the once-a-minute job cost line as "(pad link)")
                 local st = OverkillCoop and OverkillCoop.state
                 if st then
