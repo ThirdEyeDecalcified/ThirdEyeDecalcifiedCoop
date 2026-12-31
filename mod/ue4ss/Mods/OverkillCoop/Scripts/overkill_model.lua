@@ -491,7 +491,6 @@ paintMatRaw = function(c, glow)
         -- time each step is written down, so the log says which one works)
         local tries = {
             { "part's own, 3 values", function() return smc:CreateDynamicMaterialInstance(0, base, FName("None")) end },
-            { "part's own, 2 values", function() return smc:CreateDynamicMaterialInstance(0, base) end },
             { "material library", function() return StaticFindObject("/Script/Engine.Default__KismetMaterialLibrary"):CreateDynamicMaterialInstance(OK.getWorld(), base, FName("None")) end },
             { "part's own, then read back", function() smc:CreateDynamicMaterialInstance(0, base, FName("None")); return smc:GetMaterial(0) end },
         }
@@ -855,8 +854,7 @@ OK.addTickJob("heliThreats", 0.1, function()
                 -- quietly and no player gun ever hurt a vehicle. The wheel's way: the current list)
                 pcall(function()
                     local eq = p.pawn.m_pEquipmentManagerComponent
-                    pcall(function() w = eq:GetCurrentWeapon() end)
-                    if not valid(w) then w = OK.arrayToList(eq:GetCurrentWeapons())[1] end
+                    w = OK.arrayToList(eq:GetCurrentWeapons())[1]
                 end)
                 local wn = valid(w) and (OK.nameOf(w) or "") or ""
                 if not (wn:find("Zap", 1, true) or wn:find("Beam", 1, true) or wn:find("Disintegrat", 1, true)) then return end

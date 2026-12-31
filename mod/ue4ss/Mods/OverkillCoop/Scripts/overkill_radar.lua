@@ -46,7 +46,6 @@ local function objOf(e)
     pcall(function() o = e:get() end)
     if o and not valid(o) then
         pcall(function() local x = o.ObjectPointer; if valid(x) then o = x end end)
-        pcall(function() if not valid(o) then local x = o:GetObject(); if valid(x) then o = x end end end)
     end
     if not valid(o) then pcall(function() if valid(e) then o = e end end) end
     return valid(o) and o or nil

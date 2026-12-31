@@ -104,7 +104,7 @@ local function makeSky()
         local base = asset(SKY_MAT)
         res[#res + 1] = "sky material " .. (base and "found" or "missing")
         local mid = nil
-        pcall(function() mid = c:CreateDynamicMaterialInstance(0, base) end)
+        pcall(function() mid = c:CreateDynamicMaterialInstance(0, base, FName("None")) end)
         if not valid(mid) then
             pcall(function()
                 mid = StaticFindObject("/Script/Engine.Default__KismetMaterialLibrary"):CreateDynamicMaterialInstance(OK.getWorld(), base, FName("None"))

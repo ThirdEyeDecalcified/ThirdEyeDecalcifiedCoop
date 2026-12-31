@@ -2215,8 +2215,7 @@ local function kbStep(pawn, dt)
         end
         local len = math.sqrt(dx * dx + dy * dy)
         if len > 0 then dx, dy = dx / len, dy / len end
-        local okD = pcall(function() dashC:TriggerDash({ X = dx, Y = dy, Z = 0.0 }) end)
-        if not okD then dashC:TriggerDash() end
+        dashC:TriggerDash()
         -- Holding the dash key also holds the skate (the upgraded, sustained dash) if unlocked.
         local jpS = subObj(pawn, "m_pJetpackPilotComponent")
         if jpS then pcall(function() jpS:PressSkate() end) end
@@ -3624,8 +3623,7 @@ local function cycleSkin(pc, dir, label)
             local was = { TagName = FName(state.p1SavedSkin ~= "" and state.p1SavedSkin or name) }
             if state.skinStyleRestore then pcall(state.skinStyleRestore, 1) end
             local okS = pcall(function() ps:SetSelectedSkin(tag, false, false) end)
-            okE, errE = pcall(function() pawn:OnSkinChanged(tag) end)
-            if not okE then okE, errE = pcall(function() pawn:OnSkinChanged() end) end
+            okE, errE = pcall(function() pawn:OnSkinChanged() end)
             -- (the body loads its new skin in the background, reading the state when done: so
             -- the saved pick goes back a few seconds later, quietly)
             -- (only the last change's put-back counts: a quick second press had the first one's
@@ -3851,8 +3849,7 @@ local function cycleSkin(pc, dir, label)
             end)
         end
         if not extra then
-            okE, errE = pcall(function() pawn:OnSkinChanged(tag) end)
-            if not okE then okE, errE = pcall(function() pawn:OnSkinChanged() end) end
+            okE, errE = pcall(function() pawn:OnSkinChanged() end)
             log("  pawn OnSkinChanged: %s", okE and "called" or ("failed: " .. tostring(errE)))
         end
         if ((not okE) or label ~= "P1") and not (label == "P1V" and okE and not p1LikeP2) then   -- P2, P3 and P4 need the variation pushed too
@@ -3863,9 +3860,6 @@ local function cycleSkin(pc, dir, label)
                 local okV, errV
                 for n, call in ipairs({
                     function() vc:AssignVariation(FName(name)) end,
-                    function() vc:AssignVariation(FName(name), 0) end,
-                    function() vc:AssignVariation(FName(name), 0, true) end,
-                    function() vc:AssignVariation(FName(name), true) end,
                 }) do
                     okV, errV = pcall(call)
                     if okV then log("  variation AssignVariation: called (form %d)", n); break end
@@ -5298,8 +5292,7 @@ state.p2TargetComponent = function()
     if tc then return tc end
     pcall(function()
         local eq = subObj(pawn, "m_pEquipmentManagerComponent")
-        local w = eq:GetCurrentWeapon()
-        if not valid(w) then w = arrayToList(eq:GetCurrentWeapons())[1] end
+        local w = arrayToList(eq:GetCurrentWeapons())[1]
         local t = valid(w) and w.m_pOwnerTargetComponent
         if valid(t) then tc = t end
     end)
@@ -5328,8 +5321,7 @@ end
 -- Player 2's mind abilities (PK, hypnosis...).
 state.p2Abilities = function(mental)
     local l = {}
-    pcall(function() l = arrayToList(mental:GetAllAbilities()) end)
-    if #l == 0 then pcall(function() l = arrayToList(mental.m_aPlayerMentalAbilities) end) end
+    pcall(function() l = arrayToList(mental.m_aPlayerMentalAbilities) end)
     return l or {}
 end
 -- Is this person/animal dead (or a body lying around)?
@@ -5347,7 +5339,7 @@ local function shieldRatio(pawn) return ratioOf(stat(pawn, "m_pShieldStat")) end
 -- (the game's stat setters take 4 parameters: value, broadcast, register change, force init)
 local function setRatio(st, r)
     if not st then return end
-    if not pcall(function() st:SetRatio(r, true, true, false) end) then pcall(function() st:SetRatio(r) end) end
+    pcall(function() st:SetRatio(r, true, true, false) end)
 end
 
 local function ctrlOf(slot) return slot == 1 and player1Controller() or state.p2 end
@@ -5446,7 +5438,7 @@ end
 -- Fill a stat: try the ways the game's stat object offers, check that it worked.
 local function fillStat(st, r)
     if not st then return end
-    if not pcall(function() st:SetRatio(r, true, true, false) end) then pcall(function() st:SetRatio(r) end) end
+    pcall(function() st:SetRatio(r, true, true, false) end)
     local now = ratioOf(st)
     if now and math.abs(now - r) < 0.01 then return end
     local okM, mx = pcall(function() return st.m_fMaxValue end)
@@ -5455,7 +5447,7 @@ local function fillStat(st, r)
     end
     now = ratioOf(st)
     if now and math.abs(now - r) < 0.01 then return end
-    if r >= 1 then pcall(function() st:AddValue(1000000) end) end
+    if r >= 1 then pcall(function() st:AddValue(1000000, true, true) end) end
     now = ratioOf(st)
     if now and math.abs(now - r) < 0.01 then return end
     -- last resort: write the stored value directly (max worked out from value / ratio)
@@ -6136,8 +6128,7 @@ addTickJob("playerBars", 0.1, barsTick)
             -- (made from the bar's own material: its parent, or the live copy itself)
             for _, base in ipairs({ par, live }) do
                 if not valid(mid) and valid(base) then
-                    pcall(function() mid = kml:CreateDynamicMaterialInstance(getWorld(), base) end)
-                    if not valid(mid) then pcall(function() mid = kml:CreateDynamicMaterialInstance(getWorld(), base, FName("None")) end) end
+                    pcall(function() mid = kml:CreateDynamicMaterialInstance(getWorld(), base, FName("None")) end)
                 end
             end
             -- (or the picture makes its own copy, after being given the plain parent)
@@ -6843,7 +6834,7 @@ state.slotBlocks[#state.slotBlocks + 1] = function(addTickJob)
             copyTarget = k
             acquiredAt = now
             -- the game's little "locked on" pop
-            pcall(function() copy:PlayAnimation(copy.Blip, 0.0, 1, 0, 1.0, false) end)
+            pcall(function() copy:PlayAnimation(copy.Blip, 0.0, 1, 0, 1.0) end)
         end
         pcall(function() copy:SetPositionInViewport({ X = out.X, Y = out.Y }, true) end)
         pcall(function() copy:SetVisibility(4) end)
@@ -6855,7 +6846,7 @@ state.slotBlocks[#state.slotBlocks + 1] = function(addTickJob)
         if pkNow ~= state.p2CopyPK then
             state.p2CopyPK = pkNow
             pcall(function() copy:WeaponAndAbilitySharedTargetChanged(pkNow) end)
-            if pkNow then pcall(function() copy:PlayAnimation(copy.Blip, 0.0, 1, 0, 1.0, false) end) end
+            if pkNow then pcall(function() copy:PlayAnimation(copy.Blip, 0.0, 1, 0, 1.0) end) end
         end
         if now - acquiredAt > 0.35 then
             pcall(function() copy:SetRenderOpacity(1.0) end)
@@ -6884,8 +6875,6 @@ state.slotBlocks[#state.slotBlocks + 1] = function(addTickJob)
     local function weaponOf(pc)
         local eq = subObj(getPawn(pc), "m_pEquipmentManagerComponent")
         if not eq then return nil end
-        local okW, w = pcall(function() return eq:GetCurrentWeapon() end)
-        if okW and valid(w) then return w end
         local okL, ws = pcall(function() return eq:GetCurrentWeapons() end)
         local l = okL and arrayToList(ws) or {}
         return valid(l[1]) and l[1] or nil
@@ -7024,7 +7013,6 @@ state.slotBlocks[#state.slotBlocks + 1] = function(addTickJob)
                     a:SetTargetLocation(to)
                 end)
                 pcall(function() a:SetTargetActor(v) end)
-                pcall(function() a:UpdateBeam() end)
                 pcall(function() a:ForceBeamUpdate() end)
                 pcall(function() a:UpdateBeamFVX() end)
             end
@@ -7126,8 +7114,8 @@ state.slotBlocks[#state.slotBlocks + 1] = function(addTickJob)
         local dt = zap.dt or StaticFindObject("/Script/Engine.DamageType")
         for i = 2, #chain do
             local v = chain[i]
-            local dc = subObj(v, "m_pDamageComponent") or subObj(pw, "m_pDamageComponent")
-            if dc then pcall(function() dc:ApplyAndReportDamage(v, dps * step * zap.cfg.mult, pw, pw, dt, true) end) end
+            local dc = subObj(v, "m_pDamageComponent") or (not state.damageUnsafe(v) and subObj(pw, "m_pDamageComponent"))
+            if dc then pcall(function() dc:ApplyAndReportDamage(v, dps * step * zap.cfg.mult, state.p2, pw, dt, true) end) end
         end
         if (zap.logCount or 0) < 8 and #chain > 1 and zap.lastLogged ~= keyOf(tgt) then
             zap.logCount = (zap.logCount or 0) + 1
@@ -7152,11 +7140,8 @@ state.slotBlocks[#state.slotBlocks + 1] = function(addTickJob)
     local function zapOf(pc)
         local eq = subObj(getPawn(pc), "m_pEquipmentManagerComponent")
         if not eq then return nil end
-        local okW, w = pcall(function() return eq:GetCurrentWeapon() end)
-        if not (okW and valid(w)) then
-            local okL, ws = pcall(function() return eq:GetCurrentWeapons() end)
-            w = okL and arrayToList(ws)[1] or nil
-        end
+        local okL, ws = pcall(function() return eq:GetCurrentWeapons() end)
+        local w = okL and arrayToList(ws)[1] or nil
         if not valid(w) then return nil end
         local n = nameOf(w)
         -- every gun that locks on (the Ion Detonator doesn't); the saucer guns on foot neither
@@ -7532,12 +7517,8 @@ do
         local pawn = getPawn(pc)
         local eq = subObj(pawn, "m_pEquipmentManagerComponent")
         if not eq then return end
-        local okW, w = pcall(function() return eq:GetCurrentWeapon() end)
-        if not (okW and valid(w)) then
-            local okL, ws = pcall(function() return eq:GetCurrentWeapons() end)
-            local l = okL and arrayToList(ws) or {}
-            w = l[1]
-        end
+        local okL, ws = pcall(function() return eq:GetCurrentWeapons() end)
+        local w = okL and arrayToList(ws)[1] or nil
         if not valid(w) then return end
         if not state.probeJobLogged then state.probeJobLogged = true; log("P2 probe gun watch: running (P2 holds %s)", shortName(w)) end
         if not nameOf(w):find("AnalProbe", 1, true) then emptyOf[slot] = nil return end
@@ -10582,7 +10563,7 @@ log("Keys: Ctrl+Y add Player 2 | Ctrl+I remove Player 2 | Ctrl+T bring P2 to P1 
             for i, w in ipairs(okW and arrayToList(ws) or {}) do
                 if i <= 2 then
                     appendClassDump(lines, "weapon " .. shortName(w), w)
-                    local okA, am = pcall(function() return eq:GetCurrentWeaponAmmo() end)
+                    local okA, am = pcall(function() return eq:GetCurrentWeaponAmmo(w:GetClass()) end)
                     lines[#lines + 1] = "  GetCurrentWeaponAmmo = " .. (okA and tostring(am) or "?")
                 end
             end
@@ -10831,8 +10812,26 @@ log("Keys: Ctrl+Y add Player 2 | Ctrl+I remove Player 2 | Ctrl+T bring P2 to P1 
         end)
         return ok and clear
     end
+    -- The game's damage call wants who did it as a CONTROLLER. It was handed the character for a
+    -- long time: UE4SS doesn't check, the game then used a character as a controller, and two
+    -- crashes ended inside that call (2026-12-29). nil is fine: nobody's credited.
+    state.ctrlOf = function(pawn)
+        local c = nil
+        if valid(pawn) then pcall(function() c = pawn.Controller end) end
+        return valid(c) and c or nil
+    end
+    -- A character whose own damage part is gone (being removed) must not be damaged at all: the
+    -- game's characters use that part without looking (the 11:59 crash on 2026-12-29).
+    state.damageUnsafe = function(victim)
+        if not valid(victim) then return true end
+        if subObj(victim, "m_pDamageComponent") then return false end
+        local cls, is = StaticFindObject("/Script/Engine.Character"), false
+        pcall(function() is = victim:IsA(cls) end)
+        return is == true
+    end
     local function gameDamage(victim, amount, pw)
         if state.cantHurt(victim) then return "can't be hurt (god mode)" end
+        local unsafe = state.damageUnsafe(victim)
         local dt = StaticFindObject("/Script/Engine.DamageType")
         local exPart = subObj(victim, "m_pExplosiveComponent")
         if exPart then pcall(function() local d = exPart.m_pDamageType; if valid(d) then dt = d end end) end
@@ -10858,8 +10857,8 @@ log("Keys: Ctrl+Y add Player 2 | Ctrl+I remove Player 2 | Ctrl+T bring P2 to P1 
             local st0 = sc0 and subObj(sc0, "m_pHealthStat")
             if st0 then pcall(function() st0:SetValue(0.01, true, true, false) end) end
         end
-        for _, dc in ipairs(dcs) do
-            if pcall(function() dc:ApplyAndReportDamage(victim, amount, pw, pw, dt, true) end) then how = "game damage"; break end
+        for _, dc in ipairs(unsafe and {} or dcs) do
+            if pcall(function() dc:ApplyAndReportDamage(victim, amount, state.ctrlOf(pw), valid(pw) and pw or nil, dt, true) end) then how = "game damage"; break end
         end
         if amount >= 10000 then
             -- wreck it for sure: health to zero through the game's own stat (so it dies / explodes)
@@ -10874,7 +10873,8 @@ log("Keys: Ctrl+Y add Player 2 | Ctrl+I remove Player 2 | Ctrl+T bring P2 to P1 
             end
         end
         if how then return how end
-        pcall(function() getStatics():ApplyDamage(victim, amount, pw:GetController(), pw, dt) end)
+        if unsafe then return "left alone (being removed)" end
+        pcall(function() getStatics():ApplyDamage(victim, amount, state.ctrlOf(pw), valid(pw) and pw or nil, dt) end)
         return "unreal damage"
     end
     state.gameDamage = gameDamage
@@ -12281,9 +12281,7 @@ log("Keys: Ctrl+Y add Player 2 | Ctrl+I remove Player 2 | Ctrl+T bring P2 to P1 
         if cb and menu.scroll and valid(menu.scroll) and menu.cursor == 1 then
             pcall(function() menu.scroll:ScrollToStart() end)   -- back at the top: the page's text shows again
         elseif cb and menu.scroll and valid(menu.scroll) then
-            if not pcall(function() menu.scroll:ScrollWidgetIntoView(cb, false, 0, 40) end) then
-                pcall(function() menu.scroll:ScrollWidgetIntoView(cb, false, 0) end)
-            end
+            pcall(function() menu.scroll:ScrollWidgetIntoView(cb, false, 0) end)
         end
     end
 
@@ -13549,7 +13547,7 @@ end)()
         local p1Same = false
         pcall(function()
             local eq = subObj(getPawn(player1Controller()), "m_pEquipmentManagerComponent")
-            for _, x in ipairs(arrayToList(eq:GetCurrentWeapon().m_apCurrentLockedTargets)) do
+            for _, x in ipairs(arrayToList(arrayToList(eq:GetCurrentWeapons())[1].m_apCurrentLockedTargets)) do
                 if valid(x) and keyOf(x) == keyOf(t) then p1Same = true end
             end
         end)
@@ -13568,7 +13566,7 @@ end)()
             pcall(function() c:EnsureWidgetInitialized() end)
             pcall(function() c:EnableWidget() end)
             local okW, w = pcall(function() return c:GetUserWidgetObject() end)
-            if okW and valid(w) then pcall(function() w:ShowWidget() end) end
+            if okW and valid(w) then pcall(function() w:ShowWidget(true) end) end
             if (state.p2HealthLogs or 0) < 3 then
                 state.p2HealthLogs = (state.p2HealthLogs or 0) + 1
                 log("P2 target health bar: %s (%s) owner %s, widget %s", shortName(t), shortName(c), okO and "set" or "failed",
@@ -13706,10 +13704,8 @@ end)()
         if not (CFG.P2_ZAP_NO_PROPS and valid(state.p2)) then return end
         local pawn = getPawn(state.p2)
         local eq = subObj(pawn, "m_pEquipmentManagerComponent")
-        local okW, w = pcall(function() return eq:GetCurrentWeapon() end)
-        if not (okW and valid(w)) then
-            pcall(function() w = arrayToList(eq:GetCurrentWeapons())[1] end)
-        end
+        local w = nil
+        pcall(function() w = arrayToList(eq:GetCurrentWeapons())[1] end)
         if not (valid(w) and nameOf(w):find("Zap")) then
             if not state.zapNoPropWhy and valid(w) then state.zapNoPropWhy = true; log("P2 zap side limit: weapon in hand is %s", shortName(w)) end
             return
@@ -14332,8 +14328,8 @@ end)()
             if valid(pc) then
                 local pawn = getPawn(pc)
                 local eq = subObj(pawn, "m_pEquipmentManagerComponent")
-                local okW, w = pcall(function() return eq:GetCurrentWeapon() end)
-                if not (okW and valid(w)) then pcall(function() w = arrayToList(eq:GetCurrentWeapons())[1] end) end
+                local w = nil
+                pcall(function() w = arrayToList(eq:GetCurrentWeapons())[1] end)
                 if valid(w) and nameOf(w):find("Zap%-O%-Matic") then
                     local okS, firing = pcall(function() return w:IsShooting() end)
                     -- the beam stays, but unseen and harmless, while the gun fires the projectile
@@ -14639,9 +14635,6 @@ end)()
         local okV, errV = false, nil
         for _, call in ipairs({
             function() vc:AssignVariation(FName(tagName)) end,
-            function() vc:AssignVariation(FName(tagName), 0) end,
-            function() vc:AssignVariation(FName(tagName), 0, true) end,
-            function() vc:AssignVariation(FName(tagName), true) end,
         }) do
             okV, errV = pcall(call)
             if okV then break end
@@ -14665,7 +14658,7 @@ end)()
             pcall(function() body:EmptyOverrideMaterials() end)
             if tagName then
                 assignVariation(pw, tagName)
-                pcall(function() pw:OnSkinChanged({ TagName = FName(tagName) }) end)
+                pcall(function() pw:OnSkinChanged() end)
             end
             look.doneFor, look.done = key, GAME_LOOK
             log("Player 1 look: back to the save's skin")

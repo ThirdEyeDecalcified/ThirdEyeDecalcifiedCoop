@@ -309,7 +309,7 @@ local function skyApply()
         pcall(function() rot = c.RelativeRotation end)
         sky.changed[#sky.changed + 1] = { c = c, mat = old, rot = rot and { Pitch = rot.Pitch, Yaw = rot.Yaw, Roll = rot.Roll } or nil }
         local mid, err1, err2 = nil, nil, nil
-        local okA, eA = pcall(function() mid = c:CreateDynamicMaterialInstance(0, valid(base) and base or old) end)
+        local okA, eA = pcall(function() mid = c:CreateDynamicMaterialInstance(0, valid(base) and base or old, FName("None")) end)
         if not okA then err1 = eA end
         -- (that came back with nothing on every sky sphere - the picture never showed: the
         -- copy made first, then put on, the way the cloak's see-through look does it)

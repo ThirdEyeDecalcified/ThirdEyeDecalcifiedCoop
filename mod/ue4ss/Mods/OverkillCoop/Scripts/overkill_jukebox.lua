@@ -443,7 +443,6 @@ add({ key = "j_gamesong", page = 16, label = "Vanilla song - the game's own musi
         if juke.playing then juke.playing = false; juke.station = "Game music"; bump() end
         local gs = OK.getStatics()
         local ok, c = pcall(function() return gs:SpawnSound2D(OK.getWorld(), snd, (juke.volume or 75) / 100, 1, 0, nil, true, true) end)
-        if not (ok and valid(c)) then ok, c = pcall(function() return gs:SpawnSound2D(OK.getWorld(), snd, (juke.volume or 75) / 100) end) end
         gameSong.comp = (ok and c) or nil
         if gameSong.comp then gameSong.all[#gameSong.all + 1] = gameSong.comp end
         jlog("game song %s: %s", v, gameSong.comp and "playing" or ("couldn't play: " .. tostring(c)))

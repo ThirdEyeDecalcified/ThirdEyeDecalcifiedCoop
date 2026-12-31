@@ -342,7 +342,7 @@ local function applyTint(slot)
                 local isDyn = OK.nameOf(mat):find("MaterialInstanceDynamic") ~= nil
                 local mid = mat
                 if not isDyn then
-                    local okD, m2 = pcall(function() return mesh:CreateDynamicMaterialInstance(k, mat) end)
+                    local okD, m2 = pcall(function() return mesh:CreateDynamicMaterialInstance(k, mat, FName("None")) end)
                     mid = (okD and valid(m2)) and m2 or nil
                 end
                 if mid then
@@ -1743,7 +1743,7 @@ end)()
             local firing = OK.kbDown(me.pc, "Gamepad_RightTrigger") or (me.i == 1 and OK.kbDown(me.pc, "LeftMouseButton"))
             if firing then
                 local wn = ""
-                pcall(function() wn = OK.nameOf(me.pw.m_pEquipmentManagerComponent:GetCurrentWeapon()) end)
+                pcall(function() wn = OK.nameOf(OK.arrayToList(me.pw.m_pEquipmentManagerComponent:GetCurrentWeapons())[1]) end)
                 if wn:find("ZapOMatic", 1, true) or wn:find("Zap_O_Matic", 1, true) or wn:find("Zap%-O%-Matic") then
                     local v = aimedPlayer(me, list, CFG.PVP_ZAP_RANGE or 2600, CFG.PVP_ZAP_CONE or 0.97)
                     if v then
@@ -2162,7 +2162,7 @@ end)()
                                 pcall(function() w2:SetVisibility(4) end)
                                 -- (told whose bar it is: its fill is bound to that person's health)
                                 pcall(function() w2:SetWidgetComponent(e.comp) end)
-                                pcall(function() w2:ShowWidget() end)
+                                pcall(function() w2:ShowWidget(true) end)
                                 c = { w = w2 }
                                 M.copies[k][ck] = c
                                 if not M.logged then M.logged = true; flog("People's health bars: copies on the other players' screens (%s)", OK.shortName(e.w:GetClass()) or "?") end

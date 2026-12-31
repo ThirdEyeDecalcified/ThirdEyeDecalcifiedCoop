@@ -1629,8 +1629,7 @@ OK.addTickJob("vehiclePilot", 0.0, function()
                         if d.driveBy then
                             pcall(function()
                                 local eq = d.pawn.m_pEquipmentManagerComponent
-                                local w = eq:GetCurrentWeapon()
-                                if not valid(w) then w = OK.arrayToList(eq:GetCurrentWeapons())[1] end
+                                local w = OK.arrayToList(eq:GetCurrentWeapons())[1]
                                 d.driveGun = valid(w) and w or nil
                                 if d.driveGun then pcall(function() d.driveGun:SetActorHiddenInGame(false) end) end
                             end)

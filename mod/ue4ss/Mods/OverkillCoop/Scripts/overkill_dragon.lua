@@ -79,7 +79,7 @@ local function piece(path, s)
         c:SetCastShadow(true)
         -- (solid, so shots stop on it; people bump into it)
         c:SetCollisionProfileName(FName("BlockAllDynamic"))
-        local mid = c:CreateDynamicMaterialInstance(0, c:GetMaterial(0))
+        local mid = c:CreateDynamicMaterialInstance(0, c:GetMaterial(0), FName("None"))
         if valid(mid) then
             mid:SetVectorParameterValue(FName("Color"), CFG.DRAGON_COLOR or { R = 0.55, G = 0.02, B = 0.02, A = 1 })
             red = red or mid
@@ -266,7 +266,7 @@ local function floodTick(now)
                 local done = false
                 pcall(function()
                     local dc = OK.subObj(pl.p, "m_pDamageComponent")
-                    if dc and wdt then dc:ApplyAndReportDamage(pl.p, amt, pl.p, pl.p, wdt, true); done = true end
+                    if dc and wdt then dc:ApplyAndReportDamage(pl.p, amt, state.ctrlOf and state.ctrlOf(pl.p) or nil, pl.p, wdt, true); done = true end
                 end)
                 if not done and state.gameDamage then pcall(state.gameDamage, pl.p, amt, pl.p) end
             end

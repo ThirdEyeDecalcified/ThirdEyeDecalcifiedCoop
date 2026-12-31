@@ -372,7 +372,7 @@ function state.pkArcShow(i, pc, e)
         A[i].key = e.key
         A[i].since = A[i].since or os.clock()
         pcall(function() w:WeaponAndAbilitySharedTargetChanged(true) end)
-        pcall(function() w:PlayAnimation(w.Blip, 0.0, 1, 0, 1.0, false) end)
+        pcall(function() w:PlayAnimation(w.Blip, 0.0, 1, 0, 1.0) end)
     end
     pcall(function() w:SetPositionInViewport({ X = out.X, Y = out.Y }, true) end)
     pcall(function() w:SetRenderOpacity(1.0) end)
@@ -544,8 +544,7 @@ OK.addTickJob("vehicleGunfire", 0.2, function()
             -- quietly and no player gun ever hurt a vehicle. The wheel's way: the current list)
             pcall(function()
                 local eq = pw.m_pEquipmentManagerComponent
-                pcall(function() w = eq:GetCurrentWeapon() end)
-                if not valid(w) then w = OK.arrayToList(eq:GetCurrentWeapons())[1] end
+                w = OK.arrayToList(eq:GetCurrentWeapons())[1]
             end)
             local wn = valid(w) and (OK.nameOf(w) or "") or ""
             if wn == "" then return end

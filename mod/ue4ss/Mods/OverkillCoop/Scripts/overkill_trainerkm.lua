@@ -281,9 +281,7 @@ local function showAt(i)
     local e = K.b.pool[i]
     if not e then return end
     if i == 1 then pcall(function() K.b.list:ScrollToStart() end)
-    elseif not pcall(function() K.b.list:ScrollWidgetIntoView(e.w, false, 0, 40) end) then
-        pcall(function() K.b.list:ScrollWidgetIntoView(e.w, false, 0) end)
-    end
+    else pcall(function() K.b.list:ScrollWidgetIntoView(e.w, false, 0) end) end
 end
 
 -- draw the view (or the page again when there's none). keepAt: stay on the same line

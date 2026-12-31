@@ -413,8 +413,7 @@ local function weaponsOf(pawn)
     local list = {}
     pcall(function() list = OK.arrayToList(eq.m_aWeaponList) end)
     local cur = nil
-    pcall(function() cur = eq:GetCurrentWeapon() end)
-    if not valid(cur) then pcall(function() cur = OK.arrayToList(eq:GetCurrentWeapons())[1] end) end
+    pcall(function() cur = OK.arrayToList(eq:GetCurrentWeapons())[1] end)
     return list, cur, eq
 end
 
@@ -1235,7 +1234,6 @@ local function updateArcs()
                 e.actor:K2_SetActorRotation({ Pitch = math.deg(math.atan(dz, math.sqrt(dx * dx + dy * dy))), Yaw = math.deg(math.atan(dy, dx)), Roll = 0 }, false)
                 e.actor:SetTargetLocation(to)
                 if valid(e.target) then e.actor:SetTargetActor(e.target) end
-                e.actor:UpdateBeam()
             end)
             if CFG.ARC_FORCE_UPDATE then
                 pcall(function() e.actor:ForceBeamUpdate() end)
@@ -1363,7 +1361,6 @@ local function setFrozen(n, on)
                 -- (the ice itself first, so they look frozen even if a coloured copy can't be made)
                 pcall(function() mesh:SetMaterial(slot, holo) end)
                 local okD, mid = pcall(function() return mesh:CreateDynamicMaterialInstance(slot, holo, FName("None")) end)
-                if not (okD and valid(mid)) then okD, mid = pcall(function() return mesh:CreateDynamicMaterialInstance(slot, holo) end) end
                 if okD and valid(mid) then
                     -- white with a pale icy blue: solid-looking frost, no hologram scan lines,
                     -- only a soft glow
@@ -1505,13 +1502,10 @@ local function playFx(key, at, scale, attachTo)
     local rot = { Pitch = 0, Yaw = 0, Roll = 0 }
     local ok, c = false, nil
     -- this engine's calls: SpawnEmitterAtLocation takes 7 values, SpawnEmitterAttached 9
-    -- (the other counts are tried after, for other builds)
     local zero = { X = 0, Y = 0, Z = 0 }
     if attachTo then
         for _, call in ipairs({
             function() return gs:SpawnEmitterAttached(tpl, attachTo, FName("None"), zero, rot, sc, 0, true, 0) end,
-            function() return gs:SpawnEmitterAttached(tpl, attachTo, FName("None"), zero, rot, sc, 0, true, 0, true) end,
-            function() return gs:SpawnEmitterAttached(tpl, attachTo, FName("None"), zero, rot, sc, 0, true) end,
         }) do
             ok, c = pcall(call)
             if ok and valid(c) then break end
@@ -1519,8 +1513,6 @@ local function playFx(key, at, scale, attachTo)
     else
         for _, call in ipairs({
             function() return gs:SpawnEmitterAtLocation(OK.getWorld(), tpl, at, rot, sc, true, 0) end,
-            function() return gs:SpawnEmitterAtLocation(OK.getWorld(), tpl, at, rot, sc, true, 0, true) end,
-            function() return gs:SpawnEmitterAtLocation(OK.getWorld(), tpl, at, rot, sc, true) end,
         }) do
             ok, c = pcall(call)
             if ok and valid(c) then break end
@@ -1550,7 +1542,6 @@ local function playSound(key, at, volume)
         return nil
     end
     local ok, c = pcall(function() return gs:SpawnSound2D(OK.getWorld(), snd, volume or 1, 1, 0, nil, false, true) end)
-    if not (ok and valid(c)) then ok, c = pcall(function() return gs:SpawnSound2D(OK.getWorld(), snd, volume or 1) end) end
     return (ok and valid(c)) and c or nil
 end
 state.playFx, state.playSound = playFx, playSound
@@ -1636,7 +1627,7 @@ local function loveBurst(i, p, pc, pawn, hit)
                 return false
             end, function()
                 state.loveMusicJob = nil
-                if state.loveMusic and valid(state.loveMusic) then pcall(function() state.loveMusic:FadeOut(1.5, 0, 0) end); pcall(function() state.loveMusic:Stop() end) end
+                if state.loveMusic and valid(state.loveMusic) then if not pcall(function() state.loveMusic:FadeOut(1.5, 0) end) then pcall(function() state.loveMusic:Stop() end) end end
                 state.loveMusic = nil
             end)
         end
@@ -1907,7 +1898,6 @@ local function spawnSphere(at, scale, color, show)
         pcall(function()
             local mid = nil
             pcall(function() mid = a.StaticMeshComponent:CreateDynamicMaterialInstance(0, holo, FName("None")) end)
-            if not valid(mid) then pcall(function() mid = a.StaticMeshComponent:CreateDynamicMaterialInstance(0, holo) end) end
             if not valid(mid) then
                 pcall(function() mid = StaticFindObject("/Script/Engine.Default__KismetMaterialLibrary"):CreateDynamicMaterialInstance(OK.getWorld(), holo, FName("None")) end)
                 if valid(mid) then pcall(function() a.StaticMeshComponent:SetMaterial(0, mid) end) end
@@ -1935,7 +1925,7 @@ local function spawnSphere(at, scale, color, show)
             local parent = StaticFindObject(SHAPE_MAT)
             if not valid(parent) then pcall(function() parent = LoadAsset(SHAPE_MAT) end) end
             if not valid(parent) then parent = smc:GetMaterial(0) end
-            local mid = smc:CreateDynamicMaterialInstance(0, parent)
+            local mid = smc:CreateDynamicMaterialInstance(0, parent, FName("None"))
             mid:SetVectorParameterValue(FName("Color"), color)
         end)
     end
@@ -2169,7 +2159,6 @@ state.runAway = runAway
 local function makeCoward(n)
     if state.guards and state.guards[OK.keyOf(n)] then return false end
     local ok = pcall(function() n:ForceCoward() end)
-    if not ok then ok = pcall(function() n:ForceCoward(true) end) end
     if not state.cowardLogged then state.cowardLogged = true; wlog("make someone flee (ForceCoward): %s", tostring(ok)) end
     return ok
 end
@@ -2457,7 +2446,7 @@ local function pkAbility(pawn)
     return nil
 end
 local function letGo(ab, target)
-    if not pcall(function() ab:ForceStop() end) then pcall(function() ab:OnObjectReleased() end) end
+    pcall(function() ab:ForceStop() end)
     if isNPC(target) then pcall(function() target:OnPKDrop() end) end
 end
 local function pin(t, c)
@@ -3370,7 +3359,7 @@ local function spawnDisc(at)
     local done = false
     if valid(holo) then
         done = pcall(function()
-            local mid = a.StaticMeshComponent:CreateDynamicMaterialInstance(0, holo)
+            local mid = a.StaticMeshComponent:CreateDynamicMaterialInstance(0, holo, FName("None"))
             mid:SetScalarParameterValue(FName("Hologram_Opacity"), 0.9)
             mid:SetScalarParameterValue(FName("HoloLine_Opacity"), 1.0)
             mid:SetScalarParameterValue(FName("HoloLine_GapOpacity"), 0.9)
@@ -3386,7 +3375,7 @@ local function spawnDisc(at)
             local smc = a.StaticMeshComponent
             local parent = StaticFindObject(SHAPE_MAT)
             if not valid(parent) then pcall(function() parent = LoadAsset(SHAPE_MAT) end) end
-            local mid = smc:CreateDynamicMaterialInstance(0, parent)
+            local mid = smc:CreateDynamicMaterialInstance(0, parent, FName("None"))
             mid:SetVectorParameterValue(FName("Color"), PURPLE)
         end)
     end
@@ -3782,7 +3771,7 @@ CAST.shockwave = function(i, p, pc, pawn, pressed, held, dt)
             if not valid(holo) then return end
             local smc = dome.StaticMeshComponent
             smc:SetCollisionEnabled(0)
-            local mid = smc:CreateDynamicMaterialInstance(0, holo)
+            local mid = smc:CreateDynamicMaterialInstance(0, holo, FName("None"))
             local tint = stage == 3 and { R = 1.0, G = 0.2, B = 0.9, A = 1 } or (stage == 2 and { R = 0.7, G = 0.2, B = 1.0, A = 1 } or { R = 0.45, G = 0.3, B = 1.0, A = 1 })
             mid:SetScalarParameterValue(FName("Hologram_Opacity"), 0.35 + stage * 0.15)
             mid:SetScalarParameterValue(FName("HoloLine_Opacity"), 1.0)
@@ -4177,7 +4166,7 @@ local function gameExplosion(at, by, plain)
                 local hit = false
                 pcall(function()
                     local dc = subObj(item, "m_pDamageComponent")
-                    dc:ApplyAndReportDamage(item, 100000, by, by, StaticFindObject("/Script/Engine.DamageType"), true)
+                    dc:ApplyAndReportDamage(item, 100000, state.ctrlOf and state.ctrlOf(by) or nil, valid(by) and by or nil, StaticFindObject("/Script/Engine.DamageType"), true)
                     hit = true
                 end)
                 pcall(function() OK.getStatics():ApplyDamage(item, 100000, nil, by, StaticFindObject("/Script/Engine.DamageType")) end)
@@ -4493,7 +4482,7 @@ local function cloakLook(pawn, on)
                         end
                     end
                 end)
-                local okD, mid = pcall(function() return mesh:CreateDynamicMaterialInstance(k, mat) end)
+                local okD, mid = pcall(function() return mesh:CreateDynamicMaterialInstance(k, mat, FName("None")) end)
                 if not (okD and valid(mid)) then
                     -- second route: make the copy first, then put it on
                     okD, mid = pcall(function()
@@ -4548,7 +4537,7 @@ local function cloakLook(pawn, on)
                             local okN2, n2 = pcall(function() return wm:GetNumMaterials() end)
                             for k = 0, (okN2 and n2 or 1) - 1 do
                                 local okM2, m2 = pcall(function() return wm:GetMaterial(k) end)
-                                local okD2, mid2 = pcall(function() return wm:CreateDynamicMaterialInstance(k, mat) end)
+                                local okD2, mid2 = pcall(function() return wm:CreateDynamicMaterialInstance(k, mat, FName("None")) end)
                                 if okD2 and valid(mid2) then
                                     wsaved[#wsaved + 1] = { mesh = wm, k = k, m = okM2 and m2 or nil }
                                     pcall(function() mid2:SetScalarParameterValue(FName("Hologram_Opacity"), CFG.CLOAK_OPACITY) end)
@@ -5754,7 +5743,7 @@ CAST.tether = function(i, p, pc, pawn, pressed, lt)
                 -- glowing psychic cyan: the game's hologram material, bright; plain shape material if that's missing
                 local holo = StaticFindObject(CFG.CLOAK_MATERIAL ~= "" and CFG.CLOAK_MATERIAL or "/Game/VFX/Materials/Meshes/M_Hologram_01.M_Hologram_01")
                 if valid(holo) then
-                    local mid = smc:CreateDynamicMaterialInstance(0, holo)
+                    local mid = smc:CreateDynamicMaterialInstance(0, holo, FName("None"))
                     pcall(function() mid:SetScalarParameterValue(FName("Hologram_Opacity"), 0.9) end)
                     pcall(function() mid:SetScalarParameterValue(FName("HoloLine_Opacity"), 1.0) end)
                     pcall(function() mid:SetScalarParameterValue(FName("HoloLine_GapOpacity"), 0.9) end)
@@ -5764,7 +5753,7 @@ CAST.tether = function(i, p, pc, pawn, pressed, lt)
                 else
                     local parent = StaticFindObject(SHAPE_MAT)
                     if not valid(parent) then parent = smc:GetMaterial(0) end
-                    smc:CreateDynamicMaterialInstance(0, parent):SetVectorParameterValue(FName("Color"), { R = 0.3, G = 0.9, B = 1.0, A = 1 })
+                    smc:CreateDynamicMaterialInstance(0, parent, FName("None")):SetVectorParameterValue(FName("Color"), { R = 0.3, G = 0.9, B = 1.0, A = 1 })
                 end
             end)
         end
@@ -6499,7 +6488,7 @@ OK.addTickJob("mindPowerTimers", 0.1, function()
             setFrozen(f.n, false)
             pcall(function()
                 local dc = subObj(f.n, "m_pDamageComponent")
-                dc:ApplyAndReportDamage(f.n, 100000, f.by, f.by, StaticFindObject("/Script/Engine.DamageType"), true)
+                dc:ApplyAndReportDamage(f.n, 100000, state.ctrlOf and state.ctrlOf(f.by) or nil, valid(f.by) and f.by or nil, StaticFindObject("/Script/Engine.DamageType"), true)
             end)
             if state.gameDamage then pcall(state.gameDamage, f.n, 99999, f.by) end   -- make sure they go
             pcall(function() f.n.Mesh:AddImpulse({ X = 0, Y = 0, Z = 300 }, FName("None"), true) end)
@@ -8387,7 +8376,6 @@ end)()
                 pcall(function() ab.m_fCurrentCooldown = 0.5 end)
                 if t then
                     pcall(function() ab:ForceStop() end)
-                    pcall(function() ab:OnObjectReleased() end)
                     if isNPC(t) then pcall(function() t:OnPKDrop() end) end
                     if not p.pkEmptyLogged then p.pkEmptyLogged = true; wlog("P%d: out of concentration, PK let go", i) end
                 end
@@ -8684,9 +8672,7 @@ end)()
                 pcall(function()
                     pcall(function() sk:SetMaterial(k, holo) end)
                     local mid = nil
-                    if not pcall(function() mid = sk:CreateDynamicMaterialInstance(k, holo, FName("None")) end) or not valid(mid) then
-                        mid = sk:CreateDynamicMaterialInstance(k, holo)
-                    end
+                    pcall(function() mid = sk:CreateDynamicMaterialInstance(k, holo, FName("None")) end)
                     -- (brighter and less see-through than before: it was hard to make out)
                     local tintC = CFG.DRONE_HOLO_TINT or { R = 0.35, G = 0.55, B = 1.0, A = 1 }
                     pcall(function() mid:SetVectorParameterValue(FName("Holo_TintColor"), tintC) end)
@@ -9959,17 +9945,20 @@ end)()
     ------------------------------------------------------------------------------------------
     OK.addTickJob("holobobWeapons", 0.2, function()
         if not state.holoWeapons then return end
+        -- (one search every 2 s for everyone, not one per player per pass)
+        if os.clock() > (state.holoAbsAt or 0) then state.holoAbsAt = os.clock() + 2; state.holoAbs = FindAllOf("BP_MentalAbility_Holobob_C") or {} end
         for i, pc in ipairs(controllers()) do
             local pawn = getPawn(pc)
             if valid(pawn) then
                 local disguised = false
-                for _, ab in ipairs(FindAllOf("BP_MentalAbility_Holobob_C") or {}) do
-                    pcall(function()
+                for _, ab in ipairs(state.holoAbs) do
+                    -- (his own disguise only: any player's used to count for everyone)
+                    if valid(ab) then pcall(function()
                         local u = ab.m_pUser
-                        if u and u.Get then u = u:Get() end
+                        if valid(u) and OK.keyOf(u) ~= OK.keyOf(pawn) then return end
                         local fake = ab.m_pFakeCharacterMesh
                         if valid(fake) and fake:IsVisible() then disguised = true end
-                    end)
+                    end) end
                 end
                 if disguised then
                     local ia = subObj(pawn, "m_pInputActionsComponent")
@@ -11228,8 +11217,7 @@ end)()
         end
         local mid = nil
         local kml = StaticFindObject("/Script/Engine.Default__KismetMaterialLibrary")
-        pcall(function() mid = kml:CreateDynamicMaterialInstance(OK.getWorld(), mat) end)
-        if not valid(mid) then pcall(function() mid = kml:CreateDynamicMaterialInstance(OK.getWorld(), mat, FName("None")) end) end
+        pcall(function() mid = kml:CreateDynamicMaterialInstance(OK.getWorld(), mat, FName("None")) end)
         if not valid(mid) then return nil end
         if state.keepObj then pcall(state.keepObj, mid) end
         local names = #uiParams.tex > 0 and uiParams.tex or { "Texture", "Tex", "Icon", "Image" }
@@ -11364,7 +11352,7 @@ end)()
                     local smc = wall.StaticMeshComponent
                     smc:SetCollisionEnabled(0)
                     smc:SetCastShadow(false)
-                    local mid = smc:CreateDynamicMaterialInstance(0, StaticFindObject(SHAPE_MAT))
+                    local mid = smc:CreateDynamicMaterialInstance(0, StaticFindObject(SHAPE_MAT), FName("None"))
                     mid:SetVectorParameterValue(FName("Color"), { R = 0, G = 0, B = 0, A = 1 })
                     cc:ShowOnlyActorComponents(wall)
                 end)

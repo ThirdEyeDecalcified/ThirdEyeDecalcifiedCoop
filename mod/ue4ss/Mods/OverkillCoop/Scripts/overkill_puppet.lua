@@ -435,8 +435,7 @@ local function stop(i, why)
         -- (only the gun in his hand comes back: the game keeps the others hidden while they're
         -- put away, and showing them all left Crypto holding every gun at once)
         local cur = nil
-        pcall(function() cur = equipOf(pawn):GetCurrentWeapon() end)
-        if not valid(cur) then pcall(function() cur = OK.arrayToList(equipOf(pawn):GetCurrentWeapons())[1] end) end
+        pcall(function() cur = OK.arrayToList(equipOf(pawn):GetCurrentWeapons())[1] end)
         for _, w in ipairs(pp.hiddenGuns or {}) do
             if valid(w) then
                 local mine = valid(cur) and OK.keyOf(w) == OK.keyOf(cur)

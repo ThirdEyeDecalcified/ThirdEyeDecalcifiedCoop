@@ -640,7 +640,7 @@ local function saucerTint(i, ufo, on, kind)
             if hit then
                 local mid = e.mat
                 if not (mid.SetVectorParameterValue and OK.nameOf(mid):find("MaterialInstanceDynamic", 1, true)) then
-                    pcall(function() mid = e.c:CreateDynamicMaterialInstance(e.k, e.mat) end)
+                    pcall(function() mid = e.c:CreateDynamicMaterialInstance(e.k, e.mat, FName("None")) end)
                 end
                 local was = nil
                 pcall(function() was = mid:K2_GetVectorParameterValue(FName(nm)) end)

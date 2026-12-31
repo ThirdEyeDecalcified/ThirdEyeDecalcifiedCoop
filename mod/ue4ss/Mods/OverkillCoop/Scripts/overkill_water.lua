@@ -198,7 +198,7 @@ OK.addTickJob("waterLevel", 0.1, function()
             local done = false
             pcall(function()
                 local dc = OK.subObj(pl.p, "m_pDamageComponent")
-                if dc and valid(wdt) then dc:ApplyAndReportDamage(pl.p, amt, pl.p, pl.p, wdt, true); done = true end
+                if dc and valid(wdt) then dc:ApplyAndReportDamage(pl.p, amt, state.ctrlOf and state.ctrlOf(pl.p) or nil, pl.p, wdt, true); done = true end
             end)
             if not done and state.gameDamage then pcall(state.gameDamage, pl.p, amt, pl.p) end
         end

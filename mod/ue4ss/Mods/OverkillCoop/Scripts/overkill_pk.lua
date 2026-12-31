@@ -521,7 +521,7 @@ local function applyDamage(victim, amount, pc, pawn, mode)
                 { "ApplyAndReportDamage", function()
                     local dc = tryGet(victim, "m_pDamageComponent")
                     if not valid(dc) then error("no damage component") end
-                    dc:ApplyAndReportDamage(victim, dmg, pawn, pawn, cls("/Script/Engine.DamageType"), true)
+                    dc:ApplyAndReportDamage(victim, dmg, valid(pc) and pc or nil, pawn, cls("/Script/Engine.DamageType"), true)   -- (a controller, then the character)
                 end },
                 { "SetValue(broadcast)", function() st:SetValue(after, true, true, false) end },
                 { "AddValue(broadcast)", function() st:AddValue(-dmg, true, true) end },
@@ -563,6 +563,8 @@ local function applyDamage(victim, amount, pc, pawn, mode)
         end
     end
     local dmgType = cls("/Script/Engine.DamageType")
+    local okU, unsafe = pcall(function() return OverkillCoop.state.damageUnsafe(victim) end)
+    if okU and unsafe then return end
     pcall(function() GS():ApplyDamage(victim, amount, pc, pawn, dmgType) end)
     dbg(string.format("ApplyDamage %.1f -> %s", amount, className(victim)))
 end
