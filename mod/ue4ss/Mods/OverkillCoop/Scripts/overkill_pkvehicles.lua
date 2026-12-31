@@ -76,7 +76,7 @@ local function place(e, p)
             end
         end
     end
-    pcall(function() e.root:K2_SetActorLocation(p, false, {}, true) end)
+    pcall(function() if valid(e.root) then e.root:K2_SetActorLocation(p, false, {}, true) end end)
     pcall(e.set, p)
 end
 -- (build 384) WRECKS ARE PK'D TOO. Keaton: "pk on dead vehicles is non existent". A vehicle
@@ -317,7 +317,7 @@ local function outline(e, on)
     for _, a in ipairs(e.ign or { e.root }) do
         if valid(a) then
             pcall(function()
-                for _, c in ipairs(OK.arrayToList(a:K2_GetComponentsByClass(StaticFindObject("/Script/Engine.PrimitiveComponent"))) or {}) do
+                for _, c in ipairs(state.partsOf(a, "/Script/Engine.PrimitiveComponent")) do
                     if valid(c) then
                         pcall(function() c:SetRenderCustomDepth(on) end)
                         if on then pcall(function() c:SetCustomDepthStencilValue(CFG.PK_MARK_STENCIL or CFG.FROZEN_OUTLINE or 2) end) end
@@ -452,7 +452,7 @@ OK.addTickJob("vehiclePKMarks", 0.1, function()
                 if not valid(t) then return end
                 state.pkMarkProbed = true
                 local bits = {}
-                for _, c in ipairs(OK.arrayToList(t:K2_GetComponentsByClass(StaticFindObject("/Script/Engine.ActorComponent"))) or {}) do
+                for _, c in ipairs(state.partsOf(t, "/Script/Engine.ActorComponent")) do
                     if valid(c) and #bits < 16 then
                         local cd, sv = "?", "?"
                         pcall(function() cd = tostring(c.bRenderCustomDepth) end)

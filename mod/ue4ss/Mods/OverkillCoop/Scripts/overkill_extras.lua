@@ -1176,7 +1176,6 @@ OK.addTickJob("guardKeep", 0.5, function()
         if not valid(g.a) or (state.deadChar and state.deadChar(g.a)) then
             -- (their hearts go with them: they stayed over dead bodies)
             if g.fx and valid(g.fx) then
-                pcall(function() g.fx:DeactivateSystem() end)
                 pcall(function() g.fx:Deactivate() end)
                 pcall(function() g.fx:K2_DestroyComponent(g.fx) end)
             end
@@ -1531,8 +1530,8 @@ end)()
                     LK.shotDone[k] = true
                     local names = {}
                     for _, cn in ipairs({ "ParticleSystemComponent", "NiagaraComponent", "StaticMeshComponent" }) do
-                        local okC, arr = pcall(function() return p:K2_GetComponentsByClass(StaticFindObject((cn == "NiagaraComponent" and "/Script/Niagara." or "/Script/Engine.") .. cn)) end)
-                        for _, c in ipairs(okC and OK.arrayToList(arr) or {}) do
+                        local okC, arr = pcall(function() return state.partsOf(p, StaticFindObject((cn == "NiagaraComponent" and "/Script/Niagara." or "/Script/Engine.") .. cn)) end)
+                        for _, c in ipairs(okC and arr or {}) do
                             if valid(c) then
                                 names[#names + 1] = OK.shortName(c) or cn
                                 if cn == "StaticMeshComponent" then if tc then sized(c, tc) end

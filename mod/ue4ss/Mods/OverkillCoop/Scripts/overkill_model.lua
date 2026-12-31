@@ -117,7 +117,7 @@ local function draw(c, section, what, d, at, rot, plain)
     local m, n = nil, nil
     if not plain then m, n = metal() end
     if plain then if not quiet then log("model: %s: left plain (the game's default grey)", what) end
-    elseif m then log("model: %s: saucer metal %s", what, n); pcall(function() c:SetMaterial(section, m) end)
+    elseif m then log("model: %s: saucer metal %s", what, n); pcall(function() state.setMat(c, section, m) end)
     else log("model: %s: no saucer metal in memory, left plain", what) end
     return got ~= 0
 end
@@ -245,7 +245,7 @@ state.modelPart = function(d, what, mat)
     pcall(function() a:SetActorEnableCollision(false) end)
     local okD, drawn = pcall(draw, c, 0, what, d, { X = 0, Y = 0, Z = 0 }, { X = 0, Y = 0, Z = 0, W = 1 }, mat ~= nil)
     if not (okD and drawn) then state.modelRelease(a); return nil, okD and "nothing drawn" or tostring(drawn) end
-    if mat then pcall(function() c:SetMaterial(0, mat) end) end
+    if mat then pcall(function() state.setMat(c, 0, mat) end) end
     pcall(function() c:SetCollisionEnabled(0) end)
     pcall(function() c:SetCastShadow(true) end)
     return a
@@ -318,7 +318,7 @@ state.modelParts = function(list, what, collide)
         if collide and sct[1] == "red" then solidNext = true end
         local okD, r = pcall(draw, c, i - 1, what .. "/" .. tostring(sct[1]), sct[2], { X = 0, Y = 0, Z = 0 }, { X = 0, Y = 0, Z = 0, W = 1 }, true)
         if okD and r then drawn = drawn + 1 end
-        if sct[3] then pcall(function() c:SetMaterial(i - 1, sct[3]) end) end
+        if sct[3] then pcall(function() state.setMat(c, i - 1, sct[3]) end) end
     end
     quiet = false
     solidNext = false
@@ -452,7 +452,7 @@ local function keep(mid)
         k.StaticMeshComponent:SetMobility(2)
         if valid(cube) then k.StaticMeshComponent:SetStaticMesh(cube) end
         k.StaticMeshComponent:SetCollisionEnabled(0)
-        k.StaticMeshComponent:SetMaterial(0, mid)
+        state.setMat(k.StaticMeshComponent, 0, mid)
         k:SetActorHiddenInGame(true)
     end)
 end
@@ -591,7 +591,7 @@ local function cableTo(top, bottom, a)
             c:SetStaticMesh(cls("/Engine/BasicShapes/Cylinder.Cylinder"))
             c:SetCollisionEnabled(0)
             local m = state.paintMat and state.paintMat({ 0.08, 0.08, 0.08 })
-            if m then c:SetMaterial(0, m) end
+            if m then state.setMat(c, 0, m) end
         end)
     end
     if valid(a) then
@@ -817,7 +817,7 @@ OK.addTickJob("heliThreats", 0.1, function()
             if sp > (CFG.HELI_CAR_SPEED or 700) or l.Z > c.Z - 100 then
                 log("model: helicopter hit by a thrown car (%.0f m/s)", sp / 100)
                 heliDamage(CFG.HELI_CAR_DAMAGE or 1000, p1, "a thrown car", l, c)
-                pcall(function() v:GetRootComponent():SetPhysicsLinearVelocity({ X = 0, Y = 0, Z = -500 }, true, FName("None")) end)
+                pcall(function() v:K2_GetRootComponent():SetPhysicsLinearVelocity({ X = 0, Y = 0, Z = -500 }, true, FName("None")) end)
                 return
             end
         end
@@ -1139,7 +1139,7 @@ local function make(v)
                 local okD, err = pcall(draw, c2, i - 1, nm, d, { X = at.X, Y = at.Y, Z = at.Z }, pitched(0), not METAL[nm])
                 -- (build 332: painted in the design's colours - it showed plain grey, "missing textures")
                 local pm = heliPaint(nm)
-                if pm then pcall(function() c2:SetMaterial(i - 1, pm) end) end
+                if pm then pcall(function() state.setMat(c2, i - 1, pm) end) end
                 if not okD then log("model: %s: %s", nm, tostring(err)) end
             else
                 log("model: helicopter has no part %s", nm)
@@ -1182,7 +1182,7 @@ local function make(v)
                 for k, s in ipairs(h.soldiers) do
                     if k <= (CFG.HELI_GUNNERS_MAX or 2) and s.feet then
                         local cl = nil
-                        pcall(function() cl = made:K2_GetActorLocation() end)
+                        pcall(function() if valid(made) then cl = made:K2_GetActorLocation() end end)
                         if cl then
                             local y = math.rad(rig.yaw or 0)
                             local fx, fy = s.feet.X, s.feet.Y

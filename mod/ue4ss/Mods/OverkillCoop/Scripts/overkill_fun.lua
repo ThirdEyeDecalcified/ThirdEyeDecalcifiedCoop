@@ -238,7 +238,7 @@ local ufoPick, ufoDone = "Normal", {}
 local function springArms(a)
     local out = {}
     pcall(function()
-        local arr = a:K2_GetComponentsByClass(StaticFindObject("/Script/Engine.SpringArmComponent"))
+        local arr = state.partsOf(a, "/Script/Engine.SpringArmComponent")
         for _, c in ipairs(arr or {}) do
             local v = c
             if type(c) == "userdata" and not valid(c) then pcall(function() v = c:get() end) end
@@ -676,7 +676,7 @@ end)()
         local mesh = valid(pw) and subObj(pw, "Mesh")
         if mesh then
             for k, e in pairs(sk.mats or {}) do
-                if e.base and valid(e.base) then pcall(function() mesh:SetMaterial(k, e.base) end) end
+                if e.base and valid(e.base) then pcall(function() state.setMat(mesh, k, e.base) end) end
             end
         end
         sk.mats, sk.applied = {}, nil
@@ -767,7 +767,7 @@ end)()
                     for k = 0, nmat - 1 do
                         pcall(function()
                             local want = body:GetMaterial(k)
-                            if valid(want) and OK.keyOf(c:GetMaterial(k)) ~= OK.keyOf(want) then c:SetMaterial(k, want) end
+                            if valid(want) and OK.keyOf(c:GetMaterial(k)) ~= OK.keyOf(want) then state.setMat(c, k, want) end
                         end)
                     end
                     done = done + 1
@@ -1443,7 +1443,7 @@ end)
                         if (horn.n or 0) < 5 then horn.n = (horn.n or 0) + 1; flog("car horns: %s honked (obstacle in front) and was thrown", OK.shortName(v:GetClass())) end
                     end
                     if not honk then pcall(function()
-                        for _, c in ipairs(v:K2_GetComponentsByClass(audioCls) or {}) do
+                        for _, c in ipairs(state.partsOf(v, audioCls, "hornSound")) do
                             local cc = c
                             if type(c) == "userdata" and not valid(c) then pcall(function() cc = c:get() end) end
                             if valid(cc) and cc:IsPlaying() then
@@ -2173,7 +2173,7 @@ end)()
                             local okP, on = pcall(function() return pc:ProjectWorldLocationToScreen(at, out, true) end)
                             if okP and on and type(out.X) == "number" then
                                 pcall(function() c.w:SetPositionInViewport({ X = out.X, Y = out.Y }, true) end)
-                                if c.pct ~= pct and pct then pcall(function() c.w.Bar_NPCHP:SetPercent(pct) end); c.pct = pct end
+                                if c.pct ~= pct and pct then pcall(function() if valid(c.w.Bar_NPCHP) then c.w.Bar_NPCHP:SetPercent(pct) end end); c.pct = pct end
                                 if c.op ~= op then pcall(function() c.w:SetRenderOpacity(op) end); c.op = op end
                                 if c.hidden then pcall(function() c.w:SetVisibility(4) end); c.hidden = false end
                             elseif not c.hidden then
@@ -2866,7 +2866,6 @@ end)()
                     local tn = ""
                     pcall(function() tn = (OK.shortName(c.Template) or OK.shortName(c.Asset) or ""):lower() end)
                     if tn:find("nasal") or tn:find("probe") or tn:find("shockomator") or (sock and sn == sock) then
-                        pcall(function() c:DeactivateSystem() end)
                         pcall(function() c:Deactivate() end)
                         pcall(function() c:K2_DestroyComponent(c) end)
                         put = put + 1
@@ -2885,7 +2884,7 @@ end)()
                     local al = locOf(a)
                     if me and al then near = ((al.X - me.X) ^ 2 + (al.Y - me.Y) ^ 2 + (al.Z - me.Z) ^ 2) < 600 ^ 2 end
                     if (valid(par) and OK.keyOf(par) == pk) or near then
-                        pcall(function() a.m_pNasalProbeProjectileComp:DeactivateSystem() end)
+                        pcall(function() a.m_pNasalProbeProjectileComp:Deactivate() end)
                         pcall(function() a:K2_DestroyActor() end)
                         probes = probes + 1
                     end
@@ -2901,7 +2900,7 @@ end)()
                     local tn = ""
                     pcall(function() tn = (OK.shortName(c.Template) or OK.shortName(c.Asset) or OK.shortName(c.Sound) or ""):lower() end)
                     if tn:find("nasal") or tn:find("probe") then
-                        pcall(function() c:DeactivateSystem() end)
+                        pcall(function() c:Deactivate() end)
                         pcall(function() c:Stop() end)
                         pcall(function() c:K2_DestroyComponent(c) end)
                         put = put + 1
@@ -4096,7 +4095,7 @@ end
                 if al and ar then
                     local comps = {}
                     pcall(function()
-                        local arr = pl:K2_GetComponentsByClass(StaticFindObject("/Script/Engine.MeshComponent"))
+                        local arr = state.partsOf(pl, "/Script/Engine.MeshComponent", "jetParts")
                         for _, c in ipairs(OK.arrayToList(arr) or {}) do local cc = c; if type(c) == "userdata" and not valid(c) then pcall(function() cc = c:get() end) end; if valid(cc) then comps[#comps + 1] = cc end end
                     end)
                     -- (the list by class came back empty last time - nothing was written down:
@@ -4321,7 +4320,7 @@ end
         -- it was missed, so the second model stayed on and nothing was turned)
         local diag, others = {}, {}
         pcall(function()
-            local arr = a:K2_GetComponentsByClass(StaticFindObject("/Script/Engine.MeshComponent"))
+            local arr = state.partsOf(a, "/Script/Engine.MeshComponent", "jetParts")
             for _, c in ipairs(OK.arrayToList(arr) or {}) do
                 local cc = c
                 if type(c) == "userdata" and not valid(c) then pcall(function() cc = c:get() end) end
@@ -4540,7 +4539,7 @@ end
             jet.pitch = jet.pitch + (math.deg(math.atan(climb, jet.speed)) - jet.pitch) * math.min(1, dt)
             local y = math.rad(jet.yaw)
             jet.at = { X = jet.at.X + math.cos(y) * jet.speed * dt, Y = jet.at.Y + math.sin(y) * jet.speed * dt, Z = jet.at.Z + climb * dt }
-            pcall(function() jet.a:K2_SetActorLocationAndRotation(jet.at, { Pitch = jet.pitch, Yaw = jet.yaw + (CFG.JET_YAW_OFFSET or 0), Roll = jet.roll * 0.4 }, false, {}, true) end)
+            pcall(function() if valid(jet.a) then jet.a:K2_SetActorLocationAndRotation(jet.at, { Pitch = jet.pitch, Yaw = jet.yaw + (CFG.JET_YAW_OFFSET or 0), Roll = jet.roll * 0.4 }, false, {}, true) end end)
             return
         end
         -- (from the ground under the jet, but never far below the target: over a cliff edge
@@ -4585,7 +4584,7 @@ end
         -- model - not a skeleton: that is the one that showed crossed with the one the mod added,
         -- flying wing-first. It is the model now, turned nose-first; a bomber hides it)
         pcall(function()
-            local arr = a:K2_GetComponentsByClass(StaticFindObject("/Script/Engine.MeshComponent"))
+            local arr = state.partsOf(a, "/Script/Engine.MeshComponent", "jetParts")
             for _, c in ipairs(OK.arrayToList(arr) or {}) do local cc = c; if type(c) == "userdata" and not valid(c) then pcall(function() cc = c:get() end) end; consider(cc) end
         end)
         if not skel then
@@ -4729,7 +4728,7 @@ end
         elseif not on and valid(pu.thrust) then
             local c = pu.thrust
             pu.thrust = nil
-            pcall(function() c:DeactivateSystem() end)
+            pcall(function() c:Deactivate() end)
             OK.later(1.0, "jetFlameOff" .. tostring(OK.keyOf(c)), function() pcall(function() c:K2_DestroyComponent(c) end) end)
         end
     end
@@ -4844,13 +4843,13 @@ end
         local y, p = math.rad(jet.yaw), math.rad(jet.pitch)
         local fx, fy, fz = math.cos(y) * math.cos(p), math.sin(y) * math.cos(p), math.sin(p)
         jet.at = { X = jet.at.X + fx * jet.speed * dt, Y = jet.at.Y + fy * jet.speed * dt, Z = jet.at.Z + fz * jet.speed * dt }
-        pcall(function() jet.a:K2_SetActorLocationAndRotation(jet.at, { Pitch = jet.pitch, Yaw = jet.yaw + (CFG.JET_YAW_OFFSET or 0), Roll = jet.roll }, false, {}, true) end)
+        pcall(function() if valid(jet.a) then jet.a:K2_SetActorLocationAndRotation(jet.at, { Pitch = jet.pitch, Yaw = jet.yaw + (CFG.JET_YAW_OFFSET or 0), Roll = jet.roll }, false, {}, true) end end)
         -- chase camera: behind and a little above, looking past the nose
         local back, up = jet.bomber and 4200 or 1800, jet.bomber and 1100 or 450
         local ca = { X = jet.at.X - fx * back, Y = jet.at.Y - fy * back, Z = jet.at.Z - fz * back + up }
         local la = { X = jet.at.X + fx * 3000, Y = jet.at.Y + fy * 3000, Z = jet.at.Z + fz * 3000 }
         local ddx, ddy, ddz = la.X - ca.X, la.Y - ca.Y, la.Z - ca.Z
-        pcall(function() pu.cam:K2_SetActorLocationAndRotation(ca, { Pitch = math.deg(math.atan(ddz, math.sqrt(ddx * ddx + ddy * ddy))), Yaw = math.deg(math.atan(ddy, ddx)), Roll = jet.roll * 0.3 }, false, {}, true) end)
+        pcall(function() if valid(pu.cam) then pu.cam:K2_SetActorLocationAndRotation(ca, { Pitch = math.deg(math.atan(ddz, math.sqrt(ddx * ddx + ddy * ddy))), Yaw = math.deg(math.atan(ddy, ddx)), Roll = jet.roll * 0.3 }, false, {}, true) end end)
         pupHudUpdate(jet.pup, pu, now)
         -- (the afterburner flares with the throttle)
         if valid(pu.thrust) then pcall(function() local f = (CFG.JET_FLAME_SIZE or 3.0) * (0.7 + 0.6 * math.max(0, (pu.speed - cruise) / math.max(1, top - cruise))); pu.thrust:SetWorldScale3D({ X = f, Y = f, Z = f }) end) end
@@ -5035,7 +5034,7 @@ end
                                 for _, c in ipairs(FindAllOf("ParticleSystemComponent") or {}) do
                                     pcall(function()
                                         if valid(c) and valid(c.Template) and (OK.nameOf(c.Template) or ""):find("CowExplosion", 1, true) then
-                                            c:DeactivateSystem(); c:SetVisibility(false, false); n = n + 1
+                                            c:Deactivate(); c:SetVisibility(false, false); n = n + 1
                                         end
                                     end)
                                 end
@@ -5105,7 +5104,7 @@ end
                     -- (the jets lost their break-apart: the game breaks a plane up when it dies, so
                     -- a crash kills it properly first)
                     if state.gameDamage and not (state.deadChar and state.deadChar(jet.a)) then pcall(state.gameDamage, jet.a, 100000, jet.target and jet.target.pawn) end
-                    if valid(jet.fire) then pcall(function() jet.fire:DeactivateSystem() end); local ff = jet.fire; OK.later(1.5, "jetFire" .. tostring(OK.keyOf(ff)), function() if valid(ff) then pcall(function() ff:K2_DestroyComponent(ff) end) end end) end
+                    if valid(jet.fire) then pcall(function() jet.fire:Deactivate() end); local ff = jet.fire; OK.later(1.5, "jetFire" .. tostring(OK.keyOf(ff)), function() if valid(ff) then pcall(function() ff:K2_DestroyComponent(ff) end) end end) end
                     if wx().gameExplosion then pcall(wx().gameExplosion, { X = jet.at.X, Y = jet.at.Y, Z = math.max(gz + 100, jet.at.Z - 100) }, jet.target.pawn, true) end
                     if state.ourPlaneBreak then pcall(state.ourPlaneBreak, jet, gz) end
                     pcall(breakApart, jet)
@@ -5167,7 +5166,7 @@ end
                     local pl = locOf(ps[1].pawn) or tl
                     jet.at = { X = pl.X + math.cos(jet.circ) * R, Y = pl.Y + math.sin(jet.circ) * R, Z = pl.Z + (CFG.JET_SHOW_UP or 2500) }
                     jet.yaw, jet.roll, jet.pitch = math.deg(jet.circ) + 90, -25, 0
-                    pcall(function() jet.a:K2_SetActorLocationAndRotation(jet.at, { Pitch = 0, Yaw = jet.yaw + (CFG.JET_YAW_OFFSET or 0), Roll = jet.roll }, false, {}, true) end)
+                    pcall(function() if valid(jet.a) then jet.a:K2_SetActorLocationAndRotation(jet.at, { Pitch = 0, Yaw = jet.yaw + (CFG.JET_YAW_OFFSET or 0), Roll = jet.roll }, false, {}, true) end end)
                     if now >= (jet.showLog or 0) then
                         jet.showLog = now + 3
                         local al, hid = locOf(jet.a), "?"
@@ -5263,7 +5262,7 @@ end
                     jet.pitch = math.deg(math.atan(tz - jet.at.Z, math.max(1, hd)))
                     local y, p = math.rad(jet.yaw), math.rad(jet.pitch)
                     jet.at = { X = jet.at.X + math.cos(y) * math.cos(p) * sp * dt, Y = jet.at.Y + math.sin(y) * math.cos(p) * sp * dt, Z = jet.at.Z + math.sin(p) * sp * dt }
-                    pcall(function() jet.a:K2_SetActorLocationAndRotation(jet.at, { Pitch = jet.pitch, Yaw = jet.yaw + (CFG.JET_YAW_OFFSET or 0), Roll = jet.roll }, false, {}, true) end)
+                    pcall(function() if valid(jet.a) then jet.a:K2_SetActorLocationAndRotation(jet.at, { Pitch = jet.pitch, Yaw = jet.yaw + (CFG.JET_YAW_OFFSET or 0), Roll = jet.roll }, false, {}, true) end end)
                     if d3 < 600 or jet.at.Z <= gz + 100 or now - jet.modeAt > 10 then
                         if wx().gameExplosion then pcall(wx().gameExplosion, jet.at, jet.a, true) end
                         crash()
@@ -5277,7 +5276,7 @@ end
                     local y = math.rad(jet.yaw)
                     local p = math.rad(jet.pitch)
                     jet.at = { X = jet.at.X + math.cos(y) * jet.speed * dt * math.cos(p), Y = jet.at.Y + math.sin(y) * jet.speed * dt * math.cos(p), Z = jet.at.Z + math.sin(p) * jet.speed * dt }
-                    pcall(function() jet.a:K2_SetActorLocationAndRotation(jet.at, { Pitch = jet.pitch, Yaw = jet.yaw + (CFG.JET_YAW_OFFSET or 0), Roll = jet.roll }, false, {}, true) end)
+                    pcall(function() if valid(jet.a) then jet.a:K2_SetActorLocationAndRotation(jet.at, { Pitch = jet.pitch, Yaw = jet.yaw + (CFG.JET_YAW_OFFSET or 0), Roll = jet.roll }, false, {}, true) end end)
                     if not jet.fire and wx().playFx then
                         local okF, c = pcall(wx().playFx, "/Game/VFX/PFX/Gameplay/Weapons/Mech/PFX_ArmquistRemainingFlames.PFX_ArmquistRemainingFlames", jet.at, 2.0, jet.a:K2_GetRootComponent())
                         jet.fire = (okF and valid(c)) and c or false
@@ -5342,7 +5341,7 @@ end
                     flog("Area 42 %s %d hit by %s (%.1f of %d)", jet.bomber and "bomber" or "jet", jet.k, OK.shortName(what) or "?", jet.rams, need)
                     if state.bigBoom then pcall(state.bigBoom, jet.at, jet.rams >= need and 1.5 or 0.7) end
                     if jet.rams >= need then pcall(state.gameDamage, jet.a, 100000, by) end
-                    pcall(function() what:GetRootComponent():SetPhysicsLinearVelocity({ X = 0, Y = 0, Z = -500 }, true, FName("None")) end)
+                    if valid(what) then pcall(function() what:K2_GetRootComponent():SetPhysicsLinearVelocity({ X = 0, Y = 0, Z = -500 }, true, FName("None")) end) end
                 end
             end
         end
@@ -5382,7 +5381,7 @@ end)()
         if not valid(p1) then return end
         local cls = StaticFindObject("/Script/Engine.ParticleSystemComponent")
         local comps = {}
-        pcall(function() comps = OK.arrayToList(p1:K2_GetComponentsByClass(cls)) or {} end)
+        pcall(function() comps = state.partsOf(p1, cls) end)
         -- (and on whatever is attached to him - the jetpack is its own piece; nothing on his body
         -- itself was ever caught)
         pcall(function()
@@ -5392,7 +5391,7 @@ end)()
                 local a = a0
                 if type(a0) == "userdata" and not valid(a0) then pcall(function() a = a0:get() end) end
                 if valid(a) then
-                    for _, c in ipairs(OK.arrayToList(a:K2_GetComponentsByClass(cls)) or {}) do comps[#comps + 1] = c end
+                    for _, c in ipairs(state.partsOf(a, cls)) do comps[#comps + 1] = c end
                 end
             end
         end)
@@ -5426,7 +5425,7 @@ end)()
                             pcall(function() tpl = c.Template end)
                             local sock = nil
                             pcall(function() sock = c:GetAttachSocketName() end)
-                            pcall(function() c:DeactivateSystem() end)
+                            pcall(function() c:Deactivate() end)
                             pcall(function() c:SetVisibility(false, true) end)
                             local target = pawns[fastest]
                             if valid(tpl) and valid(target) then

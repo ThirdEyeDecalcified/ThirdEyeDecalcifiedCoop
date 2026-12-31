@@ -177,7 +177,7 @@ local function floodStart(c)
             local sm = a.StaticMeshComponent
             sm:SetMobility(2)
             sm:SetStaticMesh(F.mesh)
-            if valid(F.mat) then sm:SetMaterial(0, F.mat) end
+            if valid(F.mat) then state.setMat(sm, 0, F.mat) end
             sm:SetCollisionEnabled(0)
             sm:SetCastShadow(false)
             a:SetActorScale3D(F.scale)

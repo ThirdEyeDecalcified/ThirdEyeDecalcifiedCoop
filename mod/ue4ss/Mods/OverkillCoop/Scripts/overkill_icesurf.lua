@@ -66,7 +66,7 @@ local function slab()
         sm:SetCastShadow(false)
         a:SetActorScale3D({ X = 1.8, Y = 1.1, Z = 0.08 })
         if not mat and state.paintMat then mat = state.paintMat({ 0.55, 0.85, 1.0 }, 0.6) end
-        if mat then sm:SetMaterial(0, mat) end
+        if mat then state.setMat(sm, 0, mat) end
     end)
     if not valid(a) then return nil end
     s = { a = a }
@@ -173,7 +173,7 @@ OK.addTickJob("iceSurf", 0.0, function()
                         s.slabAt = now + (CFG.ICE_SURF_SLAB_EVERY or 0.07)
                         local sl = slab()
                         if sl then
-                            pcall(function() sl.a:K2_SetActorLocationAndRotation({ X = l.X, Y = l.Y, Z = l.Z - 96 }, { Pitch = math.max(-30, math.min(30, climb / (CFG.ICE_SURF_CLIMB or 700) * 25)), Yaw = s.yaw, Roll = 0 }, false, {}, true) end)
+                            pcall(function() if valid(sl.a) then sl.a:K2_SetActorLocationAndRotation({ X = l.X, Y = l.Y, Z = l.Z - 96 }, { Pitch = math.max(-30, math.min(30, climb / (CFG.ICE_SURF_CLIMB or 700) * 25)), Yaw = s.yaw, Roll = 0 }, false, {}, true) end end)
                             sl.melt = now + (CFG.ICE_SURF_MELT or 3)
                         end
                     end

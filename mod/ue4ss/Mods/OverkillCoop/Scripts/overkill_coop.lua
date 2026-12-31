@@ -305,6 +305,48 @@ local function valid(obj)
     return ok and res == true
 end
 
+-- (four crash reports, 2026-12-28 to 12-30, stopped inside SetMaterial: a material remembered
+-- from earlier had been freed, and the address may already hold something else. Everything that
+-- puts a material on goes through here: both must still exist, and it must really be a material)
+state.setMat = function(comp, slot, mat)
+    if not (valid(comp) and valid(mat)) then return false end
+    local cls, is = StaticFindObject("/Script/Engine.MaterialInterface"), false
+    if not pcall(function() is = mat:IsA(cls) end) or is ~= true then return false end
+    return (pcall(function() comp:SetMaterial(slot, mat) end))
+end
+
+-- A picture put in a UI image, whatever kind it is. (This engine has no SetBrushResourceObject:
+-- every call of it failed without a word, so pictures were never put back.)
+state.setPic = function(img, res)
+    if not (valid(img) and valid(res)) then return false end
+    local kind = ""
+    pcall(function() kind = res:GetClass():GetFName():ToString() end)
+    if kind == "Texture2D" then return (pcall(function() img:SetBrushFromTexture(res, false) end)) end
+    if kind:find("Material", 1, true) then return (pcall(function() img:SetBrushFromMaterial(res) end)) end
+    if kind:find("Sprite", 1, true) then return (pcall(function() img:SetBrushFromAtlasInterface(res, false) end)) end
+    -- (a camera's picture: straight into the brush; setting the size makes the image redraw)
+    return (pcall(function()
+        local b = img.Brush
+        b.ResourceObject = res
+        b.DrawAs = 3
+        img:SetBrushSize({ X = b.ImageSize.X, Y = b.ImageSize.Y })
+    end))
+end
+
+-- An actor's own parts of a kind, as a plain list. (The mod asked for K2_GetComponentsByClass,
+-- which this engine doesn't have, in 33 places: each failed without a word and looked like an
+-- empty list.) A place whose result would change how something plays gives its switch's name:
+-- it stays off until CFG.PARTS_ON[name] = true, to be tried one at a time.
+state.partsOf = function(actor, cls, switch)
+    if switch and not (CFG.PARTS_ON and CFG.PARTS_ON[switch]) then return {} end
+    if type(cls) == "string" then cls = StaticFindObject(cls) end
+    if not (valid(actor) and valid(cls)) then return {} end
+    local out, got = {}, nil
+    if not pcall(function() got = actor:GetComponentsByClass(cls) end) then return out end
+    for _, c in ipairs(state.arrayToList(got)) do if valid(c) then out[#out + 1] = c end end
+    return out
+end
+
 -- full names are asked for many times a frame (is this body on foot? in a saucer?): each
 -- object's name is kept for 2 s, by its address
 local nameOf
@@ -1481,6 +1523,7 @@ local function arrayToList(arr)
     end)
     return list
 end
+state.arrayToList = arrayToList
 
 -- The actors in a list the game filled in (GetAllActorsOfClass). UE4SS wraps each entry, and
 -- asking a wrapped entry IsValid raises an error every time: the first entry shows whether this
@@ -3812,7 +3855,7 @@ local function cycleSkin(pc, dir, label)
                             log("  P1 body: model changed to %s for this skin", shortName(list.model) or "?")
                         end
                     end
-                    for i, mt in pairs(list) do if type(i) == "number" and valid(mt) then m:SetMaterial(i, mt); done = done + 1 end end
+                    for i, mt in pairs(list) do if type(i) == "number" and valid(mt) then state.setMat(m, i, mt); done = done + 1 end end
                 end)
                 return done > 0
             end
@@ -4079,7 +4122,7 @@ state.shuffleApplyNow = function(slot, skin, colourFn)
                 local cur = m.SkeletalMesh
                 if not (valid(cur) and cur:GetAddress() == list.model:GetAddress()) then m:SetSkeletalMesh(list.model, false) end
             end
-            for i, mt in pairs(list) do if type(i) == "number" and valid(mt) then m:SetMaterial(i, mt) end end
+            for i, mt in pairs(list) do if type(i) == "number" and valid(mt) then state.setMat(m, i, mt) end end
         end)
     end
     if state.skinStyleUnhold then pcall(state.skinStyleUnhold, slot) end
@@ -4841,8 +4884,8 @@ local function worldScan()
         if short:find("cow") or short:find("cattle") or short:find("explo") or short:find("mutat") or short:find("mutant")
             or short:find("psi") or short:find("psy") or short:find("pulse") or short:find("shock") or short:find("aoe") or short:find("orb") then
             lines[#lines + 1] = string.format("  %s (x%d)", cn, counts[cn])
-            local okL, comps = pcall(function() return firstOf[cn]:K2_GetComponentsByClass(compClass) end)
-            for _, comp in ipairs(okL and arrayToList(comps) or {}) do
+            local okL, comps = pcall(function() return state.partsOf(firstOf[cn], compClass) end)
+            for _, comp in ipairs(okL and comps or {}) do
                 if valid(comp) then
                     local kind = nameOf(comp:GetClass()):match("[^%.]+$") or "?"
                     local bits = {}
@@ -6050,11 +6093,11 @@ local function barsTick()
                 b.prev = b.prev or sh
                 if sh >= b.prev then b.prev = sh else b.prev = math.max(sh, b.prev - CFG.BAR_DRAIN_PER_TICK) end
                 if b.mid then
-                    pcall(function() b.mid:SetScalarParameterValue(FName("PercentPrevious"), b.prev) end)
-                    pcall(function() b.mid:SetScalarParameterValue(FName("PercentPreviousGlow"), b.prev) end)
+                    pcall(function() if valid(b.mid) then b.mid:SetScalarParameterValue(FName("PercentPrevious"), b.prev) end end)
+                    pcall(function() if valid(b.mid) then b.mid:SetScalarParameterValue(FName("PercentPreviousGlow"), b.prev) end end)
                 end
-                if b.mid then pcall(function() b.mid:SetScalarParameterValue(b.param, sh) end)
-                elseif b.shield then pcall(function() b.shield:SetPercent(sh) end) end
+                if b.mid then pcall(function() if valid(b.mid) then b.mid:SetScalarParameterValue(b.param, sh) end end)
+                elseif b.shield then pcall(function() if valid(b.shield) then b.shield:SetPercent(sh) end end) end
             end
             pcall(function() b.widget:SetVisibility(4) end)
             -- Upright for left/right (turned every frame: the borrowed widget resets its own transform)
@@ -6062,7 +6105,7 @@ local function barsTick()
                 local ang = state.splitVertical and -90 or 0
                 -- UE 4.22 calls it SetRenderAngle (later versions: SetRenderTransformAngle)
                 local okA = pcall(function() b.size:SetRenderAngle(ang) end)
-                if not okA then okA = pcall(function() b.size:SetRenderTransformAngle(ang) end) end
+
                 if not okA then
                     pcall(function() b.size:SetRenderTransform({ Translation = { X = 0, Y = 0 }, Scale = { X = 1, Y = 1 },
                         Shear = { X = 0, Y = 0 }, Angle = ang }) end)
@@ -6332,7 +6375,7 @@ local function makeMarker(pc)
     pcall(function() size:SetHeightOverride(CFG.MARKER_SIZE) end)
     pcall(function() box:SetBrushColor({ R = 1.0, G = 0.85, B = 0.0, A = 0.85 }) end)
     pcall(function() size:SetContent(box) end)
-    if not pcall(function() size:SetRenderAngle(45) end) then pcall(function() size:SetRenderTransformAngle(45) end) end
+    pcall(function() size:SetRenderAngle(45) end)
     pcall(function() tree.RootWidget = size end)
     pcall(function() w:AddToPlayerScreen(80) end)
     pcall(function() w:SetDesiredSizeInViewport({ X = CFG.MARKER_SIZE, Y = CFG.MARKER_SIZE }) end)
@@ -6981,7 +7024,7 @@ state.slotBlocks[#state.slotBlocks + 1] = function(addTickJob)
                 if ok and valid(made) then
                     a = made
                     arcs[k] = a
-                    pcall(function() a.audio_weaponloop:Stop() end)
+                    pcall(function() if valid(a.audio_weaponloop) then a.audio_weaponloop:Stop() end end)
                     -- the game normally sets these up through its effect system: switch the
                     -- pieces on directly
                     pcall(function() a:SetBlackboard(w.m_pBeam.BeamEffect.m_pBlackboard) end)
@@ -8217,7 +8260,7 @@ do
         if not sp then return end
         t.iconN = n
         local ok = pcall(function() t.icon:SetBrushFromAtlasInterface(sp, false) end)
-        if not ok then ok = pcall(function() t.icon:SetBrushResourceObject(sp) end) end
+        if not ok then ok = state.setPic(t.icon, sp) end
         pcall(function() t.icon:SetBrushSize({ X = CFG.TAG_SKIN_ICON_SIZE, Y = CFG.TAG_SKIN_ICON_SIZE }) end)
         pcall(function() t.icon:SetVisibility(ok and 4 or 2) end)
     end
@@ -8308,13 +8351,13 @@ do
                                     local m = math.floor(dist / 100 + 0.5)
                                     if m ~= t.meters then
                                         t.meters = m
-                                        pcall(function() t.dist:SetText(FText(string.format("%dm", m))) end)
+                                        pcall(function() if valid(t.dist) then t.dist:SetText(FText(string.format("%dm", m))) end end)
                                     end
                                     local far = dist > CFG.PARTNER_LOD_RANGE
                                     if far ~= t.far then
                                         t.far = far
                                         local c = far and { 1.0, 0.15, 0.15 } or colorFor(oi)
-                                        pcall(function() t.dist:SetColorAndOpacity({ SpecifiedColor = { R = c[1], G = c[2], B = c[3], A = 1 }, ColorUseRule = 0 }) end)
+                                        pcall(function() if valid(t.dist) then t.dist:SetColorAndOpacity({ SpecifiedColor = { R = c[1], G = c[2], B = c[3], A = 1 }, ColorUseRule = 0 }) end end)
                                     end
                                 end
                                 shown = true
@@ -9541,7 +9584,7 @@ end)
                     pcall(gather, m.a, out, seen, 0)
                     -- every part of it too (meshes, animation, effects on its components)
                     pcall(function()
-                        for _, c in ipairs(m.a:K2_GetComponentsByClass(StaticFindObject("/Script/Engine.ActorComponent")) or {}) do
+                        for _, c in ipairs(state.partsOf(m.a, "/Script/Engine.ActorComponent", "warmParts")) do
                             local cc = c
                             if type(c) == "userdata" and not valid(c) then pcall(function() cc = c:get() end) end
                             if valid(cc) then pcall(gather, cc, out, seen, 1) end
@@ -10057,8 +10100,8 @@ log("Keys: Ctrl+Y add Player 2 | Ctrl+I remove Player 2 | Ctrl+T bring P2 to P1 
             or (lower:find("morning") and "morning") or "day"
         for _, e in ipairs(sets) do
             local on = e == pick
-            pcall(function() e.lvl:SetShouldBeLoaded(on) end)
-            pcall(function() e.lvl:SetShouldBeVisible(on) end)
+            pcall(function() if valid(e.lvl) then e.lvl:SetShouldBeLoaded(on) end end)
+            pcall(function() if valid(e.lvl) then e.lvl:SetShouldBeVisible(on) end end)
         end
         -- crowds made for a time of day (LD_CrowdLife_daytime / _Night / _DayAndEvening ...)
         local switched = {}
@@ -10066,8 +10109,8 @@ log("Keys: Ctrl+Y add Player 2 | Ctrl+I remove Player 2 | Ctrl+T bring P2 to P1 
             local n = (e.pkg:match("[^/]+$") or ""):lower()
             if e.pkg:find("/Crowd/", 1, true) and (n:find("day") or n:find("night") or n:find("evening") or n:find("morning")) then
                 local on = n:find(tod, 1, true) ~= nil or (tod == "morning" and n:find("day", 1, true) ~= nil)
-                pcall(function() e.lvl:SetShouldBeLoaded(on) end)
-                pcall(function() e.lvl:SetShouldBeVisible(on) end)
+                pcall(function() if valid(e.lvl) then e.lvl:SetShouldBeLoaded(on) end end)
+                pcall(function() if valid(e.lvl) then e.lvl:SetShouldBeVisible(on) end end)
                 if on then switched[#switched + 1] = n end
             end
         end
@@ -10141,7 +10184,7 @@ log("Keys: Ctrl+Y add Player 2 | Ctrl+I remove Player 2 | Ctrl+T bring P2 to P1 
         local fx = state.foreignFix
         if not fx then return end
         local vis = false
-        pcall(function() vis = fx.lvl:IsLevelVisible() end)
+        pcall(function() if valid(fx.lvl) then vis = fx.lvl:IsLevelVisible() end end)
         if not vis and os.clock() - fx.t0 < 25 then return end
         state.foreignFix = nil
         -- this map's own sky put away while the other one is in: two suns lit everything twice
@@ -10176,8 +10219,8 @@ log("Keys: Ctrl+Y add Player 2 | Ctrl+I remove Player 2 | Ctrl+T bring P2 to P1 
         if label == "None" then
             state.foreignLabel, state.foreignFix = nil, nil
             if foreignLoaded then
-                pcall(function() foreignLoaded:SetShouldBeVisible(false) end)
-                pcall(function() foreignLoaded:SetShouldBeLoaded(false) end)
+                pcall(function() if valid(foreignLoaded) then foreignLoaded:SetShouldBeVisible(false) end end)
+                pcall(function() if valid(foreignLoaded) then foreignLoaded:SetShouldBeLoaded(false) end end)
                 foreignLoaded = nil
                 for _, sd in ipairs(FindAllOf("BP_Tool_Skydome_C") or {}) do pcall(function() sd:SetActorHiddenInGame(false) end) end
                 for _, sd in ipairs(state.localSkies or {}) do
@@ -10699,7 +10742,7 @@ log("Keys: Ctrl+Y add Player 2 | Ctrl+I remove Player 2 | Ctrl+T bring P2 to P1 
         end)
         -- tiny: the camera's collision probe shrinks too (it pulled the camera into Crypto's head)
         pcall(function()
-            for _, arm in ipairs(arrayToList(pw:K2_GetComponentsByClass(StaticFindObject("/Script/Engine.SpringArmComponent")))) do
+            for _, arm in ipairs(state.partsOf(pw, "/Script/Engine.SpringArmComponent", "sizeCamera")) do
                 state.armProbe = state.armProbe or {}
                 local ak = keyOf(arm)
                 if ak and not state.armProbe[ak] then
@@ -10742,8 +10785,7 @@ log("Keys: Ctrl+Y add Player 2 | Ctrl+I remove Player 2 | Ctrl+T bring P2 to P1 
         -- a giant walks through the saucer instead of getting stuck on it
         for _, ufo in ipairs(FindAllOf("BP_PlayerUFO_C") or {}) do
             if valid(ufo) then
-                if giant then pcall(function() pw:MoveIgnoreActorAdd(ufo) end)
-                else pcall(function() pw:MoveIgnoreActorRemove(ufo) end) end
+                pcall(function() pw.CapsuleComponent:IgnoreActorWhenMoving(ufo, giant == true) end)
             end
         end
         local mesh = subObj(pw, "Mesh")
@@ -13521,8 +13563,8 @@ end)()
         if not wcClass then return nil end
         local found = nil
         pcall(function()
-            local list = actor:K2_GetComponentsByClass(wcClass)
-            for _, c in ipairs(arrayToList(list)) do
+            local list = state.partsOf(actor, wcClass)
+            for _, c in ipairs(list) do
                 local okW, w = pcall(function() return c:GetUserWidgetObject() end)
                 if okW and valid(w) and nameOf(w):find("HealthIndicator") then found = c break end
             end

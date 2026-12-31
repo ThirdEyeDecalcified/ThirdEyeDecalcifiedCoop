@@ -148,8 +148,11 @@ local function playerObjects(index)
         end
         pcall(function() add(pc.m_pGameplayToHud) end)
         local compClass = StaticFindObject("/Script/Engine.ActorComponent")
-        pcall(function() forEachIn(pawn:K2_GetComponentsByClass(compClass), add) end)
-        pcall(function() forEachIn(pc:K2_GetComponentsByClass(compClass), add) end)
+        -- (every part of the player and their controller: asked for by a name this engine doesn't have,
+        -- so only the named ones above ever went to the player context. Off until it's tried in
+        -- co-op: CFG.PARTS_ON = { playerParts = true })
+        pcall(function() for _, c in ipairs(OverkillCoop.state.partsOf(pawn, compClass, "playerParts")) do add(c) end end)
+        pcall(function() for _, c in ipairs(OverkillCoop.state.partsOf(pc, compClass, "playerParts")) do add(c) end end)
         local eq = pawn.m_pEquipmentManagerComponent
         if eq and eq:IsValid() then
             pcall(function() forEachIn(eq.m_aWeaponList, add) end)

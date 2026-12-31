@@ -191,7 +191,7 @@ local function hudBuild()
 end
 OK.addTickJob("scoreHud", 0.5, function()
     if SC.mode == "Off" then if SC.hud then hudOff() end return end
-    if state.hudAllHidden or state.trainerOpen then if SC.hud then pcall(function() SC.hud.w:SetVisibility(2) end) end return end
+    if state.hudAllHidden or state.trainerOpen then if SC.hud then pcall(function() if valid(SC.hud.w) then SC.hud.w:SetVisibility(2) end end) end return end
     if not (SC.hud and valid(SC.hud.w)) then pcall(hudBuild) end
     local h = SC.hud
     if not h then return end
@@ -214,7 +214,7 @@ OK.addTickJob("scoreHud", 0.5, function()
         if sl and h.shown[k.key] ~= n then
             h.shown[k.key] = n
             pcall(ui.setText, sl.num, tostring(n))
-            pcall(function() sl.box:SetVisibility(n > 0 and 4 or 1) end)
+            pcall(function() if valid(sl.box) then sl.box:SetVisibility(n > 0 and 4 or 1) end end)
         end
     end
 end)

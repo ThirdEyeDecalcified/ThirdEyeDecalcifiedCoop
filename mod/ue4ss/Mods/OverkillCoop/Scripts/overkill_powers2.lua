@@ -244,7 +244,7 @@ end
 local function beamEnd(b)
     if valid(b.actor) then pcall(function() if b.real then b.actor:StopBeam() end end); pcall(function() b.actor:K2_DestroyActor() end) end
     for _, a in ipairs(b.glow or {}) do if valid(a) then pcall(function() a:K2_DestroyActor() end) end end
-    if b.snd then pcall(function() b.snd:Stop() end) end
+    if b.snd then pcall(function() if valid(b.snd) then b.snd:Stop() end end) end
     local down = -(CFG.ZEROG_DROP_SPEED or 1600)
     local nP, nC = 0, 0
     for _, e in pairs(b.people) do
@@ -345,7 +345,7 @@ OK.addTickJob("abductoBeams", 0.0, function()
                         local r = e.v:K2_GetActorRotation()
                         e.v:K2_SetActorRotation({ Pitch = r.Pitch, Yaw = (r.Yaw + 30 * dt) % 360, Roll = r.Roll }, false)
                     end)
-                    pcall(function() e.v.RootComponent:SetPhysicsLinearVelocity({ X = 0, Y = 0, Z = 0 }, false, FName("None")) end)
+                    pcall(function() if valid(e.v.RootComponent) then e.v.RootComponent:SetPhysicsLinearVelocity({ X = 0, Y = 0, Z = 0 }, false, FName("None")) end end)
                 end
             end
         end
@@ -545,7 +545,7 @@ local function saucerTintScan(i, ufo)
     local comps = {}
     for _, cn in ipairs({ "StaticMeshComponent", "SkeletalMeshComponent" }) do
         pcall(function()
-            local arr = ufo:K2_GetComponentsByClass(StaticFindObject("/Script/Engine." .. cn))
+            local arr = state.partsOf(ufo, StaticFindObject("/Script/Engine." .. cn))
             local got = OK.arrayToList(arr) or {}
             if #got == 0 then pcall(function() for _, c in ipairs(arr) do got[#got + 1] = c end end) end
             for _, c in ipairs(got) do
@@ -753,7 +753,7 @@ state.saucerZap = function(i, e, pc, ufo, pressed)
         else
             if X.hurt then pcall(X.hurt, c.a, amount, ufo) end
             -- (a jolt: they hop where they stand)
-            if not (state.wIsLimp and state.wIsLimp(c.a)) then pcall(function() c.a:LaunchCharacter({ X = 0, Y = 0, Z = CFG.SZAP_JOLT or 220 }, false, true) end) end
+            if not (state.wIsLimp and state.wIsLimp(c.a)) then pcall(function() if valid(c.a) then c.a:LaunchCharacter({ X = 0, Y = 0, Z = CFG.SZAP_JOLT or 220 }, false, true) end end) end
             if isMachine(c.a) then
                 pcall(function() local b = c.a:GetController().BrainComponent; b:StopLogic("Zap") end)
                 local m = c.a
@@ -839,7 +839,7 @@ state.saucerZapHud = function(e, on)
     if CFG.SZAP_HUD == false then return end
     e.hud = e.hud or {}
     if not on then
-        for _, h in ipairs(e.hud) do if valid(h.im) and valid(h.was) then pcall(function() h.im:SetBrushResourceObject(h.was) end) end end
+        for _, h in ipairs(e.hud) do if valid(h.im) and valid(h.was) then state.setPic(h.im, h.was) end end
         e.hud = {}
         return
     end
@@ -852,7 +852,7 @@ state.saucerZapHud = function(e, on)
             if rn ~= "" and rn:find(z.from, 1, true) then
                 local to = StaticFindObject(z.to)
                 if not valid(to) then pcall(function() LoadAsset(z.to) end); to = StaticFindObject(z.to) end
-                if valid(to) and pcall(function() im:SetBrushResourceObject(to) end) then
+                if valid(to) and state.setPic(im, to) then
                     local known = false
                     for _, h in ipairs(e.hud) do if keyOf(h.im) == keyOf(im) then known = true end end
                     if not known then e.hud[#e.hud + 1] = { im = im, was = res } end
@@ -1235,7 +1235,7 @@ OK.addTickJob("bodyPK", 0.0, function()
                         if h.car then
                             local k = math.min(1, (CFG.BODY_PK_CAR_FOLLOW or 6) * (now - (h.at or now)))
                             h.t:K2_SetActorLocation({ X = l.X + dx * k, Y = l.Y + dy * k, Z = l.Z + dz * k }, false, {}, true)
-                            pcall(function() h.t.RootComponent:SetPhysicsLinearVelocity({ X = 0, Y = 0, Z = 0 }, false, FName("None")) end)
+                            pcall(function() if valid(h.t.RootComponent) then h.t.RootComponent:SetPhysicsLinearVelocity({ X = 0, Y = 0, Z = 0 }, false, FName("None")) end end)
                         elseif valid(h.cm) then
                             -- (held steady where you look, as Crypto's PK holds: no overshoot,
                             -- a top speed, and kept turning slowly)
@@ -1378,7 +1378,7 @@ local function piece(meshPath, mat)
         c:SetStaticMesh(mesh)
         c:SetCollisionEnabled(0)
         c:SetCastShadow(true)
-        if mat then c:SetMaterial(0, mat) end
+        if mat then state.setMat(c, 0, mat) end
     end)
     return a
 end
@@ -2083,7 +2083,7 @@ end)
                         if valid(n) and wx().goLimp then pcall(wx().goLimp, n) end
                         if h then fx(A.fxPop, h, 0.6) end
                         if not BD.loggedRip then BD.loggedRip = true; plog("Brain Drain: brain ripped (brain-extract damage %s, dead before %s)", dt_ and "found" or "not loaded", tostring(before)) end
-                        if valid(d.ripFx) then pcall(function() d.ripFx:DeactivateSystem() end) end
+                        if valid(d.ripFx) then pcall(function() d.ripFx:Deactivate() end) end
                         d.brain = sphere(d.at, CFG.BRAIN_DRONE_BRAIN_SIZE or 0.22, { R = 1.0, G = 0.55, B = 0.65, op = 0.95, glow = 12, lines = 0.2 })
                         d.mode, d.target = "carry", nil
                     end
@@ -2105,7 +2105,7 @@ end)
                         d.mode = "seek"
                     end
                 elseif d.mode == "home" then
-                    if valid(d.ripFx) then pcall(function() d.ripFx:DeactivateSystem() end) end
+                    if valid(d.ripFx) then pcall(function() d.ripFx:Deactivate() end) end
                     local left = flyTo(d, pack, 1600, dt)
                     if left < 50 then
                         d.shrink = (d.shrink or 1) - dt * 4
@@ -2503,7 +2503,7 @@ end)()
                 for _, e in ipairs(s.list) do
                     if valid(e.a) then
                         if e.lifted == "npc" then pcall(function() e.a.CharacterMovement:SetMovementMode(3, 0) end)
-                        elseif e.lifted == "phys" then pcall(function() e.liftComp:SetSimulatePhysics(true) end) end
+                        elseif e.lifted == "phys" then pcall(function() if valid(e.liftComp) then e.liftComp:SetSimulatePhysics(true) end end) end
                         e.lifted = nil
                     end
                 end

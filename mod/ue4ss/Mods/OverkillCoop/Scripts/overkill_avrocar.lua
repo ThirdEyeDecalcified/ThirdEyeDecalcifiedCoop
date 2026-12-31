@@ -178,7 +178,7 @@ function state.spawnAvrocar()
         if A then clear("another was sent") end
         local p = ps[1]
         local yaw = 0
-        pcall(function() yaw = p.pawn:K2_GetActorRotation().Yaw end)
+        pcall(function() if valid(p.pawn) then yaw = p.pawn:K2_GetActorRotation().Yaw end end)
         local y = math.rad(yaw)
         local at = { X = p.l.X + math.cos(y) * 2500, Y = p.l.Y + math.sin(y) * 2500, Z = p.l.Z }
         local gz = groundUnder(at.X, at.Y, at.Z + 3000)
@@ -238,7 +238,7 @@ OK.addTickJob("avrocarFly", 0.02, function()
     for k, r in ipairs(A.rings) do
         if r.t0 then
             local f = (now - r.t0) / 0.8
-            if f > 1 then r.t0 = nil; pcall(function() r.a:SetActorHiddenInGame(true) end)
+            if f > 1 then r.t0 = nil; pcall(function() if valid(r.a) then r.a:SetActorHiddenInGame(true) end end)
             else
                 local R = 100 + f * 600
                 pcall(function()
@@ -311,7 +311,7 @@ OK.addTickJob("avrocarFly", 0.02, function()
         if best then A.tgt = best end
     end
     local T = nil
-    pcall(function() T = A.tgt.pawn:K2_GetActorLocation() end)
+    pcall(function() if valid(A.tgt.pawn) then T = A.tgt.pawn:K2_GetActorLocation() end end)
     if not T then return end
     local vsUFO = (OK.nameOf(A.tgt.pawn) or ""):find("UFO", 1, true) ~= nil
     local dizzy = A.dizzyUntil and now < A.dizzyUntil
@@ -329,7 +329,7 @@ OK.addTickJob("avrocarFly", 0.02, function()
                 A.fanHit[key] = now + 0.5
                 if state.gameDamage then pcall(state.gameDamage, p.pawn, CFG.AVROCAR_FAN_DAMAGE or 6, nil) end
                 local d = math.max(1, dh)
-                pcall(function() p.pawn:LaunchCharacter({ X = dx / d * 700, Y = dy / d * 700, Z = 650 }, true, true) end)
+                pcall(function() if valid(p.pawn) then p.pawn:LaunchCharacter({ X = dx / d * 700, Y = dy / d * 700, Z = 650 }, true, true) end end)
                 if not A.fanSaid then A.fanSaid = true; alog("the fan cuts someone standing on it") end
             end
         end
@@ -357,7 +357,7 @@ OK.addTickJob("avrocarFly", 0.02, function()
                     if state.gameDamage then pcall(state.gameDamage, p.pawn, CFG.AVROCAR_LAND_DAMAGE or 20, nil) end
                     local d = math.max(1, dh)
                     local push = CFG.AVROCAR_LAND_PUSH or 1300
-                    pcall(function() p.pawn:LaunchCharacter({ X = dx / d * push, Y = dy / d * push, Z = 600 }, true, true) end)
+                    pcall(function() if valid(p.pawn) then p.pawn:LaunchCharacter({ X = dx / d * push, Y = dy / d * push, Z = 600 }, true, true) end end)
                     alog("landed on a player: hit and knocked away")
                 end
             end

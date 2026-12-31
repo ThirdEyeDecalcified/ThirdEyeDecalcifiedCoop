@@ -103,7 +103,7 @@ local function makeScreen(rt)
     -- (the UI material showed the picture in black and white: the picture goes in plain now,
     -- in full colour; the trainer row "Free camera picture" switches back to the material)
     local mid = ((fc.colourWay == "UI material (black and white)" or CFG.FREECAM_UI_MATERIAL == true) and state.gunUiBrush) and state.gunUiBrush(rt) or nil
-    if mid then pcall(function() img:SetBrushFromMaterial(mid) end) else pcall(function() img:SetBrushResourceObject(rt) end) end
+    if mid then pcall(function() img:SetBrushFromMaterial(mid) end) else state.setPic(img, rt) end
     if valid(ov) and valid(black) then
         pcall(function() black:SetColorAndOpacity({ R = 0, G = 0, B = 0, A = 1 }) end)
         for _, c in ipairs({ black, img }) do
@@ -684,7 +684,7 @@ local function buildTexMarker(pc, texName, size, tint)
     pcall(function() sb:SetWidthOverride(sx); sb:SetHeightOverride(sy) end)
     pcall(function() sb:AddChild(img) end)
     local isTex = OK.nameOf(tex):find("^Texture2D ") ~= nil
-    if isSprite and not isTex then pcall(function() img:SetBrushResourceObject(tex) end)
+    if isSprite and not isTex then state.setPic(img, tex)
     else pcall(function() img:SetBrushFromTexture(tex, false) end) end
     if tint then pcall(function() img:SetColorAndOpacity(tint) end) end
     if not state.texKindLogged then state.texKindLogged = true; log("Target marker picture %s is a %s", texName, (OK.nameOf(tex):match("^(%S+)") or "?")) end

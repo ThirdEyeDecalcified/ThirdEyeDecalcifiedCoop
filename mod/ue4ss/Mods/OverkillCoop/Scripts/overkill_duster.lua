@@ -123,7 +123,7 @@ local function damage(dmg, what, at)
         if state.bigBoom then pcall(state.bigBoom, { X = c.X, Y = c.Y, Z = c.Z + 150 }, 2.0) end
         local blk = state.wreckBlock and state.wreckBlock(c, D.yaw, 620, 340, 260)
         if blk then D.parts[#D.parts + 1] = blk; D.block = blk end
-        for _, f in ipairs(D.flak) do pcall(function() f.a:SetActorHiddenInGame(true) end) end
+        for _, f in ipairs(D.flak) do pcall(function() if valid(f.a) then f.a:SetActorHiddenInGame(true) end end) end
         dlog("destroyed")
     end
 end
@@ -298,8 +298,8 @@ OK.addTickJob("dusterDrive", 0.02, function()
         if best then D.tgt = best end
     end
     local T, V = nil, { X = 0, Y = 0, Z = 0 }
-    pcall(function() T = D.tgt.pawn:K2_GetActorLocation() end)
-    pcall(function() V = D.tgt.pawn:GetVelocity() end)
+    pcall(function() if valid(D.tgt.pawn) then T = D.tgt.pawn:K2_GetActorLocation() end end)
+    pcall(function() if valid(D.tgt.pawn) then V = D.tgt.pawn:GetVelocity() end end)
     if not T then return end
     local vsUFO = (OK.nameOf(D.tgt.pawn) or ""):find("UFO", 1, true) ~= nil
     -- drive: to 20-35 m from him, turning towards where it goes
@@ -412,7 +412,7 @@ OK.addTickJob("dusterFlak", 0.05, function()
                 pcall(function() f.a:K2_SetActorLocationAndRotation(s.to, { Pitch = math.random() * 360, Yaw = math.random() * 360, Roll = 0 }, false, {}, true) end)
                 -- (build 363: Keaton, "new particle effects need work" - our blocky puff is left
                 -- hidden; the game's own burst shows. CFG.DUSTER_FLAK_PUFF = true: both)
-                if CFG.DUSTER_FLAK_PUFF == true then pcall(function() f.a:SetActorHiddenInGame(false) end) end
+                if CFG.DUSTER_FLAK_PUFF == true then pcall(function() if valid(f.a) then f.a:SetActorHiddenInGame(false) end end) end
                 f.at, f.until_ = s.to, now + 2.6
             end
             if state.playFx then pcall(state.playFx, "/Game/VFX/PFX/Destructions/Vehicle/PFX_Grenade_Explosion.PFX_Grenade_Explosion", s.to, 0.6) end
@@ -424,7 +424,7 @@ OK.addTickJob("dusterFlak", 0.05, function()
     local ps = nil
     for _, f in ipairs(D.flak) do
         if f.until_ then
-            if now > f.until_ then f.until_ = nil; f.at = nil; pcall(function() f.a:SetActorHiddenInGame(true) end)
+            if now > f.until_ then f.until_ = nil; f.at = nil; pcall(function() if valid(f.a) then f.a:SetActorHiddenInGame(true) end end)
             else
                 ps = ps or players()
                 for _, p in ipairs(ps) do

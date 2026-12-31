@@ -56,24 +56,10 @@ local function ground(x, y, z, skip)
     return g, nrm
 end
 
--- an actor's own parts of a kind: its own list first, every part of that kind in the world
--- (owner checked) only if that comes back empty
-local compsHow = nil
-local function compsOf(a, cpath, short)
-    local out = {}
-    local cls = StaticFindObject(cpath)
-    if not (valid(a) and valid(cls)) then return out end
-    local ok, arr = pcall(function() return a:K2_GetComponentsByClass(cls) end)
-    if ok and arr then out = OK.arrayToList(arr) or {} end
-    if #out == 0 then
-        for _, c in ipairs(FindAllOf(short) or {}) do
-            local o = nil
-            pcall(function() o = c:GetOwner() end)
-            if valid(o) and OK.keyOf(o) == OK.keyOf(a) then out[#out + 1] = c end
-        end
-        if not compsHow then compsHow = "world list"; vlog("parts read from the world list (the actor's own list came back empty)") end
-    elseif not compsHow then compsHow = "own list" end
-    return out
+-- an actor's own parts of a kind (this used to end in a search of every part of that kind in
+-- the whole game, because the actor's own list was asked for by a name this engine doesn't have)
+local function compsOf(a, cpath)
+    return state.partsOf(a, cpath)
 end
 
 local function isVehicle(a)
@@ -389,7 +375,7 @@ local function drive(car, dt, steer, gas, brake)
                     car.hitAt[k] = os.clock()
                     -- (the car's move this frame passes through them: before, it was checked
                     -- after the move, whose sweep had already stopped dead on them like a wall)
-                    pcall(function() v.RootComponent:IgnoreActorWhenMoving(n, true) end)
+                    pcall(function() if valid(v.RootComponent) then v.RootComponent:IgnoreActorWhenMoving(n, true) end end)
                     pcall(function() n.CapsuleComponent:IgnoreActorWhenMoving(v, true) end)
                     local sp = math.abs(car.speed)
                     -- (thrown well clear of the car, a little off to the side they were on, up
@@ -455,7 +441,7 @@ local function drive(car, dt, steer, gas, brake)
             local sn = OK.shortName(a:GetClass()) or nm
             if not car.blockSeen[sn] then car.blockSeen[sn] = true; vlog("driving: stopped by %s%s", sn, unseen and " (unseen: driven through from now on)" or "") end
             if unseen then
-                pcall(function() v.RootComponent:IgnoreActorWhenMoving(a, true) end)
+                pcall(function() if valid(v.RootComponent) then v.RootComponent:IgnoreActorWhenMoving(a, true) end end)
                 okM, moved = pcall(function() return v:K2_SetActorLocation({ X = nx, Y = ny, Z = nz + 2 }, true, {}, tp) end)
             end
         end)
@@ -607,7 +593,7 @@ spinWheels = function(car, dt)
     for _, w in ipairs(car.wheels) do
         local rot = { Pitch = w.base.Pitch, Yaw = w.base.Yaw, Roll = w.base.Roll }
         rot[ax] = rot[ax] - car.spin
-        pcall(function() car.v.m_pMesh:SetBoneRotationByName(FName(w.name), rot, 1) end)
+        pcall(function() if valid(car.v.m_pMesh) then car.v.m_pMesh:SetBoneRotationByName(FName(w.name), rot, 1) end end)
     end
     if not car.wheelLogged and math.abs(car.speed) > 300 then
         car.wheelLogged = true
@@ -827,7 +813,7 @@ local function newCar(v)
         pcall(function()
             -- (by the world list too: its own list came back empty and nothing was fixed -
             -- the treads still came off)
-            for _, c in ipairs(compsOf(v, "/Script/BFGCore.BFGActorComponent_TankTrack", "BFGActorComponent_TankTrack")) do
+            for _, c in ipairs(compsOf(v, "/Script/BFGCore.BFGActorComponent_TankTrack")) do
                 if valid(c) then
                     pcall(function() local pm = c.m_pTankPoseableMeshComponent; if valid(pm) then car.poseMesh = pm end end)
                     local mv = nil
@@ -1033,7 +1019,7 @@ local function enter(i, pc, pawn, picked)
     if CFG.VEHICLE_TICK_OFF ~= false then
         pcall(function() v:SetActorTickEnabled(false) end)
         pcall(function()
-            for _, c in ipairs(OK.arrayToList(v:K2_GetComponentsByClass(StaticFindObject("/Script/Engine.ActorComponent")))) do
+            for _, c in ipairs(state.partsOf(v, "/Script/Engine.ActorComponent", "carLogic")) do
                 local cn = valid(c) and (OK.nameOf(c:GetClass()) or "") or ""
                 if cn ~= "" and not cn:find("Mesh", 1, true) and not cn:find("Audio", 1, true) and not cn:find("Particle", 1, true) and not cn:find("Niagara", 1, true) then
                     local on = false
@@ -1128,7 +1114,7 @@ local function enter(i, pc, pawn, picked)
     -- (what it sounds like: its sound parts, once - something kept looping while driving)
     pcall(function()
         local names = {}
-        for _, c in ipairs(compsOf(v, "/Script/Engine.AudioComponent", "AudioComponent")) do
+        for _, c in ipairs(compsOf(v, "/Script/Engine.AudioComponent")) do
             local snd, playing = nil, false
             pcall(function() snd = c.Sound end)
             pcall(function() playing = c:IsPlaying() end)
@@ -1434,7 +1420,7 @@ OK.addTickJob("vehiclePilot", 0.0, function()
                         -- (Crypto's own buttons stay off: boost, jetpack, guns; the game's own
                         -- driver stays off too: a fleeing driver turned it back on and the
                         -- wheels stopped)
-                        if not (state.startPauseOn and state.startPauseOn(pc)) then pcall(function() d.pawn:DisableInput(pc) end) end
+                        if not (state.startPauseOn and state.startPauseOn(pc)) then pcall(function() if valid(d.pawn) then d.pawn:DisableInput(pc) end end) end
                         pcall(driverOff, d.car.v, true)
                         local cl = locOf(d.car.v)
                         local list = {}
@@ -1758,7 +1744,7 @@ OK.addTickJob("vehiclePilot", 0.0, function()
                         -- inside a driver's head)
                         if d.bodies == nil then
                             d.bodies = {}
-                            for _, c in ipairs(compsOf(d.car.v, "/Script/Engine.SkeletalMeshComponent", "SkeletalMeshComponent")) do
+                            for _, c in ipairs(compsOf(d.car.v, "/Script/Engine.SkeletalMeshComponent")) do
                                 local main = false
                                 pcall(function() main = OK.keyOf(c) == OK.keyOf(d.car.v.m_pMesh) end)
                                 if not main then d.bodies[#d.bodies + 1] = c end
@@ -1803,9 +1789,9 @@ OK.addTickJob("vehiclePilot", 0.0, function()
                             if d.fpLocal and not CFG.FP_UP then fwd, side, up = d.fpLocal.X, d.fpLocal.Y, d.fpLocal.Z end
                             camL = { X = c.X + math.cos(cy) * fwd - math.sin(cy) * side, Y = c.Y + math.sin(cy) * fwd + math.cos(cy) * side, Z = c.Z + up }
                         end
-                        pcall(function() d.cam:K2_SetActorLocation(camL, false, {}, true) end)
+                        pcall(function() if valid(d.cam) then d.cam:K2_SetActorLocation(camL, false, {}, true) end end)
                         -- (the driver's view looks out level through the windscreen)
-                        pcall(function() d.cam:K2_SetActorRotation({ Pitch = d.pitch + (d.fp and (CFG.FP_PITCH or 12) or 0), Yaw = yaw, Roll = 0 }, false) end)
+                        pcall(function() if valid(d.cam) then d.cam:K2_SetActorRotation({ Pitch = d.pitch + (d.fp and (CFG.FP_PITCH or 12) or 0), Yaw = yaw, Roll = 0 }, false) end end)
                     end
                     -- a tank: the turret turns with the view, the cannon fires its own shell where
                     -- the camera looks (from well out past the barrel: fired behind, it hit the tank)

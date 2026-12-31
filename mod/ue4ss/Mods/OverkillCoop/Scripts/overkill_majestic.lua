@@ -141,7 +141,7 @@ local function makeDriver()
     -- the pose: the game's own car-driver loop, if it's made for his skeleton
     local fits = false
     pcall(function()
-        local s1, s2 = a.Mesh.SkeletalMesh.Skeleton, anim:GetSkeleton()
+        local s1, s2 = a.Mesh.SkeletalMesh.Skeleton, anim.Skeleton
         fits = valid(s1) and valid(s2) and OK.keyOf(s1) == OK.keyOf(s2)
     end)
     pcall(function() a.Mesh.VisibilityBasedAnimTickOption = 0 end)
@@ -372,7 +372,7 @@ OK.addTickJob("majesticFly", 0.02, function()
         if best then S.tgt = best end
     end
     local T = nil
-    pcall(function() T = S.tgt.pawn:K2_GetActorLocation() end)
+    pcall(function() if valid(S.tgt.pawn) then T = S.tgt.pawn:K2_GetActorLocation() end end)
     if not T then return end
     -- a spot that follows him slowly (as the helicopter: 7 m/s across, 1.2 m/s up)
     local A = S.anchor
@@ -459,7 +459,7 @@ OK.addTickJob("majesticThreats", 0.1, function()
             pcall(function() local u = v:GetVelocity(); sp = math.sqrt(u.X * u.X + u.Y * u.Y + u.Z * u.Z) end)
             if sp > (CFG.HELI_CAR_SPEED or 700) or l.Z > c.Z - 100 then
                 damage(CFG.MAJESTIC_CAR_DAMAGE or 1000, "a thrown car", l)
-                pcall(function() v:GetRootComponent():SetPhysicsLinearVelocity({ X = 0, Y = 0, Z = -500 }, true, FName("None")) end)
+                pcall(function() v:K2_GetRootComponent():SetPhysicsLinearVelocity({ X = 0, Y = 0, Z = -500 }, true, FName("None")) end)
                 return
             end
         end

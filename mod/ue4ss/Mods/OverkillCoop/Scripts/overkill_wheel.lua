@@ -290,7 +290,7 @@ end
 local function setSprite(img, sprite)
     if not (img and sprite) then return false end
     local ok = pcall(function() img:SetBrushFromAtlasInterface(sprite, false) end)
-    if not ok then ok = pcall(function() img:SetBrushResourceObject(sprite) end) end
+    if not ok then ok = state.setPic(img, sprite) end
     return ok
 end
 OK.onWorldChange(function() sprites = nil; spriteCache = {} end)
@@ -368,7 +368,7 @@ local function setPowerIcon(img, name)
     local tex = powerTexture(name)
     if not tex then return false end
     local ok = pcall(function() img:SetBrushFromTexture(tex, false) end)
-    if not ok then ok = pcall(function() img:SetBrushResourceObject(tex) end) end
+    if not ok then ok = state.setPic(img, tex) end
     return ok
 end
 
@@ -752,22 +752,22 @@ local function refreshOverlay(p, pawn)
         setColor(c.label, not w and COL.grey or (picked and COL.yellow or (isCur and COL.cyan or COL.white)))
         if c.icon then
             local tint = picked and COL.yellow or (isCur and COL.cyan or { R = 0.85, G = 0.9, B = 0.95, A = 0.85 })
-            pcall(function() c.icon:SetColorAndOpacity(tint) end)
+            pcall(function() if valid(c.icon) then c.icon:SetColorAndOpacity(tint) end end)
             local sc = picked and 1.15 or 1.0
-            pcall(function() c.icon:SetRenderScale({ X = sc, Y = sc }) end)
+            pcall(function() if valid(c.icon) then c.icon:SetRenderScale({ X = sc, Y = sc }) end end)
         end
         setText(c.ammo, w and ammoText(w) or "not found")
     end
     local sel = p.sel or 1
     for pi, cell in ipairs(o.cells) do
         local on = pi == sel
-        pcall(function() cell.border:SetBrushColor(on and COL.cellOn or COL.cell) end)
+        pcall(function() if valid(cell.border) then cell.border:SetBrushColor(on and COL.cellOn or COL.cell) end end)
         setColor(cell.text, on and COL.yellow or (POWERS[pi].ready and COL.white or COL.grey))
         if cell.icon then
             local a = POWERS[pi].ready and 1.0 or 0.4
-            pcall(function() cell.icon:SetColorAndOpacity({ R = a, G = a, B = a, A = on and 1.0 or (POWERS[pi].ready and 0.9 or 0.55) }) end)
+            pcall(function() if valid(cell.icon) then cell.icon:SetColorAndOpacity({ R = a, G = a, B = a, A = on and 1.0 or (POWERS[pi].ready and 0.9 or 0.55) }) end end)
             local sc = on and 1.12 or 1.0
-            pcall(function() cell.icon:SetRenderScale({ X = sc, Y = sc }) end)
+            pcall(function() if valid(cell.icon) then cell.icon:SetRenderScale({ X = sc, Y = sc }) end end)
         end
     end
     local pw = POWERS[sel]
@@ -879,7 +879,7 @@ local function setMeter(panel, pct)
         panel.styleShown = style
         local classicS = style == "Classic yellow"
         -- (from the game's radar: rim 102,251,255; inside a see-through dark teal)
-        pcall(function() panel.glass:SetBrushColor(classicS and { R = 0.04, G = 0.05, B = 0.16, A = 0.88 } or { R = 0, G = 0, B = 0, A = 0 }) end)
+        pcall(function() if valid(panel.glass) then panel.glass:SetBrushColor(classicS and { R = 0.04, G = 0.05, B = 0.16, A = 0.88 } or { R = 0, G = 0, B = 0, A = 0 }) end end)
         local edge = classicS and { R = 0.36, G = 0.92, B = 1.0, A = 0.95 } or { R = 0.133, G = 0.965, B = 1.0, A = 1 }
         for _, im in ipairs(panel.strips or {}) do pcall(function() im:SetColorAndOpacity(edge) end) end
     end
@@ -936,7 +936,7 @@ local function placePanel(i, p)
     -- just above the big weapon icon in the bottom-right corner
     local x = areaW - CFG.WHEEL_PANEL_RIGHT * scale
     local y = areaH - CFG.WHEEL_PANEL_BOTTOM * scale
-    pcall(function() p.panel.widget:SetPositionInViewport({ X = x, Y = y }, true) end)
+    pcall(function() if valid(p.panel.widget) then p.panel.widget:SetPositionInViewport({ X = x, Y = y }, true) end end)
     pcall(function()
         local w = p.panel.widget
         local rs = w.RenderTransform and w.RenderTransform.Scale
@@ -1190,7 +1190,7 @@ local function arcTo(from, target, seconds, opts)
     end
     local ok, a = pcall(function() return OK.getWorld():SpawnActor(cls, start, { Pitch = 0, Yaw = 0, Roll = 0 }) end)
     if not (ok and valid(a)) then return nil end
-    pcall(function() a.audio_weaponloop:Stop() end)
+    pcall(function() if valid(a.audio_weaponloop) then a.audio_weaponloop:Stop() end end)
     -- the game normally switches the beam on through its effect system (as the co-op zap does)
     if state.arcBlackboard then pcall(function() a:SetBlackboard(state.arcBlackboard) end) end
     pcall(function() a:TriggerEffect() end)
@@ -1359,7 +1359,7 @@ local function setFrozen(n, on)
                 local okM, m = pcall(function() return mesh:GetMaterial(slot) end)
                 saved[slot] = okM and m or nil
                 -- (the ice itself first, so they look frozen even if a coloured copy can't be made)
-                pcall(function() mesh:SetMaterial(slot, holo) end)
+                pcall(function() state.setMat(mesh, slot, holo) end)
                 local okD, mid = pcall(function() return mesh:CreateDynamicMaterialInstance(slot, holo, FName("None")) end)
                 if okD and valid(mid) then
                     -- white with a pale icy blue: solid-looking frost, no hologram scan lines,
@@ -1391,8 +1391,8 @@ local function setFrozen(n, on)
         elseif not on and iceSaved[k] then
             local e = iceSaved[k]
             iceSaved[k] = nil
-            for slot, m in pairs(e.mats) do if valid(m) then pcall(function() e.mesh:SetMaterial(slot, m) end) end end
-            if e.fx and valid(e.fx) then pcall(function() e.fx:DeactivateSystem() end); pcall(function() e.fx:K2_DestroyComponent(e.fx) end) end
+            for slot, m in pairs(e.mats) do if valid(m) then pcall(function() state.setMat(e.mesh, slot, m) end) end end
+            if e.fx and valid(e.fx) then pcall(function() e.fx:Deactivate() end); pcall(function() e.fx:K2_DestroyComponent(e.fx) end) end
         end
     end)
     pcall(function()
@@ -1525,8 +1525,8 @@ local function playFx(key, at, scale, attachTo)
     if ok and valid(c) and CFG.RIPPLE_AUTO_OFF ~= false and (OK.nameOf(tpl) or ""):find("ripple_chargeUp", 1, true) then
         local cc = c
         OK.later(CFG.RIPPLE_SECONDS or 1.2, "rippleOff" .. tostring(OK.keyOf(cc)), function()
-            pcall(function() cc:DeactivateSystem() end)
-            OK.later(1.0, "rippleGone" .. tostring(OK.keyOf(cc)), function() pcall(function() cc:K2_DestroyComponent(cc) end) end)
+            pcall(function() cc:Deactivate() end)
+            OK.later(1.0, "rippleGone" .. tostring(OK.keyOf(cc)), function() pcall(function() if valid(cc) then cc:K2_DestroyComponent(cc) end end) end)
         end)
     end
     return (ok and valid(c)) and c or nil
@@ -1592,7 +1592,7 @@ local function loveBurst(i, p, pc, pawn, hit)
             local hearts = mesh and (CFG.FREE_LOVE_HEARTS_SPLIT or not valid(state.p2)) and playFx("loveHearts", nil, 1.0, mesh)
             -- (up over their head: on the body's own spot they sat at their feet)
             if hearts then pcall(function() hearts:K2_SetRelativeLocation({ X = 0, Y = 0, Z = CFG.FREE_LOVE_HEARTS_UP or 185 }, false, {}, true) end) end
-            if hearts then after(10, function() if valid(hearts) then pcall(function() hearts:DeactivateSystem() end); pcall(function() hearts:K2_DestroyComponent(hearts) end) end end) end
+            if hearts then after(10, function() if valid(hearts) then pcall(function() hearts:Deactivate() end); pcall(function() hearts:K2_DestroyComponent(hearts) end) end end) end
             state.dancers = state.dancers or {}
             state.dancers[OK.keyOf(e.n)] = os.clock()
             -- (their dance, learned once for the drone's dancing woman)
@@ -1894,13 +1894,13 @@ local function spawnSphere(at, scale, color, show)
     if color and valid(holo) and CFG.GLOW_SPHERES ~= false then
         -- (the dynamic copy failed silently before, leaving the checkered default: the
         -- hologram itself goes on first, so the sphere is never the grey checker)
-        pcall(function() a.StaticMeshComponent:SetMaterial(0, holo) end)
+        pcall(function() state.setMat(a.StaticMeshComponent, 0, holo) end)
         pcall(function()
             local mid = nil
             pcall(function() mid = a.StaticMeshComponent:CreateDynamicMaterialInstance(0, holo, FName("None")) end)
             if not valid(mid) then
                 pcall(function() mid = StaticFindObject("/Script/Engine.Default__KismetMaterialLibrary"):CreateDynamicMaterialInstance(OK.getWorld(), holo, FName("None")) end)
-                if valid(mid) then pcall(function() a.StaticMeshComponent:SetMaterial(0, mid) end) end
+                if valid(mid) then pcall(function() state.setMat(a.StaticMeshComponent, 0, mid) end) end
             end
             if not valid(mid) then
                 if not state.midMissLogged then state.midMissLogged = true; wlog("Spheres: no colour copy of the hologram could be made (plain hologram)") end
@@ -2043,13 +2043,10 @@ end
 local function animFits(n, anim)
     local ok, same = pcall(function()
         local sk1 = n.Mesh.SkeletalMesh.Skeleton
-        local sk2 = anim:GetSkeleton()
+        local sk2 = anim.Skeleton
         if not (valid(sk1) and valid(sk2)) then return false end
         return OK.keyOf(sk1) == OK.keyOf(sk2)
     end)
-    if not ok then
-        ok, same = pcall(function() return OK.keyOf(n.Mesh.SkeletalMesh.Skeleton) == OK.keyOf(anim.Skeleton) end)
-    end
     return ok and same or false
 end
 state.wAnimFits = animFits
@@ -2104,14 +2101,13 @@ local function borrowAnim(n, anim, secs, loop)
     b.untilT = os.clock() + secs
     pcall(function() b.sk:PlayAnimation(anim, loop == true) end)
     local okM = pcall(function() n.Mesh:SetMasterPoseComponent(b.sk, true) end)
-    if not okM then okM = pcall(function() n.Mesh:SetLeaderPoseComponent(b.sk, true) end) end
     if not state.borrowLogged then state.borrowLogged = true; wlog("Borrowed moves: %s plays %s from a man's body (%s)", OK.shortName(n:GetClass()) or "?", OK.shortName(anim) or "?", okM and "her body follows" or "couldn't follow") end
     after(secs + 0.05, function()
         local e = borrowing[key]
         if not e or os.clock() < (e.untilT or 0) - 0.02 then return end
         borrowing[key] = nil
         if valid(n) then
-            if not pcall(function() n.Mesh:SetMasterPoseComponent(nil, true) end) then pcall(function() n.Mesh:SetLeaderPoseComponent(nil, true) end) end
+            pcall(function() n.Mesh:SetMasterPoseComponent(nil, true) end)
         end
         after(0.1, function() if valid(e.a) then pcall(function() e.a:K2_DestroyActor() end) end end)
     end)
@@ -2480,7 +2476,7 @@ CAST.blackhole = function(i, p, pc, pawn, pressed)
     -- and the game's own throw, so it flew off instead of hanging there)
     local frozenParts = {}
     pcall(function()
-        for _, cpt in ipairs(t:K2_GetComponentsByClass(StaticFindObject("/Script/Engine.PrimitiveComponent")) or {}) do
+        for _, cpt in ipairs(state.partsOf(t, "/Script/Engine.PrimitiveComponent", "blackHole")) do
             local cc = cpt
             if type(cpt) == "userdata" and not valid(cpt) then pcall(function() cc = cpt:get() end) end
             if valid(cc) and not isNPC(t) then
@@ -2505,7 +2501,7 @@ CAST.blackhole = function(i, p, pc, pawn, pressed)
         -- the long trail must never outlive the black hole: gone after 7 s whatever happens
         after(CFG.BLACK_HOLE_FX_MAX or 7.0, function()
             if trail and valid(trail) then
-                pcall(function() trail:DeactivateSystem() end)
+                pcall(function() trail:Deactivate() end)
                 pcall(function() trail:SetVisibility(false, true) end)
                 pcall(function() trail:SetHiddenInGame(true, true) end)
                 pcall(function() trail:Deactivate() end)
@@ -2517,7 +2513,7 @@ CAST.blackhole = function(i, p, pc, pawn, pressed)
         addJob("blackholeLook", function()
             if not valid(core) or os.clock() - bh0 > CFG.BLACK_HOLE_SECONDS + 1.5 then
                 if trail and valid(trail) then
-                    pcall(function() trail:DeactivateSystem() end); pcall(function() trail:Deactivate() end)
+                    pcall(function() trail:Deactivate() end)
                     pcall(function() trail:SetTemplate(nil) end); pcall(function() trail:K2_DestroyComponent(trail) end)
                 end
                 return false
@@ -2821,7 +2817,7 @@ CAST.pyro = function(i, p, pc, pawn, pressed)
             local cl = locOf(car)
             local carFire = nil
             if cl then local okF, c = pcall(playFx, "/Game/VFX/PFX/Gameplay/Weapons/Mech/PFX_ArmquistRemainingFlames.PFX_ArmquistRemainingFlames", nil, 0.8, car.RootComponent or nil); if okF then carFire = c end end
-            after((CFG.PYRO_CAR_FUSE or 4) + 3, function() if carFire and valid(carFire) then pcall(function() carFire:DeactivateSystem() end) end end)
+            after((CFG.PYRO_CAR_FUSE or 4) + 3, function() if carFire and valid(carFire) then pcall(function() carFire:Deactivate() end) end end)
             after(CFG.PYRO_CAR_FUSE or 4, function() if valid(car) then pcall(hurt, car, 100000, pawn) end end)
             wlog("P%d Pyrokinesis: a car set burning (blows in %ds)", i, CFG.PYRO_CAR_FUSE or 4)
             return
@@ -3058,7 +3054,7 @@ CAST.kinetic = function(i, p, pc, pawn, pressed, held, dt)
     local pos = { X = me.X + fx0 * (120 + 50 * size), Y = me.Y + fy0 * (120 + 50 * size), Z = me.Z - 40 + 50 * size }
     local ball = valid(k.ball) and k.ball or spawnSphere(pos, size, CFG.KINETIC_COLOR or PURPLE, true)
     -- (the ball itself stays, fully solid and never culled, for as long as it rolls and hits)
-    if k.ballFx and valid(k.ballFx) then pcall(function() k.ballFx:DeactivateSystem() end) end
+    if k.ballFx and valid(k.ballFx) then pcall(function() k.ballFx:Deactivate() end) end
     if valid(ball) then
         pcall(function() local c = ball.StaticMeshComponent; c:SetCullDistance(0); c.bNeverDistanceCull = true end)
         pcall(state.sphereOpacity, ball, CFG.KINETIC_ROLL_OPACITY or 1.0)
@@ -3821,7 +3817,7 @@ CAST.shockwave = function(i, p, pc, pawn, pressed, held, dt)
                 pcall(function() g.Instigator = pawn end)
                 -- only the grenade's own body is hidden (its blast effects stay)
                 pcall(function()
-                    for _, m in ipairs(OK.arrayToList(g:K2_GetComponentsByClass(StaticFindObject("/Script/Engine.MeshComponent")))) do
+                    for _, m in ipairs(state.partsOf(g, "/Script/Engine.MeshComponent")) do
                         pcall(function() m:SetVisibility(false, false) end)
                     end
                 end)
@@ -4216,7 +4212,7 @@ local function radioactiveGlow(n)
             local own = {}
             for k = 0, (okN and cnt or 1) - 1 do
                 pcall(function() own[k] = n.Mesh:GetMaterial(k) end)
-                pcall(function() n.Mesh:SetMaterial(k, mat) end)
+                pcall(function() state.setMat(n.Mesh, k, mat) end)
             end
             state.glowOwnMats = state.glowOwnMats or {}
             state.glowOwnMats[OK.keyOf(n)] = own
@@ -4248,7 +4244,7 @@ state.glowSkeleton = function(n, col, seconds)
     if valid(holo) then
         local okN, cnt = pcall(function() return mesh:GetNumMaterials() end)
         for slot = 0, (okN and cnt or 1) - 1 do
-            pcall(function() mesh:SetMaterial(slot, holo) end)
+            pcall(function() state.setMat(mesh, slot, holo) end)
             local okD, mid = pcall(function() return mesh:CreateDynamicMaterialInstance(slot, holo, FName("None")) end)
             if okD and valid(mid) then
                 local c = { R = col.R, G = col.G, B = col.B, A = 1 }
@@ -4410,7 +4406,7 @@ state.overloadOn = function(i, pawn, n, gen)
         -- their own look back (the green stayed on people after the glow)
         local own = state.glowOwnMats and state.glowOwnMats[key]
         if own and valid(n) then
-            for k, m in pairs(own) do if valid(m) then pcall(function() n.Mesh:SetMaterial(k, m) end) end end
+            for k, m in pairs(own) do if valid(m) then pcall(function() state.setMat(n.Mesh, k, m) end) end end
         end
         if state.glowOwnMats then state.glowOwnMats[key] = nil end
         overloaded[key] = nil
@@ -4487,7 +4483,7 @@ local function cloakLook(pawn, on)
                     -- second route: make the copy first, then put it on
                     okD, mid = pcall(function()
                         local m2 = StaticFindObject("/Script/Engine.Default__KismetMaterialLibrary"):CreateDynamicMaterialInstance(OK.getWorld(), mat, FName("None"))
-                        mesh:SetMaterial(k, m2)
+                        if not state.setMat(mesh, k, m2) then return nil end
                         return m2
                     end)
                 end
@@ -4520,7 +4516,7 @@ local function cloakLook(pawn, on)
             end
             -- the see-through copy couldn't be made: never put the bright original on, hide instead
             if saved.failed then
-                for kk, m in pairs(saved) do if kk ~= "failed" and valid(m) then pcall(function() mesh:SetMaterial(kk, m) end) end end
+                for kk, m in pairs(saved) do if kk ~= "failed" and valid(m) then pcall(function() state.setMat(mesh, kk, m) end) end end
                 saved = {}
                 pcall(function() mesh:SetOnlyOwnerSee(true) end)
                 if not state.cloakFailLogged then state.cloakFailLogged = true; wlog("Cloak: couldn't dim the hologram; only you can see yourself instead") end
@@ -4565,11 +4561,11 @@ local function cloakLook(pawn, on)
     else
         local saved = cloakSaved[key]
         if saved then
-            for k, m in pairs(saved) do if k ~= "failed" and valid(m) then pcall(function() mesh:SetMaterial(k, m) end) end end
+            for k, m in pairs(saved) do if k ~= "failed" and valid(m) then pcall(function() state.setMat(mesh, k, m) end) end end
             cloakSaved[key] = nil
         end
         for _, e in ipairs(cloakSaved[key .. "w"] or {}) do
-            if valid(e.mesh) and valid(e.m) then pcall(function() e.mesh:SetMaterial(e.k, e.m) end) end
+            if valid(e.mesh) and valid(e.m) then pcall(function() state.setMat(e.mesh, e.k, e.m) end) end
         end
         cloakSaved[key .. "w"] = nil
         pcall(function() mesh:SetOnlyOwnerSee(false) end)
@@ -4613,7 +4609,7 @@ state.cloakDecoy = function(i, p, pc, pawn)
             local c = a.SkeletalMeshComponent
             pcall(function() c:SetMobility(2) end)
             pcall(function() c:SetSkeletalMesh(mesh, true) end)
-            if anim then pcall(function() c:SetAnimInstanceClass(anim) end) end
+            if anim then pcall(function() c:K2_SetAnimInstanceClass(anim) end) end
             pcall(function() c:SetCollisionEnabled(0) end)
             pcall(function() a:K2_SetActorLocation(at, false, {}, true) end)
             pcall(playFx, "/Game/VFX/PFX/Gameplay/MentalAbilities/Holobob/PFX_HolobobSwirl_start.PFX_HolobobSwirl_start", { X = at.X, Y = at.Y, Z = at.Z + 90 }, 0.8)
@@ -4941,7 +4937,7 @@ CAST.cloak = function(i, p, pc, pawn, pressed, held, dt)
                     end
                     if valid(glow) then pcall(function() glow:K2_DestroyActor() end) end
                     for _, e in ipairs(dome.fx or {}) do
-                        if valid(e) then pcall(function() e:DeactivateSystem() end); pcall(function() e:K2_DestroyComponent(e) end) end
+                        if valid(e) then pcall(function() e:Deactivate() end); pcall(function() e:K2_DestroyComponent(e) end) end
                     end
                     dome.fx = nil
                 end)
@@ -5285,7 +5281,7 @@ CAST.psibarrage = function(i, p, pc, pawn, pressed)
                     local function hideBody()
                         pcall(function()
                             for _, cn in ipairs({ "StaticMeshComponent", "SkeletalMeshComponent" }) do
-                                for _, c in ipairs(pr:K2_GetComponentsByClass(StaticFindObject("/Script/Engine." .. cn)) or {}) do
+                                for _, c in ipairs(state.partsOf(pr, StaticFindObject("/Script/Engine." .. cn))) do
                                     local cc = c
                                     if type(c) == "userdata" and not valid(c) then pcall(function() cc = c:get() end) end
                                     if valid(cc) then pcall(function() cc:SetVisibility(false, false) end) end
@@ -5307,7 +5303,7 @@ CAST.psibarrage = function(i, p, pc, pawn, pressed)
                                 pcall(function() tc:SetVisibility(false, true) end)
                                 pcall(function() tc:SetHiddenInGame(true, true) end)
                                 pcall(function()
-                                    for _, c in ipairs(tc:K2_GetComponentsByClass(StaticFindObject("/Script/Engine.SceneComponent")) or {}) do
+                                    for _, c in ipairs(state.partsOf(tc, "/Script/Engine.SceneComponent")) do
                                         local cc = c
                                         if type(c) == "userdata" and not valid(c) then pcall(function() cc = c:get() end) end
                                         if valid(cc) then pcall(function() cc:SetVisibility(false, false) end) end
@@ -5616,7 +5612,7 @@ CAST.tether = function(i, p, pc, pawn, pressed, lt)
                         pcall(function() moved = caught:K2_SetActorLocation({ X = l.X + dx / d * st, Y = l.Y + dy / d * st, Z = l.Z + math.max(0, dz / d * st) }, true, {}, false) end)
                         -- (stuck on something: lifted over it a little)
                         if moved == false then pcall(function() caught:K2_SetActorLocation({ X = l.X, Y = l.Y, Z = l.Z + 40 }, true, {}, false) end) end
-                        pcall(function() caught.RootComponent:SetPhysicsLinearVelocity({ X = 0, Y = 0, Z = 0 }, false, FName("None")) end)
+                        pcall(function() if valid(caught.RootComponent) then caught.RootComponent:SetPhysicsLinearVelocity({ X = 0, Y = 0, Z = 0 }, false, FName("None")) end end)
                     end
                     return true
                 end
@@ -5906,7 +5902,7 @@ local function preloadPowerAssets()
     local mesh = StaticFindObject(DRONE_MESH)
     if valid(mesh) then pcall(function() smc:SetStaticMesh(mesh) end) end
     local mat = CFG.CLOAK_MATERIAL ~= "" and StaticFindObject(CFG.CLOAK_MATERIAL) or nil
-    if valid(mat) then pcall(function() smc:SetMaterial(0, mat) end) end
+    if valid(mat) then pcall(function() state.setMat(smc, 0, mat) end) end
     local fx = StaticFindObject(DRONE_FX)
     if valid(fx) then
         pcall(function()
@@ -7066,10 +7062,10 @@ OK.addTickJob("mindWheel", 0.0, function()
                 if p.panel.iconFor ~= pw.name then
                     p.panel.iconFor = pw.name
                     local shown = (p.power or 1) ~= 1 and setPowerIcon(p.panel.icon, pw.name)
-                    pcall(function() p.panel.icon:SetVisibility(shown and 4 or 2) end)
+                    pcall(function() if valid(p.panel.icon) then p.panel.icon:SetVisibility(shown and 4 or 2) end end)
                 end
                 local ltVis = (p.power or 1) ~= 1 and 4 or 2
-                if p.panel.ltWas ~= ltVis then p.panel.ltWas = ltVis; pcall(function() p.panel.lt:SetVisibility(ltVis) end) end
+                if p.panel.ltWas ~= ltVis then p.panel.ltWas = ltVis; pcall(function() if valid(p.panel.lt) then p.panel.lt:SetVisibility(ltVis) end end) end
                 local nowP = os.clock()
                 -- (the meter read 10 times a second, not every frame; its place once a second:
                 -- it only moves when the screen is split or joined)
@@ -7394,9 +7390,9 @@ end
             local col = not have and COL.grey or (picked and COL.yellow or (k == at and COL.cyan or COL.white))
             setColor(c.label, col)
             if c.icon then
-                pcall(function() c.icon:SetColorAndOpacity(not have and { R = 0.4, G = 0.4, B = 0.4, A = 0.5 } or (picked and COL.yellow or (k == at and COL.cyan or { R = 0.85, G = 0.9, B = 0.95, A = 0.85 }))) end)
+                pcall(function() if valid(c.icon) then c.icon:SetColorAndOpacity(not have and { R = 0.4, G = 0.4, B = 0.4, A = 0.5 } or (picked and COL.yellow or (k == at and COL.cyan or { R = 0.85, G = 0.9, B = 0.95, A = 0.85 }))) end end)
                 local sc = picked and 1.15 or 1.0
-                pcall(function() c.icon:SetRenderScale({ X = sc, Y = sc }) end)
+                pcall(function() if valid(c.icon) then c.icon:SetRenderScale({ X = sc, Y = sc }) end end)
             end
         end
     end
@@ -7928,11 +7924,11 @@ end)()
         if not state.tornadoLookLogged then state.tornadoLookLogged = true; wlog("Silhouette Spin look: %d of her tornado effects on, her sound %s", #looks, loop and "on" or "not found") end
         local function lookOff()
             for _, c in ipairs(looks) do
-                pcall(function() c:DeactivateSystem() end)
+                pcall(function() c:Deactivate() end)
                 pcall(function() c:K2_DestroyComponent(c) end)
             end
             looks = {}
-            if loop then pcall(function() loop:Stop() end); loop = nil end
+            if loop then pcall(function() if valid(loop) then loop:Stop() end end); loop = nil end
             local me1 = valid(pawn) and locOf(pawn)
             if me1 then pcall(playSound, CFG.TORNADO_END_SOUND or "/Game/Audio/Cues/Character/NPC/Silhouette/Tornado/s_silhouette_Tornado_End_cue.s_silhouette_Tornado_End_cue", me1, 1) end
         end
@@ -8083,7 +8079,7 @@ end)()
                 after((CFG.MASS_PYRO_RING_SECONDS or 6) + 0.2, function()
                     for _, c in ipairs(flames) do
                         if valid(c) then
-                            pcall(function() c:DeactivateSystem() end)
+                            pcall(function() c:Deactivate() end)
                             local cc = c
                             after(2.0, function() if valid(cc) then pcall(function() cc:K2_DestroyComponent(cc) end) end end)
                         end
@@ -8133,7 +8129,7 @@ end)()
                 return
             end
             if valid(oldMesh) then pcall(function() mesh:SetSkeletalMesh(oldMesh, false) end) end
-            for k, m in pairs(mats) do if valid(m) then pcall(function() mesh:SetMaterial(k, m) end) end end
+            for k, m in pairs(mats) do if valid(m) then pcall(function() state.setMat(mesh, k, m) end) end end
         end)
     end
     CAST.balllightning = function(i, p, pc, pawn, pressed)
@@ -8233,7 +8229,7 @@ end)()
                             pcall(function() cm.GravityScale = 0 end)
                             pcall(function() cm:SetMovementMode(5, 0) end)   -- (flying)
                             local rel0 = nil
-                            pcall(function() rel0 = t.Mesh:GetRelativeRotation() end)
+                            pcall(function() local r = t.Mesh.RelativeRotation; rel0 = { Pitch = r.Pitch, Yaw = r.Yaw, Roll = r.Roll } end)
                             local spin = { P = (math.random() - 0.5) * 260, Y = (math.random() - 0.5) * 220, R = 120 + math.random() * 160 }
                             local f0, sparkAt2, ang = os.clock(), 0, { P = 0, Y = 0, R = 0 }
                             local last = os.clock()
@@ -8603,7 +8599,7 @@ end)()
             local own = {}
             -- (cut down after crashes: her body alone unless CFG.HOLO_WOMAN_PARTS)
             if CFG.HOLO_WOMAN_PARTS == true then
-                pcall(function() own = OK.arrayToList(src:K2_GetComponentsByClass(StaticFindObject("/Script/Engine.SkeletalMeshComponent"))) or {} end)
+                pcall(function() own = state.partsOf(src, "/Script/Engine.SkeletalMeshComponent") end)
             end
             for _, c in ipairs(own) do
                 if valid(c) and OK.keyOf(c) ~= OK.keyOf(sk0) then
@@ -8617,7 +8613,7 @@ end)()
                             pcall(function() sk2:SetSkeletalMesh(m2, true) end)
                             pcall(function() sk2:SetCollisionEnabled(0) end)
                             pcall(function() a2:K2_AttachToActor(a, FName("None"), 2, 2, 2, false) end)
-                            if not pcall(function() sk2:SetMasterPoseComponent(sk, false) end) then pcall(function() sk2:SetLeaderPoseComponent(sk, false) end) end
+                            pcall(function() sk2:SetMasterPoseComponent(sk, false) end)
                             parts[#parts + 1] = sk2
                         end
                     end
@@ -8670,7 +8666,7 @@ end)()
                 if pick == "Woman (random)" then slotsLog[#slotsLog + 1] = mname .. (keepClothes and (skin and "=holo" or "=real") or "") end
                 if not keepClothes or skin then
                 pcall(function()
-                    pcall(function() sk:SetMaterial(k, holo) end)
+                    pcall(function() state.setMat(sk, k, holo) end)
                     local mid = nil
                     pcall(function() mid = sk:CreateDynamicMaterialInstance(k, holo, FName("None")) end)
                     -- (brighter and less see-through than before: it was hard to make out)
@@ -8690,7 +8686,7 @@ end)()
         if pick == "Cow" and holoCow and ownLook then
             for k, mp in ipairs(holoCow.mats) do
                 local m = StaticFindObject(mp)
-                if valid(m) then pcall(function() sk:SetMaterial(k - 1, m) end) end
+                if valid(m) then pcall(function() state.setMat(sk, k - 1, m) end) end
             end
             local danced = "no dance known"
             local ac = holoCow.animClass and StaticFindObject(holoCow.animClass)
@@ -8712,7 +8708,6 @@ end)()
                 pcall(function() sk:SetAnimationMode(1) end)
                 -- (this engine's call is K2_SetAnimInstanceClass)
                 local okC = pcall(function() sk:K2_SetAnimInstanceClass(cls) end)
-                if not okC then okC = pcall(function() sk:SetAnimInstanceClass(cls) end) end
                 wlog("Drone hologram: Pox's animation %s", okC and "on" or "couldn't be set")
             elseif not state.poxAnimMissLogged then
                 state.poxAnimMissLogged = true
@@ -8729,8 +8724,7 @@ end)()
             local found, how = nil, nil
             local learned = state.holoDance
             if valid(learned) then
-                local okS, s2 = pcall(function() return learned:GetSkeleton() end)
-                if not (okS and valid(s2)) then okS, s2 = pcall(function() return learned.Skeleton end) end
+                local okS, s2 = pcall(function() return learned.Skeleton end)
                 if okS and valid(s2) and OK.keyOf(s2) == sk0 then found, how = learned, "montage" end
             end
             if not found then
@@ -8888,7 +8882,7 @@ end)()
                     s.droneHidden = ownDrone and true or false
                     pcall(function()
                         local cls = StaticFindObject("/Script/Engine.PrimitiveComponent")
-                        for _, c in ipairs(s.drone:K2_GetComponentsByClass(cls) or {}) do
+                        for _, c in ipairs(state.partsOf(s.drone, cls)) do
                             local cc = c
                             if type(c) == "userdata" and not valid(c) then pcall(function() cc = c:get() end) end
                             if valid(cc) and not OK.nameOf(cc):find("Particle", 1, true) then pcall(function() cc:SetVisibility(not s.droneHidden, false) end) end
@@ -8923,7 +8917,7 @@ end)()
             -- (abilities and other actors: whichever effect part they carry)
             pcall(function()
                 effCls = effCls or StaticFindObject("/Script/BFGCore.BFGActorComponent_Effect")
-                local list = a:K2_GetComponentsByClass(effCls) or {}
+                local list = state.partsOf(a, effCls)
                 local x = list[1]
                 if x and not valid(x) then x = x:get() end
                 if valid(x) then c = x end
@@ -9278,7 +9272,7 @@ end)()
         end
         local mid = nil
         pcall(function() mid = c:CreateDynamicMaterialInstance(0, mat, FName("None")) end)
-        if not valid(mid) then pcall(function() c:SetMaterial(0, mat) end) end
+        if not valid(mid) then pcall(function() state.setMat(c, 0, mat) end) end
         if valid(mid) and CFG.MIND_LINK_TINT ~= false then
             for _, pn in ipairs(linkParams) do
                 local l = pn:lower()
@@ -9703,7 +9697,7 @@ end)()
                     local c = ra.StaticMeshComponent
                     local m0 = c:GetMaterial(0)
                     c:SetStaticMesh(mesh)
-                    if valid(m0) then c:SetMaterial(0, m0) end
+                    if valid(m0) then state.setMat(c, 0, m0) end
                     c:SetCastShadow(false)
                     ra:K2_SetActorRotation(rot, false)
                     ra:SetActorScale3D({ X = sc, Y = sc, Z = sc * thin })
@@ -10540,7 +10534,7 @@ end)()
         for _, cp in ipairs({ "/Script/Engine.ParticleSystemComponent", "/Script/Niagara.NiagaraComponent" }) do
             local cc = StaticFindObject(cp)
             if valid(cc) then pcall(function()
-                for _, c in ipairs(OK.arrayToList(pr:K2_GetComponentsByClass(cc))) do if valid(c) then comps[#comps + 1] = c end end
+                for _, c in ipairs(state.partsOf(pr, cc, "beamParts")) do if valid(c) then comps[#comps + 1] = c end end
             end) end
         end
         if not flightLogged[label .. "beam"] then
@@ -11236,7 +11230,7 @@ end)()
         local cur = nil
         pcall(function() cur = img.Brush.ResourceObject end)
         if valid(cur) and OK.keyOf(cur) == OK.keyOf(want) then return end
-        if mid then pcall(function() img:SetBrushFromMaterial(mid) end) else pcall(function() img:SetBrushResourceObject(rt) end) end
+        if mid then pcall(function() img:SetBrushFromMaterial(mid) end) else state.setPic(img, rt) end
         pcall(function() img:SetColorAndOpacity({ R = 1, G = 1, B = 1, A = 1 }) end)
     end
     state.gunPreview = function(n)
@@ -11624,7 +11618,7 @@ end)()
         local h = slotHud[i]
         slotHud[i] = nil
         if not h then return end
-        if valid(h.img) and h.oldRes then pcall(function() h.img:SetBrushResourceObject(h.oldRes) end) end
+        if valid(h.img) and h.oldRes then state.setPic(h.img, h.oldRes) end
         if valid(h.img) and h.oldTint then pcall(function() h.img:SetColorAndOpacity(h.oldTint) end) end
         if valid(h.pct) and h.pctVis then pcall(function() h.pct:SetVisibility(h.pctVis) end) end
         if valid(h.pct) and h.pctText and h.pctName then pcall(function() h.pct:SetText(FText(h.pctText)) end); h.pctName = nil end
@@ -11639,7 +11633,7 @@ end)()
                     pcall(function() cur = e.w.Brush.ResourceObject end)
                     local ours = valid(cur) and state.gunMidKeys and state.gunMidKeys[OK.keyOf(cur)]
                     local stale = e.res and state.gunMidKeys and state.gunMidKeys[OK.keyOf(e.res)]
-                    if (ours or not final) and e.res and not stale then pcall(function() e.w:SetBrushResourceObject(e.res) end) end
+                    if (ours or not final) and e.res and not stale then state.setPic(e.w, e.res) end
                     if e.tint then pcall(function() e.w:SetColorAndOpacity(e.tint) end) end
                     if final and ours then
                         wlog("Gun slot HUD: an icon still showed a gun picture after putting back (%s)", stale and "its own picture was lost" or "set again")
@@ -11653,7 +11647,7 @@ end)()
         if state.gunTouched then state.gunTouched[i] = nil end
         for _, b in pairs(h.big or {}) do
             if valid(b.w) then
-                if b.res then pcall(function() b.w:SetBrushResourceObject(b.res) end) end
+                if b.res then state.setPic(b.w, b.res) end
                 if b.tint then pcall(function() b.w:SetColorAndOpacity(b.tint) end) end
             end
         end
@@ -11809,7 +11803,7 @@ end)()
                         local shown = sb and sb:GetChildAt(0)
                         local img = valid(shown) and subObj(shown, "Image_Icon") or nil
                         if img and not (h.img and OK.keyOf(h.img) == OK.keyOf(img)) then
-                            if valid(h.img) and h.oldRes then pcall(function() h.img:SetBrushResourceObject(h.oldRes) end) end
+                            if valid(h.img) and h.oldRes then state.setPic(h.img, h.oldRes) end
                             if valid(h.img) and h.oldTint then pcall(function() h.img:SetColorAndOpacity(h.oldTint) end) end
                             h.img = img
                             h.oldRes, h.oldTint = nil, nil
@@ -11887,7 +11881,7 @@ end)()
                                     end
                                     local cur = ch.Brush.ResourceObject
                                     if not (valid(cur) and OK.keyOf(cur) == OK.keyOf(rt)) then
-                                        ch:SetBrushResourceObject(rt)
+                                        state.setPic(ch, rt)
                                         ch:SetColorAndOpacity({ R = 1, G = 1, B = 1, A = 1 })
                                     end
                                     return

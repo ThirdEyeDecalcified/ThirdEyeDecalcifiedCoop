@@ -293,7 +293,7 @@ OK.addTickJob("platformFly", 0.02, function()
         if best then Q.tgt = best end
     end
     local T = nil
-    pcall(function() T = Q.tgt.pawn:K2_GetActorLocation() end)
+    pcall(function() if valid(Q.tgt.pawn) then T = Q.tgt.pawn:K2_GetActorLocation() end end)
     local vsUFO = T and (OK.nameOf(Q.tgt.pawn) or ""):find("UFO", 1, true) ~= nil
     -- the fence: who, and how far along
     local F = Q.fence
@@ -314,7 +314,7 @@ OK.addTickJob("platformFly", 0.02, function()
             local okM, mz = pcall(muzzleOf, p)
             if okM and mz then
                 local okF, c = pcall(state.playFx, "/Game/VFX/PFX/Gameplay/MentalAbilities/BrainExtract/PFX_BrainExtract_ripple_chargeUp.PFX_BrainExtract_ripple_chargeUp", mz, 0.6)
-                if okF and c then OK.later(0.5, "fenceCharge" .. tostring(p.k) .. math.floor(now * 10), function() if valid(c) then pcall(function() c:DeactivateSystem() end) end end, true) end
+                if okF and c then OK.later(0.5, "fenceCharge" .. tostring(p.k) .. math.floor(now * 10), function() if valid(c) then pcall(function() c:Deactivate() end) end end, true) end
             end
         end
     end

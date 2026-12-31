@@ -122,7 +122,7 @@ local function build()
             local sm = a.StaticMeshComponent
             sm:SetMobility(2)
             sm:SetStaticMesh(W.mesh)
-            if valid(W.mat) then sm:SetMaterial(0, W.mat) end
+            if valid(W.mat) then state.setMat(sm, 0, W.mat) end
             sm:SetCollisionEnabled(0)
             sm:SetCastShadow(false)
             a:SetActorScale3D(W.scale)

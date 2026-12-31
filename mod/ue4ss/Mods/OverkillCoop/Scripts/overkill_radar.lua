@@ -216,7 +216,7 @@ local function restore(slot)
     local r = R.radars[slot]
     if not r then return end
     r.hid = {}; pcall(gameBlips, r, 1.0)
-    if r.layer then pcall(function() r.layer:RemoveFromParent() end) end
+    if r.layer then pcall(function() if valid(r.layer) then r.layer:RemoveFromParent() end end) end
     for _, bb in pairs(r.pool or {}) do pcall(function() if valid(bb.img) then bb.img:RemoveFromParent() end end) end
     R.radars[slot] = nil
 end
@@ -234,7 +234,7 @@ local function drawRadar(slot, pc, objs)
     -- the game's own blips on this radar stay drawn but unseen (it keeps moving them)
     if os.clock() >= (r.hideAt or 0) then r.hideAt = os.clock() + 0.25; gameBlips(r, 0.0) end
     if r.layer and not (r.layerAng and math.abs(r.layerAng + yaw) < 0.3) then
-        pcall(function() r.layer:SetRenderTransformAngle(-yaw) end)
+        pcall(function() r.layer:SetRenderAngle(-yaw) end)
         r.layerAng = -yaw
     end
     local cr = (type(r.canvasR) == "number" and r.canvasR > 1) and r.canvasR or (CFG.OWN_RADAR_CANVAS_R or 110)
@@ -312,7 +312,7 @@ local function drawRadar(slot, pc, objs)
                                 if b.res ~= res then
                                     -- (the game's whole brush first: picture, size, tint, its drawing mode)
                                     local okB = pcall(function() b.img:SetBrush(off and kind.info.m_brushOffRange or kind.info.m_brush) end)
-                                    if not okB then b.img:SetBrushResourceObject(res) end
+                                    if not okB then state.setPic(b.img, res) end
                                     b.res, b.whole = res, okB
                                     if not R.logged["brush" .. tostring(inf.order)] then
                                         R.logged["brush" .. tostring(inf.order)] = true
@@ -338,7 +338,7 @@ local function drawRadar(slot, pc, objs)
                                 else
                                     ang = turn and ((p.yaw or 0) - yaw) or (off and math.deg(math.atan(y, x)) + 90 or 0)
                                 end
-                                if not (b.ang and math.abs(b.ang - ang) < 1) then b.img:SetRenderTransformAngle(ang); b.ang = ang end
+                                if not (b.ang and math.abs(b.ang - ang) < 1) then b.img:SetRenderAngle(ang); b.ang = ang end
                                 if b.shown ~= true then b.img:SetVisibility(4); b.shown = true end
                             end)
                         end
@@ -389,7 +389,7 @@ OK.addTickJob("ownRadarTurn", 0.0, function()
             local yaw = nil
             pcall(function() yaw = r.pc.PlayerCameraManager:GetCameraRotation().Yaw end)
             if yaw and not (r.layerAng and math.abs(r.layerAng + yaw) < 0.3) then
-                pcall(function() r.layer:SetRenderTransformAngle(-yaw) end)
+                pcall(function() r.layer:SetRenderAngle(-yaw) end)
                 r.layerAng = -yaw
             end
         end

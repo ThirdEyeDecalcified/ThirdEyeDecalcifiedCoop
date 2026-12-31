@@ -55,8 +55,8 @@ local function list()
     local mc = StaticFindObject("/Script/Engine.MeshComponent")
     for _, v in ipairs(state.wheelCars and state.wheelCars() or {}) do
         pcall(function()
-            local comps = v:K2_GetComponentsByClass(mc)
-            for i = 1, comps:GetArrayNum() do
+            local comps = state.partsOf(v, mc)
+            for i = 1, #comps do
                 local c = comps[i]
                 local n = 0
                 pcall(function() n = c:GetNumMaterials() end)

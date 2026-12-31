@@ -62,7 +62,7 @@ OK.onWorldChange(function() V.beam, V.screen, V.checkAt = nil, nil, nil end)
 local function bright()
     local v = level()
     if not (v and valid(V.beam)) then return end
-    pcall(function() V.beam.SpotLight:SetIntensity(v) end)
+    pcall(function() if valid(V.beam.SpotLight) then V.beam.SpotLight:SetIntensity(v) end end)
     pcall(function() V.beam.DefaultIntensity = v end)
 end
 local function make()
@@ -108,7 +108,7 @@ local function makeSky()
         if not valid(mid) then
             pcall(function()
                 mid = StaticFindObject("/Script/Engine.Default__KismetMaterialLibrary"):CreateDynamicMaterialInstance(OK.getWorld(), base, FName("None"))
-                c:SetMaterial(0, mid)
+                state.setMat(c, 0, mid)
             end)
         end
         res[#res + 1] = "copy " .. (valid(mid) and "made" or "not made")

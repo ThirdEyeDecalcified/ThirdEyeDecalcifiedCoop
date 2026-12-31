@@ -255,7 +255,7 @@ OK.addTickJob("mothmanFly", 0.03, function()
         o.fold = 1 - f * 0.6
         if f >= 1 then
             local T = H.tgt.l
-            pcall(function() T = H.tgt.pawn:K2_GetActorLocation() end)
+            pcall(function() if valid(H.tgt.pawn) then T = H.tgt.pawn:K2_GetActorLocation() end end)
             H.from = { X = H.at.X, Y = H.at.Y, Z = H.at.Z }
             local dx, dy = T.X - H.from.X, T.Y - H.from.Y
             local dl = math.max(1, math.sqrt(dx * dx + dy * dy))
@@ -281,7 +281,7 @@ OK.addTickJob("mothmanFly", 0.03, function()
         -- the hit: once, within 1.6 m of his middle (only the player swooped at)
         if not H.hitDone and valid(H.tgt.pawn) then
             local T = nil
-            pcall(function() T = H.tgt.pawn:K2_GetActorLocation() end)
+            pcall(function() if valid(H.tgt.pawn) then T = H.tgt.pawn:K2_GetActorLocation() end end)
             if T and (T.X - p.X) ^ 2 + (T.Y - p.Y) ^ 2 + (T.Z - (p.Z + 120)) ^ 2 < (CFG.MOTHMAN_HIT_RADIUS or 160) ^ 2 then
                 H.hitDone = true
                 if state.gameDamage then pcall(state.gameDamage, H.tgt.pawn, CFG.MOTHMAN_SWOOP_DAMAGE or 12, nil) end

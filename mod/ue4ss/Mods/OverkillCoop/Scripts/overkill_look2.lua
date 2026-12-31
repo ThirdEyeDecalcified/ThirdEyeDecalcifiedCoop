@@ -192,7 +192,7 @@ local function skySpheres()
             local best, br = nil, 0
             pcall(function()
                 local cls = StaticFindObject("/Script/Engine.StaticMeshComponent")
-                for _, c in ipairs(OK.arrayToList(sd:K2_GetComponentsByClass(cls)) or {}) do
+                for _, c in ipairs(state.partsOf(sd, cls, "skyParts")) do
                     if valid(c) then
                         local r = 0
                         pcall(function() r = c.Bounds.SphereRadius end)
@@ -224,7 +224,7 @@ end
 local function skyBack()
     for _, ch in pairs(sky.changed) do
         if valid(ch.c) then
-            pcall(function() ch.c:SetMaterial(0, ch.mat) end)
+            pcall(function() state.setMat(ch.c, 0, ch.mat) end)
             if ch.rot then pcall(function() ch.c:K2_SetRelativeRotation(ch.rot, false, {}, true) end) end
         end
     end
@@ -316,7 +316,7 @@ local function skyApply()
         if not valid(mid) then
             local okB, eB = pcall(function()
                 mid = StaticFindObject("/Script/Engine.Default__KismetMaterialLibrary"):CreateDynamicMaterialInstance(OK.getWorld(), valid(base) and base or old, FName("None"))
-                c:SetMaterial(0, mid)
+                state.setMat(c, 0, mid)
             end)
             if not okB then err2 = eB end
         end
@@ -384,7 +384,7 @@ OK.addTickJob("skyPicture", 0.1, function()
             if valid(ch.c) and valid(m) then
                 local cur = nil
                 pcall(function() cur = ch.c:GetMaterial(0) end)
-                if cur and OK.keyOf(cur) ~= OK.keyOf(m) then pcall(function() ch.c:SetMaterial(0, m) end) end
+                if cur and OK.keyOf(cur) ~= OK.keyOf(m) then pcall(function() state.setMat(ch.c, 0, m) end) end
             end
         end
     end

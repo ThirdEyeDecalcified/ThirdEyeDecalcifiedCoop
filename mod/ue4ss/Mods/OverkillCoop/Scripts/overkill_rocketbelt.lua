@@ -310,7 +310,7 @@ OK.addTickJob("rocketBelts", 0.03, function()
     for i = #(R.burns or {}), 1, -1 do
         local b = R.burns[i]
         if now > b.untilT then
-            if b.fx then pcall(function() b.fx:DeactivateSystem() end) end
+            if b.fx then pcall(function() b.fx:Deactivate() end) end
             table.remove(R.burns, i)
         elseif now >= (b.hurtAt or 0) then
             b.hurtAt = now + 0.25

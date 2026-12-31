@@ -243,11 +243,11 @@ local function windTo(k, to, now)
         local f = (now * 1.4 + k * 0.5) % 1   -- (marching from him toward the duct)
         local p = { X = to.X - dx * f, Y = to.Y - dy * f, Z = to.Z - dz * f }
         local ok, c = pcall(state.playFx, "/Game/VFX/PFX/Gameplay/Misc/PFX_Probe_Smoke_01.PFX_Probe_Smoke_01", p, CFG.AIRJEEP_PUFF_SCALE or 1.6)
-        if ok and c then OK.later(0.6, "jeepWind" .. k .. "_" .. math.floor(now * 20), function() if valid(c) then pcall(function() c:DeactivateSystem() end) end end, true) end
+        if ok and c then OK.later(0.6, "jeepWind" .. k .. "_" .. math.floor(now * 20), function() if valid(c) then pcall(function() c:Deactivate() end) end end, true) end
         if k == 1 and now >= (J.drainFx or 0) then
             J.drainFx = now + 0.8
             local okR, r = pcall(state.playFx, "/Game/VFX/PFX/Gameplay/MentalAbilities/UFO_Drain/PFX_UFODRAIN_ripple_TargetDrain.PFX_UFODRAIN_ripple_TargetDrain", to, 1.2)
-            if okR and r then OK.later(0.75, "jeepDrain" .. math.floor(now * 10), function() if valid(r) then pcall(function() r:DeactivateSystem() end) end end, true) end
+            if okR and r then OK.later(0.75, "jeepDrain" .. math.floor(now * 10), function() if valid(r) then pcall(function() r:Deactivate() end) end end, true) end
             if not J.dustSaid or now - J.dustSaid > 3 then
                 J.dustSaid = now
                 pcall(state.playFx, "/Game/VFX/PFX/Destructions/Buildings/Phase_3/PFX_smokeWave_circle_01_small_chickenCoop.PFX_smokeWave_circle_01_small_chickenCoop", { X = to.X, Y = to.Y, Z = to.Z - 80 }, 0.5)
@@ -265,7 +265,7 @@ function state.airjeepDriver(a, mine)
     if not valid(anim) then pcall(function() LoadAsset(DRIVE) end); anim = StaticFindObject(DRIVE) end
     if not valid(anim) then jlog("driver: the driving pose isn't loaded - he stands at the wheel"); return end
     local fits = false
-    pcall(function() fits = OK.keyOf(a.Mesh.SkeletalMesh.Skeleton) == OK.keyOf(anim:GetSkeleton()) end)
+    pcall(function() fits = OK.keyOf(a.Mesh.SkeletalMesh.Skeleton) == OK.keyOf(anim.Skeleton) end)
     if not fits and CFG.AIRJEEP_ANY_POSE ~= true then jlog("driver: the pose is for another skeleton - he stands at the wheel"); return end
     pcall(function() a.Mesh.VisibilityBasedAnimTickOption = 0 end)
     if not pcall(function() a.Mesh:PlayAnimation(anim, true) end) then jlog("driver: the pose wouldn't play"); return end
@@ -350,7 +350,7 @@ OK.addTickJob("airjeepFly", 0.02, function()
         if best then J.tgt = best end
     end
     local T = nil
-    pcall(function() T = J.tgt.pawn:K2_GetActorLocation() end)
+    pcall(function() if valid(J.tgt.pawn) then T = J.tgt.pawn:K2_GetActorLocation() end end)
     if not T then return end
     local vsUFO = (OK.nameOf(J.tgt.pawn) or ""):find("UFO", 1, true) ~= nil
     local dx, dy = T.X - J.at.X, T.Y - J.at.Y
@@ -370,7 +370,7 @@ OK.addTickJob("airjeepFly", 0.02, function()
         local pullOn = not vsUFO and CFG.AIRJEEP_PULL ~= false and t >= 1.3 and t < math.min(4.2, 1.3 + 3) and not Tr.broken
         if pullOn then
             local V = { X = 0, Y = 0, Z = 0 }
-            pcall(function() V = J.tgt.pawn:GetVelocity() end)
+            pcall(function() if valid(J.tgt.pawn) then V = J.tgt.pawn:GetVelocity() end end)
             local inFront = (math.cos(math.rad(J.yaw)) * dx + math.sin(math.rad(J.yaw)) * dy) / d > 0.5
             if V.Z > 250 or d > (CFG.AIRJEEP_PULL_REACH or 1800) or not inFront then
                 Tr.broken = true
@@ -378,7 +378,7 @@ OK.addTickJob("airjeepFly", 0.02, function()
             elseif now >= (Tr.pullAt or 0) then
                 Tr.pullAt = now + 0.1
                 local sp = CFG.AIRJEEP_PULL_SPEED or 350
-                pcall(function() J.tgt.pawn:LaunchCharacter({ X = -dx / d * sp, Y = -dy / d * sp, Z = 0 }, true, false) end)
+                pcall(function() if valid(J.tgt.pawn) then J.tgt.pawn:LaunchCharacter({ X = -dx / d * sp, Y = -dy / d * sp, Z = 0 }, true, false) end end)
                 if not Tr.saidPull then Tr.saidPull = true; jlog("pulling a player in") end
             end
             windTo(1, T, now); windTo(2, T, now)
@@ -386,7 +386,7 @@ OK.addTickJob("airjeepFly", 0.02, function()
             if not Tr.pushed then
                 Tr.pushed = true
                 local sp = CFG.AIRJEEP_PUSH or 1500
-                pcall(function() J.tgt.pawn:LaunchCharacter({ X = dx / d * sp, Y = dy / d * sp, Z = 600 }, true, true) end)
+                pcall(function() if valid(J.tgt.pawn) then J.tgt.pawn:LaunchCharacter({ X = dx / d * sp, Y = dy / d * sp, Z = 600 }, true, true) end end)
                 jlog("blows a player away")
             end
             windTo(1, T, now); windTo(2, T, now)

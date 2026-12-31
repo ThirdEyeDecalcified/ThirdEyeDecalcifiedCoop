@@ -476,7 +476,6 @@ state.puppetStop = stop
 local function stopTheirAnim(n)
     pcall(function() n:StopAnimMontage(nil) end)
     pcall(function() n.Mesh:GetAnimInstance():Montage_Stop(0.15, nil) end)
-    pcall(function() n.Mesh:GetAnimInstance():StopAllMontages(0.15) end)
 end
 -- THEIR OWN ATTACKS (D-pad left): the game's own attack routine for that kind of character
 -- (from its behaviour trees), run for a few seconds at whoever is under the crosshair, then
@@ -727,10 +726,10 @@ local function start(i, p, pc, pawn, n)
     -- (alert, it kept turning them toward their old target)
     brain(n, false)
     stopTheirAnim(n)
-    pcall(function() pp.meshRel = { l = n.Mesh:GetRelativeLocation(), r = n.Mesh:GetRelativeRotation() } end)
-    if not (pp.meshRel and pp.meshRel.l and type(pp.meshRel.l.X) == "number") then
-        pcall(function() pp.meshRel = { l = n.Mesh.RelativeLocation, r = n.Mesh.RelativeRotation } end)
-    end
+    pcall(function()
+        local l, r = n.Mesh.RelativeLocation, n.Mesh.RelativeRotation
+        pp.meshRel = { l = { X = l.X, Y = l.Y, Z = l.Z }, r = { Pitch = r.Pitch, Yaw = r.Yaw, Roll = r.Roll } }
+    end)
     -- (in a cop, soldier or agent: the others take you for one of their own until you shoot,
     -- attack or kick - then you're on Crypto's side and they turn on you)
     local nm0 = OK.nameOf(n)
@@ -871,8 +870,8 @@ CAST.puppet = function(i, p, pc, pawn, pressed)
                     local okF, fxc = pcall(state.playFx, "/Game/VFX/PFX/Gameplay/MentalAbilities/BrainExtract/PFX_BrainExtract_ripple_chargeUp.PFX_BrainExtract_ripple_chargeUp", at0, 1.0)
                     if okF and fxc then
                         OK.later(CFG.PUPPET_RIPPLE_SECONDS or 1.2, "puppetRipple" .. tostring(fxc), function()
-                            pcall(function() fxc:DeactivateSystem() end)
-                            pcall(function() fxc:K2_DestroyComponent(fxc) end)
+                            pcall(function() fxc:Deactivate() end)
+                            pcall(function() if valid(fxc) then fxc:K2_DestroyComponent(fxc) end end)
                         end)
                     end
                 end
@@ -1011,8 +1010,8 @@ OK.addTickJob("puppet", 0.0, function()
                     local side = pp.r + (CFG.PUPPET_CAM_SIDE or 70)
                     local sx, sy = -math.sin(y) * side, math.cos(y) * side
                     local camL = { X = c.X + sx - math.cos(pt) * math.cos(y) * back, Y = c.Y + sy - math.cos(pt) * math.sin(y) * back, Z = tz - math.sin(pt) * back }
-                    pcall(function() pp.cam:K2_SetActorLocation(camL, false, {}, true) end)
-                    pcall(function() pp.cam:K2_SetActorRotation({ Pitch = pp.pitch, Yaw = pp.yaw, Roll = 0 }, false) end)
+                    pcall(function() if valid(pp.cam) then pp.cam:K2_SetActorLocation(camL, false, {}, true) end end)
+                    pcall(function() if valid(pp.cam) then pp.cam:K2_SetActorRotation({ Pitch = pp.pitch, Yaw = pp.yaw, Roll = 0 }, false) end end)
                     -- keep the view ours (the game hands it back after some events)
                     if now >= (pp.viewAt or 0) then
                         pp.viewAt = now + 1.0
@@ -1166,7 +1165,7 @@ OK.addTickJob("puppet", 0.0, function()
                         -- crashed the game before)
                         local fits = false
                         pcall(function()
-                            local sk1, sk2 = n.Mesh.SkeletalMesh.Skeleton, seq:GetSkeleton()
+                            local sk1, sk2 = n.Mesh.SkeletalMesh.Skeleton, seq.Skeleton
                             fits = valid(sk1) and valid(sk2) and OK.keyOf(sk1) == OK.keyOf(sk2)
                         end)
                         if valid(seq) and fits then

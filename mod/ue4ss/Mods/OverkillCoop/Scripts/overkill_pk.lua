@@ -184,7 +184,7 @@ local function propType(prop)
 end
 
 -- Components found through the actor's own object properties
--- (works on 4.22, where K2_GetComponentsByClass came back empty)
+-- (K2_GetComponentsByClass doesn't exist on 4.22; GetComponentsByClass does, see state.partsOf)
 local function forEachComponent(actor, fn)
     local ac = cls("/Script/Engine.ActorComponent")
     if not valid(ac) then return end
@@ -204,14 +204,12 @@ local function forEachComponent(actor, fn)
     end)
     -- Secondary route, in case some components have no property pointing at them
     pcall(function()
-        local comps = actor:K2_GetComponentsByClass(ac)
-        comps:ForEach(function(_, elem)
-            local c = elem:get()
-            if valid(c) and not seen[addr(c)] then
+        for _, c in ipairs(OverkillCoop.state.partsOf(actor, ac, "pkParts")) do
+            if not seen[addr(c)] then
                 seen[addr(c)] = true
                 fn(c, "(unnamed)")
             end
-        end)
+        end
     end)
 end
 
@@ -393,7 +391,7 @@ local function hudShow(targetLoc, camLoc, camRot, text, color)
     color = color or "green"
     if State.hudColor ~= color then
         State.hudColor = color
-        pcall(function() State.hudText:SetTextRenderColor(HUD_COLORS[color] or HUD_COLORS.green) end)
+        pcall(function() if valid(State.hudText) then State.hudText:SetTextRenderColor(HUD_COLORS[color] or HUD_COLORS.green) end end)
     end
     local pos = vadd(targetLoc, V(0, 0, Config.Hud.HeightOffset))
     local faceCam = { Pitch = 0, Yaw = camRot.Yaw + 180.0, Roll = 0 }
@@ -1050,7 +1048,7 @@ local function Tick(pc)
             -- (PK objects fly on their own movement part, not physics: that's stopped too)
             pcall(function()
                 State.pmCls = State.pmCls or StaticFindObject("/Script/Engine.ProjectileMovementComponent")
-                for _, c in ipairs(held:K2_GetComponentsByClass(State.pmCls) or {}) do
+                for _, c in ipairs(OverkillCoop.state.partsOf(held, State.pmCls, "pkStop")) do
                     local m = c
                     if m and not valid(m) and m.get then m = m:get() end
                     if valid(m) then pcall(function() m:StopMovementImmediately() end); pcall(function() m.Velocity = V(0, 0, 0) end) end
@@ -1058,7 +1056,7 @@ local function Tick(pc)
             end)
             pcall(function()
                 State.primCls = State.primCls or StaticFindObject("/Script/Engine.PrimitiveComponent")
-                for _, c in ipairs(held:K2_GetComponentsByClass(State.primCls) or {}) do
+                for _, c in ipairs(OverkillCoop.state.partsOf(held, State.primCls, "pkStop")) do
                     local m = c
                     if m and not valid(m) and m.get then m = m:get() end
                     if valid(m) then

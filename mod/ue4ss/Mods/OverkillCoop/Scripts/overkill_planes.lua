@@ -146,7 +146,7 @@ end
 local function giveUp(jet, s, why)
     plog("%s: ours couldn't be drawn (%s): the game's plane stays", jet.bomber and "bomber" or "jet", tostring(why))
     for _, a in ipairs(s.mine) do (state.modelRelease or function(x) if valid(x) then pcall(function() x:K2_DestroyActor() end) end end)(a) end
-    pcall(function() s.comp:SetVisibility(true, false) end)
+    pcall(function() if valid(s.comp) then s.comp:SetVisibility(true, false) end end)
     s.todo, s.failed = {}, true
 end
 
@@ -176,7 +176,7 @@ local function drawNext(jet, s)
     jet.parts = jet.parts or {}
     jet.parts[#jet.parts + 1] = a
     if name == "body" then
-        pcall(function() s.comp:SetVisibility(false, false) end)
+        pcall(function() if valid(s.comp) then s.comp:SetVisibility(false, false) end end)
         plog("%s: ours is on, the game's model hidden", jet.bomber and "bomber" or "jet")
     end
     if #s.todo == 0 then plog("%s: all %d of our parts on", jet.bomber and "bomber" or "jet", #s.mine) end
@@ -276,7 +276,7 @@ function state.ourPlaneBreak(jet, gz)
         OK.later(t, "planeHide" .. tostring(OK.keyOf(a0)) .. t, function()
             if not valid(a0) then return end
             pcall(function()
-                for _, c in ipairs(OK.arrayToList(a0:K2_GetComponentsByClass(StaticFindObject("/Script/Engine.MeshComponent"))) or {}) do
+                for _, c in ipairs(state.partsOf(a0, "/Script/Engine.MeshComponent")) do
                     pcall(function() c:SetVisibility(false, true) end)
                     pcall(function() c:SetHiddenInGame(true, true) end)
                 end

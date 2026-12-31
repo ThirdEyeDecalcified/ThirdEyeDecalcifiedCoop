@@ -175,16 +175,16 @@ OK.addTickJob("enemyBars", 0.2, function()
                     local x = near[r]
                     local sh = row.shown
                     if not x then
-                        if sh.vis ~= 1 then sh.vis = 1; pcall(function() row.box:SetVisibility(1) end) end
+                        if sh.vis ~= 1 then sh.vis = 1; pcall(function() if valid(row.box) then row.box:SetVisibility(1) end end) end
                     else
-                        if sh.vis ~= 4 then sh.vis = 4; pcall(function() row.box:SetVisibility(4) end) end
+                        if sh.vis ~= 4 then sh.vis = 4; pcall(function() if valid(row.box) then row.box:SetVisibility(4) end end) end
                         local txt = string.format("%s   %d m, %s", x.e.n or "?", math.floor(x.d / 100 + 0.5), x.side)
                         if sh.txt ~= txt then sh.txt = txt; pcall(state.wheelUI.setText, row.name, txt) end
                         local lead = x.aimed or (r == 1 and not near[1].aimed)
                         if sh.lead ~= lead then
                             sh.lead = lead
-                            pcall(function() row.name:SetColorAndOpacity({ SpecifiedColor = lead and WHITE or GREY, ColorUseRule = 0 }) end)
-                            pcall(function() row.rim:SetBrushColor(lead and CYAN or CYAN_DIM) end)
+                            pcall(function() if valid(row.name) then row.name:SetColorAndOpacity({ SpecifiedColor = lead and WHITE or GREY, ColorUseRule = 0 }) end end)
+                            pcall(function() if valid(row.rim) then row.rim:SetBrushColor(lead and CYAN or CYAN_DIM) end end)
                         end
                         local f = math.max(0, math.min(1, x.e.f))
                         local lit = math.max(0, math.min(PILLS, math.ceil(f * PILLS)))

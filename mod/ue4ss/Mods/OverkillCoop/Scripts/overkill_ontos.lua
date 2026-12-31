@@ -289,7 +289,7 @@ OK.addTickJob("ontosDrive", 0.02, function()
         if best then O.tgt = best end
     end
     local T = nil
-    pcall(function() T = O.tgt.pawn:K2_GetActorLocation() end)
+    pcall(function() if valid(O.tgt.pawn) then T = O.tgt.pawn:K2_GetActorLocation() end end)
     if not T then return end
     local vsUFO = (OK.nameOf(O.tgt.pawn) or ""):find("UFO", 1, true) ~= nil
     local dx, dy = T.X - O.at.X, T.Y - O.at.Y

@@ -59,7 +59,7 @@ local function warp(at, inward)
     if CFG.P1794_WARP_FX == false or not at then return end
     fx(WARP_WAVE, at, CFG.P1794_WARP_SCALE or 1.6)
     local c = fx(inward and WARP_IN or WARP_OUT, at, 2.5)
-    if c then OK.later(1.2, "p1794Warp" .. (inward and "In" or "Out"), function() if valid(c) then pcall(function() c:DeactivateSystem() end) end end, true) end
+    if c then OK.later(1.2, "p1794Warp" .. (inward and "In" or "Out"), function() if valid(c) then pcall(function() c:Deactivate() end) end end, true) end
     snd("hit", at, 0.9, inward and 1.6 or 0.6)
 end
 
@@ -197,7 +197,7 @@ function state.spawnP1794()
         if P then clear("another was sent") end
         local p = ps[1]
         local yaw = 0
-        pcall(function() yaw = p.pawn:K2_GetActorRotation().Yaw end)
+        pcall(function() if valid(p.pawn) then yaw = p.pawn:K2_GetActorRotation().Yaw end end)
         local y = math.rad(yaw)
         local at = { X = p.l.X + math.cos(y) * 6000, Y = p.l.Y + math.sin(y) * 6000, Z = p.l.Z + 2000 }
         P = { M = m, at = at, yaw = yaw + 180, parts = {}, rings = {}, mats = {}, hp = CFG.P1794_HP or 600, hits = 0,
@@ -229,7 +229,7 @@ end)
 
 local function setAt(at, rot)
     P.at = at
-    pcall(function() P.root:K2_SetActorLocationAndRotation(at, rot or { Pitch = 0, Yaw = P.yaw, Roll = 0 }, false, {}, true) end)
+    pcall(function() if valid(P.root) then P.root:K2_SetActorLocationAndRotation(at, rot or { Pitch = 0, Yaw = P.yaw, Roll = 0 }, false, {}, true) end end)
 end
 
 OK.addTickJob("p1794Fly", 0.02, function()
@@ -245,7 +245,7 @@ OK.addTickJob("p1794Fly", 0.02, function()
     for _, r in ipairs(P.rings) do
         if r.t0 and now >= r.t0 then
             local f = (now - r.t0) / 1.1
-            if f > 1 then r.t0 = nil; pcall(function() r.a:SetActorHiddenInGame(true) end)
+            if f > 1 then r.t0 = nil; pcall(function() if valid(r.a) then r.a:SetActorHiddenInGame(true) end end)
             else
                 local R = 200 + f * 700
                 pcall(function()
@@ -264,7 +264,7 @@ OK.addTickJob("p1794Fly", 0.02, function()
                         local inAir = r.air and math.abs(p.l.Z - r.at.Z) < 600 or (not r.air and p.l.Z - r.at.Z < 700)
                         if math.abs(side) < 350 and math.abs(along) < 500 and inAir then
                             if state.gameDamage then pcall(state.gameDamage, p.pawn, CFG.P1794_BOOM_DAMAGE or 12, nil) end
-                            if r.air then pcall(function() p.pawn:LaunchCharacter({ X = -uy * side * 2, Y = ux * side * 2, Z = 400 }, true, true) end) end
+                            if r.air then pcall(function() if valid(p.pawn) then p.pawn:LaunchCharacter({ X = -uy * side * 2, Y = ux * side * 2, Z = 400 }, true, true) end end) end
                         end
                     end
                 end
@@ -325,7 +325,7 @@ OK.addTickJob("p1794Fly", 0.02, function()
         if best then P.tgt = best end
     end
     local T = nil
-    pcall(function() T = P.tgt.pawn:K2_GetActorLocation() end)
+    pcall(function() if valid(P.tgt.pawn) then T = P.tgt.pawn:K2_GetActorLocation() end end)
     if not T then return end
     local vsUFO = (OK.nameOf(P.tgt.pawn) or ""):find("UFO", 1, true) ~= nil
     local B = P.boom
@@ -366,7 +366,7 @@ OK.addTickJob("p1794Fly", 0.02, function()
                 pcall(warp, at, true)
                 if CFG.P1794_WARP_FX ~= false and state.playFx and valid(P.root) then
                     local okS, c = pcall(state.playFx, STREAK, nil, 3.0, P.root:K2_GetRootComponent())
-                    if okS and c then local cc = c; OK.later(1.2, "p1794Streak", function() if valid(cc) then pcall(function() cc:DeactivateSystem() end) end end, true) end
+                    if okS and c then local cc = c; OK.later(1.2, "p1794Streak", function() if valid(cc) then pcall(function() cc:Deactivate() end) end end, true) end
                 end
             end
             pcall(function() P.root:SetActorHiddenInGame(false) end)

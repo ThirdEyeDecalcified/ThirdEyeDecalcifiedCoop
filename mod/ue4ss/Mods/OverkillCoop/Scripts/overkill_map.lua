@@ -204,7 +204,7 @@ local M = nil   -- the open map
 local texCache = {}
 local function close()
     if not M then return end
-    pcall(function() M.widget:RemoveFromParent() end)
+    pcall(function() if valid(M.widget) then M.widget:RemoveFromParent() end end)
     local pc = OK.player1Controller()
     local pw = OK.getPawn(pc)
     if valid(pw) then pcall(function() pw:EnableInput(pc) end) end
