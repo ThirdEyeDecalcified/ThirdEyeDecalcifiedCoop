@@ -25,6 +25,13 @@ run Player 2 jobs for P3/P4 through `state.withSlot`, which swaps every `state.p
 player. Keep per-player state in `state.p2*` fields (not closure locals) so it stays per player.
 When adding anything for Player 2, add it for 3/4 the same way.
 
+### The living crowd around every player (padrouter/crowd.inl)
+The game gives real bodies to only the 20 people, 20 cars and 20 animals nearest to ONE player.
+The DLL makes that same code work per player (12 replaced calls, all or none; one player = untouched).
+`overkill_crowdall.lua` has the switch and sets `state.crowdDll` once the DLL answers, which rests the
+older workarounds ("everyone real", waking sleepers, crowdfill). The console settings
+`bfg.Crowd.LightWeightActors*` do nothing: no code in the released game reads them.
+
 ## Things that crashed or broke before (don't repeat)
 - Build 293-295: calling engine functions as `pcall(namedFn, obj)` instead of
   `pcall(function() return obj:Fn() end)`, a metatable on `state`, and reusing one key table for

@@ -110,6 +110,7 @@ struct Config
                                    //     Player 2's things (effects, abilities) gets Player 2
     int PlayerContext = 1;         // 1 = the game's code asking for "the player" while working on
                                    //     Player 2's things gets Player 2 (lock-on, aiming, pickups)
+    int CrowdEveryPlayer = 1;      // 1 = the game's crowd is worked out around every player (crowd.inl)
     int HangWatchMs = 6000;        // the game thread stuck this long: write where it is to the log (0 = off)
 };
 static Config g_Cfg;
@@ -183,6 +184,7 @@ static void LoadConfig()
         else if (key == "ForceP1Sites") { ParseSiteList(eq + 1); }
         else if (key == "StaticsContext") { g_Cfg.StaticsContext = int(v); }
         else if (key == "ScriptContext") { g_Cfg.ScriptContext = int(v); }
+        else if (key == "CrowdEveryPlayer") { g_Cfg.CrowdEveryPlayer = int(v); }
         else if (key == "HangWatchMs") { g_Cfg.HangWatchMs = int(v); }
         else if (key == "AimP2X") { g_Cfg.AimP2X = fv; }
         else if (key == "AimP1Y0") { g_Cfg.AimP1Y0 = fv; }
@@ -1891,6 +1893,8 @@ static uint8_t* AllocNear(uintptr_t near)
     return nullptr;
 }
 
+#include "crowd.inl"
+
 // Hook ProcessEvent on top of UE4SS's own hook (UE4SS hooks it first; its jump at the start is
 // kept as "the original"). Only installed once UE4SS's jump is there.
 static bool g_ScriptCtxDone = false;
@@ -2068,6 +2072,8 @@ static void ApplyHandshake()
         {
             p2objs.push_back(static_cast<uintptr_t>(std::strtoull(line.c_str() + 6, nullptr, 0)));
         }
+        else if (line.rfind("crowd=", 0) == 0) { g_CrowdPercent = std::clamp(std::atoi(line.c_str() + 6), 0, 100); }
+        else if (line.rfind("crowdtoken=", 0) == 0) { g_CrowdToken = std::atoi(line.c_str() + 11); }
         else if (line.rfind("players=", 0) == 0) { playersLine = std::atoi(line.c_str() + 8); }
         else if (line.rfind("p3target=", 0) == 0) { p3target = static_cast<uintptr_t>(std::strtoull(line.c_str() + 9, nullptr, 0)); }
         else if (line.rfind("p4target=", 0) == 0) { p4target = static_cast<uintptr_t>(std::strtoull(line.c_str() + 9, nullptr, 0)); }
@@ -2426,6 +2432,7 @@ static DWORD WINAPI Worker(LPVOID)
     if (g_Cfg.AimFix) { InstallAimFix(); }
     else { Log("Aim fix: off (AimFix=0 in DAHPadRouter.ini)"); }
     InstallPlayerContext(g_AimFn);
+    InstallCrowd();
 
     Probe probe;
     bool probeWas = false, toggleWas = false, probeInputWas = false;
@@ -2474,6 +2481,9 @@ static DWORD WINAPI Worker(LPVOID)
                 iniTime = attr.ftLastWriteTime;
             }
         }
+
+        static ULONGLONG lastCrowdReport = 0;
+        if (now - lastCrowdReport > 5000) { lastCrowdReport = now; ReportCrowd(); }
 
         probe.Update();
 

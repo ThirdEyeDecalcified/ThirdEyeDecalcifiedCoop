@@ -883,17 +883,23 @@ end)()
     end
     local function applyRange(many)
         local want = many and (RANGES[rw.range] or 7000) or 7000
-        if rw.appliedRange == want then return end
-        rw.appliedRange = want
+        -- (effects: none culled, full detail, whichever player is near)
+        local fx = want < 0 and CFG.REAL_ALL_EXTRAS ~= false
+        -- (the pad DLL works the crowd out around every player: people, sleep and parked
+        -- actors go back to the game's own rules, which are lighter than "everyone real")
+        local dll = many and state.crowdDll == true
+        if dll then want = 7000 end
+        local key = want .. (fx and "+fx" or "")
+        if rw.appliedRange == key then return end
+        rw.appliedRange = key
         -- (everyone real also stops the game putting actors to sleep (hibernating: kept but
         -- hidden), checking what the main camera can see, and switching far actors off)
         local all = want < 0 and CFG.REAL_ALL_EXTRAS ~= false
         console("bfg.Crowd.AllowHibernate " .. (all and "0" or "1"))
         console("bfg.Crowd.DisableCameraChecks " .. (all and "1" or "0"))
         console("bfg.ActorActivation.ForceAllActiveState " .. (all and "1" or "0"))
-        -- (and effects: none culled, full detail, whichever player is near)
-        console("FX.AllowCulling " .. (all and "0" or "1"))
-        console("r.ParticleLODBias " .. (all and "-1" or "0"))
+        console("FX.AllowCulling " .. (fx and "0" or "1"))
+        console("r.ParticleLODBias " .. (fx and "-1" or "0"))
         if want < 0 then
             console("bfg.Crowd.LightWeightActors 0")
         else
@@ -916,7 +922,7 @@ end)()
             end
             flog("Console settings as the game reads them: %s", table.concat(parts, ", "))
         end
-        flog("Real people range: %s (%s; the game now reads %s)", want < 0 and "everyone real" or string.format("%.0f m", want / 100), many and "two or more players" or "one player: the game's own", back)
+        flog("Real people range: %s (%s; the game now reads %s)", want < 0 and "everyone real" or string.format("%.0f m", want / 100), dll and "the game's own, around every player" or many and "two or more players" or "one player: the game's own", back)
     end
     OK.onWorldChange(function() rw.appliedRange = nil end)
     add({ key = "w_realrange", page = P_WORLD or 4, label = "Real people and cars around both players (how far from the main player)",
@@ -1994,7 +2000,8 @@ end)()
         return nil
     end
     OK.addTickJob("wakeNear", 1.5, function()
-        if W.mode ~= "On" then
+        -- (nobody sleeps near a player when the pad DLL has the crowd worked out around everyone)
+        if W.mode ~= "On" or state.crowdDll then
             for k, c in pairs(locked) do if valid(c) then pcall(function() c:SetLODEnabled(true) end) end; locked[k] = nil end
             return
         end

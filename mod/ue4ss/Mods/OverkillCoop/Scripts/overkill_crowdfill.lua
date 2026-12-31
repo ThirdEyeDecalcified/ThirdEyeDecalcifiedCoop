@@ -143,6 +143,7 @@ state.trainerExtras[#state.trainerExtras + 1] = { key = "x_crowdfill", page = PA
 
 OK.addTickJob("crowdFill", 4.0, function()
     local want = COUNTS[cf.mode] or 0
+    if state.crowdDll then want = 0 end   -- (the game's own crowd is around every player: overkill_crowdall)
     if want == 0 then if #cf.made > 0 then removeAll() end return end
     local pl = players()
     if #pl < 2 then removeAll() return end

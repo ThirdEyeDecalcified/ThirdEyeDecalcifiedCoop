@@ -254,7 +254,10 @@ local function writeHandshake()
     local c3 = (p2 ~= 0 and p3 ~= 0) and controllerAddress(2) or 0
     local c4 = (p2 ~= 0 and p4 ~= 0) and controllerAddress(3) or 0
     local function join(list) local t = {} for i, a in ipairs(list) do t[i] = string.format("%X", a) end return table.concat(t, ",") end
-    local signature = string.format("%X/%X/%X/%X/%X/%s/%X/%s/%s/%X/%X/%X/%X/%X/%X/%s/%s", address, p1, p2, t1, t2, layout, c2, join(o1), join(o2), p3, p4,
+    -- (the crowd for every player: how full, and this session's number so the DLL can answer)
+    local st = OverkillCoop and OverkillCoop.state or {}
+    local crowd, crowdToken = st.crowdPercent or 0, st.crowdToken or 0
+    local signature = string.format("%d/%d/%X/%X/%X/%X/%X/%s/%X/%s/%s/%X/%X/%X/%X/%X/%X/%s/%s", crowd, crowdToken, address, p1, p2, t1, t2, layout, c2, join(o1), join(o2), p3, p4,
         t3, t4, c3, c4, join(o3), join(o4))
     if signature == lastWritten then return end
 
@@ -268,6 +271,8 @@ local function writeHandshake()
         string.format("p1target=0x%X", t1),
         string.format("p2target=0x%X", t2),
         "layout=" .. layout,
+        string.format("crowd=%d", crowd),
+        string.format("crowdtoken=%d", crowdToken),
         string.format("p2ctrl=0x%X", c2),
         string.format("p3input=0x%X", p3),
         string.format("p4input=0x%X", p4),

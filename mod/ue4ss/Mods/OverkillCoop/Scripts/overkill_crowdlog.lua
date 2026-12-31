@@ -67,7 +67,7 @@ local function primaryOf(pl)
 end
 
 OK.addTickJob("crowdViewLog", 0.1, function()
-    if CFG.CROWD_LOG == false then pass = nil return end
+    if CFG.CROWD_LOG == false or state.crowdDll then pass = nil return end   -- (overkill_crowdall logs it then, for free)
     local now = os.clock()
     if not pass then
         if now < nextAt then return end

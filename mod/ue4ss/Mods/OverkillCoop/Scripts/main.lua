@@ -25,6 +25,7 @@
       overkill_devcheats.lua the game's own developer cheats (Trainer > Dev cheats, untested)
       overkill_model.lua     test: a 3D model of our own (Trainer > Test run, off, may crash)
       overkill_crowdlog.lua  logging only: is the crowd measured from Player 1 alone? ("crowd:" lines)
+      overkill_crowdall.lua  the game's own crowd around every player (done in the pad DLL, crowd.inl)
       overkill_crowdfill.lua test: a real crowd for players the crowd skips (Trainer > Test run, off)
       overkill_vibration.lua each controller only shakes for what happens near its own player
       overkill_lessons.lua   tests from Reprobed: AI blackboard, memory clean-up when frozen, stall log
@@ -70,6 +71,7 @@ load("overkill_devcheats")
 load("overkill_model")
 load("overkill_crowdlog")
 load("overkill_crowdfill")
+load("overkill_crowdall")
 load("overkill_vibration")
 load("overkill_lessons")
 load("overkill_footfix")
