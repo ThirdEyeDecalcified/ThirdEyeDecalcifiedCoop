@@ -168,9 +168,9 @@ state.trainerExtras[#state.trainerExtras + 1] = { key = "x_wipe", page = 12,
     get = function() return state.wipeMode end,
     set = function(v) state.wipeMode = v; log("Trainer: when everyone is down: %s", v) end }
 
--- Players 3 / 4 running Player 2's lock-on, PK reach and zap code: off until a 3-player test
--- shows whether it's what broke everyone's aim and Player 2's PK (On / Off on the Test tab)
-if state.p34Jobs == nil then state.p34Jobs = false end
+-- Players 3 / 4 running Player 2's lock-on, PK reach and zap code: on (it was off by default and
+-- only the test plan switched it on, so without the plan Players 3 and 4 had none of it)
+if state.p34Jobs == nil then state.p34Jobs = true end
 -- the Zap-O-Matic watcher: what each player's zap has locked, while they zap (a few lines)
 CFG.ZAP_WATCH = true
 

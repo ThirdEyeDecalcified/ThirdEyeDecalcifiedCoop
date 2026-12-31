@@ -116,8 +116,11 @@ local function removePlayer(slot)
     state.extraPlayers[slot] = nil
     if valid(tags[slot]) then pcall(function() tags[slot]:K2_DestroyActor() end) end
     tags[slot] = nil
+    if valid(pc) then pcall(function() OK.getStatics():RemovePlayer(pc, true) end) end
+    -- forget everything that pointed at this player's things, so a rejoin starts clean (as for Player 2)
+    if state.slotLeft then pcall(state.slotLeft, slot) end
+    if state.wheelPlayerLeft then pcall(state.wheelPlayerLeft, slot) end
     if not valid(pc) then return end
-    pcall(function() OK.getStatics():RemovePlayer(pc, true) end)
     log("=== Player %d left ===", slot)
 end
 -- after a game over: a Player 3 / 4 with no living body gets a fresh one from the game

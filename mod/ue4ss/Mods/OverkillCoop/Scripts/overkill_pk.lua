@@ -1208,7 +1208,8 @@ local function Tick(pc)
             local MULT = { ["Normal"] = 1, ["Strong (x1.6)"] = 1.6, ["Huge (x2.5)"] = 2.5, ["Cannon (x4)"] = 4 }
             local m = MULT[st.pkThrow or "Strong (x1.6)"] or 1
             local isPlayer = false
-            for _, pc2 in ipairs({ OverkillCoop.player1Controller and OverkillCoop.player1Controller(), st.p2, st.p3, st.p4 }) do
+            -- (every player: Players 3 and 4 were looked for under names that don't exist)
+            for _, pc2 in ipairs(st.allPCs and st.allPCs() or {}) do
                 local pw2 = valid(pc2) and pc2.Pawn
                 if valid(pw2) and OverkillCoop.keyOf(pw2) == OverkillCoop.keyOf(target) then isPlayer = true end
             end

@@ -2342,15 +2342,17 @@ local function destroyLabels(m)
 end
 OK.onWorldChange(function() marks = {}; textClass = nil end)
 -- Player 2 leaves: take down Player 2's menu pieces and labels so a rejoin starts clean
+-- (Players 3 and 4 the same: overkill_party.lua calls this when one of them leaves)
 if OK.state.onP2Leave then
-    OK.state.onP2Leave(function()
-        local p = P[2]
+    OK.state.wheelPlayerLeft = function(slot)
+        local p = P[slot]
         for _, w in ipairs({ p.overlay, p.panel }) do
+            w = type(w) == "table" and w.widget or w   -- (both are kept as a table around the widget)
             if w and valid(w) then pcall(function() w:RemoveFromParent() end) end
         end
         p.overlay, p.panel, p.cards, p.cells = nil, nil, nil, nil
         p.open, p.pending, p.inputOff = false, nil, nil
-        -- and everything that pointed at Player 2's old body
+        -- and everything that pointed at that player's old body
         p.lockSaved, p.sentry, p.dome, p.cloakT, p.cloakOn = nil, nil, nil, nil, nil
         p.cloakStop = true
         p.tetherFirst, p.powerLabel, p.ltWas, p.down = nil, nil, nil, nil
@@ -2358,11 +2360,12 @@ if OK.state.onP2Leave then
             if type(v) == "userdata" then p[k] = nil end
         end
         for _, m in pairs(marks) do
-            local a = m.labels and m.labels[2]
+            local a = m.labels and m.labels[slot]
             if a and valid(a) then pcall(function() a:K2_DestroyActor() end) end
-            if m.labels then m.labels[2] = nil end
+            if m.labels then m.labels[slot] = nil end
         end
-    end)
+    end
+    OK.state.onP2Leave(function() OK.state.wheelPlayerLeft(2) end)
 end
 local function newLabel(owner, text, color)
     textClass = textClass or StaticFindObject("/Script/Engine.TextRenderActor")

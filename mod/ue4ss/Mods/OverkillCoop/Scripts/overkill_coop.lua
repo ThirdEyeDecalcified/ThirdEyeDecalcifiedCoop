@@ -5459,9 +5459,15 @@ local function setTargetable(pawn, on)
     local gs = FindFirstOf("GameStateBase")
     if valid(gs) and not on then
         local partner = samePawn(pawn, getPawn(player1Controller())) and getPawn(state.p2) or getPawn(player1Controller())
+        -- (with 3 or 4 players that partner can be down too: the first one still standing then)
+        for _, slot in ipairs(state.dsSlots()) do
+            local o = getPawn(state.dsCtrl(slot))
+            if not down[slot] and valid(o) and not samePawn(o, pawn) then partner = o; break end
+        end
         if valid(partner) then pcall(function() gs.m_pLastKnownPrimaryPlayerPawn = partner end) end
     elseif valid(gs) and on then
         local p1pawn = getPawn(player1Controller())
+        if down[1] then p1pawn = pawn end   -- (Player 1 still down: the one getting up)
         if valid(p1pawn) then pcall(function() gs.m_pLastKnownPrimaryPlayerPawn = p1pawn end) end
     end
 end
@@ -6416,6 +6422,12 @@ end
 -- channel is Player 2's alone, so for 3 and 4 the PK reach turns the camera instead.
 state.slotBlocks = {}
 state.slotStash = {}
+-- Player 3 or 4 left: forget everything kept for them, as Player 2's is when Player 2 leaves
+state.slotLeaves = { [3] = {}, [4] = {} }
+state.slotLeft = function(slot)
+    state.slotStash[slot] = nil
+    for _, fn in ipairs(state.slotLeaves[slot] or {}) do pcall(fn) end
+end
 -- (the "p2..." values are noted by name as each is first made, so a swap goes through those few
 -- dozen instead of the mod's whole memory - hundreds of values - twice per run, several runs a
 -- frame with Players 3 and 4 in)
@@ -6896,7 +6908,8 @@ state.slotBlocks[#state.slotBlocks + 1] = function(addTickJob)
                         if not state.deadChar(v) and okP and l then
                             local dx, dy, dz = l.X - at.X, l.Y - at.Y, l.Z - at.Z
                             local d = math.sqrt(dx * dx + dy * dy + dz * dz)
-                            if d < range then cands[#cands + 1] = { v, d } end
+                            -- (never another player: the zap jumped to Players 3 and 4)
+                            if d < range and not state.notTargetable(v) then cands[#cands + 1] = { v, d } end
                         end
                     end
                 end
@@ -7296,6 +7309,13 @@ end
     for bi, block in ipairs(state.slotBlocks) do
         block(realAdd)
         for slot = 3, 4 do
+            -- (what each part clears when Player 2 leaves is kept per player too: a Player 3 or 4
+            -- who left and came back got no lock-on marker, as the old one still counted as theirs)
+            local realLeave = state.onP2Leave
+            state.onP2Leave = function(fn)
+                realLeave(fn)
+                state.slotLeaves[slot][#state.slotLeaves[slot] + 1] = fn
+            end
             block(function(name, every, fn)
                 realAdd(name .. "_P" .. slot, every, function(...)
                     if CFG.P34_P2_JOBS == false or state.p34Jobs == false then return end
@@ -7303,6 +7323,7 @@ end
                     return state.withSlot(slot, fn, ...)
                 end)
             end)
+            state.onP2Leave = realLeave
         end
     end
     log("Players 3 and 4: %d Player 2 part(s) built for each (lock-on marker, PK reach, zap chain, zap bracket)", #state.slotBlocks)
@@ -10003,6 +10024,7 @@ log("Keys: Ctrl+Y add Player 2 | Ctrl+I remove Player 2 | Ctrl+T bring P2 to P1 
         if valid(state.p2) and valid(getPawn(state.p2)) then
             teleportPawn(getPawn(state.p2), { X = dest.X + 200, Y = dest.Y, Z = dest.Z }, { Pitch = 0, Yaw = 0, Roll = 0 })
         end
+        if state.partyBringTo then state.partyBringTo(player1Controller()) end   -- (Players 3 and 4 too)
         log("Trainer: teleported to %s", label)
     end
     local function setStartSite(label)
@@ -12733,7 +12755,7 @@ log("Keys: Ctrl+Y add Player 2 | Ctrl+I remove Player 2 | Ctrl+T bring P2 to P1 
             row("spawn", "Spawn in front of Player 1 (every kind seen on any map)", list, list[1], spawnNpc)
             row("despawn", "Spawned NPCs", { "(keep them)", "Remove the ones I spawned" }, "(keep them)", despawnAll)
         end
-        row("ignore", "NPCs ignore both players (invisible)", { "Off", "On" }, state.trIgnore or "Off", applyIgnore)
+        row("ignore", "NPCs ignore all players (invisible)", { "Off", "On" }, state.trIgnore or "Off", applyIgnore)
         row("riot", "Riot mode: everyone fights everyone", { "Off", "On (experimental)" }, state.trRiot or "Off", applyRiot)
         row("wanted", "Wanted level", wantedOptions(), state.trWanted or "Game decides", applyWanted)
         row("bounds", "Map limits / Pox's 'turn around' (until the map reloads)", { "Normal", "No out-of-bounds death",
@@ -12749,7 +12771,7 @@ log("Keys: Ctrl+Y add Player 2 | Ctrl+I remove Player 2 | Ctrl+T bring P2 to P1 
         row("fuel", "Endless jetpack boost (fly)", { "Off", "On" }, state.trFuel or "Off", applyFuel)
         row("hyp", "Permanent bodyguards (hypnotized people stay on your side)", { "Off", "On" }, state.trHyp or "Off", applyHyp)
         pcall(dumpAbilities)
-        row("ufoweap", "Saucer weapons on foot (both players)", UFO_MODES, state.trUfoWeap or "Off", applyUfoWeapons)
+        row("ufoweap", "Saucer weapons on foot (all players)", UFO_MODES, state.trUfoWeap or "Off", applyUfoWeapons)
         row("p1ufo", "Player 1 saucer (experimental: set back On foot before changing map)", { "On foot", "Fly a saucer" },
             valid(p1ufo) and "Fly a saucer" or "On foot", applyP1Saucer)
         if valid(state.p2) then
@@ -12773,7 +12795,7 @@ log("Keys: Ctrl+Y add Player 2 | Ctrl+I remove Player 2 | Ctrl+T bring P2 to P1 
         end
         local pads = { "(pick a landing pad)" }
         for i, site in ipairs(sitesList()) do pads[#pads + 1] = siteLabel(i, site) end
-        row("tp", "Teleport both players to a saucer landing pad", pads, pads[1], teleportToSite)
+        row("tp", "Teleport all players to a saucer landing pad", pads, pads[1], teleportToSite)
         local starts = { "(pick a landing pad)" }
         for i = 2, #pads do starts[#starts + 1] = pads[i] end
         row("start", "Start at this landing pad next time the map loads (experimental)", starts, starts[1], setStartSite)
@@ -12941,6 +12963,7 @@ log("Keys: Ctrl+Y add Player 2 | Ctrl+I remove Player 2 | Ctrl+T bring P2 to P1 
         if menu then try("menu", closeMenu) end
         try("p2 saucer", function() if state.p2SaucerOff then state.p2SaucerOff() end end)
         try("p1 saucer", function() applyP1Saucer("On foot") end)
+        try("p3 / p4 saucers", function() for s = 3, 4 do state.trXSaucer(s, "On foot") end end)
         try("saucer weapons", function() setSaucerWeapons(false) end)
         try("ammo", function() setInfiniteAmmo(false) end)
         try("hypnosis", function() setHypnosis(false) end)

@@ -73,7 +73,7 @@ local function applyRun()
         end
     end
 end
-add({ key = "x_run", page = 3, label = "Run speed (both players)", options = { "Normal", "x1.5", "x2", "x3" },
+add({ key = "x_run", page = 3, label = "Run speed (all players)", options = { "Normal", "x1.5", "x2", "x3" },
     get = function() return state.trRun or "Normal" end,
     set = function(v) state.trRun = v; runFactor = RUN[v] or 1.0; applyRun(); log("Trainer: run speed %s", v) end,
     reset = function() if runFactor ~= 1.0 then runFactor = 1.0; applyRun() end; state.trRun = nil; runBase = {} end })
@@ -142,7 +142,7 @@ local function applyFov()
     end
 end
 OK.onWorldChange(function() fovBase = {} end)
-add({ key = "x_fov", page = 4, label = "Camera field of view (both players)", options = { "Game default", "80", "100", "120" },
+add({ key = "x_fov", page = 4, label = "Camera field of view (all players)", options = { "Game default", "80", "100", "120" },
     get = function() return state.trFov or "Game default" end,
     set = function(v) state.trFov = v; fovWanted = FOVS[v]; applyFov(); log("Trainer: field of view %s", v) end,
     reset = function() if fovWanted then fovWanted = nil; applyFov() end; state.trFov = nil end })
@@ -205,7 +205,7 @@ OK.onWorldChange(function() noDeath = false; state.trNoDeath = nil end)
 ------------------------------------------------------------------------------------------
 -- TEST Hide the HUD per player
 ------------------------------------------------------------------------------------------
-local hudHidden = { false, false }
+local hudHidden = { false, false, false, false }
 -- Hiding: each of the player's HUD widgets is set hidden, remembering how it was; showing puts
 -- every one back (and full opacity), including widgets the game made while it was hidden.
 local hudWas = {}   -- widget key -> visibility before we hid it
@@ -229,20 +229,22 @@ local function setHud(i, hidden)
 end
 OK.onWorldChange(function() hudWas = {} end)
 state.setHudHidden = function(i, hidden) setHud(i, hidden or hudHidden[i]) end   -- (the wheel uses this too)
-add({ key = "x_hud", page = 3, label = "Hide the HUD (the game's and the mod's)", options = { "Off", "Player 1", "Player 2", "Both" },
+add({ key = "x_hud", page = 3, label = "Hide the HUD (the game's and the mod's)", options = { "Off", "Player 1", "Player 2", "Player 3", "Player 4", "Both", "All players" },
     get = function() return state.trHud or "Off" end,
     set = function(v)
         state.trHud = v
-        hudHidden = { v == "Player 1" or v == "Both", v == "Player 2" or v == "Both" }
-        setHud(1, hudHidden[1]); setHud(2, hudHidden[2])
+        for i = 1, 4 do
+            hudHidden[i] = v == "All players" or (v == "Both" and i <= 2) or v == ("Player " .. i)
+            setHud(i, hudHidden[i])
+        end
         log("Trainer: hide HUD %s", v)
     end,
-    reset = function() if hudHidden[1] or hudHidden[2] then hudHidden = { false, false }; setHud(1, false); setHud(2, false) end; state.trHud = nil end })
+    reset = function() for i = 1, 4 do if hudHidden[i] then hudHidden[i] = false; setHud(i, false) end end; state.trHud = nil end })
 OK.addTickJob("x_hudKeep", 0.5, function()
-    for i = 1, 2 do if hudHidden[i] then setHud(i, true) end end
+    for i = 1, 4 do if hudHidden[i] then setHud(i, true) end end
 end)
 state.hudHiddenByTrainer = function(i) return hudHidden[i] end
-OK.onWorldChange(function() hudHidden = { false, false }; state.trHud = nil end)
+OK.onWorldChange(function() hudHidden = { false, false, false, false }; state.trHud = nil end)
 
 ------------------------------------------------------------------------------------------
 -- TEST Vehicle size
@@ -333,7 +335,7 @@ local function applyChain()
         end
     end
 end
-add({ key = "x_chain", page = 3, label = "Zap-O-Matic chain length (both players)", options = { "Game default", "5 jumps", "10 jumps", "20 jumps (chaos)" },
+add({ key = "x_chain", page = 3, label = "Zap-O-Matic chain length (all players)", options = { "Game default", "5 jumps", "10 jumps", "20 jumps (chaos)" },
     get = function() return state.trChain or "Game default" end,
     set = function(v) state.trChain = v; chainWanted = CHAINS[v]; applyChain(); state.p2ZapCfgReset = true; log("Trainer: zap chain %s", v) end,
     reset = function() if chainWanted then chainWanted = nil; applyChain() end; state.trChain = nil; chainBase = {} end })
@@ -429,28 +431,35 @@ end)
 OK.onWorldChange(function() pkFloat, floatList = false, {}; state.trPkFloat = nil end)
 
 ------------------------------------------------------------------------------------------
--- TEST Leash: keep the two players together
+-- TEST Leash: keep the players together
 ------------------------------------------------------------------------------------------
 local LEASH = { ["Off"] = nil, ["50 m"] = 5000, ["100 m"] = 10000, ["25 m"] = 2500 }
 local leash = nil
-add({ key = "x_leash", page = 3, label = "TEST  Leash: Player 2 is pulled back to Player 1 past this distance", options = { "Off", "25 m", "50 m", "100 m" },
+add({ key = "x_leash", page = 3, label = "TEST  Leash: the others are pulled back to Player 1 past this distance", options = { "Off", "25 m", "50 m", "100 m" },
     p2only = true,
     get = function() return state.trLeash or "Off" end,
     set = function(v) state.trLeash = v; leash = LEASH[v]; log("Trainer: leash %s", v) end,
     reset = function() leash = nil; state.trLeash = nil end })
 OK.addTickJob("x_leash", 0.5, function()
     if not (leash and valid(state.p2)) then return end
-    local p1, p2 = getPawn(OK.player1Controller()), getPawn(state.p2)
-    if not (valid(p1) and valid(p2)) then return end
+    local p1 = getPawn(OK.player1Controller())
+    if not valid(p1) then return end
     local ok1, a = pcall(function() return p1:K2_GetActorLocation() end)
-    local ok2, b = pcall(function() return p2:K2_GetActorLocation() end)
-    if not (ok1 and ok2) then return end
-    local dx, dy, dz = b.X - a.X, b.Y - a.Y, b.Z - a.Z
-    local d = math.sqrt(dx * dx + dy * dy + dz * dz)
-    if d > leash then
-        -- yank Player 2 towards Player 1 (a strong pull rather than a teleport)
-        local f = 2200 / d
-        pcall(function() p2:LaunchCharacter({ X = -dx * f, Y = -dy * f, Z = 600 }, true, true) end)
+    if not ok1 then return end
+    for i, pc in ipairs(players()) do   -- (Players 2, 3 and 4)
+        local pw = i > 1 and getPawn(pc)
+        if valid(pw) then
+            local ok2, b = pcall(function() return pw:K2_GetActorLocation() end)
+            if ok2 and b then
+                local dx, dy, dz = b.X - a.X, b.Y - a.Y, b.Z - a.Z
+                local d = math.sqrt(dx * dx + dy * dy + dz * dz)
+                if d > leash then
+                    -- yank them towards Player 1 (a strong pull rather than a teleport)
+                    local f = 2200 / d
+                    pcall(function() pw:LaunchCharacter({ X = -dx * f, Y = -dy * f, Z = 600 }, true, true) end)
+                end
+            end
+        end
     end
 end)
 OK.onWorldChange(function() leash = nil; state.trLeash = nil end)
@@ -562,7 +571,7 @@ add({ key = "x_noclip", page = 3, label = "No-clip (A up, B down)", options = { 
         log("Trainer: no-clip %s", v)
     end,
     reset = function()
-        for i, pc in ipairs({ OK.player1Controller(), state.p2 }) do if valid(pc) then setNoclip(pc, false) end end
+        for _, pc in ipairs(players()) do setNoclip(pc, false) end
         noclip.mode = "Off"
     end })
 OK.addTickJob("x_noclip", 0.0, function()
