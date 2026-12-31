@@ -7,7 +7,7 @@
     pictures and rules for each kind of blip (in range / off range, turning, closest only,
     draw order). The game's own blips on that radar are hidden; the frame, ring and the
     player's arrow stay the game's. The main player's radar is left entirely to the game.
-    Trainer > World > "Radars: each player's own" (On by default with two or more players).
+    Trainer > World > "Radars: the mod's own drawing for each player" (off until a co-op test).
 ]]
 
 local OK = OverkillCoop
@@ -120,13 +120,44 @@ end
 
 -- the mod's blips go into the game's own radar panel (its middle and scale are the game's),
 -- and the game's own blips there are made see-through each update
+-- the radar's real size on screen and in the world. Its picture radius was never read: a guessed
+-- 110 stood in for it, so every blip's distance was off by however wrong that guess was. Read
+-- again every 2 s, as the partner dots do (it can still be 0 just after joining).
+local function readSize(r)
+    if os.clock() < (r.sizeAt or 0) then return end
+    r.sizeAt = os.clock() + 2.0
+    local function num(f)
+        local ok, v = pcall(function() return r.radar[f] end)
+        return ok and type(v) == "number" and v > 1 and v or nil
+    end
+    r.canvasR = num("m_fCanvasRadius") or r.canvasR
+    r.worldR = num("m_fWorldRadius") or r.worldR
+    r.worldRUFO = num("m_fWorldRadiusUFO") or r.worldRUFO
+    if r.canvasR and not r.sizeTold then
+        r.sizeTold = true
+        rlog("Player %d: the game's radar is %.0f across its radius, showing %s (saucer %s)", r.slot, r.canvasR, tostring(r.worldR), tostring(r.worldRUFO))
+    end
+end
+-- the angle our layer needs for north to sit right for this camera. (The layer lies on the
+-- game's own panel: when the game has turned that panel, its turn is taken off, or the blips
+-- would turn twice - the partner dots found it turned on some radars.)
+local function turnLayer(r, yaw)
+    local pa = 0
+    pcall(function() local a = r.game.RenderTransform.Angle; if type(a) == "number" then pa = a end end)
+    local want = -yaw - pa
+    if r.layerAng and math.abs(r.layerAng - want) < 0.3 then return end
+    pcall(function() r.layer:SetRenderTransformAngle(want) end)
+    r.layerAng = want
+    if math.abs(pa) > 0.01 and not r.turnTold then r.turnTold = true; rlog("Player %d: the game turns this radar's panel itself (%.0f degrees): allowed for", r.slot, pa) end
+end
+
 local function setupRadar(slot, pc)
     local r = R.radars[slot]
     local radar = radarOf(pc)
     if not radar then return nil end
     if r and valid(r.game) and r.radarKey == keyOf(radar) then return r end
     if r then for _, bb in pairs(r.pool or {}) do pcall(function() if valid(bb.img) then bb.img:RemoveFromParent() end end) end end
-    r = { radarKey = keyOf(radar), radar = radar, pool = {}, mine = {}, pc = pc }
+    r = { slot = slot, radarKey = keyOf(radar), radar = radar, pool = {}, mine = {}, pc = pc }
     local game = nil
     pcall(function() game = radar.m_pCanvasPanel end)
     if not valid(game) then game = subObj(radar, "Canvas_RadarPanel") end
@@ -147,8 +178,7 @@ local function setupRadar(slot, pc)
             r.layer, r.canvas = layer, layer
         end)
     end
-    pcall(function() r.worldR = radar.m_fWorldRadius end)
-    pcall(function() r.worldRUFO = radar.m_fWorldRadiusUFO end)
+    readSize(r)
     R.radars[slot] = r
     rlog("Player %d's own radar: drawing into the game's panel (canvas radius %s, world radius %s)", slot, tostring(r.canvasR), tostring(r.worldR))
     return r
@@ -234,10 +264,8 @@ local function drawRadar(slot, pc, objs)
     pcall(function() inUFO = OK.nameOf(pawn):find("UFO", 1, true) ~= nil end)
     -- the game's own blips on this radar stay drawn but unseen (it keeps moving them)
     if os.clock() >= (r.hideAt or 0) then r.hideAt = os.clock() + 0.25; gameBlips(r, 0.0) end
-    if r.layer and not (r.layerAng and math.abs(r.layerAng + yaw) < 0.3) then
-        pcall(function() r.layer:SetRenderTransformAngle(-yaw) end)
-        r.layerAng = -yaw
-    end
+    if r.layer then turnLayer(r, yaw) end
+    readSize(r)
     local cr = (type(r.canvasR) == "number" and r.canvasR > 1) and r.canvasR or (CFG.OWN_RADAR_CANVAS_R or 110)
     local wr = inUFO and r.worldRUFO or r.worldR
     wr = (type(wr) == "number" and wr > 1) and wr or (CFG.OWN_RADAR_WORLD_R or 10000)
@@ -389,10 +417,7 @@ OK.addTickJob("ownRadarTurn", 0.0, function()
         if r.layer and valid(r.pc) then
             local yaw = nil
             pcall(function() yaw = r.pc.PlayerCameraManager:GetCameraRotation().Yaw end)
-            if yaw and not (r.layerAng and math.abs(r.layerAng + yaw) < 0.3) then
-                pcall(function() r.layer:SetRenderTransformAngle(-yaw) end)
-                r.layerAng = -yaw
-            end
+            if yaw then turnLayer(r, yaw) end
         end
     end
 end)
